@@ -363,7 +363,10 @@ getter, so per-item transforms, the upright flip and Scene-list show/hide apply 
 free. GPU arrays are freed through Radix's `release`, which fires only once no
 pending sort still needs the object. WebGPU sorts on the GPU within the frame; the
 WebGL2 backend sorts on a worker and fires `onInvalidate` when it lands — wired to
-`requestRender`, and awaited by `renderSettled` for video frames.
+`requestRender`, and awaited by `renderSettled` for video frames. Splats blend without
+writing depth, so a camera's image plane (`buildImagePlane`) is drawn before them
+(`renderOrder` -1) and writes depth while it shows an image: splats behind it are hidden,
+splats in front blend over it.
 
 **Each layer carries its own placement.** `Viewer.setItemTransform` writes position /
 rotation onto the layer's root group, so sources that don't share a coordinate frame

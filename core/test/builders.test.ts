@@ -12,6 +12,8 @@ import {
   frustumScaleFromDepth,
   buildPlyPoints,
   buildColoredPoints,
+  buildImagePlane,
+  setImagePlaneImage,
   srgbBytesToLinear,
   estimatePointSpacing,
   setPointsSize,
@@ -259,4 +261,15 @@ test("setPointsSize resizes point clouds and leaves other objects alone", () => 
   setPointsSize(group, 4);
   assert.equal(points.pointSize, 4);
   assert.equal((mesh.material as THREE.MeshBasicMaterial & { size?: number }).size, undefined);
+});
+
+test("an image plane writes depth only while it shows an image, and is drawn before splats", () => {
+  const plane = buildImagePlane([[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]]);
+  const material = plane.material as THREE.Material;
+  assert.ok(plane.renderOrder < 0, "before the other transparent draws");
+  assert.equal(material.depthWrite, false, "an invisible plane hides nothing");
+  setImagePlaneImage(material, new THREE.Texture());
+  assert.equal(material.depthWrite, true);
+  setImagePlaneImage(material, null);
+  assert.equal(material.depthWrite, false);
 });
