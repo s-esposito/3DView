@@ -345,8 +345,11 @@ lands — one frame per sort, a slideshow. So when every frame of a temporal ite
 item is built as a single `AssetLayer` holding all the decoded clouds
 (`adoptSplatFrames`) and scrubbing writes the next frame into that one object's
 buffer (`splats.ts swapSplatCloud`, which also carries the frame's encoding and bumps
-`version`): the drawer re-uploads into the same GPU arrays and requests a sort, so
-the frame shows at once and the re-sort follows behind it. The object therefore owns
+`version`): the drawer re-uploads and requests a sort. On WebGPU (sorted within the
+frame) it re-uploads into the same GPU arrays, so the frame shows at once. On WebGL2
+(sorted on a worker, the last order drawn until the next lands) each frame gets arrays
+of its own, so the previous frame stays on screen with its own order until the new
+one's lands: drawing the new splats in the old order flickered on every frame. The object therefore owns
 a buffer of its own (`AssetLayer.buildFrameObject`), or swapping would overwrite a
 frame's decoded data. Anything else (mixed layouts, meshes, tracks, reconstructions)
 keeps the layer-per-frame shape. The stale ordering is only invisible while

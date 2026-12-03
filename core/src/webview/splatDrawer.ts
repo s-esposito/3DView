@@ -67,7 +67,11 @@ export class SplatDrawer {
   /**
    * Hand Radix what `scene` shows now. Call before every render. An object seen for
    * the first time is uploaded; one rewritten in place (a sequence frame) is
-   * re-uploaded into the same GPU arrays and re-sorted, without changing the set.
+   * re-uploaded and re-sorted. WebGPU sorts within the frame, so it is re-uploaded into
+   * the same GPU arrays. The WebGL2 backend sorts on a worker and keeps drawing the last
+   * order it got until the next lands, so there the frame goes into arrays of its own:
+   * the previous frame stays on screen with its own order until the new one's is in,
+   * rather than the new splats drawn in the old order (a flicker on every frame).
    * An object that drops out (hidden, removed, an undrawn frame) is forgotten here;
    * Radix releases it — and its GPU arrays with it — once no pending sort needs it.
    */
@@ -78,17 +82,23 @@ export class SplatDrawer {
         visible.push(object);
       }
     });
+    let replaced = false;
     for (const object of visible) {
       const known = this.uploaded.get(object);
       if (!known) {
         this.uploaded.set(object, this.upload(object));
       } else if (known.version !== object.version) {
-        known.arrays.upload(object.data);
-        known.version = object.version;
+        if (this.sortsLater) {
+          this.uploaded.set(object, this.upload(object)); // the old arrays: Radix's release
+          replaced = true;
+        } else {
+          known.arrays.upload(object.data);
+          known.version = object.version;
+        }
         this.mesh.requestSort();
       }
     }
-    if (visible.length !== this.drawn.length || visible.some((o, i) => o !== this.drawn[i])) {
+    if (replaced || visible.length !== this.drawn.length || visible.some((o, i) => o !== this.drawn[i])) {
       for (const object of this.uploaded.keys()) {
         if (!visible.includes(object)) {
           this.uploaded.delete(object);
