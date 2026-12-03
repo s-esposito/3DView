@@ -386,8 +386,13 @@ export function buildImagePlane(corners: number[][]): THREE.Mesh {
     side: THREE.DoubleSide,
     transparent: true,
     opacity: 0, // invisible until a texture is assigned (opacity is the show/hide gate)
+    depthWrite: false, // on while it shows an image (setImagePlaneImage)
   });
-  return new THREE.Mesh(geometry, material);
+  const mesh = new THREE.Mesh(geometry, material);
+  // Before the splats, which blend without writing depth: they are then hidden behind
+  // a shown image and drawn over it in front.
+  mesh.renderOrder = -1;
+  return mesh;
 }
 
 /** Opacity floor for an image's fully-transparent pixels (image alpha 0). */
@@ -418,6 +423,7 @@ export function setImagePlaneImage(material: THREE.Material, image: THREE.Textur
     plane.colorNode = null;
   }
   plane.opacity = image ? 1 : 0;
+  plane.depthWrite = image !== null;
   plane.needsUpdate = true;
 }
 
