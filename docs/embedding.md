@@ -19,7 +19,7 @@ message and event is listed here (a test fails if one is missing).
 5. [Configuration](#configuration): how it looks, the UI, what a person may do
 6. [Messages](#messages): page → viewer
 7. [Events and replies](#events-and-replies): viewer → page
-8. [Recipes](#recipes)
+8. [Recipes](#recipes): a gallery, a demo scene as a manifest, live poses, thumbnails, clicks
 9. [Migrating from 1.x](#migrating-from-1x)
 
 ## Quick start
@@ -222,6 +222,7 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `setTransform(id, matrix, node?)` | places an item (or a named node of a glTF) |
 | `setItemVisible(id, visible)` | shows / hides an item |
 | `setItemLabel(id, label)` | renames an item |
+| `addLight(id, light?)`, `setLight(id, params)` | add a point light, change its parameters (API 2) |
 | `selectItem(id \| null)` | selects an item, or nothing |
 | `setFrame(id, frame)` | shows a sequence's frame |
 | `setPlaying(id, playing)` | plays / pauses a sequence |
@@ -241,7 +242,7 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 The `ViewerConfig` object: in `window.__viewerHost.config`, the `config` URL parameter, the
 SDK's `config` option, or a `configure` message at any time. Every field is optional. A
 field left out keeps its value; at startup that is the preset's, else the full UI. Groups
-(`show`, `ui`, `interaction`, `light`) merge field by field.
+(`show`, `ui`, `interaction`) merge field by field.
 
 | Field | Type | Default | |
 |-------|------|---------|-|
@@ -251,12 +252,6 @@ field left out keeps its value; at startup that is the preset's, else the full U
 | `show` | `{ grid, axes, box, points, frustums, images, shaded, wireframe }`, each boolean | all on but `wireframe` | helpers and display switches |
 | `upright` | boolean | `true` | show +y up (the scene turned 180° about x) or the raw COLMAP frame |
 | `splatMode` | `"splatting"` \| `"ellipsoids"` \| `"points"` | `"splatting"` | how Gaussian splats are drawn |
-| `light.enabled` | boolean | `true` | API 2. A point light shades the splats whose file carries a material (below); off, they show the file's colours |
-| `light.position` | `[x, y, z]` \| `null` | `null` | where the light is, in the scene's frame; `null`: above and to the right of the camera, moving with it. Holding L places it at the pointer, Shift+L gives it back to the camera |
-| `light.color` | CSS colour | `"#ffffff"` | the light's colour |
-| `light.intensity` | number | `3` | how much light falls on the scene's centre, whatever the scene's units |
-| `light.ambient` | number | `0.05` | light from everywhere, as a fraction of each splat's albedo |
-| `light.wrap` | number | `0` | how far diffuse light wraps past the shadow line, softening it as in a translucent material (about `0.4` for marble, wax, skin) |
 | `ui.panels` | `("scene" \| "display" \| "physics" \| "capture")[]` \| `false` | all four | the icon rail's panels, in order; `false`: no rail, no panels |
 | `ui.open` | panel name \| `null` | `"scene"` | the panel to open now (`null`: rail only). Opens once; the person may close it |
 | `ui.footer` | boolean | `true` | the footer under the panels (frame rate, backend, version, help, theme) |
@@ -267,11 +262,6 @@ field left out keeps its value; at startup that is the preset's, else the full U
 | `interaction.select` | boolean | `true` | a click selects an item (in the view or the Scene list) and opens its Inspector |
 | `interaction.edit` | boolean | `true` | the scene can be changed: gizmo, placement fields, rename, remove, "+" add menu, file drops |
 | `interaction.physics` | boolean | `true` | physics: the Physics panel, the playback bar, Shoot / Blast, an item's physics mode |
-
-**Splats with a material.** A PLY that declares `roughness` or `metallic` per Gaussian, beside
-its normal `nx ny nz`, is drawn lit (in `"splatting"` mode): its colours are the albedo, and each
-Gaussian is shaded by the `light` from its own normal, roughness and metallic (GGX). Per
-Gaussian, no shadows. Other splats and meshes are not lit by it.
 
 `interaction` limits what the **person** may do, not the page: `selectItem`, `setPhysicsMode` and
 the other messages work whatever it says. `getState().config` gives back the configuration in
@@ -354,6 +344,39 @@ A hidden physics item also leaves the simulation.
 
 ```json
 { "type": "setItemLabel", "id": "mug", "label": "The mug" }
+```
+
+#### `addLight`
+
+API 2. A point light, as a scene item: moved by `setTransform` (or its gizmo), hidden, renamed
+and removed like any other. Lights shade the splats whose file carries a material: a PLY that
+declares `roughness` or `metallic` per Gaussian, beside its normal `nx ny nz` (in `"splatting"`
+mode). Their colours are the albedo, each Gaussian shaded by its own normal, roughness and
+metallic (GGX), per Gaussian and without shadows; other splats and meshes are not lit by them.
+Such a file loaded into a scene with no light brings one. Up to four lights shine at once.
+
+```json
+{ "type": "addLight", "id": "key", "label": "Key", "position": [-0.2, -0.1, -0.5],
+  "color": "#ffc98b", "intensity": 1.3, "ambient": 0.03, "wrap": 0.42 }
+```
+
+| Field | Default | |
+|-------|---------|-|
+| `position` | above the scene, toward the camera | in the scene's frame |
+| `color` | `"#ffffff"` | any CSS colour |
+| `intensity` | `3` | how much light it casts on the scene's centre, whatever the scene's units |
+| `ambient` | `0.05` | light it adds from everywhere, as a fraction of each splat's albedo |
+| `wrap` | `0` | how far its diffuse light wraps past the shadow line, as in a translucent material (about `0.4` for marble, wax, skin) |
+
+A person adds one from the Scene panel's "+" menu, edits it in its Inspector, and holding L
+moves the selected light (else the first) to the pointer.
+
+#### `setLight`
+
+API 2. Change a light's parameters: the fields given merge in. Not a light: ignored.
+
+```json
+{ "type": "setLight", "id": "key", "intensity": 2 }
 ```
 
 #### `selectItem`
@@ -536,7 +559,7 @@ The selection changed: by a click, by `selectItem`, or to `null` when the select
 ```
 
 The reply to `getState`.
-- `items[].type`: `reconstruction`, `sequence`, `mesh`, `splats`, `points`, `tracks` or `physics`
+- `items[].type`: `reconstruction`, `sequence`, `mesh`, `splats`, `points`, `tracks`, `physics` or `light`
   (a breakable object).
 - `items[].matrix`: row-major, as `setTransform` takes it.
 - `items[].physics`: `null` for an item that cannot take part.
@@ -581,6 +604,40 @@ async function show(url, view) {
   current = await viewer.add({ url });
 }
 ```
+
+### A demo scene as a manifest
+
+A whole scene (its look, the viewpoint, the content, the lights) fits in one JSON file: the
+messages that build it, in order, under `sources`. The viewer does not fetch such a file; the
+page plays it, one message at a time:
+
+```json
+{
+  "sources": [
+    { "type": "configure", "id": "look", "theme": "dark", "background": "#000000" },
+    { "type": "setView", "id": "view", "position": [0, 0, -1.05], "target": [0, 0, -0.15] },
+    { "type": "addAsset", "id": "marble", "label": "Marble",
+      "asset": { "uri": "marble.ply", "name": "marble.ply" } },
+    { "type": "addLight", "id": "key", "label": "Key light", "position": [-0.21, -0.12, -0.5],
+      "color": "#ffc98b", "intensity": 1.3, "ambient": 0.03, "wrap": 0.42 }
+  ]
+}
+```
+
+```js
+const viewer = await ThreeDView.mount("#viewer");
+const { sources } = await (await fetch("scenes/marble.json")).json();
+for (const msg of sources) viewer.send(msg);   // or window.postMessage(msg, "*") with the bundle
+```
+
+- **Any message goes**: every entry is one of the [Messages](#messages), exactly as posted.
+  Put `configure` and `setView` first: the first item to load is framed by that view.
+- **Every entry has an `id`**. Items need one anyway; on `configure` and `setView` the viewer
+  ignores it, but it lets a page that re-reads the file post only the entries it has not posted
+  yet, so a scene can GROW while it is shown (a computation appending its results), without
+  reloading the viewer or losing the viewpoint a person set.
+- **URIs** resolve against the page, as in `addAsset` ([Files and CORS](#files-and-cors)).
+- A scene using lights needs API 2 (check `apiVersion`).
 
 ### Live poses from a computation
 

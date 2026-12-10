@@ -6,7 +6,8 @@
 // the Viewer: they read `getState()` to render and call Viewer setters on interaction; the
 // Viewer owns all state.
 import type { Viewer, ViewerState, SceneItem, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
-import type { PanelName } from "../../shared/messages";
+import type { LightParams, PanelName } from "../../shared/messages";
+import { DEFAULT_LIGHT, type LightSettings } from "../lightLayer";
 import type { PhysicsPreset } from "../physics/run";
 import { EARTH_GRAVITY } from "../physics/sim";
 import { DEFAULT_FOV } from "../cameraInteraction";
@@ -57,6 +58,7 @@ const TYPE_ICONS: Record<ItemType, string> = {
   points: `<svg ${TYPE_SVG}><circle cx="6" cy="8" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="17" cy="10" r="1"/><circle cx="8" cy="15" r="1"/><circle cx="14" cy="17" r="1"/><circle cx="19" cy="18" r="1"/></svg>`,
   tracks: `<svg ${TYPE_SVG}><path d="M4 18c4-10 8 2 15-10"/><circle cx="19.5" cy="7.5" r="1.5"/></svg>`,
   physics: `<svg ${TYPE_SVG}><circle cx="12" cy="8" r="4"/><path d="M4 20h16M9 14.5l-1 2.5M15 14.5l1 2.5M12 15v2.5"/></svg>`,
+  light: `<svg ${TYPE_SVG}><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/></svg>`,
 };
 
 // Play / pause, for a temporal item's timeline and the playback bar.
@@ -307,20 +309,11 @@ export class ControlPanel {
     // Gaussians — how 3DGS assets are drawn; only when the scene holds one.
     if (s.hasSplat) {
       const modes = SPLAT_RENDER_MODES.map((value) => ({ value, ...SPLAT_MODE_COPY[value] }));
-      const rows: HTMLElement[] = [choiceRow(modes, s.splatMode, (mode) => this.viewer.setSplatMode(mode))];
-      // The light: only for splats whose file carries a material, and only drawn when splatting.
-      if (s.hasLitSplat && s.splatMode === "splatting") {
-        const light = document.createElement("div");
-        light.className = "viewer-toggles";
-        light.append(withKey(checkbox("Light", s.light.enabled, (v) => this.viewer.setLight({ enabled: v })), "Hold L"));
-        rows.push(
-          light,
-          slider("Light intensity", 0, 10, 0.1, s.light.intensity, (v) => this.viewer.setLight({ intensity: v }), { reset: 3 }),
-          slider("Ambient", 0, 0.5, 0.01, s.light.ambient, (v) => this.viewer.setLight({ ambient: v }), { reset: 0.05 }),
-          slider("Wrap", 0, 1, 0.01, s.light.wrap, (v) => this.viewer.setLight({ wrap: v }), { reset: 0 })
-        );
-      }
-      body.append(section("Gaussians", rows));
+      body.append(
+        section("Gaussians", [
+          choiceRow(modes, s.splatMode, (mode) => this.viewer.setSplatMode(mode)),
+        ])
+      );
     }
 
     // Appearance — sliders relevant to present content.
@@ -718,6 +711,8 @@ export class ControlPanel {
       // Every asset in a folder, as one temporal item — a per-frame capture, and the
       // way in where a host's file dialog can't select several files at once.
       { label: "Asset folder", onClick: () => this.viewer.requestAdd("assetFolder") },
+      // Needs no file: a point light for splats that carry a material.
+      { label: "Light", onClick: () => this.viewer.addLight({ select: true }) },
     ]);
   }
 
@@ -832,10 +827,25 @@ export class ControlPanel {
     if (s.interaction.edit) {
       wrap.append(section("Placement", [gizmo, this.buildTransformEditor(item, s.positionStep, s.scaleLocked)]));
     }
+    if (item.light && s.interaction.edit) {
+      wrap.append(this.buildLightSection(item.id, item.light));
+    }
     if (item.physics && s.interaction.physics) {
       wrap.append(this.buildPhysicsSection(item, s.physics?.objects.find((o) => o.id === item.id)));
     }
     return wrap;
+  }
+
+  /** A light's own parameters (lightLayer.ts); hold L to move it to the pointer. */
+  private buildLightSection(id: string, light: LightSettings): HTMLElement {
+    const set = (params: LightParams) => this.viewer.setLight(id, params);
+    const hex = (n: number) => "#" + n.toString(16).padStart(6, "0");
+    return section("Light", [
+      colorRow("Colour", light.color, (c) => set({ color: hex(c) })),
+      slider("Intensity", 0, 10, 0.1, light.intensity, (v) => set({ intensity: v }), { reset: DEFAULT_LIGHT.intensity }),
+      slider("Ambient", 0, 0.5, 0.01, light.ambient, (v) => set({ ambient: v }), { reset: DEFAULT_LIGHT.ambient }),
+      slider("Wrap", 0, 1, 0.01, light.wrap, (v) => set({ wrap: v }), { reset: DEFAULT_LIGHT.wrap }),
+    ]);
   }
 
   /**
@@ -1090,6 +1100,7 @@ const ITEM_TYPE_LABELS: Record<ItemType, string> = {
   points: "Point cloud",
   tracks: "Point tracks",
   physics: "Breakable object (physics)",
+  light: "Point light",
 };
 
 /** What a Scene item is, for the Inspector: its type and, where known, its size. */
@@ -1110,6 +1121,10 @@ function sceneSummary(s: ViewerState): string {
   }
   if (assets) {
     parts.push(`${assets} asset${assets > 1 ? "s" : ""}`);
+  }
+  const lights = s.items.filter((i) => i.kind === "light").length;
+  if (lights) {
+    parts.push(`${lights} light${lights > 1 ? "s" : ""}`);
   }
   return parts.join(" · ") || "Empty scene";
 }

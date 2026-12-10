@@ -235,8 +235,6 @@ export interface ViewerConfig {
   upright?: boolean;
   /** How 3D Gaussian splats are drawn. */
   splatMode?: "splatting" | "ellipsoids" | "points";
-  /** The point light on splats whose file carries a material (see LightConfig). */
-  light?: LightConfig;
   /** The viewer's chrome. */
   ui?: {
     /** Which panels the icon rail offers, in rail order; false = no rail and no panels. */
@@ -262,34 +260,11 @@ export interface ViewerConfig {
   };
 }
 
-/**
- * A point light, shading the splats whose file carries a material: a PLY with `roughness` or
- * `metallic` per Gaussian, beside its normal `nx ny nz`. Their colour is the albedo; other
- * splats and meshes keep their own. Shaded per Gaussian, without shadows.
- */
-export interface LightConfig {
-  /** Shade them (false: the file's colours, as any splat). */
-  enabled?: boolean;
-  /** Where it is, in the scene's frame (COLMAP's, +y down); null = above and to the right of
-   *  the camera, moving with it. */
-  position?: [number, number, number] | null;
-  /** Its colour, any CSS colour. */
-  color?: string;
-  /** How much light falls on the scene's centre (whatever the scene's units): at 1, a white
-   *  surface facing the light shows about its albedo before tone mapping. */
-  intensity?: number;
-  /** Light from everywhere, as a fraction of each splat's albedo. */
-  ambient?: number;
-  /** How far diffuse light wraps past the shadow line, softening it as in a translucent
-   *  material (0: none; about 0.4 for marble, wax or skin). */
-  wrap?: number;
-}
-
 /** Change the configuration at runtime: the fields given merge into the current one. */
 export type ConfigureMsg = { type: "configure" } & ViewerConfig;
 
 /** What a scene item holds: a COLMAP reconstruction, a sequence of frames, or one asset. */
-export type ItemType = "reconstruction" | "sequence" | "mesh" | "splats" | "points" | "tracks" | "physics";
+export type ItemType = "reconstruction" | "sequence" | "mesh" | "splats" | "points" | "tracks" | "physics" | "light";
 
 /** Whether an item takes part in the physics: not at all, as a static body (an environment that
  *  only stops others), or as a dynamic one that moves (a breakable object is always the last). */
@@ -342,6 +317,36 @@ export interface SetItemVisibleMsg {
   id: string;
   visible: boolean;
 }
+
+/**
+ * A point light's parameters. Lights shade the splats whose file carries a material (a PLY with
+ * `roughness` or `metallic` per Gaussian, beside its normal `nx ny nz`), their colours taken as
+ * albedo; other splats and meshes keep their own. Per Gaussian, without shadows.
+ */
+export interface LightParams {
+  /** Its colour, any CSS colour. */
+  color?: string;
+  /** How much light it casts on the scene's centre (whatever the scene's units): at 1, a white
+   *  surface facing it shows about its albedo before tone mapping. */
+  intensity?: number;
+  /** Light it adds from everywhere, as a fraction of each splat's albedo. */
+  ambient?: number;
+  /** How far its diffuse light wraps past the shadow line, softening it as in a translucent
+   *  material (0: none; about 0.4 for marble, wax or skin). */
+  wrap?: number;
+}
+
+/** Add a point light: a scene item (moved by `setTransform`, hidden, renamed and removed like
+ *  any other). `position` is in the scene's frame; left out, above the scene, toward the camera. */
+export type AddLightMsg = {
+  type: "addLight";
+  id: string;
+  label?: string;
+  position?: [number, number, number];
+} & LightParams;
+
+/** Change a light's parameters: the fields given merge in. An unknown id is ignored. */
+export type SetLightMsg = { type: "setLight"; id: string } & LightParams;
 
 /** Change the label an item shows in the Scene list. */
 export interface SetItemLabelMsg {
@@ -427,6 +432,8 @@ export type HostToWebview =
   | RemoveItemMsg
   | SetItemVisibleMsg
   | SetItemLabelMsg
+  | AddLightMsg
+  | SetLightMsg
   | SelectItemMsg
   | SetFrameMsg
   | SetPlayingMsg

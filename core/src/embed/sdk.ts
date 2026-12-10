@@ -3,7 +3,8 @@
 // over the same messages and events the IDE hosts use (messages.ts), nothing of its own. Each
 // method is named after the message it sends. A plain script that defines the global `ThreeDView`.
 import type {
-  CaptureMsg, HostToWebview, PhysicsMode, PhysicsMsg, SetViewMsg, ViewerConfig, ViewerSnapshot, WebviewToHost,
+  CaptureMsg, HostToWebview, LightParams, PhysicsMode, PhysicsMsg, SetViewMsg, ViewerConfig, ViewerSnapshot,
+  WebviewToHost,
 } from "../shared/messages";
 import { itemMessage, type EmbedItem } from "./items";
 
@@ -103,6 +104,14 @@ export class EmbeddedViewer {
   }
   setItemLabel(id: string, label: string): void {
     this.send({ type: "setItemLabel", id, label });
+  }
+  /** Add a point light (an item); `position` in the scene frame, else above the scene. */
+  addLight(id: string, light: LightParams & { label?: string; position?: [number, number, number] } = {}): void {
+    this.send({ type: "addLight", id, ...light });
+  }
+  /** Change a light's parameters (the fields given). */
+  setLight(id: string, params: LightParams): void {
+    this.send({ type: "setLight", id, ...params });
   }
   selectItem(id: string | null): void {
     this.send({ type: "selectItem", id });

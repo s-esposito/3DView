@@ -165,12 +165,9 @@ window.addEventListener("keydown", (e) => {
     panel.render();
     return;
   }
-  // The light on splats with a material: held, L places it at the pointer; Shift+L hands it
-  // back to the camera.
+  // Held, L moves a light (the selected one, else the first) to the pointer.
   if (key === "l") {
-    if (e.shiftKey) viewer.setLight({ position: null });
-    else if (!e.repeat) viewer.setPlacingLight(true);
-    panel.render();
+    if (!e.repeat) viewer.setPlacingLight(true);
     return;
   }
   const toggle = TOGGLE_KEYS[key];
@@ -315,6 +312,16 @@ function handleHostMessage(msg: HostToWebview) {
     case "setItemLabel":
       viewer.renameItem(msg.id, msg.label);
       break;
+    case "addLight": {
+      const { type: _type, ...light } = msg;
+      viewer.addLight(light);
+      break;
+    }
+    case "setLight": {
+      const { type: _type, id, ...params } = msg;
+      viewer.setLight(id, params);
+      break;
+    }
     case "selectItem":
       viewer.selectItem(msg.id);
       break;
