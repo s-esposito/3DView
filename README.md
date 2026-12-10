@@ -25,6 +25,11 @@ and a **browser demo**, over one shared core.
   renderer, sorted per viewpoint with spherical harmonics; **Ellipsoids** — each
   Gaussian as a solid oriented ellipsoid, to see the primitives as data; and
   **Points** — bare centers, the cheap fallback for huge scenes.
+  **Relighting**: a splat `.ply` that carries a material per Gaussian (`roughness` and/or
+  `metallic` beside its normal `nx ny nz`) is shaded by a point light, its colours taken
+  as albedo. The light rides with the camera; hold **L** to place it at the pointer
+  (**Shift+L** gives it back to the camera). Light, intensity, ambient and wrap are in the
+  **Gaussians** section. Per Gaussian, no shadows yet.
   A point cloud that carries no colors of its own is drawn in a color from a shared
   palette — a different one per scene item, so several clouds stay tellable apart —
   and the **Point size** slider sizes every cloud in the scene, COLMAP's included.

@@ -1648,7 +1648,7 @@ export class Viewer {
 
   /** The scene's bounding sphere, in the world (the Upright turn applied). */
   private sceneSphere(): { center: THREE.Vector3; radius: number } {
-    this.root.updateMatrixWorld(true);
+    this.root.updateWorldMatrix(false, false); // the root's own: no walk over the scene (every frame)
     const { min, max } = transformBounds(this.bounds, this.root.matrixWorld);
     const lo = new THREE.Vector3(...min);
     const hi = new THREE.Vector3(...max);
