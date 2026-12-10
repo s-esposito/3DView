@@ -19,110 +19,139 @@ M9 touches it.
 - Material files are made by BananaGauss (`s-esposito/BananaGauss`, private): per-pixel
   Gaussians from albedo + normal + depth maps.
 
+Verified only on the WebGL2 backend (headless Chrome, SwiftShader). The WebGPU path (Radix's
+compute projection, where the lit generator runs on real GPUs) is NOT verified: headless WebGPU on
+the 4090 renders a blank view even for a plain splat file, so it needs a headed browser.
+
 Known gaps (the milestones below): lights reach only material splats; two tone mappings; ambient
-and wrap per light; no shadows; no way to open a scene from a link; nothing released or public.
+and wrap per light; no shadows; no way to open a scene from a link; `CLAUDE.md` not updated for
+any of this; nothing released or public.
 
-## Decisions (2026-12-10)
+## Decisions
 
-| # | Decision | Decided |
-|---|----------|---------|
-| D1 | The built-in mesh lights (hemisphere + key) beside light items | One visible **Studio lights** switch (Display, on by default): the built-ins light meshes AND material splats alike; light items add on top; off leaves only the items. No automatic light with a material file |
-| D2 | Where ambient and wrap live | **Ambient**: one scene value, beside the Studio switch (the environment map's strength too). **Wrap**: per asset, "Translucency" in a lit splat's Inspector. Lights keep colour + intensity |
-| D3 | Shadows | **Shadow maps first** (any scene); height-field shadows for reliefs only if still wanted after |
-| D4 | The public example | **Our own relief** (maps from an image we own, through BananaGauss). The marble stays private |
-| D5 | Version of the release | open; proposed 2.1.0 (the API only grows) |
-| D6 | Tone mapping | open; proposed: one scene setting (None, as today, or ACES), not a hidden switch. Blocks M2 |
+| # | Decision | Status |
+|---|----------|--------|
+| D1 | The built-in mesh lights beside light items | **Decided**: one visible **Studio lights** switch (Display, on by default): the built-in hemisphere + key light, lighting meshes AND material splats alike; light items add on top. No automatic light with a material file. The environment map stays on; "only your lights" is Studio off + Ambient 0 |
+| D2 | Where ambient and wrap live | **Decided**: Ambient one scene value beside the Studio switch (the environment map's strength too); Wrap per asset, "Translucency" in a lit splat's Inspector. Lights keep colour + intensity |
+| D3 | Shadows | **Decided**: shadow maps first (any scene); height-field for reliefs only if still wanted |
+| D4 | The public example | **Decided**: our own relief. The marble stays private |
+| D5 | Version of the release | Open; proposed 2.1.0 (the API only grows). Blocks M9 |
+| D6 | Tone mapping | Open; proposed: one scene setting (None, as today, or ACES), not a hidden switch. Blocks M2 |
+| D7 | This roadmap's home | Open; `CLAUDE.md` puts status in `TODO.md` (git-ignored). Proposed: move it there in M0, or keep it in `docs/` and remove it before M9 (it holds internal notes: bucket names, the private marble) |
+| D8 | The Examples list | Open; proposed: built into the demo (versioned with what it can show), not an `examples.json` in the bucket. Blocks M8 |
+| D9 | How our own relief's maps are made | Open: an image model, as the banana page did (closest quality), or our own depth backends + the photo as albedo (no external service; lighting stays baked in). Blocks M10a |
 
-## Milestones
+## Milestones (in order)
+
+### M0. Baseline
+- A committed capture script: headless Chrome (WebGL2) over the DevTools protocol, rendering
+  fixed scenes and diffing against reference images taken from v2.0.2 (a mesh, plain splats,
+  a COLMAP model, a material splat).
+- A manual check of today's lighting on WebGPU in a headed browser.
+- `CLAUDE.md` brought up to date: material decode, `lighting.ts`, `lightLayer.ts`, lights left
+  out of the scene's bounds (its rule: architecture changes update it in the same change).
+- D7 applied.
+- **Test**: the script reproduces the v2.0.2 references with diff = 0; the lit marble renders on
+  WebGPU.
 
 ### M1. One lighting model (D1)
-A **Studio lights** switch in the Display panel (`configure`: `show.studio`), on by default: the
-built-in hemisphere + key light. Everything that can be lit takes every light:
-- material splats take the studio lights too (two fixed terms in `lighting.ts`: a directional
-  key, a hemisphere ambient), so a material file looks lit as it loads; the light added
-  automatically with the first material file is removed;
-- each `LightLayer` also holds a three.js `PointLight` (decay 2) scaled to give the splat
-  shading's irradiance (`intensity · reach / d²`), so meshes and the Ellipsoids view of a
-  material file (Lambert) take the light items.
-- **Test**: a grey glTF sphere + the marble + one light item: moving it moves the highlight on
-  both; Studio off darkens both away from the item (screenshot pairs). With no light item and
-  Studio on, renders of a mesh scene are pixel-identical to v2.0.2 (headless capture, diff = 0).
-- **Unit**: the PointLight's intensity matches the splat irradiance at the scene centre.
-
-### M2. One tone mapping (D6)
-Lit splats output linear colour; the renderer tone-maps everything by one scene setting
-(`renderer.toneMapping`), not per content type.
-- **Test**: at the setting's default, unlit scenes are pixel-identical to v2.0.2. A white Lambert
-  mesh and a white material splat facing the same light at the same distance render within 2%.
+- One `SceneLighting` module owning every light the viewer has: the Studio lights (three's
+  hemisphere + key), the light items (each `LightLayer` holds a three.js `PointLight`, decay 2,
+  scaled to the splat shading's irradiance `intensity · reach / d²`), the splat shader's
+  uniforms, and later ambient and tone mapping. The viewer calls it once per frame.
+- The Studio switch (`configure`: `show.studio`, on by default); material splats take the Studio
+  lights too (two fixed terms in `lighting.ts`); the automatic light is removed.
+- Meshes and the Ellipsoids view of a material file (Lambert) take the light items.
+- **Test**: with no light item and Studio on, a mesh scene renders with diff = 0 vs M0's
+  reference; a grey glTF sphere + the marble + one light: moving it moves the highlight on both,
+  Studio off darkens both away from it.
+- **Unit**: a PointLight's intensity gives the splat irradiance at the scene centre.
 
 ### M3. Settings where they belong (D2)
-- **Ambient**: one scene value, a slider beside the Studio switch (`configure.ambient`): the
-  environment map's intensity for meshes, the ambient term for material splats.
-- **Wrap**: per asset, "Translucency" in a lit splat's Inspector, one uniform bound per object
-  (the generator's `bind`), and a message (e.g. `setMaterial { id, wrap }`) so a manifest sets it.
-- Lights keep colour and intensity: `addLight` / `setLight` drop ambient / wrap (unreleased: no
-  migration); the Inspector's Light section loses those two sliders.
-- **Test**: two lights no longer change the ambient (render diff vs one light = only the second
-  light's direct term); wrap on the marble item leaves a second lit item unchanged. Docs test.
+- **Ambient**: one scene value beside the Studio switch (`configure.ambient`): the environment
+  map's intensity for meshes (default = today's 0.6, so meshes stay identical), the ambient term
+  for material splats.
+- **Translucency** (wrap): per asset, in a lit splat's Inspector, one uniform set per object in the
+  generator's `bind` (check first that Radix uploads it between objects, as it does
+  `objectToWorld`), and a message (e.g. `setMaterial { id, wrap }`) so a manifest sets it.
+- Lights keep colour and intensity: `addLight` / `setLight` drop ambient / wrap (unreleased, no
+  migration). Update everything written in the old shape: the bucket's `marble/scene.json`, the
+  local test manifests, `docs/embedding.md`'s examples, BananaGauss's README (which also still
+  names the removed `light` config field).
+- **Test**: the ambient does not change with the number of lights; translucency on one item leaves
+  another lit item unchanged; the bucket's scene opens in the old shape nowhere.
 
 ### M4. Small fixes
-- `getState().items[]` carries a light's parameters (`light: {color, intensity}`).
-- A light's gizmo offers Move only (Rotate/Scale disabled with a title, as `scaleLocked`).
+- `getState().items[]` carries a light's parameters (in their M3 shape).
+- A light's gizmo offers Move only (Rotate / Scale disabled with a title, like `scaleLocked`).
 - The light's ball is sized from the scene as it is now (on `recomputeBounds`), not at creation.
 - More than `MAX_LIGHTS` visible: the Scene list marks the ones that do not shine.
-- **Test**: unit tests for each; an embed test that `addLight` then `getState` returns its
-  parameters.
+- Lights survive a VS Code panel recreate (the host replays its item list; lights added in the
+  viewer are not on it).
+- The docs test checks configuration fields and message fields themselves (it passed for the
+  removed `light` field only because the theme value `"light"` is in the docs).
+- **Test**: unit tests for each; an embed test that `addLight` then `getState` returns it.
 
-### M5. Relight a plain 3DGS file (opt-in, per item)
-An item toggle "Relight" for splats without a material: normal = the Gaussian's thinnest axis
-(`GpuSplats.normalOf`), roughness 1, the file's colour as albedo (with its baked lighting).
-- **Test**: a plain 3DGS file is unchanged until toggled (diff = 0); toggled, moving a light
-  changes it.
+### M2. One tone mapping (D6)
+- Spike first: whether three's `renderer.toneMapping` reaches Radix's splat output (Radix saves /
+  restores it in one pass), and how Radix decodes splat colours (sRGB vs linear).
+- Then: lit splats output linear colour, the renderer tone-maps everything by one scene setting.
+- **Test**: at the default, M0's references with diff = 0; a white Lambert mesh and a white
+  material splat facing one light at the same distance render within 2%.
 
-### M6. Shadows (D3: shadow maps first)
-Per light item, a depth cube map of the scene from the light (meshes by three.js's own point
-light shadows; splats by a depth pass of the splat renderer from the light), sampled in the mesh
-materials and in `lighting.ts`. A per-light "Shadows" switch (cost: one scene pass per face per
-light, per frame the scene or light moves). Height-field shadows for single-view reliefs stay a
-possible follow-up.
-- **Test**: the marble with a light from the upper left darkens the wall to its right (mean
-  luminance there drops by > 30% vs shadows off); a mesh casts onto a splat and a splat onto a
-  mesh (screenshot pair); shadows off renders as before (diff = 0).
-
-### M7. Material files everywhere else
-A breakable (physics) object from a material file keeps its material; a sequence of material
-files swaps in place instead of rebuilding per frame; one decode per file (the points /
-ellipsoid arrays built from Radix's ext data, not a second Spark decode).
-- **Test**: memory of a 1M material file drops ~2x (heap snapshot); a material sequence plays at
-  the same frame rate as a packed one; a breakable marble stays lit.
-
-### M8. Open a scene from a link
-`embed.html?manifest=<url>` plays a scene manifest (the Recipes format); the web demo gets an
-Examples menu listing manifests from the bucket (`examples.json` index), each with a shareable
-link.
+### M8. Open a scene from a link (D8)
+- `embed.html?manifest=<url>` plays a scene manifest; URIs inside resolve against the MANIFEST's
+  URL (a scene and its files side by side stay portable), not the page's: the Recipe says so.
+- `ThreeDView.mount({ manifest })` for parity with the URL.
+- The web demo's Examples menu (per D8), each example a shareable link.
 - **Test**: `embed.html?manifest=https://storage.googleapis.com/3dview-examples/marble/scene.json`
-  opens the lit marble with its key light in the Scene list; a malformed manifest shows its error
-  and adds nothing; the docs test lists `manifest`.
+  opens the lit marble, its light in the Scene list; a malformed manifest shows its error and adds
+  nothing; the docs test lists `manifest`.
+
+### M10a. Prepare the examples (D4, D9)
+- Our own relief: albedo, normal and depth maps of an image we own (per D9), converted by
+  BananaGauss, with a scene manifest.
+- Compact files (a coarser BananaGauss stride; `.spz` only after M7 reads materials from it).
+- A budget alert on `threedview-examples`.
+- **Test**: the relief converts and renders lit locally; the budget exists.
 
 ### M9. Release (D5)
-Merge `dev` → `main` as 2.1.0 (CHANGELOG, README), which deploys the web demo. Then the
-consumers: GenerativeReconstruction's `submodules/3DView` and genia-demo's viewer bundle.
+- Merge `dev` → `main` as a real merge, then `git rm CLAUDE.md` on `main` before pushing
+  (`CLAUDE.md`, Git); this roadmap too if D7 kept it in `docs/`. Version bumps in every
+  `package.json`, README.
+- Smoke-test the VS Code extension (`vscode_build.sh`) and the PyCharm plugin
+  (`jetbrains_build.sh`) with a material file and a light.
+- Then the consumers: GenerativeReconstruction's `submodules/3DView`; genia-demo's viewer only on
+  the user's go (genia-demo is public).
 - **Test**: the deployed `/v2/` demo opens a material PLY lit; existing `/v2/` embeds work
-  unchanged (the 1.x/2.0 recipes in `embedding.md`); the framework's gradio app still shows a run.
+  unchanged; the framework's gradio app still shows a run.
 
-### M10. Examples go public (D4: our own relief)
-- **The relief**: albedo, normal and depth maps of an image we own (a capture of ours or a GenIA
-  result, through an image model as the banana page did), converted by BananaGauss; a scene
-  manifest for it. The marble stays private in the bucket.
-- Compact files (a smaller stride, or SPZ with its PBR extension if Radix reads it lit), an
-  `examples.json` index, a budget alert on `threedview-examples`, then public read (`allUsers`
-  objectViewer, lifting public access prevention) after the user's own test.
+### M10b. Examples go public (after the user's own test)
+- Public read on the bucket (`allUsers` objectViewer, lifting public access prevention). Nothing
+  third-party listed; the marble stays private.
 - **Test**: anonymous `GET` of every listed file returns 200 with `Access-Control-Allow-Origin`
-  from `https://s-esposito.github.io`; each example link opens in the deployed demo; the budget
-  alert exists; nothing third-party is listed.
+  from `https://s-esposito.github.io`; each example link opens in the deployed demo.
 
-## Order
+## Later (independent, any time after M3)
 
-M4 → M1 → M3 → M2 (one lighting model, its settings, its tone mapping) → M8 → M10's preparation
-(the relief, compact files) → M9 → M10 public. M5, M6, M7 are independent and can follow any time
-after M3.
+### M6. Shadows (D3: shadow maps), in three parts
+- **M6a spike**: can splats render into a depth map from a light (Radix has no such pass, splats
+  write no depth; a point light needs six faces, each a sorted splat render)? Its cost at 1M
+  splats per light.
+- **M6b**: splats → splats and meshes → splats (each Gaussian looks its shadow up).
+- **M6c**: splats → meshes (three's shadow maps only see meshes).
+- **Test**: M6a reports the cost; then the marble lit from the upper left darkens the wall to its
+  right (> 30% luminance drop vs off); a mesh casts on a splat and a splat on a mesh; shadows off
+  renders with diff = 0.
+
+### M5. Relight a plain 3DGS file (opt-in, per item)
+- An item toggle "Relight" for splats without a material: normal = the Gaussian's thinnest axis
+  (`GpuSplats.normalOf`), roughness 1, the file's colour as albedo (with its baked lighting).
+- **Test**: unchanged until toggled (diff = 0); toggled, moving a light changes it.
+
+### M7. Material files everywhere else
+- A breakable (physics) object from a material file keeps its material; a sequence of material
+  files swaps in place; one decode per file, off the main thread (Radix's worker), the points /
+  ellipsoid arrays built from Radix's ext data; materials read from `.spz` too.
+- **Test**: memory of a 1M material file drops ~2x; a material sequence plays as fast as a packed
+  one; a breakable marble stays lit; a material `.spz` renders lit.
