@@ -16,7 +16,7 @@
 import * as THREE from "three";
 import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { unpackSplat, PackedSplats } from "@sparkjsdev/spark";
-import { ArrayData, Splats } from "@sparkjsdev/radix/core";
+import { ArrayData, PlyFile, Splats } from "@sparkjsdev/radix/core";
 import type { Bounds } from "../shared/messages";
 import { computeBounds } from "../colmap/bounds";
 import { buildColoredPoints, DEFAULT_POINT_SIZE, PointCloud, sphereFromBounds } from "./builders";
@@ -69,6 +69,13 @@ export interface SplatCloud {
   quats: Float32Array; // 4n — orientation, xyzw
   opacities: Float32Array; // n — 0..1
   bounds: Bounds; // AABB over the centers
+  /**
+   * The file's Gaussians with their material, when it carries one (a PLY with `roughness`
+   * or `metallic`, beside `nx ny nz`): Radix's "ext" layout, read by Radix's own PLY reader
+   * (Spark's packed buffer has no room for it). "splatting" mode draws these instead of
+   * `packed`, lit by the viewer's point light (lighting.ts).
+   */
+  material?: ArrayData;
 }
 
 /**
@@ -132,7 +139,19 @@ export async function decodeSplats(input: Uint8Array, name: string): Promise<Spl
     quats: trim(quats, n * 4),
     opacities: trim(opacities, n),
     bounds: computeBounds(cloudCenters),
+    material: hasMaterial(input) ? (await PlyFile.read(input as Uint8Array<ArrayBuffer>)).splats : undefined,
   };
+}
+
+/** Whether a PLY declares a material on its Gaussians (`roughness` or `metallic`). A plain
+ *  3DGS file's `nx ny nz` (zeros, by its training code) are not one. */
+export function hasMaterial(input: Uint8Array): boolean {
+  const head = new TextDecoder().decode(input.subarray(0, Math.min(input.length, 65536)));
+  const end = head.indexOf("end_header");
+  if (!head.startsWith("ply") || end < 0) {
+    return false;
+  }
+  return /^property \S+ (roughness|metallic|metalness)\s*$/m.test(head.slice(0, end));
 }
 
 /** Shrink an over-allocated array to `length`, without copying when it already fits
@@ -144,7 +163,9 @@ function trim<T extends Float32Array | Uint8Array>(array: T, length: number): T 
 /** Build the renderable object for a decoded cloud in the requested mode. */
 export function buildSplatObject(cloud: SplatCloud, mode: SplatRenderMode): THREE.Object3D {
   if (mode === "splatting") {
-    return new SplatObject(cloud.packed, cloud.packedCount, cloud.encoding);
+    return cloud.material
+      ? new SplatObject(cloud.material)
+      : new SplatObject(cloud.packed, cloud.packedCount, cloud.encoding);
   }
   return mode === "ellipsoids" ? buildSplatEllipsoids(cloud) : buildSplatPoints(cloud);
 }
@@ -169,13 +190,23 @@ export class SplatObject extends THREE.Object3D {
   /** Bumped whenever the buffer is rewritten in place, so the drawer re-uploads it. */
   version = 0;
   readonly data: ArrayData;
+  /** Its splats carry a material (a decoded cloud's `material`), so the drawer lights them. */
+  readonly lit: boolean;
 
-  constructor(packed: Uint32Array, count: number, encoding: SplatEncoding) {
+  constructor(packed: Uint32Array, count: number, encoding: SplatEncoding);
+  constructor(material: ArrayData);
+  constructor(source: Uint32Array | ArrayData, count = 0, encoding?: SplatEncoding) {
     super();
+    this.lit = source instanceof ArrayData;
+    if (source instanceof ArrayData) {
+      this.data = source;
+      return;
+    }
+    const packed = source;
     this.data = new ArrayData({ count, capacity: packed.length / 4 });
     this.data.addBundle("splats", Splats.PACKED, {
       data: { packed: packed as Uint32Array<ArrayBuffer> },
-      meta: { encoding: radixEncoding(encoding) },
+      meta: { encoding: radixEncoding(encoding!) },
     });
   }
 
@@ -194,8 +225,9 @@ function radixEncoding({ rgbMin, rgbMax, lnScaleMin, lnScaleMax }: SplatEncoding
 /**
  * Redraw an existing splat object from another frame of the same capture, in place.
  * True when it took; false when the object isn't a splat object (the ellipsoid and
- * point modes build their own geometry) or the frame's layout differs, and the
- * caller must rebuild instead.
+ * point modes build their own geometry), either is lit (a material's frames are
+ * rebuilt, each drawing its own decoded arrays), or the frame's layout differs, and
+ * the caller must rebuild instead.
  *
  * The point is what it avoids. A fresh object per frame changes the set the drawer
  * hands Radix, which then uploads new GPU arrays and, on the WebGL2 backend, keeps
@@ -207,7 +239,7 @@ function radixEncoding({ rgbMin, rgbMax, lnScaleMin, lnScaleMax }: SplatEncoding
  * own one (`AssetLayer.buildFrameObject`) — each frame's decoded array stays intact.
  */
 export function swapSplatCloud(object: THREE.Object3D | undefined, cloud: SplatCloud): boolean {
-  if (!(object instanceof SplatObject)) {
+  if (!(object instanceof SplatObject) || object.lit || cloud.material) {
     return false;
   }
   const packed = object.packed;

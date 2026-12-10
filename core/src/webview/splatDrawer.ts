@@ -9,6 +9,7 @@ import type { WebGPURenderer } from "three/webgpu";
 import { GpuArrays, SplatCollection, SplatRenderer } from "@sparkjsdev/radix";
 import type { AnySplatObject } from "@sparkjsdev/radix";
 import { SplatObject } from "./splats";
+import type { SplatLighting } from "./lighting";
 
 /** A splat object as Radix holds it: uploaded once, re-uploaded when it changes. */
 interface Uploaded {
@@ -29,7 +30,9 @@ export class SplatDrawer {
    *  backend sorts on a worker) — exactly when the last frame went stale. */
   constructor(
     private readonly renderer: WebGPURenderer,
-    onDirty: () => void
+    onDirty: () => void,
+    /** The light lit objects are drawn under (their splats carry a material). */
+    private readonly lighting: SplatLighting
   ) {
     this.mesh = new SplatRenderer({
       renderer,
@@ -114,10 +117,10 @@ export class SplatDrawer {
 
   private upload(object: SplatObject): Uploaded {
     const arrays = GpuArrays.fromData(this.renderer, object.data);
-    const record = SplatCollection.arrays(arrays, {
-      matrixWorld: () => object.matrixWorld,
-      release: () => arrays.dispose(),
-    });
+    const placement = { matrixWorld: () => object.matrixWorld, release: () => arrays.dispose() };
+    const record = object.lit
+      ? SplatCollection.object({ count: arrays.count, generator: this.lighting.generator, data: { splats: arrays }, ...placement })
+      : SplatCollection.arrays(arrays, placement);
     return { record, arrays, version: object.version };
   }
 

@@ -8,6 +8,7 @@ import * as THREE from "three";
 import { PackedSplats } from "@sparkjsdev/spark";
 
 import {
+  hasMaterial,
   buildSplatObject,
   swapSplatCloud,
   SplatObject,
@@ -165,4 +166,18 @@ test("a swap is refused unless the frame fits the object exactly", () => {
   assert.equal(swapSplatCloud(object, packedCloud(2, 9)), false, "different splat count");
   assert.equal(swapSplatCloud(new THREE.Group(), packedCloud(1, 9)), false, "not a splat object");
   assert.equal(swapSplatCloud(undefined, packedCloud(1, 9)), false, "nothing to swap");
+});
+
+/** A PLY header (no body: only the header is read) with these vertex properties. */
+const plyHeader = (props: string[]) =>
+  new TextEncoder().encode(["ply", "format binary_little_endian 1.0", "element vertex 1",
+    ...props.map((p) => `property float ${p}`), "end_header", ""].join("\n"));
+
+test("a PLY carries a material when it declares roughness or metallic, not for its normals alone", () => {
+  const gs = ["x", "y", "z", "nx", "ny", "nz", "f_dc_0", "f_dc_1", "f_dc_2", "opacity"];
+  assert.equal(hasMaterial(plyHeader(gs)), false); // a plain 3DGS file: zero normals
+  assert.equal(hasMaterial(plyHeader([...gs, "roughness", "sss"])), true);
+  assert.equal(hasMaterial(plyHeader([...gs, "metallic"])), true);
+  assert.equal(hasMaterial(plyHeader([...gs, "roughness_scale"])), false);
+  assert.equal(hasMaterial(new TextEncoder().encode("solid cube\nfacet normal 0 0 1")), false);
 });

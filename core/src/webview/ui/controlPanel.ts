@@ -307,11 +307,20 @@ export class ControlPanel {
     // Gaussians — how 3DGS assets are drawn; only when the scene holds one.
     if (s.hasSplat) {
       const modes = SPLAT_RENDER_MODES.map((value) => ({ value, ...SPLAT_MODE_COPY[value] }));
-      body.append(
-        section("Gaussians", [
-          choiceRow(modes, s.splatMode, (mode) => this.viewer.setSplatMode(mode)),
-        ])
-      );
+      const rows: HTMLElement[] = [choiceRow(modes, s.splatMode, (mode) => this.viewer.setSplatMode(mode))];
+      // The light: only for splats whose file carries a material, and only drawn when splatting.
+      if (s.hasLitSplat && s.splatMode === "splatting") {
+        const light = document.createElement("div");
+        light.className = "viewer-toggles";
+        light.append(withKey(checkbox("Light", s.light.enabled, (v) => this.viewer.setLight({ enabled: v })), "Hold L"));
+        rows.push(
+          light,
+          slider("Light intensity", 0, 10, 0.1, s.light.intensity, (v) => this.viewer.setLight({ intensity: v }), { reset: 3 }),
+          slider("Ambient", 0, 0.5, 0.01, s.light.ambient, (v) => this.viewer.setLight({ ambient: v }), { reset: 0.05 }),
+          slider("Wrap", 0, 1, 0.01, s.light.wrap, (v) => this.viewer.setLight({ wrap: v }), { reset: 0 })
+        );
+      }
+      body.append(section("Gaussians", rows));
     }
 
     // Appearance — sliders relevant to present content.

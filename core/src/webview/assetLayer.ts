@@ -139,6 +139,11 @@ export class AssetLayer implements FrameSource {
     return this.cloud != null;
   }
 
+  /** True once loaded, if this asset's splats carry a material (the light shades them). */
+  get isLit(): boolean {
+    return this.cloud?.material != null;
+  }
+
   /** What it holds, once loaded (the Scene list's type). */
   get type(): "physics" | "splats" | "points" | "tracks" | "mesh" {
     if (this.physicsRun) return "physics";
@@ -213,10 +218,11 @@ export class AssetLayer implements FrameSource {
    * The object for `cloud` in the current mode. A sequence's splatting mesh is built
    * over a buffer of this layer's own, because swapping frames writes into it —
    * building it over a frame's decoded array would corrupt that frame the first time
-   * another one was shown. The other modes rebuild per frame and share nothing.
+   * another one was shown. The other modes, and a lit cloud (drawn from its own
+   * material arrays, never written), rebuild per frame and share nothing.
    */
   private buildFrameObject(cloud: SplatCloud): THREE.Object3D {
-    if (!this.clouds || this.opts.splatMode !== "splatting") {
+    if (!this.clouds || this.opts.splatMode !== "splatting" || cloud.material) {
       return buildSplatObject(cloud, this.opts.splatMode);
     }
     this.frameBuffer ??= new Uint32Array(cloud.packed.length);

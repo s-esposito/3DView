@@ -165,12 +165,25 @@ window.addEventListener("keydown", (e) => {
     panel.render();
     return;
   }
+  // The light on splats with a material: held, L places it at the pointer; Shift+L hands it
+  // back to the camera.
+  if (key === "l") {
+    if (e.shiftKey) viewer.setLight({ position: null });
+    else if (!e.repeat) viewer.setPlacingLight(true);
+    panel.render();
+    return;
+  }
   const toggle = TOGGLE_KEYS[key];
   if (toggle) {
     viewer.toggleGlobal(toggle);
     panel.render();
   }
 });
+
+window.addEventListener("keyup", (e) => {
+  if (e.key.toLowerCase() === "l") viewer.setPlacingLight(false);
+});
+window.addEventListener("blur", () => viewer.setPlacingLight(false)); // a keyup it never sees
 
 /** The overlay's message node, and the shape (spinner? Cancel?) it was built for. It
  *  is updated in place while the shape holds: a video render reports every frame,

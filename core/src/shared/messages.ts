@@ -235,6 +235,8 @@ export interface ViewerConfig {
   upright?: boolean;
   /** How 3D Gaussian splats are drawn. */
   splatMode?: "splatting" | "ellipsoids" | "points";
+  /** The point light on splats whose file carries a material (see LightConfig). */
+  light?: LightConfig;
   /** The viewer's chrome. */
   ui?: {
     /** Which panels the icon rail offers, in rail order; false = no rail and no panels. */
@@ -258,6 +260,29 @@ export interface ViewerConfig {
     /** Physics: the Physics panel, the playback bar, Shoot / Blast, an item's physics mode. */
     physics?: boolean;
   };
+}
+
+/**
+ * A point light, shading the splats whose file carries a material: a PLY with `roughness` or
+ * `metallic` per Gaussian, beside its normal `nx ny nz`. Their colour is the albedo; other
+ * splats and meshes keep their own. Shaded per Gaussian, without shadows.
+ */
+export interface LightConfig {
+  /** Shade them (false: the file's colours, as any splat). */
+  enabled?: boolean;
+  /** Where it is, in the scene's frame (COLMAP's, +y down); null = above and to the right of
+   *  the camera, moving with it. */
+  position?: [number, number, number] | null;
+  /** Its colour, any CSS colour. */
+  color?: string;
+  /** How much light falls on the scene's centre (whatever the scene's units): at 1, a white
+   *  surface facing the light shows about its albedo before tone mapping. */
+  intensity?: number;
+  /** Light from everywhere, as a fraction of each splat's albedo. */
+  ambient?: number;
+  /** How far diffuse light wraps past the shadow line, softening it as in a translucent
+   *  material (0: none; about 0.4 for marble, wax or skin). */
+  wrap?: number;
 }
 
 /** Change the configuration at runtime: the fields given merge into the current one. */
@@ -303,7 +328,7 @@ export interface ViewerSnapshot {
 
 /** The embedding API's version, in `ready`: raised whenever a message, event or field is added
  *  (additions only; an embedder feature-detects with it). */
-export const API_VERSION = 1;
+export const API_VERSION = 2;
 
 /** Remove an item from the scene, or one still loading (it never appears); answered by `removed`. */
 export interface RemoveItemMsg {

@@ -10,7 +10,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import type {
   CameraView, Bounds, ModelData, AddKind, ViewerConfig, ViewerEvent, ItemType, PhysicsMode, ViewerSnapshot,
-  PanelName, ShowName,
+  PanelName, ShowName, LightConfig,
 } from "../shared/messages";
 import { API_VERSION } from "../shared/messages";
 import { expand, FULL_INTERACTION, FULL_UI, type InteractionConfig, type UiConfig } from "./config";
@@ -38,6 +38,7 @@ import {
 import { AssetLayer, loadSplatCloud } from "./assetLayer";
 import { TemporalLayer } from "./temporalLayer";
 import { SplatDrawer } from "./splatDrawer";
+import { SplatLighting } from "./lighting";
 import { SPLAT_RENDER_MODES, sameSplatLayout } from "./splats";
 import type { SplatCloud, SplatRenderMode } from "./splats";
 import { PhysicsRun, PhysicsRuntime, type PhysicsPreset } from "./physics/run";
@@ -170,6 +171,10 @@ export interface ViewerState {
   hasCameras: boolean;
   hasAssets: boolean;
   hasSplat: boolean;
+  /** Whether any splat asset carries a material, so the light applies to it. */
+  hasLitSplat: boolean;
+  /** The point light on those splats (messages.ts LightConfig, every field filled). */
+  light: Required<LightConfig>;
   /** Whether any asset is a bare point cloud, so the "Point size" slider applies
    *  even in a scene with no reconstruction. */
   hasPointCloud: boolean;
@@ -292,6 +297,14 @@ export class Viewer {
   /** The splat renderer — one per scene, created lazily the first time splatting
    *  is used and removed once no splat asset is left (see syncSplats). */
   private splats?: SplatDrawer;
+  /** The point light on splats that carry a material (lighting.ts), and its settings. */
+  private readonly lighting = new SplatLighting();
+  private light: Required<LightConfig> = { enabled: true, position: null, color: "#ffffff", intensity: 3, ambient: 0.05, wrap: 0 };
+  /** A small unlit ball where a placed light is (with lit splats in view, never in a capture). */
+  private readonly lightMarker = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial());
+  /** Whether the pointer places the light (the L key held), and where the pointer last was. */
+  private placingLight = false;
+  private readonly pointer = new THREE.Vector2();
   private bounds: Bounds = { min: [-1, -1, -1], max: [1, 1, 1] };
   /** The host's starting viewpoint (see SetViewMsg), in the scene's own frame;
    *  null fits the camera to the scene's bounds instead. */
@@ -437,6 +450,12 @@ export class Viewer {
       }
     });
     this.scene.add(this.gizmo.getHelper());
+    this.lightMarker.visible = false;
+    this.scene.add(this.lightMarker);
+    canvas.addEventListener("pointermove", (e) => {
+      this.pointer.set(e.clientX, e.clientY);
+      if (this.placingLight) this.placeLight();
+    });
 
     this.interaction = new CameraInteraction({
       dom: canvas,
@@ -524,6 +543,8 @@ export class Viewer {
       hasCameras: recon.some((l) => l.cameraCount > 0),
       hasAssets: this.layers.some((l) => l.kind === "asset"),
       hasSplat: this.assetLayers().some((l) => l.isSplat),
+      hasLitSplat: this.assetLayers().some((l) => l.isLit),
+      light: { ...this.light },
       hasPointCloud: this.assetLayers().some((l) => l.isPointCloud),
       trackSteps,
       trackTrail: Math.min(this.assetOpts.trackTrail, trackSteps),
@@ -1487,7 +1508,7 @@ export class Viewer {
       this.splats.dispose();
       this.splats = undefined;
     } else if (!this.splats && hasSplat && (chunked || this.assetOpts.splatMode === "splatting") && this.renderer) {
-      this.splats = new SplatDrawer(this.renderer, this.requestRender);
+      this.splats = new SplatDrawer(this.renderer, this.requestRender, this.lighting);
       this.scene.add(this.splats.mesh);
     }
   }
@@ -1581,6 +1602,7 @@ export class Viewer {
     }
     if (c.upright !== undefined) this.setOrientation(c.upright ? "upright" : "raw");
     if (c.splatMode) this.setSplatMode(c.splatMode);
+    if (c.light) this.setLight(c.light);
     const { panels, open, ...rest } = c.ui!;
     this.ui = { ...this.ui, ...rest, ...(panels !== undefined && { panels: panels || [] }) };
     if (open !== undefined) this.onOpenPanel?.(open);
@@ -1589,6 +1611,77 @@ export class Viewer {
     if (!this.allowed.physics && this.clickMode !== "select") this.setClickMode("select");
     this.attachGizmo(); // none without `edit`
     this.onChange?.();
+  }
+
+  /** Change the point light on splats that carry a material: the fields given merge in. */
+  setLight(light: LightConfig): void {
+    this.light = { ...this.light, ...light };
+    this.requestRender();
+    this.onChange?.();
+  }
+
+  /** While on (the L key held), the light follows the pointer: where it points on the plane
+   *  through the scene's centre that faces the camera, pulled back along the pointer's ray (so
+   *  it stays under the pointer) by a fifth of the scene's size. */
+  setPlacingLight(on: boolean): void {
+    const was = this.placingLight;
+    this.placingLight = on;
+    if (on) this.placeLight();
+    else if (was) this.onChange?.(); // said once, when placed: not on every pointer move
+  }
+
+  private placeLight(): void {
+    const { center, radius } = this.sceneSphere();
+    const ndc = new THREE.Vector2(
+      (this.pointer.x / window.innerWidth) * 2 - 1,
+      -(this.pointer.y / window.innerHeight) * 2 + 1
+    );
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, this.camera);
+    const facing = this.camera.getWorldDirection(new THREE.Vector3());
+    const hit = ray.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(facing, center), new THREE.Vector3());
+    if (!hit) return;
+    hit.addScaledVector(ray.ray.direction, -0.4 * radius).applyMatrix4(this.root.matrixWorld.clone().invert());
+    this.light = { ...this.light, position: hit.toArray() as Vec3 };
+    this.requestRender();
+  }
+
+  /** The scene's bounding sphere, in the world (the Upright turn applied). */
+  private sceneSphere(): { center: THREE.Vector3; radius: number } {
+    this.root.updateMatrixWorld(true);
+    const { min, max } = transformBounds(this.bounds, this.root.matrixWorld);
+    const lo = new THREE.Vector3(...min);
+    const hi = new THREE.Vector3(...max);
+    return { center: lo.clone().add(hi).multiplyScalar(0.5), radius: Math.max(lo.distanceTo(hi) / 2, 1e-9) };
+  }
+
+  /** Hand the shader the light for `camera`'s view, in the world (lighting.ts). Unplaced, it
+   *  rides above and to the right of the camera, by half the camera's distance to the centre. */
+  private updateLight(camera: THREE.Camera, live: boolean): void {
+    const { center, radius } = this.sceneSphere();
+    const position = this.lighting.position.value;
+    if (this.light.position) {
+      position.fromArray(this.light.position).applyMatrix4(this.root.matrixWorld);
+    } else {
+      camera.updateMatrixWorld();
+      const eye = new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld);
+      const offset = eye.distanceTo(center) * 0.5;
+      position
+        .copy(eye)
+        .addScaledVector(new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0), offset)
+        .addScaledVector(new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1), offset);
+    }
+    this.lighting.enabled.value = this.light.enabled ? 1 : 0;
+    const { r, g, b } = new THREE.Color(this.light.color);
+    this.lighting.radiance.value.set(r, g, b).multiplyScalar(this.light.intensity);
+    this.lighting.reach.value = Math.max(position.distanceToSquared(center), 1e-12);
+    this.lighting.ambient.value = this.light.ambient;
+    this.lighting.wrap.value = this.light.wrap;
+    const lit = this.assetLayers().some((l) => l.isLit && l.visible);
+    this.lightMarker.visible = live && lit && this.light.enabled && this.light.position !== null;
+    this.lightMarker.position.copy(position);
+    this.lightMarker.scale.setScalar(radius * 0.015);
+    (this.lightMarker.material as THREE.MeshBasicMaterial).color.set(this.light.color);
   }
 
   /** The state an embedding host reads (messages.ts ViewerSnapshot, the `getState` reply). */
@@ -1627,6 +1720,7 @@ export class Viewer {
         },
         upright: this.orientation === "upright",
         splatMode: this.assetOpts.splatMode,
+        light: { ...this.light },
         ui: { ...this.ui, panels: [...this.ui.panels] },
         interaction: { ...this.allowed },
       },
@@ -1978,6 +2072,7 @@ export class Viewer {
   /** Render `camera`'s view, handing the splat renderer what the scene shows first. */
   private draw(camera: THREE.Camera, live = false): void {
     this.gizmo.getHelper().visible = live && this.gizmo.object !== undefined; // never in a capture
+    this.updateLight(camera, live);
     this.splats?.gather(this.scene);
     this.renderer!.render(this.scene, camera);
   }

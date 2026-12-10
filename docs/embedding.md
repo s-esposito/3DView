@@ -241,7 +241,7 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 The `ViewerConfig` object: in `window.__viewerHost.config`, the `config` URL parameter, the
 SDK's `config` option, or a `configure` message at any time. Every field is optional. A
 field left out keeps its value; at startup that is the preset's, else the full UI. Groups
-(`show`, `ui`, `interaction`) merge field by field.
+(`show`, `ui`, `interaction`, `light`) merge field by field.
 
 | Field | Type | Default | |
 |-------|------|---------|-|
@@ -251,6 +251,12 @@ field left out keeps its value; at startup that is the preset's, else the full U
 | `show` | `{ grid, axes, box, points, frustums, images, shaded, wireframe }`, each boolean | all on but `wireframe` | helpers and display switches |
 | `upright` | boolean | `true` | show +y up (the scene turned 180° about x) or the raw COLMAP frame |
 | `splatMode` | `"splatting"` \| `"ellipsoids"` \| `"points"` | `"splatting"` | how Gaussian splats are drawn |
+| `light.enabled` | boolean | `true` | API 2. A point light shades the splats whose file carries a material (below); off, they show the file's colours |
+| `light.position` | `[x, y, z]` \| `null` | `null` | where the light is, in the scene's frame; `null`: above and to the right of the camera, moving with it. Holding L places it at the pointer, Shift+L gives it back to the camera |
+| `light.color` | CSS colour | `"#ffffff"` | the light's colour |
+| `light.intensity` | number | `3` | how much light falls on the scene's centre, whatever the scene's units |
+| `light.ambient` | number | `0.05` | light from everywhere, as a fraction of each splat's albedo |
+| `light.wrap` | number | `0` | how far diffuse light wraps past the shadow line, softening it as in a translucent material (about `0.4` for marble, wax, skin) |
 | `ui.panels` | `("scene" \| "display" \| "physics" \| "capture")[]` \| `false` | all four | the icon rail's panels, in order; `false`: no rail, no panels |
 | `ui.open` | panel name \| `null` | `"scene"` | the panel to open now (`null`: rail only). Opens once; the person may close it |
 | `ui.footer` | boolean | `true` | the footer under the panels (frame rate, backend, version, help, theme) |
@@ -261,6 +267,11 @@ field left out keeps its value; at startup that is the preset's, else the full U
 | `interaction.select` | boolean | `true` | a click selects an item (in the view or the Scene list) and opens its Inspector |
 | `interaction.edit` | boolean | `true` | the scene can be changed: gizmo, placement fields, rename, remove, "+" add menu, file drops |
 | `interaction.physics` | boolean | `true` | physics: the Physics panel, the playback bar, Shoot / Blast, an item's physics mode |
+
+**Splats with a material.** A PLY that declares `roughness` or `metallic` per Gaussian, beside
+its normal `nx ny nz`, is drawn lit (in `"splatting"` mode): its colours are the albedo, and each
+Gaussian is shaded by the `light` from its own normal, roughness and metallic (GGX). Per
+Gaussian, no shadows. Other splats and meshes are not lit by it.
 
 `interaction` limits what the **person** may do, not the page: `selectItem`, `setPhysicsMode` and
 the other messages work whatever it says. `getState().config` gives back the configuration in
