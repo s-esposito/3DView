@@ -20,43 +20,50 @@ M9 touches it.
   Gaussians from albedo + normal + depth maps.
 
 Known gaps (the milestones below): lights reach only material splats; two tone mappings; ambient
-and wrap per light; no way to open a scene from a link; nothing released or public.
+and wrap per light; no shadows; no way to open a scene from a link; nothing released or public.
 
-## Decisions needed (before the milestone that names them)
+## Decisions (2026-12-10)
 
-| # | Decision | Default proposed | Blocks |
-|---|----------|------------------|--------|
-| D1 | Built-in mesh lights (hemisphere + key) off while light items exist? | Yes; environment map stays as ambient | M1 |
-| D2 | Ambient scene-wide, wrap per asset (instead of both per light)? | Yes | M3 |
-| D3 | Shadows: height-field (reliefs only, cheap) or shadow maps (any scene, costly)? | Height-field first | M6 |
-| D4 | The marble public? Its maps are @dominikmartn's (Nano Banana) | Only with his permission; else our own relief | M10 |
-| D5 | Version of the release | 2.1.0 (API only grows) | M9 |
+| # | Decision | Decided |
+|---|----------|---------|
+| D1 | The built-in mesh lights (hemisphere + key) beside light items | One visible **Studio lights** switch (Display, on by default): the built-ins light meshes AND material splats alike; light items add on top; off leaves only the items. No automatic light with a material file |
+| D2 | Where ambient and wrap live | **Ambient**: one scene value, beside the Studio switch (the environment map's strength too). **Wrap**: per asset, "Translucency" in a lit splat's Inspector. Lights keep colour + intensity |
+| D3 | Shadows | **Shadow maps first** (any scene); height-field shadows for reliefs only if still wanted after |
+| D4 | The public example | **Our own relief** (maps from an image we own, through BananaGauss). The marble stays private |
+| D5 | Version of the release | open; proposed 2.1.0 (the API only grows) |
+| D6 | Tone mapping | open; proposed: one scene setting (None, as today, or ACES), not a hidden switch. Blocks M2 |
 
 ## Milestones
 
-### M1. One lighting model: light items light meshes too
-Each `LightLayer` also holds a three.js `PointLight` (decay 2) scaled to give the splat shading's
-irradiance (`intensity · reach / d²`). While any light item exists, the built-in hemisphere and
-key lights are off (D1); the environment map stays. The Ellipsoids view of a material file
-(Lambert) is lit by the same lights.
-- **Test**: a scene with a grey glTF sphere + the marble + one light: moving the light moves the
-  highlight on both (screenshot pair). With no light item, renders of a mesh scene are
-  pixel-identical to v2.0.2 (headless capture, diff = 0).
+### M1. One lighting model (D1)
+A **Studio lights** switch in the Display panel (`configure`: `show.studio`), on by default: the
+built-in hemisphere + key light. Everything that can be lit takes every light:
+- material splats take the studio lights too (two fixed terms in `lighting.ts`: a directional
+  key, a hemisphere ambient), so a material file looks lit as it loads; the light added
+  automatically with the first material file is removed;
+- each `LightLayer` also holds a three.js `PointLight` (decay 2) scaled to give the splat
+  shading's irradiance (`intensity · reach / d²`), so meshes and the Ellipsoids view of a
+  material file (Lambert) take the light items.
+- **Test**: a grey glTF sphere + the marble + one light item: moving it moves the highlight on
+  both; Studio off darkens both away from the item (screenshot pairs). With no light item and
+  Studio on, renders of a mesh scene are pixel-identical to v2.0.2 (headless capture, diff = 0).
 - **Unit**: the PointLight's intensity matches the splat irradiance at the scene centre.
 
-### M2. One tone mapping
-Lit splats output linear colour; the renderer applies ACES (`renderer.toneMapping`) only while
-light items exist, else stays as today.
-- **Test**: unlit scenes pixel-identical to v2.0.2. A white Lambert mesh and a white material
-  splat facing the same light at the same distance render within 2% of each other.
+### M2. One tone mapping (D6)
+Lit splats output linear colour; the renderer tone-maps everything by one scene setting
+(`renderer.toneMapping`), not per content type.
+- **Test**: at the setting's default, unlit scenes are pixel-identical to v2.0.2. A white Lambert
+  mesh and a white material splat facing the same light at the same distance render within 2%.
 
 ### M3. Settings where they belong (D2)
-`ambient` becomes one scene value (Display panel + `configure.ambient`, driving the environment
-intensity too); `wrap` becomes a per-asset setting in a lit splat's Inspector (+ a message, e.g.
-`setMaterial { id, wrap }`). Lights keep colour and intensity. `addLight` / `setLight` drop
-ambient / wrap (unreleased: no migration).
-- **Test**: two lights no longer double the ambient (render diff vs one light + same ambient);
-  wrap on the marble item leaves a second lit item unchanged. Docs test passes.
+- **Ambient**: one scene value, a slider beside the Studio switch (`configure.ambient`): the
+  environment map's intensity for meshes, the ambient term for material splats.
+- **Wrap**: per asset, "Translucency" in a lit splat's Inspector, one uniform bound per object
+  (the generator's `bind`), and a message (e.g. `setMaterial { id, wrap }`) so a manifest sets it.
+- Lights keep colour and intensity: `addLight` / `setLight` drop ambient / wrap (unreleased: no
+  migration); the Inspector's Light section loses those two sliders.
+- **Test**: two lights no longer change the ambient (render diff vs one light = only the second
+  light's direct term); wrap on the marble item leaves a second lit item unchanged. Docs test.
 
 ### M4. Small fixes
 - `getState().items[]` carries a light's parameters (`light: {color, intensity}`).
@@ -72,12 +79,15 @@ An item toggle "Relight" for splats without a material: normal = the Gaussian's 
 - **Test**: a plain 3DGS file is unchanged until toggled (diff = 0); toggled, moving a light
   changes it.
 
-### M6. Shadows (D3)
-Height-field shadows for single-view reliefs: BananaGauss writes the depth map with the PLY (or
-its path in the PLY header), the lit generator marches it toward each light, as the maps' shader
-does. Shadow maps for general scenes later, as their own milestone.
-- **Test**: the marble with the key light from the upper left darkens the wall to its right
-  (mean luminance there drops by > 30% vs no shadows); a plain scene renders as before.
+### M6. Shadows (D3: shadow maps first)
+Per light item, a depth cube map of the scene from the light (meshes by three.js's own point
+light shadows; splats by a depth pass of the splat renderer from the light), sampled in the mesh
+materials and in `lighting.ts`. A per-light "Shadows" switch (cost: one scene pass per face per
+light, per frame the scene or light moves). Height-field shadows for single-view reliefs stay a
+possible follow-up.
+- **Test**: the marble with a light from the upper left darkens the wall to its right (mean
+  luminance there drops by > 30% vs shadows off); a mesh casts onto a splat and a splat onto a
+  mesh (screenshot pair); shadows off renders as before (diff = 0).
 
 ### M7. Material files everywhere else
 A breakable (physics) object from a material file keeps its material; a sequence of material
@@ -100,15 +110,19 @@ consumers: GenerativeReconstruction's `submodules/3DView` and genia-demo's viewe
 - **Test**: the deployed `/v2/` demo opens a material PLY lit; existing `/v2/` embeds work
   unchanged (the 1.x/2.0 recipes in `embedding.md`); the framework's gradio app still shows a run.
 
-### M10. Examples go public (D4)
-Compact files (a smaller stride, or SPZ with its PBR extension if Spark/Radix read it lit),
-an `examples.json` index, a budget alert on `threedview-examples`, then public read
-(`allUsers` objectViewer, lifting public access prevention) after the user's own test.
+### M10. Examples go public (D4: our own relief)
+- **The relief**: albedo, normal and depth maps of an image we own (a capture of ours or a GenIA
+  result, through an image model as the banana page did), converted by BananaGauss; a scene
+  manifest for it. The marble stays private in the bucket.
+- Compact files (a smaller stride, or SPZ with its PBR extension if Radix reads it lit), an
+  `examples.json` index, a budget alert on `threedview-examples`, then public read (`allUsers`
+  objectViewer, lifting public access prevention) after the user's own test.
 - **Test**: anonymous `GET` of every listed file returns 200 with `Access-Control-Allow-Origin`
   from `https://s-esposito.github.io`; each example link opens in the deployed demo; the budget
-  alert exists.
+  alert exists; nothing third-party is listed.
 
 ## Order
 
-M4 → M1 → M2 → M3 (one lighting model, then its settings) → M8 → M10's preparation → M9 → M10
-public. M5, M6, M7 are independent and can follow any time after M3.
+M4 → M1 → M3 → M2 (one lighting model, its settings, its tone mapping) → M8 → M10's preparation
+(the relief, compact files) → M9 → M10 public. M5, M6, M7 are independent and can follow any time
+after M3.
