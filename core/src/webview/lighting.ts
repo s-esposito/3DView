@@ -1,17 +1,26 @@
 // Relighting: the scene's point lights (lightLayer.ts) on the splats whose file carries a
 // material (a normal, roughness and metallic per Gaussian: Radix's "ext" layout, which its PLY
-// reader fills from `nx ny nz`, `roughness`, `metallic`). Each such splat's colour is computed
-// on the GPU from its own normal and material as it is projected, every frame, so moving a
-// light or the camera needs no re-upload and no re-sort. The file's colour is the albedo.
+// reader fills from `nx ny nz`, `roughness`, `metallic`; and a subsurface weight, `sss`, in a
+// bundle of ours, splats.ts). Each such splat's colour is computed on the GPU from its own
+// normal and material as it is projected, every frame, so moving a light or the camera needs
+// no re-upload and no re-sort. The file's colour is the albedo.
 //
 // The shading is per Gaussian (not per pixel): right for small Gaussians, faceted for large
 // ones. No shadows. Per light: GGX specular + Lambert diffuse with Fresnel-Schlick, the diffuse
-// optionally wrapped past the terminator (translucency), and an ambient share; summed, then
+// optionally wrapped past the terminator (translucency), a warm wrapped term on the subsurface
+// weight (light coming back out of marble, wax, skin), and an ambient share; summed, then
 // ACES tone mapping. With no light shining, lit splats show their file's colours.
 import * as THREE from "three";
 import { clamp, dot, float, length, max, mix, normalize, pow, select, sqrt, uniform, vec3, vec4 } from "three/tsl";
-import { GpuSplatReader, GpuSplats } from "@sparkjsdev/radix";
-import type { SplatGenerator, SplatGeneratorContext, SplatNode, PbrNode, StoredSplats } from "@sparkjsdev/radix";
+import { GpuArrayReader, GpuSplatReader, GpuSplats } from "@sparkjsdev/radix";
+import type { SplatGenerator, SplatGeneratorContext, SplatNode, PbrNode, StoredSplats, TslNode } from "@sparkjsdev/radix";
+import { SUBSURFACE } from "./splats";
+
+/** The subsurface term: its tint (what is left of white light scattered back out), strength
+ *  and wrap, as BananaGauss's reference shading (tools/preview.py there) has them. */
+const SUBSURFACE_TINT = [1, 0.68, 0.44] as const;
+const SUBSURFACE_STRENGTH = 0.24;
+const SUBSURFACE_WRAP = 0.5;
 
 /** Lights the shader takes at once; the scene's first ones that shine. */
 export const MAX_LIGHTS = 4;
@@ -40,10 +49,11 @@ export class SplatLighting {
 
   constructor() {
     const reader = GpuSplatReader.for("extSplats");
+    const subsurface = new GpuArrayReader(SUBSURFACE);
     this.generator = {
       generateSplat: (index, context) => {
         const splat = reader.loadSplat(index);
-        const rgb = this.shade(splat, reader.loadPbr(index), context!);
+        const rgb = this.shade(splat, reader.loadPbr(index), subsurface.load("weight", index), context!);
         return GpuSplats.Splat(
           splat.get("center"),
           splat.get("scales"),
@@ -55,13 +65,14 @@ export class SplatLighting {
       },
       bind: ({ splats }) => {
         reader.bind(splats);
+        subsurface.bind(splats, "subsurface");
       },
     };
   }
 
   /** The splat's colour under the lights. Its center and normal are in the object's frame,
    *  the lights in the world's: shaded in the world (the camera through the object's). */
-  private shade(splat: SplatNode, pbr: PbrNode, context: SplatGeneratorContext) {
+  private shade(splat: SplatNode, pbr: PbrNode, sss: TslNode, context: SplatGeneratorContext) {
     const toWorld = context.objectToWorld;
     const P = toWorld.mul(vec4(splat.get("center"), 1)).xyz;
     const normal = toWorld.mul(vec4(pbr.get("normal"), 0)).xyz;
@@ -75,6 +86,8 @@ export class SplatLighting {
     const a2 = rough.mul(rough).mul(rough).mul(rough);
     const k = rough.add(1).mul(rough.add(1)).div(8);
     const F0 = mix(vec3(0.04), albedo, metallic);
+    // a metal lets no light in
+    const scattered = albedo.mul(vec3(...SUBSURFACE_TINT)).mul(SUBSURFACE_STRENGTH).mul(sss).mul(float(1).sub(metallic));
 
     const each = this.lights.map((light) => {
       const toLight = light.position.sub(P);
@@ -93,7 +106,8 @@ export class SplatLighting {
       const diffuse = vec3(1).sub(F).mul(float(1).sub(metallic)).mul(albedo).div(Math.PI);
       const radiance = light.radiance.mul(light.reach.div(d2));
       const direct = diffuse.mul(ndlWrap).add(specular.mul(ndl)).mul(Math.PI).mul(radiance);
-      return direct.add(albedo.mul(light.ambient)).mul(light.on);
+      const glow = max(dot(N, L).add(SUBSURFACE_WRAP), float(0)).div(1 + SUBSURFACE_WRAP);
+      return direct.add(scattered.mul(glow).mul(radiance)).add(albedo.mul(light.ambient)).mul(light.on);
     });
     const lit = each.slice(1).reduce((sum, term) => sum.add(term), each[0]);
 

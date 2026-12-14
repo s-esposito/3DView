@@ -5,10 +5,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
+import { Splats } from "@sparkjsdev/radix/core";
+import type { ExtSplats } from "@sparkjsdev/radix/core";
 import { PackedSplats } from "@sparkjsdev/spark";
 
 import {
   hasMaterial,
+  readMaterial,
   buildSplatObject,
   swapSplatCloud,
   SplatObject,
@@ -172,6 +175,33 @@ test("a swap is refused unless the frame fits the object exactly", () => {
 const plyHeader = (props: string[]) =>
   new TextEncoder().encode(["ply", "format binary_little_endian 1.0", "element vertex 1",
     ...props.map((p) => `property float ${p}`), "end_header", ""].join("\n"));
+
+test("a material keeps roughness, metallic and the subsurface weight, per Gaussian", async () => {
+  const names = ["x", "y", "z", "nx", "ny", "nz", "f_dc_0", "f_dc_1", "f_dc_2", "opacity", "scale_0", "scale_1",
+    "scale_2", "rot_0", "rot_1", "rot_2", "rot_3", "roughness", "metallic", "sss"];
+  const ply = (props: string[], rows: Record<string, number>[]) => {
+    const header = new TextEncoder().encode(["ply", "format binary_little_endian 1.0", `element vertex ${rows.length}`,
+      ...props.map((p) => `property float ${p}`), "end_header", ""].join("\n"));
+    const bytes = new Uint8Array(header.length + rows.length * props.length * 4);
+    bytes.set(header);
+    const view = new DataView(bytes.buffer, header.length);
+    rows.forEach((row, i) => props.forEach((p, j) => view.setFloat32((i * props.length + j) * 4, row[p] ?? 0, true)));
+    return bytes;
+  };
+  const rows = [
+    { nz: -1, rot_0: 1, roughness: 0.2, metallic: 1, sss: 0 },
+    { nz: -1, rot_0: 1, roughness: 0.6, metallic: 0, sss: 0.4 },
+    { nz: -1, rot_0: 1, roughness: 1, metallic: 0, sss: 1.5 }, // out of range: clamped
+  ];
+  const data = await readMaterial(ply(names, rows));
+  const pbr = rows.map((_, i) => Splats.loadPbr(data.bundles.extSplats as ExtSplats, i, Splats.makePbr()));
+  assert.deepEqual(pbr.map((p) => p.metallic), [1, 0, 0]);
+  assert.deepEqual(pbr.map((p) => Math.round(p.roughness * 10) / 10), [0.2, 0.6, 1]);
+  assert.deepEqual([...data.bundles.subsurface.channels.weight.data.slice(0, 3)], [0, 102, 255]);
+  // Without the property every weight is 0, the bundle still there for the shader.
+  const none = await readMaterial(ply(names.slice(0, -1), rows));
+  assert.deepEqual([...none.bundles.subsurface.channels.weight.data.slice(0, 3)], [0, 0, 0]);
+});
 
 test("a PLY carries a material when it declares roughness or metallic, not for its normals alone", () => {
   const gs = ["x", "y", "z", "nx", "ny", "nz", "f_dc_0", "f_dc_1", "f_dc_2", "opacity"];

@@ -16,7 +16,7 @@
 import * as THREE from "three";
 import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { unpackSplat, PackedSplats } from "@sparkjsdev/spark";
-import { ArrayData, PlyFile, Splats } from "@sparkjsdev/radix/core";
+import { ArrayData, defineBundle, PlyFile, Splats } from "@sparkjsdev/radix/core";
 import type { Bounds } from "../shared/messages";
 import { computeBounds } from "../colmap/bounds";
 import { buildColoredPoints, DEFAULT_POINT_SIZE, PointCloud, sphereFromBounds } from "./builders";
@@ -46,6 +46,11 @@ export const MAX_ELLIPSOIDS = 1_000_000;
 
 type SplatEncoding = PackedSplats["splatEncoding"];
 
+/** A material's subsurface weight per Gaussian (a PLY's `sss`), beside Radix's "ext" layout,
+ *  which has no room for it. Every material carries the bundle (zeros without `sss`): the
+ *  lit splats share one program, which reads it. */
+export const SUBSURFACE = defineBundle({ weight: "unorm8" }, { packing: 4 });
+
 /** A decoded 3DGS cloud, kept CPU-side so render modes rebuild without re-decoding. */
 export interface SplatCloud {
   /**
@@ -72,8 +77,9 @@ export interface SplatCloud {
   /**
    * The file's Gaussians with their material, when it carries one (a PLY with `roughness`
    * or `metallic`, beside `nx ny nz`): Radix's "ext" layout, read by Radix's own PLY reader
-   * (Spark's packed buffer has no room for it). "splatting" mode draws these instead of
-   * `packed`, lit by the viewer's point light (lighting.ts).
+   * (Spark's packed buffer has no room for it), and its subsurface weight (SUBSURFACE).
+   * "splatting" mode draws these instead of `packed`, lit by the viewer's point light
+   * (lighting.ts).
    */
   material?: ArrayData;
 }
@@ -139,7 +145,7 @@ export async function decodeSplats(input: Uint8Array, name: string): Promise<Spl
     quats: trim(quats, n * 4),
     opacities: trim(opacities, n),
     bounds: computeBounds(cloudCenters),
-    material: hasMaterial(input) ? (await PlyFile.read(input as Uint8Array<ArrayBuffer>)).splats : undefined,
+    material: hasMaterial(input) ? await readMaterial(input) : undefined,
   };
 }
 
@@ -152,6 +158,48 @@ export function hasMaterial(input: Uint8Array): boolean {
     return false;
   }
   return /^property \S+ (roughness|metallic|metalness)\s*$/m.test(head.slice(0, end));
+}
+
+/** A material PLY's Gaussians for the lit shader: what Radix reads, plus `sss`. */
+export async function readMaterial(input: Uint8Array): Promise<ArrayData> {
+  const { splats } = await PlyFile.read(input as Uint8Array<ArrayBuffer>);
+  const weight = new Uint8Array(splats.capacity);
+  readVertexProperty(input, "sss")?.forEach((w, i) => {
+    weight[i] = Math.round(Math.min(Math.max(w, 0), 1) * 255);
+  });
+  return splats.addBundle("subsurface", SUBSURFACE, { data: { weight } });
+}
+
+const PLY_SIZES: Record<string, number> = {
+  char: 1, uchar: 1, int8: 1, uint8: 1, short: 2, ushort: 2, int16: 2, uint16: 2,
+  int: 4, uint: 4, float: 4, int32: 4, uint32: 4, float32: 4, double: 8, float64: 8,
+};
+
+/** One float property of every vertex of a binary PLY whose first element is `vertex` (what
+ *  splat files are); undefined when the file has no such property. */
+function readVertexProperty(input: Uint8Array, name: string): Float32Array | undefined {
+  const head = new TextDecoder("latin1").decode(input.subarray(0, Math.min(input.length, 65536)));
+  const end = /end_header\r?\n/.exec(head);
+  const format = /^format binary_(little|big)_endian/m.exec(head);
+  const vertex = /^element (\S+) (\d+)\s*$/m.exec(head);
+  if (!end || !format || vertex?.[1] !== "vertex") {
+    return undefined;
+  }
+  let stride = 0;
+  let at = -1;
+  const body = head.slice(vertex.index + vertex[0].length, end.index).split(/^element /m)[0];
+  for (const [, type, property] of body.matchAll(/^property (\S+) (\S+)\s*$/gm)) {
+    if (property === name && (type === "float" || type === "float32")) {
+      at = stride;
+    }
+    stride += PLY_SIZES[type];
+  }
+  if (at < 0) {
+    return undefined;
+  }
+  const view = new DataView(input.buffer, input.byteOffset + end.index + end[0].length);
+  const little = format[1] === "little";
+  return Float32Array.from({ length: Number(vertex[2]) }, (_, i) => view.getFloat32(i * stride + at, little));
 }
 
 /** Shrink an over-allocated array to `length`, without copying when it already fits

@@ -26,8 +26,8 @@ and a **browser demo**, over one shared core.
   Gaussian as a solid oriented ellipsoid, to see the primitives as data; and
   **Points** — bare centers, the cheap fallback for huge scenes.
   **Relighting**: a splat `.ply` that carries a material per Gaussian (`roughness` and/or
-  `metallic` beside its normal `nx ny nz`) is shaded by the scene's **point lights**, its
-  colours taken as albedo. A light is a scene item like any other (moved with its gizmo,
+  `metallic` beside its normal `nx ny nz`, and optionally a subsurface weight `sss`) is
+  shaded by the scene's **point lights**, its colours taken as albedo. A light is a scene item like any other (moved with its gizmo,
   hidden, renamed, removed); "+" → **Light** adds one, its Inspector sets its colour,
   intensity, ambient and wrap, and holding **L** moves the selected light to the pointer. Such
   a file loaded into a scene without a light brings one. Per Gaussian, no shadows yet.

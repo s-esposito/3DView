@@ -351,9 +351,10 @@ A hidden physics item also leaves the simulation.
 API 2. A point light, as a scene item: moved by `setTransform` (or its gizmo), hidden, renamed
 and removed like any other. Lights shade the splats whose file carries a material: a PLY that
 declares `roughness` or `metallic` per Gaussian, beside its normal `nx ny nz` (in `"splatting"`
-mode). Their colours are the albedo, each Gaussian shaded by its own normal, roughness and
-metallic (GGX), per Gaussian and without shadows; other splats and meshes are not lit by them.
-Such a file loaded into a scene with no light brings one. Up to four lights shine at once.
+mode), and optionally a subsurface weight `sss` (0 to 1: a warm glow that wraps past the shadow
+line, as in marble, wax or skin; none on metals). Their colours are the albedo, each Gaussian
+shaded by its own normal, roughness and metallic (GGX), per Gaussian and without shadows; other
+splats and meshes are not lit by them. Such a file loaded into a scene with no light brings one. Up to four lights shine at once.
 
 ```json
 { "type": "addLight", "id": "key", "label": "Key", "position": [-0.2, -0.1, -0.5],
