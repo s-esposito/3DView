@@ -1,6 +1,7 @@
 // Transient overlays: the per-camera info popup (point-of-view mode) and the
 // modal model chooser (multiple COLMAP models in one drop / picked folder).
 import type { CameraView } from "../../shared/messages";
+import type { ProjectionMode, StandardView } from "../blenderCamera";
 import { hint, isTouchOnly, keyValue } from "./components";
 
 /** Build the shared popup/modal header (title + ✕ close button); the caller wires
@@ -45,15 +46,30 @@ export function showShortcuts(): void {
   group(isTouchOnly() ? "Gestures" : "Mouse", isTouchOnly()
     ? [["One finger", "Orbit"], ["Two fingers", "Zoom and pan"], ["Tap a frustum", "View from that camera"],
       ["Tap an item", "Select it (Select mode)"], ["Tap a piece", "Shoot / Blast (those modes)"]]
-    : [["Drag", "Orbit"], ["Right-drag", "Pan"], ["Wheel", "Zoom"], ["Click a frustum", "View from that camera"],
-      ["Click an item", "Select it (Select mode)"], ["Click a piece", "Shoot / Blast (those modes)"]]);
+    : [
+      ["MMB / LMB drag", "Orbit (hold Alt to snap to nearest axis)"],
+      ["Shift+MMB / RMB drag", "Pan"],
+      ["Ctrl+MMB / Wheel", "Zoom"],
+      ["Click a frustum", "View from that camera"],
+      ["Click an item", "Select it (Select mode)"],
+      ["Click a piece", "Shoot / Blast (those modes)"],
+    ]);
   if (!isTouchOnly()) {
-    group("Keys", [
+    group("Camera (Blender)", [
+      ["1 · 3 · 7 (Ctrl: opposite)", "Front/Back · Right/Left · Top/Bottom"],
+      ["9", "Flip to opposite side"],
+      ["2 · 4 · 6 · 8", "Step-orbit 15° (Shift+4/6 rolls ±15°)"],
+      ["5", "Toggle Perspective / Orthographic"],
+      [". · Home", "Frame selected · Fit all"],
+      ["+ / −", "Zoom in / out"],
+      ["` · Shift+`", "View pie menu · Walk / Fly mode (WASD + Q/E)"],
+    ]);
+    group("Scene & Display", [
       ["G · R · S", "Move · rotate · scale the selected item (its gizmo)"],
       ["P · F · I", "Points · frustums · images"], ["B · Shift+G · A", "Box · grid · axes"],
       ["Shift+S · W", "Shaded (meshes & lit splats) · wireframe"], ["E", "Next Gaussian mode"], ["U", "Upright Y-up"],
       ["Hold L", "Move the selected light (else the first) to the pointer"],
-      ["Home", "Fit view"], ["Esc", "Back to Select; leave a camera's view; cancel a render"], ["?", "This list"],
+      ["Esc", "Back to Select; leave a camera's view; cancel a render"], ["?", "This list"],
     ]);
   }
   const dismiss = () => {
@@ -77,6 +93,95 @@ export function showShortcuts(): void {
   box.append(head, list);
   backdrop.append(box);
   document.body.append(backdrop);
+}
+
+export type PieViewAction = StandardView | "frameSelected" | "toggleProjection";
+
+/**
+ * Blender-style radial View Pie Menu (`~` / Backquote). Centered at `(x, y)` (clamped inside
+ * the viewport), offering the 6 cardinal views + Frame Selected + Persp/Ortho toggle.
+ */
+export function showViewPieMenu(
+  x: number,
+  y: number,
+  projection: ProjectionMode,
+  onAction: (action: PieViewAction) => void
+): void {
+  const existing = document.getElementById("viewer-pie");
+  if (existing) {
+    existing.remove();
+    return;
+  }
+  const backdrop = document.createElement("div");
+  backdrop.id = "viewer-pie";
+  backdrop.className = "viewer-pie-backdrop";
+
+  const margin = 128;
+  const cx = Math.max(margin, Math.min(window.innerWidth - margin, x));
+  const cy = Math.max(margin, Math.min(window.innerHeight - margin, y));
+  const ring = document.createElement("div");
+  ring.className = "viewer-pie";
+  ring.style.left = `${cx}px`;
+  ring.style.top = `${cy}px`;
+
+  const items: Array<{ action: PieViewAction; label: string; key: string; angleDeg: number }> = [
+    { action: "top", label: "Top", key: "7", angleDeg: -90 },
+    { action: "front", label: "Front", key: "1", angleDeg: -45 },
+    { action: "right", label: "Right", key: "3", angleDeg: 0 },
+    {
+      action: "toggleProjection",
+      label: projection === "perspective" ? "Ortho" : "Persp",
+      key: "5",
+      angleDeg: 45,
+    },
+    { action: "bottom", label: "Bottom", key: "^7", angleDeg: 90 },
+    { action: "back", label: "Back", key: "^1", angleDeg: 135 },
+    { action: "left", label: "Left", key: "^3", angleDeg: 180 },
+    { action: "frameSelected", label: "Selected", key: ".", angleDeg: -135 },
+  ];
+
+  const dismiss = () => {
+    document.removeEventListener("keydown", onKey, true);
+    backdrop.remove();
+  };
+  const pick = (action: PieViewAction) => {
+    dismiss();
+    onAction(action);
+  };
+  const radius = 84;
+  for (const item of items) {
+    const rad = (item.angleDeg * Math.PI) / 180;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "viewer-pie-item";
+    btn.style.left = `${Math.round(Math.cos(rad) * radius)}px`;
+    btn.style.top = `${Math.round(Math.sin(rad) * radius)}px`;
+    const lbl = document.createElement("span");
+    lbl.textContent = item.label;
+    const kbd = document.createElement("span");
+    kbd.className = "viewer-pie-key";
+    kbd.textContent = item.key;
+    btn.append(lbl, kbd);
+    btn.addEventListener("click", () => pick(item.action));
+    ring.append(btn);
+  }
+  const hub = document.createElement("div");
+  hub.className = "viewer-pie-hub";
+  ring.append(hub);
+
+  function onKey(e: KeyboardEvent) {
+    if (e.code === "Escape" || e.code === "Backquote") {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      dismiss();
+    }
+  }
+  backdrop.addEventListener("mousedown", (e) => {
+    if (e.target === backdrop) dismiss();
+  });
+  document.addEventListener("keydown", onKey, true);
+  backdrop.append(ring);
+  document.body.appendChild(backdrop);
 }
 
 /** Bottom-left popup describing the selected camera and its image. */

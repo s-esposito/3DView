@@ -246,6 +246,8 @@ export class ViewerPanel {
       return { type: "addAsset", id: item.id, label: name, asset: { uri, name } };
     }
     const { modelDir, imagesDir } = item.target;
+    const label = labelFor(modelDir);
+    this.post({ type: "loading", message: `Loading ${label}…` });
     try {
       const data = await vscode.window.withProgress(
         {
@@ -260,7 +262,7 @@ export class ViewerPanel {
       return {
         type: "addReconstruction",
         id: item.id,
-        label: labelFor(modelDir),
+        label,
         data,
         source: modelDir,
       };
@@ -345,7 +347,7 @@ export class ViewerPanel {
     html, body { margin: 0; height: 100%; overflow: hidden; background: #1e1e1e; }
     canvas { display: block; position: fixed; top: 0; left: 0; }
     #status {
-      position: fixed; inset: 0;
+      position: fixed; inset: 0; z-index: 20;
       display: flex; align-items: center; justify-content: center;
       font-family: var(--vscode-font-family);
       color: var(--vscode-descriptionForeground);

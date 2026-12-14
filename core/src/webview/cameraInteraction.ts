@@ -18,13 +18,18 @@ const FRUSTUM_PICK_MARGIN_PX = 8;
 
 export interface InteractionDeps {
   dom: HTMLElement;
-  camera: THREE.PerspectiveCamera;
+  /** Currently active camera (Perspective or Orthographic), used for picking. */
+  getCamera: () => THREE.PerspectiveCamera | THREE.OrthographicCamera;
+  /** Perspective camera, used when entering/exiting a COLMAP camera's POV. */
+  perspCamera: THREE.PerspectiveCamera;
   controls: OrbitControls;
   root: THREE.Group;
   /** Current reconstruction layers (cameras live in these). */
   reconstructions: () => ReconstructionLayer[];
   /** World-space diagonal of the scene, for the POV pivot distance. */
   boundsDiagonal: () => number;
+  /** Called right before flying into a reconstruction camera (switches back to perspective). */
+  onEnterPov?: () => void;
   /** Notified with the selected camera on POV entry, and null on exit. */
   onSelect: (cam: CameraView | null) => void;
   /** Request a redraw (hover/selection change colors without moving the camera). */
@@ -50,6 +55,11 @@ export class CameraInteraction {
     this.raycaster.params.Line2 = { threshold: FRUSTUM_PICK_MARGIN_PX };
     const el = deps.dom;
     el.addEventListener("pointerdown", (e) => {
+      // Only left-clicks (or touch) arm a pick/select click: middle-click orbit and
+      // right-click pan should never accidentally select or shoot.
+      if (e.pointerType === "mouse" && e.button !== 0) {
+        return;
+      }
       if (e.isPrimary) {
         this.activePointers.clear(); // a new gesture: forget any pointer whose up was lost
       }
@@ -118,7 +128,7 @@ export class CameraInteraction {
     const rect = this.deps.dom.getBoundingClientRect();
     this.pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     this.pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
-    this.raycaster.setFromCamera(this.pointer, this.deps.camera);
+    this.raycaster.setFromCamera(this.pointer, this.deps.getCamera());
   }
 
   private onPointerMove(e: PointerEvent): void {
@@ -188,9 +198,9 @@ export class CameraInteraction {
   private deselect(): void {
     this.clearSelection(); // clear highlight + selection, hide popup, request render
     if (this.povActive) {
-      this.deps.camera.fov = DEFAULT_FOV;
-      this.deps.camera.up.set(0, 1, 0);
-      this.deps.camera.updateProjectionMatrix();
+      this.deps.perspCamera.fov = DEFAULT_FOV;
+      this.deps.perspCamera.up.set(0, 1, 0);
+      this.deps.perspCamera.updateProjectionMatrix();
       this.povActive = false;
     }
   }
@@ -199,7 +209,8 @@ export class CameraInteraction {
    *  Poses are layer-local, so they go through the layer's own world matrix — which
    *  carries both the root's upright flip and the item's placement. */
   private flyTo(cam: CameraView, layerObject: THREE.Object3D): void {
-    const { camera, controls, root } = this.deps;
+    this.deps.onEnterPov?.();
+    const { perspCamera: camera, controls, root } = this.deps;
     root.updateMatrixWorld(true); // also refreshes layerObject.matrixWorld
     const toWorld = layerObject.matrixWorld;
     const m = cam.worldFromCamera; // row-major, maps camera dir -> world (local)

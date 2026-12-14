@@ -43,7 +43,9 @@ area — or skip the drag and right-click the file(s) or folder in the Explorer 
 
 | Action | Input |
 |--------|-------|
-| Orbit / zoom / pan | drag / scroll / right‑drag |
+| Orbit / pan / zoom | **MMB** or **LMB** drag / **Shift+MMB** or **RMB** drag / **Ctrl+MMB** or scroll (hold **Alt** to axis-snap) |
+| Standard views / Persp↔Ortho / Frame selected | **1**·**3**·**7** (**Ctrl**: opposite), **9**, **2**·**4**·**6**·**8**, **5**, **.** |
+| View pie menu / Walk & Fly mode (WASD + Q/E) | **`** / **Shift+`** |
 | Fly to a camera's view | click its frustum (**Esc** to exit) |
 | Cancel a video render | **Esc** |
 | Fit view | **Home** |

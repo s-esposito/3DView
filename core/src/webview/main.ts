@@ -14,7 +14,7 @@ import { Viewer, GlobalToggle } from "./viewer";
 import type { TemporalFrame } from "./viewer";
 import { compareNatural, sharedFolderName } from "../shared/naming";
 import { ControlPanel } from "./ui/controlPanel";
-import { InfoPopup, showColmapChooser, askTemporalGrouping, showShortcuts } from "./ui/overlays";
+import { InfoPopup, showColmapChooser, askTemporalGrouping, showShortcuts, showViewPieMenu } from "./ui/overlays";
 import { ensureStyles } from "./ui/styles";
 import { isTouchOnly } from "./ui/components";
 import { loadColmapFromUrls } from "./colmapLoader";
@@ -143,8 +143,14 @@ const TOGGLE_KEYS: Record<string, GlobalToggle> = {
   s: "shaded",
 };
 window.addEventListener("keydown", (e) => {
-  if (e.target instanceof HTMLInputElement || !viewer.settings.ui.keyboard) {
-    return; // don't hijack keys while a control is focused, or when the host turned them off
+  if (
+    e.target instanceof HTMLInputElement ||
+    e.target instanceof HTMLTextAreaElement ||
+    e.target instanceof HTMLSelectElement ||
+    !viewer.settings.ui.keyboard ||
+    viewer.isWalking
+  ) {
+    return; // don't hijack keys while a control is focused, walking, or when the host turned them off
   }
   const key = e.key.toLowerCase();
   if (viewer.isRenderingVideo) {
@@ -157,6 +163,124 @@ window.addEventListener("keydown", (e) => {
   if (e.key === "Home") {
     viewer.resetView();
     return;
+  }
+  // Blender camera views: Numpad AND top-row digits, plus `~` View Pie Menu and `Shift+~` Walk mode.
+  const ctrl = e.ctrlKey || e.metaKey;
+  switch (e.code) {
+    case "Backquote":
+      e.preventDefault();
+      if (e.shiftKey) {
+        viewer.enterWalkMode();
+      } else {
+        const { x, y } = viewer.pointerScreen;
+        showViewPieMenu(x, y, viewer.projectionMode, (action) => {
+          if (action === "frameSelected") viewer.frameSelected();
+          else if (action === "toggleProjection") viewer.toggleProjection();
+          else viewer.setStandardView(action);
+        });
+      }
+      return;
+    case "Numpad1":
+    case "Digit1":
+      if (!e.altKey) {
+        e.preventDefault();
+        viewer.setStandardView(ctrl ? "back" : "front");
+        return;
+      }
+      break;
+    case "Numpad3":
+    case "Digit3":
+      if (!e.altKey) {
+        e.preventDefault();
+        viewer.setStandardView(ctrl ? "left" : "right");
+        return;
+      }
+      break;
+    case "Numpad7":
+    case "Digit7":
+      if (!e.altKey) {
+        e.preventDefault();
+        viewer.setStandardView(ctrl ? "bottom" : "top");
+        return;
+      }
+      break;
+    case "Numpad9":
+    case "Digit9":
+      if (!ctrl && !e.altKey) {
+        e.preventDefault();
+        viewer.flipView();
+        return;
+      }
+      break;
+    case "Numpad5":
+    case "Digit5":
+      if (!ctrl && !e.altKey) {
+        e.preventDefault();
+        viewer.toggleProjection();
+        return;
+      }
+      break;
+    case "Numpad2":
+    case "Digit2":
+      if (!ctrl && !e.altKey) {
+        e.preventDefault();
+        viewer.stepOrbit(0, 1);
+        return;
+      }
+      break;
+    case "Numpad8":
+    case "Digit8":
+      if (!ctrl && !e.altKey) {
+        e.preventDefault();
+        viewer.stepOrbit(0, -1);
+        return;
+      }
+      break;
+    case "Numpad4":
+    case "Digit4":
+      if (!ctrl && !e.altKey) {
+        e.preventDefault();
+        if (e.shiftKey) viewer.stepRoll(-15);
+        else viewer.stepOrbit(-1, 0);
+        return;
+      }
+      break;
+    case "Numpad6":
+    case "Digit6":
+      if (!ctrl && !e.altKey) {
+        e.preventDefault();
+        if (e.shiftKey) viewer.stepRoll(15);
+        else viewer.stepOrbit(1, 0);
+        return;
+      }
+      break;
+    case "NumpadDecimal":
+    case "Period":
+      if (!ctrl && !e.altKey) {
+        e.preventDefault();
+        viewer.frameSelected();
+        return;
+      }
+      break;
+    case "NumpadAdd":
+    case "Equal":
+      if (!ctrl && !e.altKey) {
+        e.preventDefault();
+        viewer.stepZoom(1);
+        return;
+      }
+      break;
+    case "NumpadSubtract":
+    case "Minus":
+      if (!ctrl && !e.altKey) {
+        e.preventDefault();
+        viewer.stepZoom(-1);
+        return;
+      }
+      break;
+  }
+  if (ctrl || e.altKey) {
+    return; // don't hijack browser/IDE shortcuts (Ctrl+C, Ctrl+R, etc.)
   }
   // Blender's G / R / S: the gizmo on the selected item (nothing without one). Shift+G / Shift+S
   // keep the grid and the mesh shading.

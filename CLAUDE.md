@@ -268,7 +268,11 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
     cameraLayer.ts       per-camera frustums (fat lines: LineSegments2/Line2NodeMaterial,
                          screen-px linewidth via setLineWidth) + image planes;
                          hover/select; lazy textures (cap)
-    cameraInteraction.ts pointer pick/hover/select across layers + fly-to-POV
+    cameraInteraction.ts pointer pick/hover/select across layers (LMB/touch only) + fly-to-POV
+    blenderCamera.ts     pure Blender camera math (6 cardinal views, 15° step-orbit, Alt+orbit
+                         cardinal snap, Perspective ↔ Orthographic frustum sync keeping Radix
+                         splats in front of the eye) + WalkController (Shift+` WASD/Q/E +
+                         mouse look, Pointer Lock with relative fallback); node-tested
     cameraPath.ts        pure "Render video" path math: cameras in name order →
                          Three.js poses (CameraView → position/quaternion/fov), then
                          sampled with in-between frames (Catmull-Rom position, slerp)
