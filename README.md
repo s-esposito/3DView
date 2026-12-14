@@ -90,11 +90,10 @@ and a **browser demo**, over one shared core.
 
 ## Install
 
-**VS Code — from a release:** download the latest `3dview-<version>.vsix` from the
-[Releases](https://github.com/s-esposito/3DView/releases) page and install it:
+**VS Code — from a release** ([Releases](https://github.com/s-esposito/3DView/releases)):
 
 ```bash
-code --install-extension 3dview-2.1.0.vsix --force
+curl -fsSL https://github.com/s-esposito/3DView/releases/download/v2.1.0/3dview-2.1.0.vsix -o /tmp/3dview.vsix && code --install-extension /tmp/3dview.vsix --force && rm /tmp/3dview.vsix
 ```
 
 **From source:**
