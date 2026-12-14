@@ -93,7 +93,7 @@ and a **browser demo**, over one shared core.
 **VS Code — from a release** ([Releases](https://github.com/s-esposito/3DView/releases)):
 
 ```bash
-curl -fsSL https://github.com/s-esposito/3DView/releases/download/v2.1.0/3dview-2.1.0.vsix -o /tmp/3dview.vsix && code --install-extension /tmp/3dview.vsix --force && rm /tmp/3dview.vsix
+curl -fsSL https://github.com/s-esposito/3DView/releases/download/v2.1.1/3dview-2.1.1.vsix -o /tmp/3dview.vsix && code --install-extension /tmp/3dview.vsix --force && rm /tmp/3dview.vsix
 ```
 
 **From source:**
