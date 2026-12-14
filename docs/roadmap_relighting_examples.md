@@ -9,7 +9,9 @@ M9 touches it.
 
 - Splats whose PLY declares `roughness` / `metallic` beside `nx ny nz` load through Radix's PLY
   reader with their material (`splats.ts`, `hasMaterial`) and are shaded on the GPU by the
-  scene's point lights (`lighting.ts`): GGX + Lambert, per-light wrap and ambient, ACES.
+  scene's point lights (`lighting.ts`): GGX + Lambert, per-light wrap and ambient, ACES; plus a
+  subsurface term on an optional `sss` weight, read by us into a bundle of its own (the formula is
+  checked against BananaGauss's on the CPU; that bundle is NOT yet checked on any GPU backend).
 - Lights are scene items (`lightLayer.ts`): gizmo, `setTransform`, hide, rename, remove, "+" →
   Light, an Inspector (colour, intensity, ambient, wrap), hold L to move one to the pointer, a
   light added with the first material file. Messages `addLight` / `setLight` (API 2).
@@ -24,7 +26,7 @@ compute projection, where the lit generator runs on real GPUs) is NOT verified: 
 the 4090 renders a blank view even for a plain splat file, so it needs a headed browser.
 
 Known gaps (the milestones below): lights reach only material splats; two tone mappings; ambient
-and wrap per light; no shadows; no way to open a scene from a link; `CLAUDE.md` not updated for
+and wrap per light; metals dark but for highlights (splats reflect no environment); no shadows; no way to open a scene from a link; `CLAUDE.md` not updated for
 any of this; nothing released or public.
 
 ## Decisions
@@ -76,10 +78,20 @@ any of this; nothing released or public.
   `objectToWorld`), and a message (e.g. `setMaterial { id, wrap }`) so a manifest sets it.
 - Lights keep colour and intensity: `addLight` / `setLight` drop ambient / wrap (unreleased, no
   migration). Update everything written in the old shape: the bucket's `marble/scene.json`, the
-  local test manifests, `docs/embedding.md`'s examples, BananaGauss's README (which also still
-  names the removed `light` config field).
+  local test manifests, `docs/embedding.md`'s examples, BananaGauss's README.
 - **Test**: the ambient does not change with the number of lights; translucency on one item leaves
   another lit item unchanged; the bucket's scene opens in the old shape nowhere.
+
+### M11. Environment lighting on material splats (after M3)
+- Material splats take the scene's environment map, the one meshes already reflect
+  (`scene.environment`), instead of the flat ambient term: diffuse by the Gaussian's normal,
+  specular by its reflected view direction and roughness, tinted by F0 (a metal's own colour).
+  M3's Ambient is its strength, for meshes and splats alike.
+- Spike first: whether the generator (a compute pass on WebGPU) can sample three's PMREM texture,
+  or needs a small prefiltered map of our own.
+- **Test**: a metallic 1, roughness 0.1 splat sphere shows the environment and matches a glTF
+  sphere of the same material within 5%; Ambient 0 renders as point lights alone, diff = 0; the
+  cost at 3M splats is reported. Scene to look at: BananaGauss's Hypersim room (chrome trim, tray).
 
 ### M4. Small fixes
 - `getState().items[]` carries a light's parameters (in their M3 shape).
