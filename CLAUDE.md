@@ -773,3 +773,75 @@ All viewer changes live in `core/src/webview/`; host changes in each host packag
   fast-forward, and you must `git rm CLAUDE.md` on `main` after merging (before
   pushing). The `.gitignore` entry only guards against untracked re-adds, not the
   merge.
+
+## Release protocol
+
+Step-by-step playbook for cutting a release `vX.Y.Z` from `dev` to `main`.
+
+1. **Pre-flight on `dev`** — ensure working tree is clean and all checks pass:
+   ```bash
+   npm run lint && npm run check && npm run build && npm test
+   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat --max-diff 1
+   node scripts/capture-diff.mjs verify-embed
+   ```
+   (For a **major** bump, also freeze the outgoing major in `.github/workflows/deploy-demo.yml`'s `MAJORS` table and bump `API_VERSION` in `core/src/shared/messages.ts` if breaking.)
+
+2. **Bump version to `X.Y.Z`** across all 8 version files (watch out for Kotlin's `version "2.0.21"` in `jetbrains/build.gradle.kts` — only change top-level `version = "..."`):
+   - `package.json`
+   - `package-lock.json` (all 5 entries: root, `""`, `"core"`, `"demo"`, `"vscode"`)
+   - `core/package.json`
+   - `vscode/package.json`
+   - `demo/package.json`
+   - `jetbrains/build.gradle.kts`
+   - `jetbrains/src/main/resources/META-INF/plugin.xml`
+   - `README.md` (the 1-line `curl …/vX.Y.Z/3dview-X.Y.Z.vsix …` install command)
+   Verify with `grep -rn "<old-version>" package*.json */package.json jetbrains/build.gradle.kts jetbrains/src/main/resources/META-INF/plugin.xml README.md`. Sync shortcut tables in `README.md` / `vscode/README.md` if shortcuts changed.
+
+3. **Rebuild, test, and commit the bump on `dev`**:
+   ```bash
+   npm run lint && npm run check && npm run build && npm test
+   git add -A && git commit -m "Bump version to X.Y.Z"
+   ```
+
+4. **Package IDE artifacts** (keep `*.vsix` untracked — ignored by `.gitignore`):
+   - VS Code: `./vscode_build.sh` (or `cd vscode && npx --yes @vscode/vsce package --no-dependencies --out 3dview-X.Y.Z.vsix`; confirm `y` on the root-`LICENSE` warning, verify only 8 files ship — no `out/test/`).
+   - JetBrains (where Gradle 8.10+ & JDK 21 are installed): `./jetbrains_build.sh` → `jetbrains/build/distributions/colmapview-pycharm-X.Y.Z.zip`.
+
+5. **Merge `dev` → `main` and tag** (real merge, never fast-forward; drop dev-only `CLAUDE.md` on `main`):
+   ```bash
+   git checkout main
+   git merge --ff-only origin/main        # make sure local main isn't stale
+   git merge --no-ff --no-commit dev      # expect modify/delete conflict on CLAUDE.md
+   git rm -f CLAUDE.md
+   git commit -m "Merge dev into main: vX.Y.Z"
+   git tag -a vX.Y.Z -m "vX.Y.Z: <one-line summary>"
+   npm run lint && npm run check && npm run build && npm test
+   git checkout dev
+   ```
+
+6. **Push `dev`, `main`, and the tag** (pushing `main` triggers `.github/workflows/deploy-demo.yml`):
+   ```bash
+   git push origin dev main vX.Y.Z
+   ```
+   If SSH prompts for a key passphrase in a non-interactive shell and `gh` is logged in (`gh auth status`), push over HTTPS without changing `.git/config`:
+   ```bash
+   git -c 'credential.helper=!gh auth git-credential' \
+       -c 'url.https://github.com/.insteadOf=git@github.com:' \
+       push origin dev main vX.Y.Z
+   ```
+
+7. **Publish the GitHub Release**:
+   ```bash
+   gh release create vX.Y.Z vscode/3dview-X.Y.Z.vsix \
+     --title "3DView vX.Y.Z" \
+     --notes-file <notes.md> \
+     --latest
+   ```
+   (Attach `jetbrains/build/distributions/*.zip` too if built, or upload later via `gh release upload vX.Y.Z <zip>`.)
+
+8. **Verify live deployment**:
+   ```bash
+   gh run list --workflow deploy-demo.yml --limit 3
+   curl -fsSI https://s-esposito.github.io/3DView/v2/embed.html
+   ```
+   Smoke-test the packaged `.vsix` locally: `code --install-extension vscode/3dview-X.Y.Z.vsix --force`.
