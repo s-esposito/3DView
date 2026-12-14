@@ -1,6 +1,6 @@
 # Roadmap: relighting and browser examples
 
-Where 3DView's relighting stands (branch `dev`, 2026-12-10) and what is left before it ships, with
+Where 3DView's relighting stands (branch `dev`, 2026-12-14) and what is left before it ships, with
 the examples people open from their browser. Each milestone is one reviewable change with a test
 that says it is done. Work on `dev`; `main` deploys the public demo (`deploy-demo.yml`), so only
 M9 touches it.
@@ -18,8 +18,9 @@ M9 touches it.
 - Demo scenes as manifests: a JSON list of messages a page plays (`docs/embedding.md`, Recipes).
 - Examples: bucket `gs://3dview-examples` (project `threedview-examples`, EU, CORS read-only from
   any origin), PRIVATE. Holds `marble/marble.ply` (78 MB, 1M Gaussians) + `marble/scene.json`.
-- Material files are made by BananaGauss (`s-esposito/BananaGauss`, private): per-pixel
-  Gaussians from albedo + normal + depth maps.
+- Material files are made by BananaGauss (`s-esposito/BananaGauss`, private): Gaussians from
+  albedo + normal + depth maps, from 360 panoramas, and from Hypersim scenes (fused rooms, 3M
+  Gaussians). Its PLY carries `nx ny nz`, `roughness`, `metallic` and `sss`.
 
 Verified only on the WebGL2 backend (headless Chrome, SwiftShader). The WebGPU path (Radix's
 compute projection, where the lit generator runs on real GPUs) is NOT verified: headless WebGPU on
@@ -50,7 +51,8 @@ any of this; nothing released or public.
   fixed scenes and diffing against reference images taken from v2.0.2 (a mesh, plain splats,
   a COLMAP model, a material splat).
 - A manual check of today's lighting on WebGPU in a headed browser.
-- `CLAUDE.md` brought up to date: material decode, `lighting.ts`, `lightLayer.ts`, lights left
+- `CLAUDE.md` brought up to date: material decode (`readMaterial`, the `SUBSURFACE` bundle beside
+  Radix's layout), `lighting.ts` (the subsurface term too), `lightLayer.ts`, lights left
   out of the scene's bounds (its rule: architecture changes update it in the same change).
 - D7 applied.
 - **Test**: the script reproduces the v2.0.2 references with diff = 0; the lit marble renders on
@@ -164,6 +166,7 @@ any of this; nothing released or public.
 ### M7. Material files everywhere else
 - A breakable (physics) object from a material file keeps its material; a sequence of material
   files swaps in place; one decode per file, off the main thread (Radix's worker), the points /
-  ellipsoid arrays built from Radix's ext data; materials read from `.spz` too.
+  ellipsoid arrays built from Radix's ext data; materials read from `.spz` too (it has
+  no field for `sss`: dropped there, or carried beside it; decide in this milestone).
 - **Test**: memory of a 1M material file drops ~2x; a material sequence plays as fast as a packed
   one; a breakable marble stays lit; a material `.spz` renders lit.
