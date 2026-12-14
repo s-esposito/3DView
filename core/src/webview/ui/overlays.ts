@@ -51,7 +51,8 @@ export function showShortcuts(): void {
     group("Keys", [
       ["G · R · S", "Move · rotate · scale the selected item (its gizmo)"],
       ["P · F · I", "Points · frustums · images"], ["B · Shift+G · A", "Box · grid · axes"],
-      ["Shift+S · W", "Shaded · wireframe meshes"], ["E", "Next Gaussian mode"], ["U", "Upright Y-up"],
+      ["Shift+S · W", "Shaded (meshes & lit splats) · wireframe"], ["E", "Next Gaussian mode"], ["U", "Upright Y-up"],
+      ["Hold L", "Move the selected light (else the first) to the pointer"],
       ["Home", "Fit view"], ["Esc", "Back to Select; leave a camera's view; cancel a render"], ["?", "This list"],
     ]);
   }

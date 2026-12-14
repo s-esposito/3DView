@@ -1,0 +1,125 @@
+// A light item's parameters (lightLayer.ts) and unified SceneLighting (lighting.ts).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import * as THREE from "three";
+
+import { replayLightMessages } from "../src/shared/messages";
+import { DEFAULT_LIGHT, LightLayer, mergeLight } from "../src/webview/lightLayer";
+import { cubeUvParams, DEFAULT_AMBIENT, DEFAULT_TONE_MAPPING, MAX_LIGHTS, pointLightIntensity, SceneLighting, threeToneMapping } from "../src/webview/lighting";
+
+test("a light's parameters merge field by field, a CSS colour becoming 0xRRGGBB", () => {
+  assert.deepEqual(mergeLight(DEFAULT_LIGHT, {}), DEFAULT_LIGHT);
+  const warm = mergeLight(DEFAULT_LIGHT, { color: "#ffc98b", intensity: 1.5 });
+  assert.deepEqual(warm, { ...DEFAULT_LIGHT, color: 0xffc98b, intensity: 1.5 });
+  // A field sent as undefined (an SDK call's optional argument) keeps the value.
+  assert.equal(mergeLight(warm, { intensity: undefined }).intensity, 1.5);
+});
+
+test("a light item is picked by its ball and leaves the scene's content alone", () => {
+  const light = new LightLayer("key", "Key", DEFAULT_LIGHT, 0.5);
+  assert.equal(light.kind, "light");
+  assert.deepEqual(light.bounds(), { min: [-0.5, -0.5, -0.5], max: [0.5, 0.5, 0.5] });
+  assert.equal(light.pointLight.decay, 2);
+  light.set({ intensity: 2, color: "#ff8800" });
+  assert.equal(light.settings.intensity, 2);
+  assert.equal(light.pointLight.color.getHex(), 0xff8800);
+  light.setVisible(false);
+  assert.equal(light.object.visible, false);
+  // Marker sphere resizes dynamically on recomputeBounds via setSize().
+  light.setSize(0.25);
+  assert.deepEqual(light.bounds(), { min: [-0.25, -0.25, -0.25], max: [0.25, 0.25, 0.25] });
+  light.dispose();
+});
+
+test("replayLightMessages reproduces saved lights and their hidden state across panel recreates", () => {
+  const msgs = replayLightMessages([
+    { id: "light-1", label: "Key", position: [1, 2, 3], color: "#ffc98b", intensity: 2.5, visible: true },
+    { id: "light-2", label: "Fill", position: [-1, 0, 1], color: "#88aaff", intensity: 0.8, visible: false },
+  ]);
+  assert.deepEqual(msgs, [
+    { type: "addLight", id: "light-1", label: "Key", position: [1, 2, 3], color: "#ffc98b", intensity: 2.5 },
+    { type: "addLight", id: "light-2", label: "Fill", position: [-1, 0, 1], color: "#88aaff", intensity: 0.8 },
+    { type: "setItemVisible", id: "light-2", visible: false },
+  ]);
+});
+
+test("PointLight intensity gives the splat shader's irradiance at the scene centre", () => {
+  // Light at distance d = 4 from centre (reach = 16), intensity = 2.5.
+  // Three.js PointLight (decay 2) irradiance at d is I_three / d²; Lambert divides by π.
+  const reach = 16;
+  const intensity = 2.5;
+  const threeIntensity = pointLightIntensity(intensity, reach);
+  const irradianceAtCentre = threeIntensity / reach;
+  assert.ok(Math.abs(irradianceAtCentre / Math.PI - intensity) < 1e-12);
+});
+
+test("SceneLighting toggles Studio and Shaded, and syncs PointLights + uniforms up to MAX_LIGHTS", () => {
+  const lighting = new SceneLighting();
+  assert.equal(lighting.studio, true);
+  assert.equal(lighting.hemisphere.visible, true);
+  assert.equal(lighting.key.visible, true);
+  assert.equal(lighting.studioOn.value, 1);
+
+  lighting.setStudio(false);
+  assert.equal(lighting.studio, false);
+  assert.equal(lighting.hemisphere.visible, false);
+  assert.equal(lighting.key.visible, false);
+  assert.equal(lighting.studioOn.value, 0);
+
+  lighting.setShaded(false);
+  assert.equal(lighting.shaded, false);
+  assert.equal(lighting.shadedOn.value, 0);
+
+  const root = new THREE.Group();
+  const layers = Array.from({ length: MAX_LIGHTS + 2 }, (_, i) => {
+    const l = new LightLayer(`l${i}`, `Light ${i}`, { ...DEFAULT_LIGHT, intensity: i + 1 }, 0.2);
+    l.object.position.set(0, 0, i + 2);
+    root.add(l.object);
+    return l;
+  });
+  // Hide the second light so slots fill with 0, 2, 3, 4 and 5 overflows.
+  layers[1].setVisible(false);
+  root.updateMatrixWorld(true);
+
+  lighting.update(layers, new THREE.Vector3(0, 0, 0), false);
+  assert.equal(layers[0].pointLight.visible, true);
+  assert.equal(layers[1].pointLight.visible, false);
+  assert.equal(layers[2].pointLight.visible, true);
+  assert.equal(layers[3].pointLight.visible, true);
+  assert.equal(layers[4].pointLight.visible, true);
+  assert.equal(layers[5].pointLight.visible, false); // beyond MAX_LIGHTS
+
+  // Slot 0 matches layer 0 at distance 2 (reach = 4, intensity = 1).
+  assert.equal(lighting.lights[0].on.value, 1);
+  assert.equal(lighting.lights[0].reach.value, 4);
+  assert.ok(Math.abs(layers[0].pointLight.intensity - pointLightIntensity(1, 4)) < 1e-9);
+
+  // Slot 1 skipped hidden layer 1 and took layer 2 (distance 4, reach = 16, intensity = 3).
+  assert.equal(lighting.lights[1].reach.value, 16);
+  assert.ok(Math.abs(layers[2].pointLight.intensity - pointLightIntensity(3, 16)) < 1e-9);
+
+  // Scene-wide ambient starts at DEFAULT_AMBIENT and clamps at 0.
+  assert.equal(lighting.ambient, DEFAULT_AMBIENT);
+  assert.equal(lighting.ambientUniform.value, DEFAULT_AMBIENT);
+  lighting.setAmbient(0);
+  assert.equal(lighting.ambient, 0);
+  lighting.setAmbient(-0.5);
+  assert.equal(lighting.ambient, 0);
+
+  // Scene-wide tone mapping defaults to "none" and maps to Three's enum.
+  assert.equal(lighting.toneMapping, DEFAULT_TONE_MAPPING);
+  assert.equal(threeToneMapping("none"), THREE.NoToneMapping);
+  assert.equal(threeToneMapping("aces"), THREE.ACESFilmicToneMapping);
+  const fakeRenderer = { toneMapping: THREE.NoToneMapping as THREE.ToneMapping };
+  lighting.setToneMapping("aces", fakeRenderer);
+  assert.equal(lighting.toneMapping, "aces");
+  assert.equal(fakeRenderer.toneMapping, THREE.ACESFilmicToneMapping);
+
+  // CubeUV parameters match Three.js PMREMGenerator's layout (1024px tall -> maxMip 8).
+  const p = cubeUvParams(1024);
+  assert.equal(p.maxMip, 8);
+  assert.ok(Math.abs(p.texelHeight - 1 / 1024) < 1e-12);
+  assert.ok(Math.abs(p.texelWidth - 1 / (3 * 256)) < 1e-12);
+
+  layers.forEach((l) => l.dispose());
+});

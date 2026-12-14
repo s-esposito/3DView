@@ -194,9 +194,17 @@ body[data-viewer-theme="dim"]{--vscode-editor-background:#152433;--vscode-editor
 @keyframes viewer-pop{from{opacity:0;transform:scale(.96) translateY(-4px)}to{opacity:1;transform:none}}
 @keyframes viewer-squish{0%{scale:1 1}45%{scale:1.32 1}100%{scale:1 1}}
 @keyframes viewer-seg-squish{0%{scale:1 1}45%{scale:1.12 1}100%{scale:1 1}}
-.viewer-status{display:inline-flex;align-items:center;gap:10px}
-.viewer-spinner{flex:none;width:16px;height:16px;border-radius:50%;border:2px solid color-mix(in srgb,currentColor 25%,transparent);border-top-color:currentColor;animation:viewer-spin .8s linear infinite}
+#status:has(.viewer-status.busy){padding:0;background:transparent;border:none;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
+.viewer-status{display:inline-flex;flex-direction:column;align-items:stretch;gap:7px}
+.viewer-status.busy{min-width:240px;max-width:min(420px,calc(100vw - 48px));padding:10px 14px;border-radius:10px;background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 82%,transparent);border:1px solid color-mix(in srgb,var(--vscode-foreground,#ddd) 14%,transparent);box-shadow:0 8px 28px rgba(0,0,0,.35);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);color:var(--vscode-foreground,#e6e6e6);font-size:12.5px}
+.viewer-status-row{display:flex;align-items:center;gap:9px;min-width:0}
+.viewer-status-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
+.viewer-spinner{flex:none;width:14px;height:14px;border-radius:50%;border:2px solid color-mix(in srgb,currentColor 25%,transparent);border-top-color:currentColor;animation:viewer-spin .8s linear infinite}
+.viewer-progress{position:relative;height:4px;border-radius:99em;overflow:hidden;background:color-mix(in srgb,currentColor 18%,transparent)}
+.viewer-progress-fill{display:block;height:100%;width:0%;border-radius:99em;background:var(--vscode-progressBar-background,var(--vscode-focusBorder,#3794ff));transition:width 80ms linear}
+.viewer-progress-fill.indeterminate{position:absolute;top:0;left:0;width:38%;transition:none;animation:viewer-indeterminate 1.2s ease-in-out infinite}
 @keyframes viewer-spin{to{transform:rotate(360deg)}}
+@keyframes viewer-indeterminate{0%{transform:translateX(-110%)}100%{transform:translateX(310%)}}
 .viewer-drop{position:fixed;inset:0;z-index:30;display:none;align-items:center;justify-content:center;padding:24px;pointer-events:none;background:color-mix(in srgb,var(--vscode-editor-background,#1e1e1e) 55%,transparent);backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px);animation:viewer-fade .15s ease}
 .viewer-drop.active{display:flex}
 .viewer-drop-inner{padding:28px 40px;border-radius:14px;border:2px dashed color-mix(in srgb,var(--vscode-focusBorder,#0e639c) 80%,transparent);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 78%,transparent);color:var(--vscode-foreground,#ddd);font:600 14px var(--vscode-font-family,sans-serif);text-align:center;box-shadow:0 10px 40px rgba(0,0,0,0.45)}

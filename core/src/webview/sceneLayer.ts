@@ -71,7 +71,7 @@ export interface DisplayOptions {
 /** One source of content in the scene. */
 export interface SceneLayer {
   readonly id: string;
-  readonly kind: "reconstruction" | "asset";
+  readonly kind: "reconstruction" | "asset" | "light";
   /** Display name in the Scene list; editable via Viewer.renameItem. */
   label: string;
   /** Source location (e.g. asset file URI) for the Scene-list hover tooltip; undefined when unknown. */

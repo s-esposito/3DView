@@ -211,8 +211,11 @@ export interface SetTransformMsg {
 /** The panels the icon rail can open. */
 export type PanelName = "scene" | "display" | "physics" | "capture";
 
-/** A helper or display switch (the Display panel's Show / Meshes toggles). */
-export type ShowName = "grid" | "axes" | "box" | "points" | "frustums" | "images" | "shaded" | "wireframe";
+/** A helper or display switch (the Display panel's Show / Lighting / Meshes toggles). */
+export type ShowName = "grid" | "axes" | "box" | "points" | "frustums" | "images" | "shaded" | "wireframe" | "studio";
+
+/** Scene-wide tone mapping applied identically to meshes and material splats. */
+export type ToneMappingMode = "none" | "aces";
 
 /**
  * How the viewer looks and what a person may do in it. Every field is optional: one left out
@@ -231,6 +234,10 @@ export interface ViewerConfig {
   background?: string | null;
   /** Helpers and display switches, each on or off. */
   show?: Partial<Record<ShowName, boolean>>;
+  /** Scene-wide ambient lighting strength (mesh environment intensity & material splat ambient; default 0.6). */
+  ambient?: number;
+  /** Scene-wide tone mapping ("none" default for v2.0.2 parity, or "aces"). */
+  toneMapping?: ToneMappingMode;
   /** Show the scene Y-up (true, the default) or in its raw COLMAP frame (+y down). */
   upright?: boolean;
   /** How 3D Gaussian splats are drawn. */
@@ -264,7 +271,7 @@ export interface ViewerConfig {
 export type ConfigureMsg = { type: "configure" } & ViewerConfig;
 
 /** What a scene item holds: a COLMAP reconstruction, a sequence of frames, or one asset. */
-export type ItemType = "reconstruction" | "sequence" | "mesh" | "splats" | "points" | "tracks" | "physics";
+export type ItemType = "reconstruction" | "sequence" | "mesh" | "splats" | "points" | "tracks" | "physics" | "light";
 
 /** Whether an item takes part in the physics: not at all, as a static body (an environment that
  *  only stops others), or as a dynamic one that moves (a breakable object is always the last). */
@@ -286,6 +293,10 @@ export interface ItemState {
   playing: boolean;
   /** Its physics mode, and the modes it can take; null when it cannot take part. */
   physics: { mode: PhysicsMode; modes: PhysicsMode[] } | null;
+  /** A light item's parameters (`color` as "#rrggbb", `intensity`); undefined for anything else. */
+  light?: { color: string; intensity: number };
+  /** A lit splat item's material parameters (`wrap`); undefined for anything else. */
+  material?: { wrap: number };
 }
 
 /** The viewer's state, in `state`. Positions are in the scene's frame (COLMAP's, +y down). */
@@ -303,7 +314,7 @@ export interface ViewerSnapshot {
 
 /** The embedding API's version, in `ready`: raised whenever a message, event or field is added
  *  (additions only; an embedder feature-detects with it). */
-export const API_VERSION = 1;
+export const API_VERSION = 2;
 
 /** Remove an item from the scene, or one still loading (it never appears); answered by `removed`. */
 export interface RemoveItemMsg {
@@ -317,6 +328,41 @@ export interface SetItemVisibleMsg {
   id: string;
   visible: boolean;
 }
+
+/**
+ * A point light's parameters. Lights shade meshes, splat ellipsoids, and splats whose file
+ * carries a material (a PLY with `roughness` or `metallic` per Gaussian, beside its normal
+ * `nx ny nz`), their colours taken as albedo. Per Gaussian, without shadows.
+ */
+export interface LightParams {
+  /** Its colour, any CSS colour. */
+  color?: string;
+  /** How much light it casts on the scene's centre (whatever the scene's units): at 1, a white
+   *  surface facing it shows about its albedo before tone mapping. */
+  intensity?: number;
+}
+
+/** Per-asset material controls for a lit splat item (a PLY with roughness/metallic). */
+export interface MaterialParams {
+  /** How far diffuse light wraps past the shadow line, softening it as in a translucent
+   *  material (0: none; about 0.4 for marble, wax or skin). */
+  wrap?: number;
+}
+
+/** Add a point light: a scene item (moved by `setTransform`, hidden, renamed and removed like
+ *  any other). `position` is in the scene's frame; left out, above the scene, toward the camera. */
+export type AddLightMsg = {
+  type: "addLight";
+  id: string;
+  label?: string;
+  position?: [number, number, number];
+} & LightParams;
+
+/** Change a light's parameters: the fields given merge in. An unknown id is ignored. */
+export type SetLightMsg = { type: "setLight"; id: string } & LightParams;
+
+/** Change a lit splat item's material parameters (`wrap`). Non-asset / unknown ids are ignored. */
+export type SetMaterialMsg = { type: "setMaterial"; id: string } & MaterialParams;
 
 /** Change the label an item shows in the Scene list. */
 export interface SetItemLabelMsg {
@@ -402,6 +448,9 @@ export type HostToWebview =
   | RemoveItemMsg
   | SetItemVisibleMsg
   | SetItemLabelMsg
+  | AddLightMsg
+  | SetLightMsg
+  | SetMaterialMsg
   | SelectItemMsg
   | SetFrameMsg
   | SetPlayingMsg
@@ -434,6 +483,35 @@ export type ViewerReply =
   // `data`: a PNG data URL; `error` instead when the view could not be drawn.
   | { type: "captured"; requestId?: string | number; data?: string; error?: string };
 
+/** A snapshot of one light item, sent to a host that replays lights across panel recreates. */
+export interface SavedLight {
+  id: string;
+  label: string;
+  position: [number, number, number];
+  color: string;
+  intensity: number;
+  visible: boolean;
+}
+
+/** Convert saved lights back into the HostToWebview messages that recreate them. */
+export function replayLightMessages(lights: readonly SavedLight[]): HostToWebview[] {
+  const out: HostToWebview[] = [];
+  for (const l of lights) {
+    out.push({
+      type: "addLight",
+      id: l.id,
+      label: l.label,
+      position: l.position,
+      color: l.color,
+      intensity: l.intensity,
+    });
+    if (!l.visible) {
+      out.push({ type: "setItemVisible", id: l.id, visible: false });
+    }
+  }
+  return out;
+}
+
 /** Webview -> extension host. */
 export type WebviewToHost =
   // The viewer is listening: messages sent before this may be lost. `version` is 3DView's
@@ -450,4 +528,7 @@ export type WebviewToHost =
   // data URL ("data:image/png;base64,…"); the host writes it, offering the file type
   // that `suggestedName`'s extension names. Only a host that advertises
   // `HostBridge.savesFiles` is sent this; elsewhere the webview downloads it itself.
-  | { type: "saveFile"; suggestedName: string; data: string };
+  | { type: "saveFile"; suggestedName: string; data: string }
+  // Current scene lights, sent only when the bridge advertises `HostBridge.syncsLights`
+  // (VS Code) so lights survive a webview panel recreate.
+  | { type: "syncLights"; lights: SavedLight[] };

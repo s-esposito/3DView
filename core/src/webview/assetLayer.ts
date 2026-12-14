@@ -29,7 +29,9 @@ import {
 import {
   decodeSplats,
   buildSplatObject,
+  hasMaterial,
   swapSplatCloud,
+  unpackSplatCloud,
   SplatObject,
 } from "./splats";
 import type { SplatCloud, SplatRenderMode } from "./splats";
@@ -43,6 +45,12 @@ import {
   trackSteps,
 } from "./tracks";
 import type { TrackSet } from "./tracks";
+import {
+  downloadProgress,
+  fetchBytesWithProgress,
+  yieldToPaint,
+  type ProgressCallback,
+} from "./loadingTracker";
 import { buildChunkedObject, decodeChunkedObject, isChunkedObject } from "./physics/chunkedObject";
 import { PhysicsRun } from "./physics/run";
 import type { CollisionGeometry } from "./physics/rigidObject";
@@ -85,6 +93,8 @@ export class AssetLayer implements FrameSource {
   // in the same state the Viewer last set (its materials are new objects).
   private wireframe = false;
   private shaded = true;
+  /** Per-asset translucency (diffuse wrap) for lit splats; applied to SplatObject on attach. */
+  private _wrap = 0;
 
   constructor(
     readonly id: string,
@@ -137,6 +147,23 @@ export class AssetLayer implements FrameSource {
   /** True once loaded, if this asset is a 3DGS cloud (so the render mode applies). */
   get isSplat(): boolean {
     return this.cloud != null;
+  }
+
+  /** True once loaded, if this asset's splats carry a material (the light shades them). */
+  get isLit(): boolean {
+    return this.cloud?.material != null;
+  }
+
+  /** Per-asset translucency (diffuse wrap, >= 0) for lit splats. */
+  get wrap(): number {
+    return this._wrap;
+  }
+
+  setWrap(wrap: number): void {
+    this._wrap = Math.max(0, wrap);
+    if (this.current instanceof SplatObject) {
+      this.current.wrap = this._wrap;
+    }
   }
 
   /** What it holds, once loaded (the Scene list's type). */
@@ -213,10 +240,11 @@ export class AssetLayer implements FrameSource {
    * The object for `cloud` in the current mode. A sequence's splatting mesh is built
    * over a buffer of this layer's own, because swapping frames writes into it —
    * building it over a frame's decoded array would corrupt that frame the first time
-   * another one was shown. The other modes rebuild per frame and share nothing.
+   * another one was shown. The other modes, and a lit cloud (drawn from its own
+   * material arrays, never written), rebuild per frame and share nothing.
    */
   private buildFrameObject(cloud: SplatCloud): THREE.Object3D {
-    if (!this.clouds || this.opts.splatMode !== "splatting") {
+    if (!this.clouds || this.opts.splatMode !== "splatting" || cloud.material || !cloud.packed || !cloud.encoding) {
       return buildSplatObject(cloud, this.opts.splatMode);
     }
     this.frameBuffer ??= new Uint32Array(cloud.packed.length);
@@ -327,10 +355,20 @@ export class AssetLayer implements FrameSource {
       for (let i = 0; i < attr.count; i++) out.set(v.fromBufferAttribute(attr, i).applyMatrix4(m).toArray(), at + 3 * i);
     };
     if (this.cloud) {
-      const { centers, opacities } = this.cloud;
-      const kept = centers.filter((_, k) => opacities[Math.floor(k / 3)] > 0.1);
-      const points = new Float32Array(kept.length);
-      transform(new THREE.BufferAttribute(kept, 3), toLayer.clone().multiply(current.matrixWorld), points, 0);
+      const { count, centers, opacities } = unpackSplatCloud(this.cloud);
+      let keptCount = 0;
+      for (let i = 0; i < count; i++) {
+        if (opacities[i] > 0.1) keptCount++;
+      }
+      const points = new Float32Array(keptCount * 3);
+      const mat = toLayer.clone().multiply(current.matrixWorld);
+      for (let i = 0, out = 0; i < count; i++) {
+        if (opacities[i] <= 0.1) continue;
+        v.set(centers[i * 3], centers[i * 3 + 1], centers[i * 3 + 2]).applyMatrix4(mat);
+        points[out++] = v.x;
+        points[out++] = v.y;
+        points[out++] = v.z;
+      }
       return { points };
     }
     const meshes: THREE.Mesh[] = [], clouds: THREE.BufferGeometry[] = [], cloudOwners: THREE.Object3D[] = [];
@@ -389,6 +427,9 @@ export class AssetLayer implements FrameSource {
     (this.holder ?? this.object).add(object);
     this.setWireframe(this.wireframe);
     this.setShaded(this.shaded);
+    if (object instanceof SplatObject) {
+      object.wrap = this._wrap;
+    }
     setPointsSize(object, this.opts.pointSize);
     setTrackTrail(object, this.opts.trackTrail);
     setTrackOpacity(object, this.opts.trackOpacity);
@@ -470,15 +511,8 @@ interface LoadedAsset {
   physics?: PhysicsRun;
 }
 
-/** Reports a human-readable loading phase ("Downloading 45%", "Decoding"). */
-type Progress = (phase: string) => void;
-
-/** "Downloading 45%" when the total size is known, else a running byte count. */
-function downloadPhase(loaded: number, total: number): string {
-  return total > 0
-    ? `Downloading ${Math.round((loaded / total) * 100)}%`
-    : `Downloading ${(loaded / 1e6).toFixed(1)} MB`;
-}
+/** Reports structured loading progress (phase + optional 0..1 fraction + byte detail). */
+type Progress = ProgressCallback;
 
 const gltfLoader = new GLTFLoader();
 const objLoader = new OBJLoader();
@@ -523,15 +557,16 @@ export async function loadSplatCloud(
   name: string,
   onProgress?: Progress
 ): Promise<SplatCloud> {
-  const bytes = new Uint8Array(await fetchBytes(uri, onProgress));
+  const bytes = await fetchBytesWithProgress(uri, onProgress);
   if (name.toLowerCase().endsWith(".ply") && !isSplatPly(bytes)) {
     throw new Error(`${name} is a mesh, not a 3DGS file`);
   }
-  onProgress?.("Decoding");
-  return decodeSplats(bytes, name);
+  onProgress?.({ phase: hasMaterial(bytes) ? "Reading material" : "Decoding splats", fraction: null });
+  await yieldToPaint();
+  return decodeSplats(bytes, name, (phase) => onProgress?.({ phase, fraction: null }));
 }
 
-/** Promisified loader.load with normalized errors and download-progress reporting. */
+/** Promisified loader.load with normalized errors and download/decode progress reporting. */
 function load<T>(
   loader: {
     load: (
@@ -545,10 +580,20 @@ function load<T>(
   onProgress?: Progress
 ): Promise<T> {
   return new Promise<T>((resolve, reject) => {
+    onProgress?.({ phase: "Downloading", fraction: null });
     loader.load(
       uri,
       resolve,
-      onProgress ? (e) => onProgress(downloadPhase(e.loaded, e.lengthComputable ? e.total : 0)) : undefined,
+      onProgress
+        ? (e) => {
+            const total = e.lengthComputable ? e.total : 0;
+            if (total > 0 && e.loaded >= total) {
+              onProgress({ phase: "Decoding", fraction: null });
+            } else {
+              onProgress(downloadProgress(e.loaded, total));
+            }
+          }
+        : undefined,
       (err) => reject(err instanceof Error ? err : new Error(String(err)))
     );
   });
@@ -567,13 +612,15 @@ async function loadPly(
   fallbackColor: number,
   onProgress?: Progress
 ): Promise<LoadedAsset> {
-  const buffer = await fetchBytes(uri, onProgress);
-  const bytes = new Uint8Array(buffer);
+  const bytes = await fetchBytesWithProgress(uri, onProgress);
   if (isSplatPly(bytes)) {
-    onProgress?.("Decoding");
-    return buildSplatLayer(bytes, name, splatMode);
+    onProgress?.({ phase: hasMaterial(bytes) ? "Reading material" : "Decoding splats", fraction: null });
+    await yieldToPaint();
+    return buildSplatLayer(bytes, name, splatMode, onProgress);
   }
-  const geometry = plyLoader.parse(buffer);
+  onProgress?.({ phase: "Parsing PLY", fraction: null });
+  await yieldToPaint();
+  const geometry = plyLoader.parse(bytes.buffer);
   // Faces or not is what tells a mesh from a cloud, and only here is it known.
   const faces = geometry.getIndex();
   const isCloud = faces == null || faces.count === 0;
@@ -587,9 +634,10 @@ async function loadSplat(
   splatMode: SplatRenderMode,
   onProgress?: Progress
 ): Promise<LoadedAsset> {
-  const buffer = await fetchBytes(uri, onProgress);
-  onProgress?.("Decoding");
-  return buildSplatLayer(new Uint8Array(buffer), name, splatMode);
+  const bytes = await fetchBytesWithProgress(uri, onProgress);
+  onProgress?.({ phase: "Decoding splats", fraction: null });
+  await yieldToPaint();
+  return buildSplatLayer(bytes, name, splatMode, onProgress);
 }
 
 /**
@@ -619,9 +667,9 @@ async function loadNumpy(
   smoothing: number,
   onProgress?: Progress
 ): Promise<LoadedAsset> {
-  const buffer = await fetchBytes(uri, onProgress);
-  onProgress?.("Decoding");
-  const bytes = new Uint8Array(buffer);
+  const bytes = await fetchBytesWithProgress(uri, onProgress);
+  onProgress?.({ phase: "Decoding", fraction: null });
+  await yieldToPaint();
   const arrays = bare ? new Map([["tracks", readNpy(bytes)]]) : await readNpz(bytes);
   if (isChunkedObject(arrays)) {
     const chunked = decodeChunkedObject(arrays);
@@ -636,45 +684,11 @@ async function loadNumpy(
 async function buildSplatLayer(
   input: Uint8Array,
   name: string,
-  splatMode: SplatRenderMode
+  splatMode: SplatRenderMode,
+  onProgress?: Progress
 ): Promise<LoadedAsset> {
-  const cloud = await decodeSplats(input, name);
+  const cloud = await decodeSplats(input, name, (phase) => onProgress?.({ phase, fraction: null }));
   return { object: buildSplatObject(cloud, splatMode), bounds: cloud.bounds, cloud };
-}
-
-/**
- * Fetch a file's bytes, streaming download progress when the server reports a
- * `Content-Length` (it does for webview/file resources). Falls back to a plain
- * `arrayBuffer()` when there's no length or no progress callback.
- */
-async function fetchBytes(uri: string, onProgress?: Progress): Promise<ArrayBuffer> {
-  const res = await fetch(uri);
-  if (!res.ok) {
-    throw new Error(`Failed to fetch ${uri}: ${res.status} ${res.statusText}`);
-  }
-  const total = Number(res.headers.get("Content-Length")) || 0;
-  if (!onProgress || !res.body || total <= 0) {
-    return res.arrayBuffer();
-  }
-  const reader = res.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let loaded = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) {
-      break;
-    }
-    chunks.push(value);
-    loaded += value.length;
-    onProgress(downloadPhase(loaded, total));
-  }
-  const out = new Uint8Array(loaded);
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return out.buffer;
 }
 
 /** Build the right object for a parsed PLY. An uncolored *mesh* keeps the neutral

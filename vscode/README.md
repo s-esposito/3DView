@@ -46,10 +46,12 @@ area — or skip the drag and right-click the file(s) or folder in the Explorer 
 | Orbit / zoom / pan | drag / scroll / right‑drag |
 | Fly to a camera's view | click its frustum (**Esc** to exit) |
 | Cancel a video render | **Esc** |
-| Reset view | **R** |
+| Fit view | **Home** |
+| Move / rotate / scale the selected item (its gizmo) | **G** / **R** / **S**, then drag the gizmo |
+| Move a point light to the pointer | hold **L** |
 | Toggle points / frustums / images | **P** / **F** / **I** |
-| Toggle shaded / wireframe / box | **S** / **W** / **B** |
-| Toggle grid / axes / upright | **G** / **A** / **U** |
+| Toggle shaded / wireframe / box | **Shift+S** / **W** / **B** |
+| Toggle grid / axes / upright | **Shift+G** / **A** / **U** |
 | Cycle Gaussians: splats → ellipsoids → points | **E** |
 
 The **3DView** panel holds the display controls — point size, frustum size / line

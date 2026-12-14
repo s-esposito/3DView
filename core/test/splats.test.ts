@@ -5,11 +5,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
+import { Splats } from "@sparkjsdev/radix/core";
+import type { ExtSplats } from "@sparkjsdev/radix/core";
 import { PackedSplats } from "@sparkjsdev/spark";
 
 import {
+  decodeSplats,
+  hasMaterial,
+  readMaterial,
   buildSplatObject,
   swapSplatCloud,
+  unpackSplatCloud,
   SplatObject,
   MAX_ELLIPSOIDS,
   SplatCloud,
@@ -40,11 +46,7 @@ function makeCloud(
     packed: new Uint32Array(count * 4),
     packedCount: count,
     encoding: new PackedSplats().splatEncoding, // Spark's default
-    centers,
-    colors,
-    scales,
-    quats,
-    opacities,
+    unpacked: { count, centers, colors, scales, quats, opacities },
     bounds: { min: [0, 0, -(count - 1)], max: [count - 1, 2 * (count - 1), 0] },
   };
 }
@@ -144,15 +146,15 @@ test("disposeObject frees an ellipsoid mesh's per-instance buffers", () => {
 test("swapping a frame writes into the object's buffer, not the frame's", () => {
   const a = packedCloud(1, 111);
   const b = packedCloud(1, 222);
-  b.encoding = { ...b.encoding, rgbMax: 4 }; // the decoder picks one per file
+  b.encoding = { ...b.encoding!, rgbMax: 4 }; // the decoder picks one per file
   // What AssetLayer hands the object: a buffer of its own, seeded with frame A.
-  const buffer = a.packed.slice();
-  const object = new SplatObject(buffer, a.packedCount, a.encoding);
+  const buffer = a.packed!.slice();
+  const object = new SplatObject(buffer, a.packedCount, a.encoding!);
 
   assert.equal(swapSplatCloud(object, b), true);
   assert.equal(buffer[0], 222, "the object now holds frame B");
-  assert.equal(a.packed[0], 111, "frame A's decoded data is untouched");
-  assert.equal(b.packed[0], 222, "and so is frame B's");
+  assert.equal(a.packed![0], 111, "frame A's decoded data is untouched");
+  assert.equal(b.packed![0], 222, "and so is frame B's");
   assert.equal(object.packed, buffer, "still the object's own array");
   assert.equal(object.version, 1, "flagged for re-upload");
   const meta = object.data.bundles.splats.meta as { encoding: { rgbMax: number } };
@@ -161,8 +163,95 @@ test("swapping a frame writes into the object's buffer, not the frame's", () => 
 
 test("a swap is refused unless the frame fits the object exactly", () => {
   const first = packedCloud(1, 1);
-  const object = new SplatObject(first.packed, first.packedCount, first.encoding);
+  const object = new SplatObject(first.packed!, first.packedCount, first.encoding!);
   assert.equal(swapSplatCloud(object, packedCloud(2, 9)), false, "different splat count");
   assert.equal(swapSplatCloud(new THREE.Group(), packedCloud(1, 9)), false, "not a splat object");
   assert.equal(swapSplatCloud(undefined, packedCloud(1, 9)), false, "nothing to swap");
+});
+
+/** A PLY header (no body: only the header is read) with these vertex properties. */
+const plyHeader = (props: string[]) =>
+  new TextEncoder().encode(["ply", "format binary_little_endian 1.0", "element vertex 1",
+    ...props.map((p) => `property float ${p}`), "end_header", ""].join("\n"));
+
+test("a material keeps roughness, metallic and the subsurface weight, per Gaussian", async () => {
+  const names = ["x", "y", "z", "nx", "ny", "nz", "f_dc_0", "f_dc_1", "f_dc_2", "opacity", "scale_0", "scale_1",
+    "scale_2", "rot_0", "rot_1", "rot_2", "rot_3", "roughness", "metallic", "sss"];
+  const ply = (props: string[], rows: Record<string, number>[]) => {
+    const header = new TextEncoder().encode(["ply", "format binary_little_endian 1.0", `element vertex ${rows.length}`,
+      ...props.map((p) => `property float ${p}`), "end_header", ""].join("\n"));
+    const bytes = new Uint8Array(header.length + rows.length * props.length * 4);
+    bytes.set(header);
+    const view = new DataView(bytes.buffer, header.length);
+    rows.forEach((row, i) => props.forEach((p, j) => view.setFloat32((i * props.length + j) * 4, row[p] ?? 0, true)));
+    return bytes;
+  };
+  const rows = [
+    { nz: -1, rot_0: 1, roughness: 0.2, metallic: 1, sss: 0 },
+    { nz: -1, rot_0: 1, roughness: 0.6, metallic: 0, sss: 0.4 },
+    { nz: -1, rot_0: 1, roughness: 1, metallic: 0, sss: 1.5 }, // out of range: clamped
+  ];
+  const data = await readMaterial(ply(names, rows));
+  const pbr = rows.map((_, i) => Splats.loadPbr(data.bundles.extSplats as ExtSplats, i, Splats.makePbr()));
+  assert.deepEqual(pbr.map((p) => p.metallic), [1, 0, 0]);
+  assert.deepEqual(pbr.map((p) => Math.round(p.roughness * 10) / 10), [0.2, 0.6, 1]);
+  assert.deepEqual([...data.bundles.subsurface.channels.weight.data.slice(0, 3)], [0, 102, 255]);
+  // Without the property every weight is 0, the bundle still there for the shader.
+  const none = await readMaterial(ply(names.slice(0, -1), rows));
+  assert.deepEqual([...none.bundles.subsurface.channels.weight.data.slice(0, 3)], [0, 0, 0]);
+});
+
+test("a PLY carries a material when it declares roughness or metallic, not for its normals alone", () => {
+  const gs = ["x", "y", "z", "nx", "ny", "nz", "f_dc_0", "f_dc_1", "f_dc_2", "opacity"];
+  assert.equal(hasMaterial(plyHeader(gs)), false); // a plain 3DGS file: zero normals
+  assert.equal(hasMaterial(plyHeader([...gs, "roughness", "sss"])), true);
+  assert.equal(hasMaterial(plyHeader([...gs, "metallic"])), true);
+  assert.equal(hasMaterial(plyHeader([...gs, "roughness_scale"])), false);
+  assert.equal(hasMaterial(new TextEncoder().encode("solid cube\nfacet normal 0 0 1")), false);
+});
+
+test("decodeSplats decodes material PLYs in a single pass with lazy CPU unpacking", async () => {
+  const names = [
+    "x", "y", "z", "nx", "ny", "nz", "f_dc_0", "f_dc_1", "f_dc_2", "opacity",
+    "scale_0", "scale_1", "scale_2", "rot_0", "rot_1", "rot_2", "rot_3",
+    "roughness", "metallic", "sss",
+  ];
+  const rows: Record<string, number>[] = [
+    { x: -1, y: 2, z: 0.5, nz: -1, opacity: 4, scale_0: -2, scale_1: -2, scale_2: -2, rot_0: 1, roughness: 0.3, metallic: 0, sss: 0.5 },
+    { x: 3, y: -4, z: 1.5, nz: -1, opacity: 4, scale_0: -1, scale_1: -1, scale_2: -1, rot_0: 1, roughness: 0.8, metallic: 1, sss: 0 },
+  ];
+  const header = new TextEncoder().encode(
+    ["ply", "format binary_little_endian 1.0", `element vertex ${rows.length}`,
+      ...names.map((p) => `property float ${p}`), "end_header", ""].join("\n")
+  );
+  const bytes = new Uint8Array(header.length + rows.length * names.length * 4);
+  bytes.set(header);
+  const view = new DataView(bytes.buffer, header.length);
+  rows.forEach((row, i) => names.forEach((p, j) => view.setFloat32((i * names.length + j) * 4, row[p] ?? 0, true)));
+
+  const phases: string[] = [];
+  const cloud = await decodeSplats(bytes, "mat.ply", (p) => phases.push(p));
+  assert.deepEqual(phases, ["Reading material"], "skips Spark decode on material PLYs");
+  assert.equal(cloud.packed, undefined, "no duplicate Spark packed buffer allocated");
+  assert.equal(cloud.unpacked, undefined, "CPU arrays are not unpacked until requested");
+  assert.equal(cloud.count, 2);
+  assert.deepEqual(cloud.bounds, { min: [-1, -4, 0.5], max: [3, 2, 1.5] });
+
+  // Splatting mode uses material directly without triggering lazy unpack.
+  const splatObj = buildSplatObject(cloud, "splatting");
+  assert.ok(splatObj instanceof SplatObject);
+  assert.equal(splatObj.lit, true);
+  assert.equal(cloud.unpacked, undefined, "splatting mode keeps CPU arrays unallocated");
+
+  // Points & ellipsoids trigger lazy unpack once and cache the result.
+  const pts = buildSplatObject(cloud, "points");
+  assert.ok(pts instanceof PointCloud);
+  assert.equal(pts.count, 2);
+  assert.ok(cloud.unpacked != null, "points mode materializes unpacked arrays");
+  const firstUnpacked = cloud.unpacked;
+  assert.equal(unpackSplatCloud(cloud), firstUnpacked, "cached on subsequent calls");
+
+  const ellipsoids = buildSplatObject(cloud, "ellipsoids") as THREE.InstancedMesh;
+  assert.equal(ellipsoids.isInstancedMesh, true);
+  assert.equal(ellipsoids.count, 2);
 });

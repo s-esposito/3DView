@@ -21,6 +21,9 @@ export interface HostBridge {
    *  the way to bring a model and its images in where the browser's picker can't
    *  select a folder (phones). Absent means no, and the "+" menu doesn't offer it. */
   readonly opensArchives?: boolean;
+  /** Whether this host persists lights across panel recreates via `syncLights` messages
+   *  (VS Code). Absent means no. */
+  readonly syncsLights?: boolean;
   /** The viewer's configuration at startup (messages.ts ViewerConfig), applied before anything
    *  is drawn; a `configure` message changes it later. */
   readonly config?: ViewerConfig;

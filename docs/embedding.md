@@ -19,7 +19,7 @@ message and event is listed here (a test fails if one is missing).
 5. [Configuration](#configuration): how it looks, the UI, what a person may do
 6. [Messages](#messages): page → viewer
 7. [Events and replies](#events-and-replies): viewer → page
-8. [Recipes](#recipes)
+8. [Recipes](#recipes): a gallery, a demo scene as a manifest, live poses, thumbnails, clicks
 9. [Migrating from 1.x](#migrating-from-1x)
 
 ## Quick start
@@ -153,6 +153,7 @@ parameters can repeat, and items are added in the order of their parameters.
 
 | Parameter | Value | Example |
 |-----------|-------|---------|
+| `manifest` | a scene manifest JSON URL (relative URIs inside resolve against the manifest's URL) | `manifest=https://x.org/marble/scene.json` |
 | `asset` | a file URL: one item | `asset=https://x.org/mug.glb` |
 | `colmap` | a COLMAP model folder URL (`.bin` files): one item | `colmap=https://x.org/desk/sparse/0` |
 | `sequence` | file URLs, comma-separated: one item with a timeline | `sequence=https://x.org/f0.ply,https://x.org/f1.ply` |
@@ -193,6 +194,7 @@ resolves when the viewer is ready.
 | Option | Type | |
 |--------|------|-|
 | `config` | [Configuration](#configuration) | applied before the first frame |
+| `manifest` | string | URL of a scene manifest JSON to load (URIs inside resolve against the manifest's URL) |
 | `items` | [Item](#items)`[]` | added at once; watch `itemLoaded` / `itemFailed` for them |
 | `view` | `{ position: [x,y,z], target: [x,y,z] }` | the starting camera, [scene frame](#the-scenes-frame) |
 | `src` | string | another embed.html to load (self-hosting) |
@@ -222,6 +224,8 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `setTransform(id, matrix, node?)` | places an item (or a named node of a glTF) |
 | `setItemVisible(id, visible)` | shows / hides an item |
 | `setItemLabel(id, label)` | renames an item |
+| `addLight(id, light?)`, `setLight(id, params)` | add a point light, change its parameters (API 2) |
+| `setMaterial(id, params)` | change a lit splat item's material parameters (`wrap`, API 2) |
 | `selectItem(id \| null)` | selects an item, or nothing |
 | `setFrame(id, frame)` | shows a sequence's frame |
 | `setPlaying(id, playing)` | plays / pauses a sequence |
@@ -248,7 +252,9 @@ field left out keeps its value; at startup that is the preset's, else the full U
 | `preset` | `"full"` \| `"presentation"` | `"full"` | applied first, then the other fields. `full`: every panel and control, as in VS Code. `presentation`: a showcase: only the Scene panel, no footer; selecting, editing and physics off; grid, axes and box hidden |
 | `theme` | `"light"` \| `"dark"` \| `"dim"` | `"dark"` | the UI's and viewport's colours |
 | `background` | CSS colour \| `null` | `null` | the viewport's background; `null` = the theme's |
-| `show` | `{ grid, axes, box, points, frustums, images, shaded, wireframe }`, each boolean | all on but `wireframe` | helpers and display switches |
+| `show` | `{ grid, axes, box, points, frustums, images, shaded, wireframe, studio }`, each boolean | all on but `wireframe` | helpers and display switches |
+| `ambient` | number | `0.6` | scene-wide ambient lighting strength (mesh environment intensity & material splat ambient) |
+| `toneMapping` | `"none"` \| `"aces"` | `"none"` | scene-wide tone mapping applied identically to meshes and material splats |
 | `upright` | boolean | `true` | show +y up (the scene turned 180° about x) or the raw COLMAP frame |
 | `splatMode` | `"splatting"` \| `"ellipsoids"` \| `"points"` | `"splatting"` | how Gaussian splats are drawn |
 | `ui.panels` | `("scene" \| "display" \| "physics" \| "capture")[]` \| `false` | all four | the icon rail's panels, in order; `false`: no rail, no panels |
@@ -305,7 +311,7 @@ A failed fetch is answered by `itemFailed`.
 { "type": "addReconstruction", "id": "desk", "label": "desk", "data": { "...": "a parsed ModelData" } }
 ```
 
-A model the host parsed itself (the VS Code extension does). Pages want `loadColmap`.
+A model the host parsed itself (the VS Code extension does), with an optional `source` tooltip. Pages want `loadColmap`.
 
 #### `addGroup`
 
@@ -344,6 +350,52 @@ A hidden physics item also leaves the simulation.
 ```json
 { "type": "setItemLabel", "id": "mug", "label": "The mug" }
 ```
+
+#### `addLight`
+
+API 2. A point light, as a scene item: moved by `setTransform` (or its gizmo), hidden, renamed
+and removed like any other. Lights shade meshes, splat ellipsoids, and splats whose file carries a
+material: a PLY that declares `roughness` or `metallic` per Gaussian, beside its normal `nx ny nz`
+(in `"splatting"` mode), and optionally a subsurface weight `sss` (0 to 1: a warm glow that wraps
+past the shadow line, as in marble, wax or skin; none on metals). Material splats take their file
+colours as albedo, shaded by their normal, roughness and metallic (GGX), per Gaussian and without
+shadows; the built-in Studio lights (`show.studio`, on by default) illuminate meshes and material
+splats alike, and point light items add on top. Up to four lights shine at once.
+
+```json
+{ "type": "addLight", "id": "key", "label": "Key", "position": [-0.2, -0.1, -0.5],
+  "color": "#ffc98b", "intensity": 1.3 }
+```
+
+| Field | Default | |
+|-------|---------|-|
+| `position` | above the scene, toward the camera | in the scene's frame |
+| `color` | `"#ffffff"` | any CSS colour |
+| `intensity` | `3` | how much light it casts on the scene's centre, whatever the scene's units |
+
+A person adds one from the Scene panel's "+" menu, edits it in its Inspector, and holding L
+moves the selected light (else the first) to the pointer.
+
+#### `setLight`
+
+API 2. Change a light's parameters: the fields given merge in. Not a light: ignored.
+
+```json
+{ "type": "setLight", "id": "key", "intensity": 2 }
+```
+
+#### `setMaterial`
+
+API 2. Change a lit splat item's material parameters. Non-asset or unknown ids are ignored; may
+arrive while the asset is still loading.
+
+```json
+{ "type": "setMaterial", "id": "marble", "wrap": 0.42 }
+```
+
+| Field | Default | |
+|-------|---------|-|
+| `wrap` | `0` | how far diffuse light wraps past the shadow line, softening it as in a translucent material (about `0.4` for marble, wax, skin) |
 
 #### `selectItem`
 
@@ -525,12 +577,15 @@ The selection changed: by a click, by `selectItem`, or to `null` when the select
 ```
 
 The reply to `getState`.
-- `items[].type`: `reconstruction`, `sequence`, `mesh`, `splats`, `points`, `tracks` or `physics`
+- `items[].type`: `reconstruction`, `sequence`, `mesh`, `splats`, `points`, `tracks`, `physics` or `light`
   (a breakable object).
 - `items[].matrix`: row-major, as `setTransform` takes it.
 - `items[].physics`: `null` for an item that cannot take part.
 - `camera`: in the [scene's frame](#the-scenes-frame), as `setView` takes it.
 - `physics`: `{ "running": boolean }`, or `null` while no item is in the physics.
+
+`items[]` also carries `light: { color, intensity }` on `"light"` items and `material: { wrap }`
+on lit splat items (API 2). `config` includes `show.studio`, `ambient` and `toneMapping`.
 
 #### `captured`
 
@@ -554,6 +609,7 @@ the 3DView web app. A page embedding the viewer does not need them.
 | `requestAdd` `{ kind }` | to host | the person chose "+" in the Scene panel; the host opens its file picker |
 | `openUris` `{ uris }` | to host | files dropped as paths; sent only when the bridge has `opensUris` |
 | `saveFile` `{ suggestedName, data }` | to host | a capture to save; sent only when the bridge has `savesFiles` |
+| `syncLights` `{ lights }` | to host | current scene lights to replay on panel recreate; sent only when the bridge has `syncsLights` |
 
 ## Recipes
 
@@ -570,6 +626,45 @@ async function show(url, view) {
   current = await viewer.add({ url });
 }
 ```
+
+### A demo scene as a manifest
+
+A whole scene (its look, the viewpoint, the content, the lights) fits in one JSON file: the
+messages that build it, in order, under `sources`. Open it directly with
+`embed.html?manifest=<url>` or `ThreeDView.mount("#viewer", { manifest: "scenes/marble.json" })`,
+or play it yourself one message at a time:
+
+```json
+{
+  "sources": [
+    { "type": "configure", "id": "look", "theme": "dark", "background": "#000000",
+      "show": { "studio": false }, "ambient": 0.1, "toneMapping": "aces" },
+    { "type": "setView", "id": "view", "position": [0, 0, -1.05], "target": [0, 0, -0.15] },
+    { "type": "addAsset", "id": "marble", "label": "Marble",
+      "asset": { "uri": "marble.ply", "name": "marble.ply" } },
+    { "type": "setMaterial", "id": "marble", "wrap": 0.42 },
+    { "type": "addLight", "id": "key", "label": "Key light", "position": [-0.21, -0.12, -0.5],
+      "color": "#ffc98b", "intensity": 1.3 }
+  ]
+}
+```
+
+```js
+const viewer = await ThreeDView.mount("#viewer");
+const { sources } = await (await fetch("scenes/marble.json")).json();
+for (const msg of sources) viewer.send(msg);   // or window.postMessage(msg, "*") with the bundle
+```
+
+- **Any message goes**: every entry is one of the [Messages](#messages), exactly as posted.
+  Put `configure` and `setView` first: the first item to load is framed by that view.
+- **Every entry has an `id`**. Items need one anyway; on `configure` and `setView` the viewer
+  ignores it, but it lets a page that re-reads the file post only the entries it has not posted
+  yet, so a scene can GROW while it is shown (a computation appending its results), without
+  reloading the viewer or losing the viewpoint a person set.
+- **URIs** resolve against the **manifest's** URL when loaded via `manifest=` / `mount({ manifest })`
+  (so a scene JSON and its files side by side stay portable), or against the page when posted
+  manually ([Files and CORS](#files-and-cors)).
+- A scene using lights needs API 2 (check `apiVersion`).
 
 ### Live poses from a computation
 

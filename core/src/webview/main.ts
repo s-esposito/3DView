@@ -19,6 +19,7 @@ import { ensureStyles } from "./ui/styles";
 import { isTouchOnly } from "./ui/components";
 import { loadColmapFromUrls } from "./colmapLoader";
 import { installDropZone } from "./dropZone";
+import { LoadingTracker, type ProgressCallback } from "./loadingTracker";
 
 // The host (VS Code or PyCharm/JCEF) installs `window.__viewerHost` before this
 // bundle runs; we never reference a host-specific API directly.
@@ -26,6 +27,8 @@ const host = getHostBridge();
 const status = document.getElementById("status")!;
 /** Whether the overlay shows an error: an empty scene keeps it rather than its hint. */
 let errorShown = false;
+/** Concurrent loading tracker: keeps the progress bar up until every in-flight load finishes. */
+const loading = new LoadingTracker();
 
 ensureStyles();
 const viewer = new Viewer();
@@ -47,14 +50,31 @@ viewer.onSelect = (cam) => {
   }
 };
 
-// Content changes re-render the panel and refresh the status line.
+// Content changes re-render the panel, refresh the status line, and sync lights to hosts
+// that replay them across panel recreates (VS Code).
+let lastSyncedLights = "";
 viewer.onChange = () => {
   panel.render();
   updateStatus();
+  if (host.syncsLights) {
+    const lights = viewer.savedLights();
+    const key = JSON.stringify(lights);
+    if (key !== lastSyncedLights) {
+      lastSyncedLights = key;
+      host.postMessage({ type: "syncLights", lights });
+    }
+  }
 };
 viewer.onError = (message) => showError(message);
-// Async loaders report their phase (download %, "Decoding…") here.
-viewer.onProgress = (message) => showStatus(message, true);
+// Async loaders report structured progress (phase + optional 0..1 fraction + byte detail).
+viewer.onProgress = (id, label, update) => {
+  if (update) {
+    loading.update(id, update, label);
+  } else {
+    loading.done(id);
+  }
+  updateStatus();
+};
 
 // Playback moves a temporal item's playhead; the panel updates that one slider in
 // place (a re-render would rebuild it several times a second, losing any drag).
@@ -165,6 +185,11 @@ window.addEventListener("keydown", (e) => {
     panel.render();
     return;
   }
+  // Held, L moves a light (the selected one, else the first) to the pointer.
+  if (key === "l") {
+    if (!e.repeat) viewer.setPlacingLight(true);
+    return;
+  }
   const toggle = TOGGLE_KEYS[key];
   if (toggle) {
     viewer.toggleGlobal(toggle);
@@ -172,17 +197,21 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
-/** The overlay's message node, and the shape (spinner? Cancel?) it was built for. It
- *  is updated in place while the shape holds: a video render reports every frame,
- *  and rebuilding would swap the Cancel button out from under a finger mid-tap. */
+window.addEventListener("keyup", (e) => {
+  if (e.key.toLowerCase() === "l") viewer.setPlacingLight(false);
+});
+window.addEventListener("blur", () => viewer.setPlacingLight(false)); // a keyup it never sees
+
+/** The overlay's message + progress-bar nodes, and the shape (busy? Cancel?) it was built for.
+ *  Updated in place while the shape holds so progress ticks animate smoothly without rebuilding
+ *  the Cancel button out from under a pointer. */
 let statusText: HTMLSpanElement | undefined;
+let statusFill: HTMLSpanElement | undefined;
 let statusShape = "";
 
-/** Show the centered overlay. When `busy`, prefix an animated spinner (the work
- *  runs off the main thread — e.g. a fetch or the Spark decode worker — so it
- *  keeps spinning, signalling progress even without a percentage). While a video
- *  renders it carries a Cancel button — the one way to stop it without a keyboard. */
-function showStatus(message: string, busy = false) {
+/** Show the status overlay. When `busy`, renders a sleek glass card with a spinner, phase text,
+ *  and a progress bar (determinate when `fraction` is 0..1, animated indeterminate when null). */
+function showStatus(message: string, busy = false, fraction: number | null = null) {
   errorShown = false;
   status.style.display = "flex";
   const cancellable = viewer.isRenderingVideo;
@@ -190,36 +219,72 @@ function showStatus(message: string, busy = false) {
   if (!statusText || shape !== statusShape) {
     statusShape = shape;
     status.replaceChildren();
-    const wrap = document.createElement("span");
-    wrap.className = "viewer-status";
+    const wrap = document.createElement("div");
+    wrap.className = busy ? "viewer-status busy" : "viewer-status";
+    const row = document.createElement("div");
+    row.className = "viewer-status-row";
     if (busy) {
       const spinner = document.createElement("span");
       spinner.className = "viewer-spinner";
-      wrap.append(spinner);
+      row.append(spinner);
     }
     statusText = document.createElement("span");
-    wrap.append(statusText);
+    statusText.className = "viewer-status-text";
+    row.append(statusText);
     if (cancellable) {
       const cancel = document.createElement("button");
       cancel.type = "button";
       cancel.className = "viewer-status-cancel";
       cancel.textContent = isTouchOnly() ? "Cancel" : "Cancel (Esc)";
       cancel.addEventListener("click", () => viewer.cancelVideo());
-      wrap.append(cancel);
+      row.append(cancel);
+    }
+    wrap.append(row);
+    if (busy) {
+      const track = document.createElement("div");
+      track.className = "viewer-progress";
+      track.setAttribute("role", "progressbar");
+      track.setAttribute("aria-valuemin", "0");
+      track.setAttribute("aria-valuemax", "100");
+      statusFill = document.createElement("span");
+      statusFill.className = "viewer-progress-fill";
+      track.append(statusFill);
+      wrap.append(track);
+    } else {
+      statusFill = undefined;
     }
     status.append(wrap);
   }
   statusText.textContent = message;
+  if (statusFill) {
+    const track = statusFill.parentElement!;
+    if (fraction === null) {
+      statusFill.classList.add("indeterminate");
+      statusFill.style.width = "";
+      track.removeAttribute("aria-valuenow");
+    } else {
+      const pct = Math.round(fraction * 1000) / 10;
+      statusFill.classList.remove("indeterminate");
+      statusFill.style.width = `${pct}%`;
+      track.setAttribute("aria-valuenow", String(Math.round(pct)));
+    }
+  }
 }
 
 function showError(message: string) {
+  loading.done("host");
   showStatus(`Error: ${message}`);
   errorShown = true;
 }
 
-/** Hide the overlay once the scene has content; otherwise show the empty-scene hint, where the
- *  person can add something (interaction.edit), unless an error says why it is empty. */
+/** Keep the progress bar visible whenever any load is in flight; otherwise hide once the scene
+ *  has content, or show the empty-scene hint (unless an error says why it is empty). */
 function updateStatus() {
+  const active = loading.summary();
+  if (active) {
+    showStatus(active.text, true, active.fraction);
+    return;
+  }
   const empty = viewer.getState().items.length === 0;
   if (empty && errorShown) {
     return;
@@ -237,25 +302,31 @@ function updateStatus() {
 function handleHostMessage(msg: HostToWebview) {
   switch (msg.type) {
     case "loading":
-      showStatus(msg.message, true);
+      loading.start("host", "", msg.message, null);
+      updateStatus();
       break;
     case "addReconstruction":
+      loading.done("host");
       viewer.addReconstruction(msg.id, msg.label, msg.data, msg.source); // fires onChange
       break;
     case "addAsset":
-      showStatus(`Loading ${msg.label}`, true);
-      viewer.addAsset(msg.id, msg.label, msg.asset.uri, msg.asset.name); // async; onChange/onError
+      loading.done("host");
+      viewer.addAsset(msg.id, msg.label, msg.asset.uri, msg.asset.name); // async; onProgress/onChange/onError
       break;
     case "loadColmap":
+      loading.done("host");
       // The host hands us URLs (not parsed data); fetch + parse in-browser, then
       // converge on the same addReconstruction path the inline `data` case uses.
       loadColmapModel(msg);
       break;
     case "addGroup":
+      loading.done("host");
       // Several items from one user action — ask once what they are.
       void addItems(msg.id, msg.label, msg.members, msg.grouping);
       break;
     case "chooseColmap":
+      loading.done("host");
+      updateStatus();
       // Several models found (e.g. sparse/0, sparse/1); let the user pick which to
       // load. Unselected models' trio URLs are freed so dropped/demo blobs aren't
       // left pinned. (imageUrls are shared across models + needed lazily — see below.)
@@ -302,6 +373,21 @@ function handleHostMessage(msg: HostToWebview) {
     case "setItemLabel":
       viewer.renameItem(msg.id, msg.label);
       break;
+    case "addLight": {
+      const { type: _type, ...light } = msg;
+      viewer.addLight(light);
+      break;
+    }
+    case "setLight": {
+      const { type: _type, id, ...params } = msg;
+      viewer.setLight(id, params);
+      break;
+    }
+    case "setMaterial": {
+      const { type: _type, id, ...params } = msg;
+      viewer.setMaterial(id, params);
+      break;
+    }
     case "selectItem":
       viewer.selectItem(msg.id);
       break;
@@ -392,12 +478,25 @@ async function toFrame(m: AddItem): Promise<TemporalFrame | undefined> {
   if (m.type === "addReconstruction") {
     return { kind: "reconstruction", id, label, data: m.data, source: m.source };
   }
-  showStatus(`Loading ${label}`, true);
+  loading.start(id, label, "Loading", null);
+  updateStatus();
   try {
-    return { kind: "reconstruction", id, label, data: await loadColmapData(m), source: m.source };
+    return {
+      kind: "reconstruction",
+      id,
+      label,
+      data: await loadColmapData(m, (u) => {
+        loading.update(id, u, label);
+        updateStatus();
+      }),
+      source: m.source,
+    };
   } catch (err) {
     showError(err instanceof Error ? err.message : String(err));
     return undefined;
+  } finally {
+    loading.done(id);
+    updateStatus();
   }
 }
 
@@ -425,19 +524,29 @@ function nextGroupId(): string {
  * frustum textures load lazily and re-fetch after eviction (and the map is shared
  * across a chooser's models).
  */
-function loadColmapData(m: ColmapModelRef) {
-  return loadColmapFromUrls(m.urls, m.format, m.imageBaseUrl, m.imageUrls).finally(() =>
+function loadColmapData(m: ColmapModelRef, onProgress?: ProgressCallback) {
+  return loadColmapFromUrls(m.urls, m.format, m.imageBaseUrl, m.imageUrls, onProgress).finally(() =>
     revokeColmapTrio(m.urls)
   );
 }
 
 /** Fetch + parse a URL-served COLMAP model and add it to the scene. */
 function loadColmapModel(m: ColmapModelRef) {
-  showStatus(`Loading ${m.label}`, true);
+  loading.start(m.id, m.label, "Loading", null);
+  updateStatus();
   viewer.expectItem(m.id); // removable while it is fetched
-  loadColmapData(m)
-    .then((data) => viewer.addReconstruction(m.id, m.label, data, m.source))
-    .catch((err) => viewer.fail(m.id, err instanceof Error ? err.message : String(err)));
+  loadColmapData(m, (u) => {
+    loading.update(m.id, u, m.label);
+    updateStatus();
+  })
+    .then(
+      (data) => viewer.addReconstruction(m.id, m.label, data, m.source),
+      (err) => viewer.fail(m.id, err instanceof Error ? err.message : String(err))
+    )
+    .finally(() => {
+      loading.done(m.id);
+      updateStatus();
+    });
 }
 
 function revokeColmapTrio(urls: { cameras: string; images: string; points3d: string }) {

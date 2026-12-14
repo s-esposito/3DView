@@ -6,7 +6,9 @@
 // the Viewer: they read `getState()` to render and call Viewer setters on interaction; the
 // Viewer owns all state.
 import type { Viewer, ViewerState, SceneItem, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
-import type { PanelName } from "../../shared/messages";
+import type { LightParams, PanelName, ToneMappingMode } from "../../shared/messages";
+import { DEFAULT_LIGHT, type LightSettings } from "../lightLayer";
+import { DEFAULT_AMBIENT, TONE_MAPPING_MODES } from "../lighting";
 import type { PhysicsPreset } from "../physics/run";
 import { EARTH_GRAVITY } from "../physics/sim";
 import { DEFAULT_FOV } from "../cameraInteraction";
@@ -57,6 +59,7 @@ const TYPE_ICONS: Record<ItemType, string> = {
   points: `<svg ${TYPE_SVG}><circle cx="6" cy="8" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="17" cy="10" r="1"/><circle cx="8" cy="15" r="1"/><circle cx="14" cy="17" r="1"/><circle cx="19" cy="18" r="1"/></svg>`,
   tracks: `<svg ${TYPE_SVG}><path d="M4 18c4-10 8 2 15-10"/><circle cx="19.5" cy="7.5" r="1.5"/></svg>`,
   physics: `<svg ${TYPE_SVG}><circle cx="12" cy="8" r="4"/><path d="M4 20h16M9 14.5l-1 2.5M15 14.5l1 2.5M12 15v2.5"/></svg>`,
+  light: `<svg ${TYPE_SVG}><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/></svg>`,
 };
 
 // Play / pause, for a temporal item's timeline and the playback bar.
@@ -295,6 +298,31 @@ export class ControlPanel {
     }
     toggles.append(toggle("Grid", "Shift+G", "grid", s.grid), toggle("Axes", "A", "axes", s.axes));
     body.append(section("Show", [toggles]));
+
+    // Lighting — scene-wide lighting switches (Studio rig + ambient + tone mapping).
+    const lighting = document.createElement("div");
+    lighting.className = "viewer-toggles";
+    lighting.append(checkbox("Studio lights", s.studio, (v) => this.viewer.setGlobal("studio", v)));
+    const tmCopy: Record<ToneMappingMode, { label: string; title: string }> = {
+      none: { label: "None", title: "No tone mapping (sRGB clamp at 1.0)" },
+      aces: { label: "ACES", title: "ACES filmic tone mapping across meshes and material splats" },
+    };
+    const tmRow = document.createElement("div");
+    tmRow.className = "viewer-row";
+    const tmLabel = document.createElement("span");
+    tmLabel.className = "viewer-label";
+    tmLabel.textContent = "Tone mapping";
+    tmRow.append(
+      tmLabel,
+      choiceRow(TONE_MAPPING_MODES.map((value) => ({ value, ...tmCopy[value] })), s.toneMapping, (m) =>
+        this.viewer.setToneMapping(m)
+      )
+    );
+    body.append(section("Lighting", [
+      lighting,
+      slider("Ambient", 0, 2, 0.05, s.ambient, (v) => this.viewer.setAmbient(v), { reset: DEFAULT_AMBIENT }),
+      tmRow,
+    ]));
 
     // Meshes — how mesh assets are drawn (two independent switches).
     if (s.hasAssets) {
@@ -709,6 +737,8 @@ export class ControlPanel {
       // Every asset in a folder, as one temporal item — a per-frame capture, and the
       // way in where a host's file dialog can't select several files at once.
       { label: "Asset folder", onClick: () => this.viewer.requestAdd("assetFolder") },
+      // Needs no file: a point light for splats that carry a material.
+      { label: "Light", onClick: () => this.viewer.addLight({ select: true }) },
     ]);
   }
 
@@ -763,6 +793,13 @@ export class ControlPanel {
       }
 
       row.append(this.visibilityToggle(item), label, kind);
+      if (item.lightDimmed) {
+        const dimmed = document.createElement("span");
+        dimmed.className = "kind temporal";
+        dimmed.textContent = "off";
+        dimmed.title = "At most 4 visible lights shine at once — hide another light to turn this one on";
+        row.append(dimmed);
+      }
       if (item.frameCount > 0) {
         // What marks an item as temporal in the Scene list.
         const frames = document.createElement("span");
@@ -814,19 +851,43 @@ export class ControlPanel {
     head.append(name, what);
     const gizmo = choiceRow(GIZMO_MODES.map((g) => ({ ...g, title: `${g.title} (${g.key})` })), s.gizmoMode,
       (m) => this.viewer.setGizmoMode(m));
+    const gizmoButtons = gizmo.querySelectorAll<HTMLButtonElement>("button");
+    if (s.rotateLocked) {
+      gizmoButtons[1].disabled = true;
+      gizmoButtons[1].title = "A point light has no orientation";
+    }
     if (s.scaleLocked) {
-      const scale = gizmo.querySelector<HTMLButtonElement>("button:last-child")!;
-      scale.disabled = true;
-      scale.title = "A breakable object's welds are calibrated to its size: turn its physics Off to scale it";
+      gizmoButtons[2].disabled = true;
+      gizmoButtons[2].title = item.kind === "light"
+        ? "A point light has no size"
+        : "A breakable object's welds are calibrated to its size: turn its physics Off to scale it";
     }
     wrap.append(head);
     if (s.interaction.edit) {
-      wrap.append(section("Placement", [gizmo, this.buildTransformEditor(item, s.positionStep, s.scaleLocked)]));
+      wrap.append(section("Placement", [gizmo, this.buildTransformEditor(item, s.positionStep, s.rotateLocked, s.scaleLocked)]));
+    }
+    if (item.light && s.interaction.edit) {
+      wrap.append(this.buildLightSection(item.id, item.light));
+    }
+    if (item.material && s.interaction.edit) {
+      wrap.append(section("Material", [
+        slider("Translucency", 0, 1, 0.01, item.material.wrap, (v) => this.viewer.setMaterial(item.id, { wrap: v }), { reset: 0 }),
+      ]));
     }
     if (item.physics && s.interaction.physics) {
       wrap.append(this.buildPhysicsSection(item, s.physics?.objects.find((o) => o.id === item.id)));
     }
     return wrap;
+  }
+
+  /** A light's own parameters (lightLayer.ts); hold L to move it to the pointer. */
+  private buildLightSection(id: string, light: LightSettings): HTMLElement {
+    const set = (params: LightParams) => this.viewer.setLight(id, params);
+    const hex = (n: number) => "#" + n.toString(16).padStart(6, "0");
+    return section("Light", [
+      colorRow("Colour", light.color, (c) => set({ color: hex(c) })),
+      slider("Intensity", 0, 10, 0.1, light.intensity, (v) => set({ intensity: v }), { reset: DEFAULT_LIGHT.intensity }),
+    ]);
   }
 
   /**
@@ -888,7 +949,7 @@ export class ControlPanel {
    * the scene. Edits go straight to the Viewer and update nothing else in the panel,
    * so a field keeps focus while it is being typed in or nudged.
    */
-  private buildTransformEditor(item: SceneItem, positionStep: number, scaleLocked: boolean): HTMLElement {
+  private buildTransformEditor(item: SceneItem, positionStep: number, rotateLocked: boolean, scaleLocked: boolean): HTMLElement {
     const wrap = document.createElement("div");
     wrap.className = "viewer-xform";
 
@@ -905,9 +966,9 @@ export class ControlPanel {
       vectorRow("Position", item.transform.position, positionStep, (v) =>
         this.viewer.setItemTransform(item.id, { position: v })
       ),
-      vectorRow("Rotation°", item.transform.rotation, 1, (v) =>
+      lockable(vectorRow("Rotation°", item.transform.rotation, 1, (v) =>
         this.viewer.setItemTransform(item.id, { rotation: v })
-      ),
+      ), rotateLocked),
       lockable(vectorRow("Scale", item.transform.scale, 0.1, (v) =>
         this.viewer.setItemTransform(item.id, { scale: v })
       ), scaleLocked),
@@ -1081,6 +1142,7 @@ const ITEM_TYPE_LABELS: Record<ItemType, string> = {
   points: "Point cloud",
   tracks: "Point tracks",
   physics: "Breakable object (physics)",
+  light: "Point light",
 };
 
 /** What a Scene item is, for the Inspector: its type and, where known, its size. */
@@ -1101,6 +1163,10 @@ function sceneSummary(s: ViewerState): string {
   }
   if (assets) {
     parts.push(`${assets} asset${assets > 1 ? "s" : ""}`);
+  }
+  const lights = s.items.filter((i) => i.kind === "light").length;
+  if (lights) {
+    parts.push(`${lights} light${lights > 1 ? "s" : ""}`);
   }
   return parts.join(" · ") || "Empty scene";
 }

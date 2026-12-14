@@ -25,6 +25,13 @@ and a **browser demo**, over one shared core.
   renderer, sorted per viewpoint with spherical harmonics; **Ellipsoids** — each
   Gaussian as a solid oriented ellipsoid, to see the primitives as data; and
   **Points** — bare centers, the cheap fallback for huge scenes.
+  **Relighting**: a splat `.ply` that carries a material per Gaussian (`roughness` and/or
+  `metallic` beside its normal `nx ny nz`, and optionally a subsurface weight `sss`) is
+  shaded by the scene's **Studio lights**, **environment reflections**, and **point lights**
+  alike (with **Ambient** and **Tone mapping** in Display → **Lighting**), its colours taken as
+  albedo. A light is a scene item like any other (moved with its gizmo,
+  hidden, renamed, removed) and illuminates meshes, ellipsoids, and material splats; "+" → **Light** adds one, its Inspector sets its colour and
+  intensity, a lit splat's Inspector sets **Translucency** (`wrap`), and holding **L** moves the selected light to the pointer. Per Gaussian, no shadows yet.
   A point cloud that carries no colors of its own is drawn in a color from a shared
   palette — a different one per scene item, so several clouds stay tellable apart —
   and the **Point size** slider sizes every cloud in the scene, COLMAP's included.
@@ -87,7 +94,7 @@ and a **browser demo**, over one shared core.
 [Releases](https://github.com/s-esposito/3DView/releases) page and install it:
 
 ```bash
-code --install-extension 3dview-2.0.2.vsix --force
+code --install-extension 3dview-2.1.0.vsix --force
 ```
 
 **From source:**
@@ -140,6 +147,7 @@ flush the ten-entry list).
 | Toggle shaded / wireframe / box | **Shift+S** / **W** / **B** |
 | Toggle grid / axes / upright | **Shift+G** / **A** / **U** |
 | Cycle Gaussians: splats → ellipsoids → points | **E** |
+| Move a point light to the pointer | hold **L** |
 
 ## Embedding in a web page
 
@@ -151,7 +159,8 @@ Put a model on any page with an iframe, no JavaScript:
 ```
 
 or drive it from the page with the SDK (`/v2/dist/embed.js`: `ThreeDView.mount(el, {config,
-items})` → `add`, `setTransform`, `getState`, `capture`, events, …). The configuration sets how it
+items, manifest})` → `add`, `setTransform`, `getState`, `capture`, events, …) or a scene manifest
+(`embed.html?manifest=https://example.org/scene.json`). The configuration sets how it
 looks, which panels and controls show, and what a person may do; messages add, place, select and
 animate items; events report what loaded, failed or was selected. The full reference, for people
 and AI agents alike, is [docs/embedding.md](docs/embedding.md), also served at

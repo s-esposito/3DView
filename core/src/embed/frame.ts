@@ -4,7 +4,7 @@
 // reach the viewer directly (it listens on its window). Not a module: a plain script, run first.
 import type { HostBridge } from "../shared/hostBridge";
 import type { HostToWebview, WebviewToHost } from "../shared/messages";
-import { parseEmbedParams, type EmbedSetup } from "./items";
+import { parseEmbedParams, parseManifest, type EmbedSetup } from "./items";
 
 let setup: EmbedSetup;
 try {
@@ -12,6 +12,24 @@ try {
 } catch (err) {
   setup = { messages: [{ type: "error", message: `embed.html: ${(err as Error).message}` }] };
 }
+
+async function fetchManifest(url: string): Promise<HostToWebview[]> {
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error(`manifest fetch responded with ${res.status} (${url})`);
+  }
+  let json: unknown;
+  try {
+    json = await res.json();
+  } catch {
+    throw new Error(`manifest is not valid JSON (${url})`);
+  }
+  return parseManifest(json, res.url || url);
+}
+
+// Start fetching the manifest immediately in parallel with webview.js loading.
+const manifestPromise = setup.manifest ? fetchManifest(setup.manifest) : null;
+
 const send = (msg: HostToWebview) => window.postMessage(msg, "*");
 const bridge: HostBridge = {
   config: setup.config,
@@ -20,7 +38,22 @@ const bridge: HostBridge = {
       window.parent.postMessage(msg, "*"); // the embedding page; nothing when opened on its own
     }
     if (msg.type === "ready") {
-      setup.messages.forEach(send); // the URL's items, now that the viewer listens
+      if (!manifestPromise) {
+        setup.messages.forEach(send); // the URL's items, now that the viewer listens
+        return;
+      }
+      send({ type: "loading", message: "Loading scene" });
+      manifestPromise.then(
+        (manifestMsgs) => {
+          manifestMsgs.forEach(send);
+          // Re-apply explicit URL config overrides on top of the manifest's own configure, if any.
+          if (setup.config) send({ type: "configure", ...setup.config });
+          setup.messages.forEach(send);
+        },
+        (err: unknown) => {
+          send({ type: "error", message: `embed.html: ${err instanceof Error ? err.message : String(err)}` });
+        }
+      );
     }
   },
 };

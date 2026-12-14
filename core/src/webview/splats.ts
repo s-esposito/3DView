@@ -16,9 +16,9 @@
 import * as THREE from "three";
 import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { unpackSplat, PackedSplats } from "@sparkjsdev/spark";
-import { ArrayData, Splats } from "@sparkjsdev/radix/core";
+import { ArrayData, defineBundle, Encoding, PlyFile, Splats } from "@sparkjsdev/radix/core";
+import type { ExtSplats } from "@sparkjsdev/radix/core";
 import type { Bounds } from "../shared/messages";
-import { computeBounds } from "../colmap/bounds";
 import { buildColoredPoints, DEFAULT_POINT_SIZE, PointCloud, sphereFromBounds } from "./builders";
 
 /** How a decoded splat cloud is rendered, in decreasing fidelity — also the order
@@ -46,40 +46,82 @@ export const MAX_ELLIPSOIDS = 1_000_000;
 
 type SplatEncoding = PackedSplats["splatEncoding"];
 
+/** A material's subsurface weight per Gaussian (a PLY's `sss`), beside Radix's "ext" layout,
+ *  which has no room for it. Every material carries the bundle (zeros without `sss`): the
+ *  lit splats share one program, which reads it. */
+export const SUBSURFACE = defineBundle({ weight: "unorm8" }, { packing: 4 });
+
+/** Unpacked CPU-side Gaussian attributes, materialized lazily on first use (ellipsoids,
+ *  points mode, or physics collision geometry) rather than at load time. */
+export interface UnpackedSplats {
+  readonly count: number;
+  readonly centers: Float32Array; // 3n — xyz
+  readonly colors: Uint8Array; // 3n — rgb, base (SH DC) color
+  readonly scales: Float32Array; // 3n — per-axis σ, in world units
+  readonly quats: Float32Array; // 4n — orientation, xyzw
+  readonly opacities: Float32Array; // n — 0..1
+}
+
 /** A decoded 3DGS cloud, kept CPU-side so render modes rebuild without re-decoding. */
 export interface SplatCloud {
   /**
-   * Spark's own packed buffer, exactly as its decoder produced it — the source the
-   * "splatting" mode renders from, adopted without a copy or a second parse. Unlike
-   * the arrays below it still holds the non-finite "floater" Gaussians; Spark's
-   * renderer deals with them, and dropping them here would mean rewriting the
-   * buffer. Sized `packedCount`, which is >= `count`.
+   * Spark's own packed buffer for plain 3DGS files — the source "splatting" mode renders
+   * from without a copy or a second parse. Absent on material PLYs, which are decoded
+   * directly into `material` in a single pass.
    */
-  packed: Uint32Array;
+  packed?: Uint32Array;
   packedCount: number;
-  /** How `packed` is quantized (color and log-scale ranges, SH maxima). The decoder
-   *  picks it per file, so it travels with the buffer: reading or drawing the
-   *  buffer under any other encoding gets colors and sizes wrong. */
-  encoding: SplatEncoding;
-  /** Number of finite Gaussians (the plain arrays below are all sized from this). */
+  /** How `packed` is quantized (color and log-scale ranges, SH maxima). Present whenever
+   *  `packed` is set. */
+  encoding?: SplatEncoding;
+  /** Number of finite Gaussians. */
   count: number;
-  centers: Float32Array; // 3n — xyz
-  colors: Uint8Array; // 3n — rgb, base (SH DC) color
-  scales: Float32Array; // 3n — per-axis σ, in world units
-  quats: Float32Array; // 4n — orientation, xyzw
-  opacities: Float32Array; // n — 0..1
-  bounds: Bounds; // AABB over the centers
+  /** AABB over finite centers (computed eagerly without allocating unpacked arrays). */
+  bounds: Bounds;
+  /**
+   * The file's Gaussians with their material, when it carries one (a PLY with `roughness`
+   * or `metallic`, beside `nx ny nz`): Radix's "ext" layout, read by Radix's own PLY reader
+   * (Spark's packed buffer has no room for it), and its subsurface weight (SUBSURFACE).
+   * "splatting" mode draws these directly, lit by the scene's lighting (lighting.ts).
+   */
+  material?: ArrayData;
+  /**
+   * Unpacked CPU arrays, populated lazily on first call to `unpackSplatCloud(cloud)`
+   * (or supplied directly by synthetic test clouds). Avoids ~47 MB/M-splat idle RAM in
+   * the default "splatting" mode.
+   */
+  unpacked?: UnpackedSplats;
 }
 
 /**
- * Decode a splat file with Spark into a `SplatCloud`.
+ * Decode a splat file into a `SplatCloud`.
  *
- * Spark stores centers as half-floats, so a Gaussian whose coordinate exceeds the
- * half-float range (~65504) — common "floater" splats in 3DGS files — decodes to
- * ±Infinity/NaN. We drop those: a single non-finite point would poison the bounds,
- * blowing up fit-to-view and the world grid.
+ * Material PLYs (`roughness` or `metallic`) are decoded in a single pass straight into
+ * Radix's `extSplats` + `SUBSURFACE` bundles, skipping Spark's WASM decoder entirely.
+ * Plain 3DGS files decode via Spark's WASM worker into `packed`. In both cases only the
+ * finite count and AABB are scanned eagerly; the 5 unpacked CPU arrays are materialized
+ * lazily on demand (`unpackSplatCloud`) when switching to ellipsoids/points or physics.
  */
-export async function decodeSplats(input: Uint8Array, name: string): Promise<SplatCloud> {
+export async function decodeSplats(
+  input: Uint8Array,
+  name: string,
+  onPhase?: (phase: string) => void
+): Promise<SplatCloud> {
+  if (hasMaterial(input)) {
+    onPhase?.("Reading material");
+    const material = await readMaterial(input);
+    const { count, bounds } = scanExtBounds(material);
+    if (count < material.count) {
+      console.warn(`3DView: dropped ${material.count - count} splat(s) with non-finite centers`);
+    }
+    return {
+      packedCount: material.count,
+      count,
+      bounds,
+      material,
+    };
+  }
+  onPhase?.("Decoding splats");
   // Decoding only: the PackedSplats is dropped once its arrays are taken, and it
   // allocates no GPU textures until something draws it.
   const { packedArray, numSplats, splatEncoding } = await new PackedSplats({
@@ -89,12 +131,106 @@ export async function decodeSplats(input: Uint8Array, name: string): Promise<Spl
   if (!packedArray) {
     throw new Error(`Spark decoded no splats from ${name}`);
   }
+  const { count, bounds } = scanPackedBounds(packedArray, numSplats);
+  if (count < numSplats) {
+    console.warn(`3DView: dropped ${numSplats - count} splat(s) with non-finite centers`);
+  }
+  return {
+    packed: packedArray,
+    packedCount: numSplats,
+    encoding: splatEncoding,
+    count,
+    bounds,
+  };
+}
+
+/** Materialize (and cache) the CPU-side Gaussian arrays for ellipsoids, points, or physics. */
+export function unpackSplatCloud(cloud: SplatCloud): UnpackedSplats {
+  if (cloud.unpacked) {
+    return cloud.unpacked;
+  }
+  if (cloud.material) {
+    cloud.unpacked = unpackExtSplats(cloud.material);
+    return cloud.unpacked;
+  }
+  if (cloud.packed && cloud.encoding) {
+    cloud.unpacked = unpackPackedSplats(cloud.packed, cloud.packedCount, cloud.encoding);
+    return cloud.unpacked;
+  }
+  throw new Error("SplatCloud has neither packed nor material data to unpack");
+}
+
+function finishBounds(
+  minX: number,
+  minY: number,
+  minZ: number,
+  maxX: number,
+  maxY: number,
+  maxZ: number
+): Bounds {
+  return Number.isFinite(minX)
+    ? { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] }
+    : { min: [-1, -1, -1], max: [1, 1, 1] };
+}
+
+function scanPackedBounds(packed: Uint32Array, numSplats: number): { count: number; bounds: Bounds } {
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  let count = 0;
+  for (let i = 0; i < numSplats; i++) {
+    const w1 = packed[i * 4 + 1];
+    const w2 = packed[i * 4 + 2];
+    const x = Encoding.decodeHalf(w1 & 0xffff);
+    const y = Encoding.decodeHalf(w1 >>> 16);
+    const z = Encoding.decodeHalf(w2 & 0xffff);
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
+      continue;
+    }
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+    count++;
+  }
+  return { count, bounds: finishBounds(minX, minY, minZ, maxX, maxY, maxZ) };
+}
+
+function scanExtBounds(material: ArrayData): { count: number; bounds: Bounds } {
+  const bundle = material.bundles.extSplats as ExtSplats;
+  const center = { x: 0, y: 0, z: 0 };
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  let count = 0;
+  for (let i = 0; i < material.count; i++) {
+    Splats.loadCenter(bundle, i, center);
+    const { x, y, z } = center;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
+      continue;
+    }
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+    count++;
+  }
+  return { count, bounds: finishBounds(minX, minY, minZ, maxX, maxY, maxZ) };
+}
+
+function unpackPackedSplats(
+  packedArray: Uint32Array,
+  numSplats: number,
+  splatEncoding: SplatEncoding
+): UnpackedSplats {
   const centers = new Float32Array(numSplats * 3);
   const colors = new Uint8Array(numSplats * 3);
   const scales = new Float32Array(numSplats * 3);
   const quats = new Float32Array(numSplats * 4);
   const opacities = new Float32Array(numSplats);
-  let n = 0; // count of finite splats kept
+  let n = 0;
   for (let i = 0; i < numSplats; i++) {
     const s = unpackSplat(packedArray, i, splatEncoding); // reused output object; copy immediately
     const { x, y, z } = s.center;
@@ -117,22 +253,116 @@ export async function decodeSplats(input: Uint8Array, name: string): Promise<Spl
     opacities[n] = s.opacity;
     n++;
   }
-  if (n < numSplats) {
-    console.warn(`3DView: dropped ${numSplats - n} splat(s) with non-finite centers`);
-  }
-  const cloudCenters = trim(centers, n * 3);
   return {
-    packed: packedArray,
-    packedCount: numSplats,
-    encoding: splatEncoding,
     count: n,
-    centers: cloudCenters,
+    centers: trim(centers, n * 3),
     colors: trim(colors, n * 3),
     scales: trim(scales, n * 3),
     quats: trim(quats, n * 4),
     opacities: trim(opacities, n),
-    bounds: computeBounds(cloudCenters),
   };
+}
+
+function unpackExtSplats(material: ArrayData): UnpackedSplats {
+  const bundle = material.bundles.extSplats as ExtSplats;
+  const numSplats = material.count;
+  const centers = new Float32Array(numSplats * 3);
+  const colors = new Uint8Array(numSplats * 3);
+  const scales = new Float32Array(numSplats * 3);
+  const quats = new Float32Array(numSplats * 4);
+  const opacities = new Float32Array(numSplats);
+  const s = Splats.makeSplat();
+  let n = 0;
+  for (let i = 0; i < numSplats; i++) {
+    Splats.load(bundle, i, s);
+    const { x, y, z } = s.center;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
+      continue;
+    }
+    centers[n * 3] = x;
+    centers[n * 3 + 1] = y;
+    centers[n * 3 + 2] = z;
+    colors[n * 3] = to255(s.rgb.r);
+    colors[n * 3 + 1] = to255(s.rgb.g);
+    colors[n * 3 + 2] = to255(s.rgb.b);
+    scales[n * 3] = s.scales.x;
+    scales[n * 3 + 1] = s.scales.y;
+    scales[n * 3 + 2] = s.scales.z;
+    quats[n * 4] = s.quaternion.x;
+    quats[n * 4 + 1] = s.quaternion.y;
+    quats[n * 4 + 2] = s.quaternion.z;
+    quats[n * 4 + 3] = s.quaternion.w;
+    opacities[n] = s.opacity;
+    n++;
+  }
+  return {
+    count: n,
+    centers: trim(centers, n * 3),
+    colors: trim(colors, n * 3),
+    scales: trim(scales, n * 3),
+    quats: trim(quats, n * 4),
+    opacities: trim(opacities, n),
+  };
+}
+
+/** Decode the ASCII prefix (up to 64 KB) of a PLY file as latin1 (1 byte = 1 char). */
+function readPlyHeader(input: Uint8Array): string {
+  return new TextDecoder("latin1").decode(input.subarray(0, Math.min(input.length, 65536)));
+}
+
+/** Whether a PLY declares a material on its Gaussians (`roughness` or `metallic`). A plain
+ *  3DGS file's `nx ny nz` (zeros, by its training code) are not one. */
+export function hasMaterial(input: Uint8Array): boolean {
+  const head = readPlyHeader(input);
+  const end = head.indexOf("end_header");
+  if (!head.startsWith("ply") || end < 0) {
+    return false;
+  }
+  return /^property \S+ (roughness|metallic|metalness)\s*$/m.test(head.slice(0, end));
+}
+
+/** A material PLY's Gaussians for the lit shader: what Radix reads, plus `sss`. */
+export async function readMaterial(input: Uint8Array): Promise<ArrayData> {
+  const { splats } = await PlyFile.read(input as Uint8Array<ArrayBuffer>);
+  const weight = new Uint8Array(splats.capacity);
+  fillVertexPropertyUnorm8(input, "sss", weight);
+  return splats.addBundle("subsurface", SUBSURFACE, { data: { weight } });
+}
+
+const PLY_SIZES: Record<string, number> = {
+  char: 1, uchar: 1, int8: 1, uint8: 1, short: 2, ushort: 2, int16: 2, uint16: 2,
+  int: 4, uint: 4, float: 4, int32: 4, uint32: 4, float32: 4, double: 8, float64: 8,
+};
+
+/** Read one float vertex property of a binary PLY straight into a clamped unorm8 array
+ *  (zero intermediate Float32Array, zero per-vertex closures). No-op when absent. */
+function fillVertexPropertyUnorm8(input: Uint8Array, name: string, out: Uint8Array): void {
+  const head = readPlyHeader(input);
+  const end = /end_header\r?\n/.exec(head);
+  const format = /^format binary_(little|big)_endian/m.exec(head);
+  const vertex = /^element (\S+) (\d+)\s*$/m.exec(head);
+  if (!end || !format || vertex?.[1] !== "vertex") {
+    return;
+  }
+  let stride = 0;
+  let at = -1;
+  const body = head.slice(vertex.index + vertex[0].length, end.index).split(/^element /m)[0];
+  for (const [, type, property] of body.matchAll(/^property (\S+) (\S+)\s*$/gm)) {
+    if (property === name && (type === "float" || type === "float32")) {
+      at = stride;
+    }
+    stride += PLY_SIZES[type];
+  }
+  if (at < 0) {
+    return;
+  }
+  const count = Math.min(Number(vertex[2]), out.length);
+  const view = new DataView(input.buffer, input.byteOffset + end.index + end[0].length);
+  const little = format[1] === "little";
+  for (let i = 0, off = at; i < count; i++, off += stride) {
+    const w = view.getFloat32(off, little);
+    out[i] = !(w > 0) ? 0 : w >= 1 ? 255 : Math.round(w * 255);
+  }
 }
 
 /** Shrink an over-allocated array to `length`, without copying when it already fits
@@ -144,7 +374,9 @@ function trim<T extends Float32Array | Uint8Array>(array: T, length: number): T 
 /** Build the renderable object for a decoded cloud in the requested mode. */
 export function buildSplatObject(cloud: SplatCloud, mode: SplatRenderMode): THREE.Object3D {
   if (mode === "splatting") {
-    return new SplatObject(cloud.packed, cloud.packedCount, cloud.encoding);
+    return cloud.material
+      ? new SplatObject(cloud.material)
+      : new SplatObject(cloud.packed!, cloud.packedCount, cloud.encoding!);
   }
   return mode === "ellipsoids" ? buildSplatEllipsoids(cloud) : buildSplatPoints(cloud);
 }
@@ -169,13 +401,25 @@ export class SplatObject extends THREE.Object3D {
   /** Bumped whenever the buffer is rewritten in place, so the drawer re-uploads it. */
   version = 0;
   readonly data: ArrayData;
+  /** Its splats carry a material (a decoded cloud's `material`), so the drawer lights them. */
+  readonly lit: boolean;
+  /** Diffuse wrap (translucency) for this lit splat object (0 = none). Read per-object in bind(). */
+  wrap = 0;
 
-  constructor(packed: Uint32Array, count: number, encoding: SplatEncoding) {
+  constructor(packed: Uint32Array, count: number, encoding: SplatEncoding);
+  constructor(material: ArrayData);
+  constructor(source: Uint32Array | ArrayData, count = 0, encoding?: SplatEncoding) {
     super();
+    this.lit = source instanceof ArrayData;
+    if (source instanceof ArrayData) {
+      this.data = source;
+      return;
+    }
+    const packed = source;
     this.data = new ArrayData({ count, capacity: packed.length / 4 });
     this.data.addBundle("splats", Splats.PACKED, {
       data: { packed: packed as Uint32Array<ArrayBuffer> },
-      meta: { encoding: radixEncoding(encoding) },
+      meta: { encoding: radixEncoding(encoding!) },
     });
   }
 
@@ -194,8 +438,9 @@ function radixEncoding({ rgbMin, rgbMax, lnScaleMin, lnScaleMax }: SplatEncoding
 /**
  * Redraw an existing splat object from another frame of the same capture, in place.
  * True when it took; false when the object isn't a splat object (the ellipsoid and
- * point modes build their own geometry) or the frame's layout differs, and the
- * caller must rebuild instead.
+ * point modes build their own geometry), either is lit (a material's frames are
+ * rebuilt, each drawing its own decoded arrays), or the frame's layout differs, and
+ * the caller must rebuild instead.
  *
  * The point is what it avoids. A fresh object per frame changes the set the drawer
  * hands Radix, which then uploads new GPU arrays and, on the WebGL2 backend, keeps
@@ -207,7 +452,7 @@ function radixEncoding({ rgbMin, rgbMax, lnScaleMin, lnScaleMax }: SplatEncoding
  * own one (`AssetLayer.buildFrameObject`) — each frame's decoded array stays intact.
  */
 export function swapSplatCloud(object: THREE.Object3D | undefined, cloud: SplatCloud): boolean {
-  if (!(object instanceof SplatObject)) {
+  if (!(object instanceof SplatObject) || object.lit || cloud.material || !cloud.packed || !cloud.encoding) {
     return false;
   }
   const packed = object.packed;
@@ -224,6 +469,9 @@ export function swapSplatCloud(object: THREE.Object3D | undefined, cloud: SplatC
  *  same splat count, and the same bytes per splat (a differing spherical-harmonic
  *  degree changes the packed layout, and with it Spark's program). */
 export function sameSplatLayout(a: SplatCloud, b: SplatCloud): boolean {
+  if (!a.packed || !b.packed) {
+    return false;
+  }
   return a.packedCount === b.packedCount && a.packed.length === b.packed.length;
 }
 
@@ -231,7 +479,8 @@ export function sameSplatLayout(a: SplatCloud, b: SplatCloud): boolean {
  *  3DGS clouds have no per-point size of their own, so they start at the shared
  *  default and follow the "Point size" slider from there, like any other cloud. */
 function buildSplatPoints(cloud: SplatCloud): PointCloud {
-  return buildColoredPoints(cloud.centers, cloud.colors, cloud.bounds, DEFAULT_POINT_SIZE);
+  const { centers, colors } = unpackSplatCloud(cloud);
+  return buildColoredPoints(centers, colors, cloud.bounds, DEFAULT_POINT_SIZE);
 }
 
 /**
@@ -243,7 +492,8 @@ function buildSplatPoints(cloud: SplatCloud): PointCloud {
  * Gaussian count rises, and `selectEllipsoids` caps how many are drawn at all.
  */
 function buildSplatEllipsoids(cloud: SplatCloud): THREE.InstancedMesh {
-  const indices = selectEllipsoids(cloud);
+  const unpacked = unpackSplatCloud(cloud);
+  const indices = selectEllipsoids(unpacked);
   const n = indices.length;
   const geometry = ellipsoidGeometry(ellipsoidDetail(n));
   // Lambert, not Standard: at this instance count the cost that matters is per-
@@ -261,25 +511,25 @@ function buildSplatEllipsoids(cloud: SplatCloud): THREE.InstancedMesh {
   let maxRadius = 0;
   for (let i = 0; i < n; i++) {
     const s = indices[i];
-    center.set(cloud.centers[s * 3], cloud.centers[s * 3 + 1], cloud.centers[s * 3 + 2]);
+    center.set(unpacked.centers[s * 3], unpacked.centers[s * 3 + 1], unpacked.centers[s * 3 + 2]);
     quat.set(
-      cloud.quats[s * 4],
-      cloud.quats[s * 4 + 1],
-      cloud.quats[s * 4 + 2],
-      cloud.quats[s * 4 + 3]
+      unpacked.quats[s * 4],
+      unpacked.quats[s * 4 + 1],
+      unpacked.quats[s * 4 + 2],
+      unpacked.quats[s * 4 + 3]
     );
     scale.set(
-      cloud.scales[s * 3] * ELLIPSOID_SIGMA,
-      cloud.scales[s * 3 + 1] * ELLIPSOID_SIGMA,
-      cloud.scales[s * 3 + 2] * ELLIPSOID_SIGMA
+      unpacked.scales[s * 3] * ELLIPSOID_SIGMA,
+      unpacked.scales[s * 3 + 1] * ELLIPSOID_SIGMA,
+      unpacked.scales[s * 3 + 2] * ELLIPSOID_SIGMA
     );
     maxRadius = Math.max(maxRadius, scale.x, scale.y, scale.z);
     mesh.setMatrixAt(i, matrix.compose(center, quat, scale));
     // sRGB-encoded rgb, decoded to linear as the points path does for vertex colors.
     color.setRGB(
-      cloud.colors[s * 3] / 255,
-      cloud.colors[s * 3 + 1] / 255,
-      cloud.colors[s * 3 + 2] / 255,
+      unpacked.colors[s * 3] / 255,
+      unpacked.colors[s * 3 + 1] / 255,
+      unpacked.colors[s * 3 + 2] / 255,
       THREE.SRGBColorSpace
     );
     mesh.setColorAt(i, color);
@@ -310,7 +560,7 @@ function ellipsoidGeometry(detail: number): THREE.BufferGeometry {
  * still exceeds `MAX_ELLIPSOIDS` — only the most visually significant of them
  * (opacity × ellipsoid volume). Both cuts are logged rather than applied silently.
  */
-function selectEllipsoids(cloud: SplatCloud): Uint32Array {
+function selectEllipsoids(cloud: UnpackedSplats): Uint32Array {
   const kept = new Uint32Array(cloud.count);
   let keptCount = 0;
   for (let i = 0; i < cloud.count; i++) {
@@ -348,7 +598,7 @@ function selectEllipsoids(cloud: SplatCloud): Uint32Array {
 }
 
 /** How much a Gaussian contributes on screen: opacity × ellipsoid volume (∝ σx·σy·σz). */
-function splatSignificance(cloud: SplatCloud, i: number): number {
+function splatSignificance(cloud: UnpackedSplats, i: number): number {
   return (
     cloud.opacities[i] * cloud.scales[i * 3] * cloud.scales[i * 3 + 1] * cloud.scales[i * 3 + 2]
   );
