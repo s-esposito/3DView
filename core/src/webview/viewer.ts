@@ -312,6 +312,10 @@ export class Viewer {
   private placingLight: LightLayer | null = null;
   private lightCount = 0;
   private readonly pointer = new THREE.Vector2();
+  private readonly scratchLo = new THREE.Vector3();
+  private readonly scratchHi = new THREE.Vector3();
+  private readonly scratchCenter = new THREE.Vector3();
+  private readonly scratchLights: LightLayer[] = [];
   private bounds: Bounds = { min: [-1, -1, -1], max: [1, 1, 1] };
   /** The host's starting viewpoint (see SetViewMsg), in the scene's own frame;
    *  null fits the camera to the scene's bounds instead. */
@@ -1555,6 +1559,7 @@ export class Viewer {
       this.splats = undefined;
     } else if (!this.splats && hasSplat && (chunked || this.assetOpts.splatMode === "splatting") && this.renderer) {
       this.splats = new SplatDrawer(this.renderer, this.requestRender, this.lighting);
+      this.splats.setSceneScale(Math.max(diagonalOf(this.bounds) / 2, 1e-9));
       this.scene.add(this.splats.mesh);
     }
   }
@@ -1758,19 +1763,26 @@ export class Viewer {
     this.requestRender();
   }
 
-  /** The scene's bounding sphere, in the world (the Upright turn applied). */
+  /** The scene's bounding sphere, in the world (the Upright turn applied). Reuses scratch
+   *  vectors to stay allocation-free in the per-frame render loop; callers must not retain `center`. */
   private sceneSphere(): { center: THREE.Vector3; radius: number } {
     this.root.updateWorldMatrix(false, false); // the root's own: no walk over the scene (every frame)
     const { min, max } = transformBounds(this.bounds, this.root.matrixWorld);
-    const lo = new THREE.Vector3(...min);
-    const hi = new THREE.Vector3(...max);
-    return { center: lo.clone().add(hi).multiplyScalar(0.5), radius: Math.max(lo.distanceTo(hi) / 2, 1e-9) };
+    this.scratchLo.set(min[0], min[1], min[2]);
+    this.scratchHi.set(max[0], max[1], max[2]);
+    this.scratchCenter.addVectors(this.scratchLo, this.scratchHi).multiplyScalar(0.5);
+    return { center: this.scratchCenter, radius: Math.max(this.scratchLo.distanceTo(this.scratchHi) / 2, 1e-9) };
   }
 
   /** Sync light markers, three.js PointLights, and the splat shader uniforms (lighting.ts). */
   private updateLights(live: boolean): void {
+    const lights = this.scratchLights;
+    lights.length = 0;
+    for (const l of this.layers) {
+      if (l instanceof LightLayer) lights.push(l);
+    }
     const { center } = this.sceneSphere();
-    this.lighting.update(this.lightLayers(), center, live);
+    this.lighting.update(lights, center, live);
   }
 
   /** Current scene lights in replayable form (for hosts with syncsLights, e.g. VS Code). */
@@ -1948,6 +1960,7 @@ export class Viewer {
     this.frustumScaleMax = diagonalOf(this.bounds) * 0.16;
     const radius = Math.max(diagonalOf(this.bounds) / 2, 1e-9);
     this.lightLayers().forEach((l) => l.setSize(radius * 0.03));
+    this.splats?.setSceneScale(radius);
     this.placeFloor(); // the floor follows the scene's bottom
   }
 
@@ -2109,6 +2122,7 @@ export class Viewer {
     }
 
     const camera = new THREE.PerspectiveCamera(DEFAULT_FOV, w / h, this.camera.near, this.camera.far);
+    this.splats?.prepareVideoView(camera);
     const frustums = this.reconstructionLayers().map((l) => l.cameras.object);
     const frustumsShown = frustums.map((o) => o.visible);
     const prevRatio = renderer.getPixelRatio();
@@ -2142,6 +2156,7 @@ export class Viewer {
     } catch (err) {
       this.onError?.(`Video render failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
+      this.splats?.disposeView(camera);
       this.videoRender = undefined;
       this.onProgress?.("video", "Rendering video", null);
       points.restore();
@@ -2191,7 +2206,7 @@ export class Viewer {
   private draw(camera: THREE.Camera, live = false): void {
     this.gizmo.getHelper().visible = live && this.gizmo.object !== undefined; // never in a capture
     this.updateLights(live);
-    this.splats?.gather(this.scene);
+    this.splats?.gather(this.root);
     this.renderer!.render(this.scene, camera);
   }
 

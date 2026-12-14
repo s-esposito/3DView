@@ -130,6 +130,50 @@ export class LoadingTracker {
 }
 
 /**
+ * Read a `ReadableStream<Uint8Array>` into a single `Uint8Array<ArrayBuffer>` with minimal
+ * peak RAM: when `total > 0` (`Content-Length` known), pre-allocates one buffer and copies
+ * chunks straight into it (halving peak memory vs. chunk-list + concat). Seamlessly falls
+ * back to a chunk list when `total` is unknown or underestimated (e.g. compressed responses).
+ */
+export async function readStreamBytes(
+  body: ReadableStream<Uint8Array>,
+  total: number,
+  onBytes?: (loaded: number) => void
+): Promise<Uint8Array<ArrayBuffer>> {
+  const reader = body.getReader();
+  let buf: Uint8Array<ArrayBuffer> | null = total > 0 ? new Uint8Array(total) : null;
+  let chunks: Uint8Array[] | null = buf ? null : [];
+  let loaded = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (buf !== null) {
+      if (loaded + value.length <= buf.length) {
+        buf.set(value, loaded);
+      } else {
+        // Underestimated Content-Length (e.g. transparent gzip): spill into chunk list.
+        chunks = [buf.subarray(0, loaded), value];
+        buf = null;
+      }
+    } else {
+      chunks!.push(value);
+    }
+    loaded += value.length;
+    onBytes?.(loaded);
+  }
+  if (buf !== null) {
+    return loaded === buf.length ? buf : buf.slice(0, loaded);
+  }
+  const out = new Uint8Array(loaded);
+  let offset = 0;
+  for (const chunk of chunks!) {
+    out.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return out;
+}
+
+/**
  * Fetch a URL's raw bytes, streaming download progress via `ReadableStream` whenever a body
  * is available — even when `Content-Length` is absent (reports running MB + indeterminate bar).
  * Throttles updates so fast local fetches don't flood the UI.
@@ -146,29 +190,16 @@ export async function fetchBytesWithProgress(
   if (!onProgress || !res.body) {
     return new Uint8Array(await res.arrayBuffer());
   }
-  const reader = res.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let loaded = 0;
   let lastEmit = 0;
   onProgress(downloadProgress(0, total));
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    loaded += value.length;
+  const out = await readStreamBytes(res.body, total, (loaded) => {
     const now = Date.now();
     if (now - lastEmit >= 40 || (total > 0 && loaded >= total)) {
       lastEmit = now;
       onProgress(downloadProgress(loaded, total));
     }
-  }
-  onProgress(downloadProgress(loaded, total || loaded));
-  const out = new Uint8Array(loaded);
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.length;
-  }
+  });
+  onProgress(downloadProgress(out.byteLength, total || out.byteLength));
   return out;
 }
 

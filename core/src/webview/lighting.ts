@@ -8,7 +8,7 @@
 // The shading is per Gaussian (not per pixel), with no shadows.
 import * as THREE from "three";
 import {
-  abs, clamp, dot, exp2, float, floor, fract, length, log2, max, min, mix, normalize, pow, reflect, select,
+  Fn, If, abs, clamp, dot, exp2, float, floor, fract, log2, max, min, mix, normalize, reflect, select,
   sqrt, sRGBTransferEOTF, sRGBTransferOETF, texture as sampleTexture, uniform, vec2, vec3, vec4,
 } from "three/tsl";
 import { GpuArrayReader, GpuSplatReader, GpuSplats } from "@sparkjsdev/radix";
@@ -102,6 +102,7 @@ export class SceneLighting {
   private readonly envTexelWidth = uniform(1);
   private readonly envTexelHeight = uniform(1);
   private readonly envMaxMip = uniform(4);
+  private readonly envMaxSize = uniform(16);
 
   /** Lit splats' source: one program for every lit object, each bound to its arrays. */
   readonly generator: SplatGenerator<LitSplatData>;
@@ -124,7 +125,7 @@ export class SceneLighting {
     this.generator = {
       generateSplat: (index, context) => {
         const splat = reader.loadSplat(index);
-        const rgb = this.shade(splat, reader.loadPbr(index), subsurface.load("weight", index), context!);
+        const rgb = this.shade(splat, () => reader.loadPbr(index), () => subsurface.load("weight", index), context!);
         return GpuSplats.Splat(
           splat.get("center"),
           splat.get("scales"),
@@ -195,25 +196,21 @@ export class SceneLighting {
     this.envTexelWidth.value = texelWidth;
     this.envTexelHeight.value = texelHeight;
     this.envMaxMip.value = maxMip;
+    this.envMaxSize.value = Math.pow(2, maxMip);
     this.envOn.value = 1;
   }
 
   /** Sync every LightLayer's marker, PointLight, and the splat shader's light uniforms. */
   update(layers: readonly LightLayer[], center: THREE.Vector3, live: boolean): void {
-    for (const l of layers) {
-      l.showMarker(live);
-    }
-    const shining = layers.filter((l) => l.visible).slice(0, MAX_LIGHTS);
-    const shiningSet = new Set(shining);
-    for (const l of layers) {
-      if (!shiningSet.has(l)) {
-        l.pointLight.visible = false;
+    let active = 0;
+    for (const light of layers) {
+      light.showMarker(live);
+      if (!light.visible || active >= MAX_LIGHTS) {
+        light.pointLight.visible = false;
+        continue;
       }
-    }
-    this.lights.forEach((u, i) => {
-      const light = shining[i];
-      u.on.value = light ? 1 : 0;
-      if (!light) return;
+      const u = this.lights[active++];
+      u.on.value = 1;
       const { color, intensity } = light.settings;
       light.object.updateWorldMatrix(true, false);
       this.tmpPos.setFromMatrixPosition(light.object.matrixWorld);
@@ -227,149 +224,182 @@ export class SceneLighting {
       this.tmpColor.setHex(color);
       u.radiance.value.set(this.tmpColor.r, this.tmpColor.g, this.tmpColor.b).multiplyScalar(intensity);
       u.reach.value = reach;
-    });
+    }
+    for (let i = active; i < MAX_LIGHTS; i++) {
+      this.lights[i].on.value = 0;
+    }
   }
 
   /** The splat's colour under the Studio rig and point lights, shaded in world space. */
-  private shade(splat: SplatNode, pbr: PbrNode, sss: TslNode, context: SplatGeneratorContext) {
-    const toWorld = context.objectToWorld;
-    const P = toWorld.mul(vec4(splat.get("center"), 1)).xyz;
-    const normal = toWorld.mul(vec4(pbr.get("normal"), 0)).xyz;
-    const eye = toWorld.mul(vec4(context.viewOrigin, 1)).xyz;
-    const N = normalize(normal);
-    const V = normalize(eye.sub(P));
-    const ndv = max(dot(N, V), float(1e-3));
-    const albedo = sRGBTransferEOTF(max(splat.get("rgb"), vec3(0))) as unknown as ReturnType<typeof vec3>;
-    const metallic = pbr.get("metallic");
-    const rough = max(pbr.get("roughness"), float(0.04));
-    const a2 = rough.mul(rough).mul(rough).mul(rough);
-    const k = rough.add(1).mul(rough.add(1)).div(8);
-    const F0 = mix(vec3(0.04), albedo, metallic);
-    // a metal lets no light in
-    const scattered = albedo.mul(vec3(...SUBSURFACE_TINT)).mul(SUBSURFACE_STRENGTH).mul(sss).mul(float(1).sub(metallic));
+  private shade(splat: SplatNode, loadPbr: () => PbrNode, loadSss: () => TslNode, context: SplatGeneratorContext) {
+    return Fn(() => {
+      const outRgb = vec3(splat.get("rgb")).toVar();
+      // Warp-uniform branch: when Shaded is off (Shift+S), skip PBR reads and all shading.
+      If(this.shadedOn.greaterThan(0.5), () => {
+        const toWorld = context.objectToWorld;
+        const pbr = loadPbr();
+        const normal = toWorld.mul(vec4(pbr.get("normal"), 0)).xyz;
+        // Degenerate zero-normal splats keep their raw file colours.
+        If(dot(normal, normal).greaterThan(1e-12), () => {
+          const P = toWorld.mul(vec4(splat.get("center"), 1)).xyz;
+          const eye = toWorld.mul(vec4(context.viewOrigin, 1)).xyz;
+          const N = normalize(vec3(normal));
+          const V = normalize(vec3(eye.sub(P)));
+          const ndv = max(dot(N, V), float(1e-3));
+          const albedo = sRGBTransferEOTF(max(splat.get("rgb"), vec3(0))) as unknown as ReturnType<typeof vec3>;
+          const metallic = pbr.get("metallic");
+          const oneMinusMetallic = float(1).sub(metallic);
+          const rough = max(pbr.get("roughness"), float(0.04));
+          const rough2 = rough.mul(rough);
+          const a2 = rough2.mul(rough2);
+          const rPlus1 = rough.add(1);
+          const k = rPlus1.mul(rPlus1).div(8);
+          const oneMinusK = float(1).sub(k);
+          const gV = ndv.div(ndv.mul(oneMinusK).add(k));
+          const invPi = float(1 / Math.PI);
+          const F0 = mix(vec3(0.04), albedo, metallic);
+          const oneMinusF0 = vec3(1).sub(F0);
+          const diffuseBase = oneMinusMetallic.mul(albedo).mul(invPi);
+          // a metal lets no light in
+          const sss = loadSss();
+          const scattered = albedo.mul(vec3(...SUBSURFACE_TINT)).mul(SUBSURFACE_STRENGTH).mul(sss).mul(oneMinusMetallic).mul(invPi);
 
-    // Shared GGX + Lambert direct light evaluation for a given light direction L, irradiance E, and diffuse wrap.
-    const evalDirect = (L: TslNode, irradiance: TslNode, wrap: TslNode) => {
-      const H = normalize(L.add(V));
-      const ndl = max(dot(N, L), float(0));
-      const ndlWrap = max(dot(N, L).add(wrap).div(wrap.add(1)), float(0));
-      const ndh = max(dot(N, H), float(0));
-      const vdh = clamp(dot(V, H), 0, 1);
-      const denom = ndh.mul(ndh).mul(a2.sub(1)).add(1);
-      const D = a2.div(denom.mul(denom).mul(Math.PI));
-      const G = ndl.div(ndl.mul(float(1).sub(k)).add(k)).mul(ndv.div(ndv.mul(float(1).sub(k)).add(k)));
-      const F = F0.add(vec3(1).sub(F0).mul(pow(float(1).sub(vdh), 5)));
-      const specular = F.mul(D.mul(G).div(max(ndl, float(1e-3)).mul(ndv).mul(4)));
-      const diffuse = vec3(1).sub(F).mul(float(1).sub(metallic)).mul(albedo).div(Math.PI);
-      const direct = diffuse.mul(ndlWrap).add(specular.mul(ndl)).mul(irradiance);
-      const glow = max(dot(N, L).add(SUBSURFACE_WRAP), float(0)).div(1 + SUBSURFACE_WRAP);
-      return direct.add(scattered.mul(glow).mul(irradiance.div(Math.PI)));
-    };
+          // Shared GGX + Lambert direct light evaluation for a given light direction L, irradiance E, and diffuse wrap.
+          const evalDirect = (L: TslNode, irradiance: TslNode, wrap: TslNode) => {
+            const H = normalize(L.add(V));
+            const ndlRaw = dot(N, L);
+            const ndl = max(ndlRaw, float(0));
+            const ndlWrap = max(ndlRaw.add(wrap).div(wrap.add(1)), float(0));
+            const ndh = max(dot(N, H), float(0));
+            const vdh = clamp(dot(V, H), 0, 1);
+            const denom = ndh.mul(ndh).mul(a2.sub(1)).add(1);
+            const D = a2.div(denom.mul(denom).mul(Math.PI));
+            const G = ndl.div(ndl.mul(oneMinusK).add(k)).mul(gV);
+            const omv = float(1).sub(vdh);
+            const omv2 = omv.mul(omv);
+            const F = F0.add(oneMinusF0.mul(omv2.mul(omv2).mul(omv)));
+            const specular = F.mul(D.mul(G).div(max(ndl, float(1e-3)).mul(ndv).mul(4)));
+            const diffuse = vec3(1).sub(F).mul(diffuseBase);
+            const direct = diffuse.mul(ndlWrap).add(specular.mul(ndl)).mul(irradiance);
+            const glow = max(ndlRaw.add(SUBSURFACE_WRAP), float(0)).div(1 + SUBSURFACE_WRAP);
+            return direct.add(scattered.mul(glow).mul(irradiance));
+          };
 
-    // Studio lights (world space): matches Three's HemisphereLight + DirectionalLight physical irradiance.
-    const sky = new THREE.Color(STUDIO_HEMI_SKY);
-    const ground = new THREE.Color(STUDIO_HEMI_GROUND);
-    const keyCol = new THREE.Color(STUDIO_KEY_COLOR);
-    const keyDir = new THREE.Vector3(...STUDIO_KEY_POSITION).normalize();
-    const hemiWeight = dot(N, vec3(0, 1, 0)).mul(0.5).add(0.5);
-    const hemiIrradiance = mix(vec3(ground.r, ground.g, ground.b), vec3(sky.r, sky.g, sky.b), hemiWeight).mul(STUDIO_HEMI_INTENSITY);
-    const studioHemi = float(1).sub(metallic).mul(albedo).div(Math.PI).mul(hemiIrradiance);
-    const studioKey = evalDirect(
-      vec3(keyDir.x, keyDir.y, keyDir.z),
-      vec3(keyCol.r, keyCol.g, keyCol.b).mul(STUDIO_KEY_INTENSITY),
-      this.objectWrap
-    );
-    const studioTerm = studioHemi.add(studioKey).mul(this.studioOn);
+          const lit = vec3(0).toVar();
 
-    // Environment lighting (PMREM IBL, matching Three's MeshStandardMaterial).
-    // Uses explicit LOD 0 (`sample(uv).level(0)`) so it is legal in WebGPU compute shaders as
-    // well as WebGL2, and Karis's analytic DFG approximation (no LUT texture fetch).
-    const sampleCubeUvMip = (dir: ReturnType<typeof vec3>, mipRaw: TslNode) => {
-      const ad = abs(dir);
-      const xDom = ad.x.greaterThan(ad.z).and(ad.x.greaterThan(ad.y));
-      const zDom = ad.x.greaterThan(ad.z).not().and(ad.z.greaterThan(ad.y));
-      const faceX = select(dir.x.greaterThan(0), float(0), float(3));
-      const faceY = select(dir.y.greaterThan(0), float(1), float(4));
-      const faceZ = select(dir.z.greaterThan(0), float(2), float(5));
-      const face = select(xDom, faceX, select(zDom, faceZ, faceY));
+          // Studio lights (world space): warp-uniform branch skips all studio ALU when off.
+          If(this.studioOn.greaterThan(0.5), () => {
+            const sky = new THREE.Color(STUDIO_HEMI_SKY);
+            const ground = new THREE.Color(STUDIO_HEMI_GROUND);
+            const keyCol = new THREE.Color(STUDIO_KEY_COLOR);
+            const keyDir = new THREE.Vector3(...STUDIO_KEY_POSITION).normalize();
+            const hemiWeight = N.y.mul(0.5).add(0.5);
+            const hemiIrradiance = mix(vec3(ground.r, ground.g, ground.b), vec3(sky.r, sky.g, sky.b), hemiWeight).mul(STUDIO_HEMI_INTENSITY);
+            const studioHemi = diffuseBase.mul(hemiIrradiance);
+            const studioKey = evalDirect(
+              vec3(keyDir.x, keyDir.y, keyDir.z),
+              vec3(keyCol.r, keyCol.g, keyCol.b).mul(STUDIO_KEY_INTENSITY),
+              this.objectWrap
+            );
+            lit.addAssign(studioHemi.add(studioKey));
+          });
 
-      const ax = max(ad.x, float(1e-6));
-      const ay = max(ad.y, float(1e-6));
-      const az = max(ad.z, float(1e-6));
-      const uvX = select(dir.x.greaterThan(0), vec2(dir.z, dir.y), vec2(dir.z.negate(), dir.y)).div(ax);
-      const uvY = select(dir.y.greaterThan(0), vec2(dir.x.negate(), dir.z.negate()), vec2(dir.x.negate(), dir.z)).div(ay);
-      const uvZ = select(dir.z.greaterThan(0), vec2(dir.x.negate(), dir.y), vec2(dir.x, dir.y)).div(az);
-      const faceUv = select(xDom, uvX, select(zDom, uvZ, uvY)).add(1).mul(0.5);
+          // Environment lighting (PMREM IBL, matching Three's MeshStandardMaterial).
+          // Warp-uniform branch skips all 3 PMREM texture fetches when ambient == 0 or no env.
+          If(this.ambientUniform.greaterThan(0).and(this.envOn.greaterThan(0.5)), () => {
+            // Uses explicit LOD 0 (`sample(uv).level(0)`) so it is legal in WebGPU compute shaders
+            // as well as WebGL2, and Karis's analytic DFG approximation (no LUT texture fetch).
+            const sampleCubeUvMip = (dir: ReturnType<typeof vec3>, mipRaw: TslNode) => {
+              const ad = abs(dir);
+              const xDom = ad.x.greaterThan(ad.z).and(ad.x.greaterThan(ad.y));
+              const zDom = ad.x.greaterThan(ad.z).not().and(ad.z.greaterThan(ad.y));
+              const faceX = select(dir.x.greaterThan(0), float(0), float(3));
+              const faceY = select(dir.y.greaterThan(0), float(1), float(4));
+              const faceZ = select(dir.z.greaterThan(0), float(2), float(5));
+              const face = select(xDom, faceX, select(zDom, faceZ, faceY));
 
-      const filterInt = max(float(4).sub(mipRaw), float(0));
-      const mipInt = max(mipRaw, float(4));
-      const faceSize = exp2(mipInt);
-      const isBottom = face.greaterThan(2.5);
-      const col = select(isBottom, face.sub(3), face);
-      const uPix = faceUv.x.mul(faceSize.sub(2)).add(1).add(col.mul(faceSize)).add(filterInt.mul(48));
-      const vPix = faceUv.y.mul(faceSize.sub(2)).add(1)
-        .add(select(isBottom, faceSize, float(0)))
-        .add(exp2(this.envMaxMip).sub(faceSize).mul(4));
-      return this.envTexNode.sample(vec2(uPix.mul(this.envTexelWidth), vPix.mul(this.envTexelHeight))).level(float(0)).rgb;
-    };
+              const ax = max(ad.x, float(1e-6));
+              const ay = max(ad.y, float(1e-6));
+              const az = max(ad.z, float(1e-6));
+              const uvX = select(dir.x.greaterThan(0), vec2(dir.z, dir.y), vec2(dir.z.negate(), dir.y)).div(ax);
+              const uvY = select(dir.y.greaterThan(0), vec2(dir.x.negate(), dir.z.negate()), vec2(dir.x.negate(), dir.z)).div(ay);
+              const uvZ = select(dir.z.greaterThan(0), vec2(dir.x.negate(), dir.y), vec2(dir.x, dir.y)).div(az);
+              const faceUv = select(xDom, uvX, select(zDom, uvZ, uvY)).add(1).mul(0.5);
 
-    const samplePmrem = (dirWorld: TslNode, rIn: TslNode) => {
-      // PMREMGenerator renders into a render target with inverted Y.
-      const dw = vec3(dirWorld);
-      const d = vec3(dw.x, dw.y.negate(), dw.z);
-      // Three.js roughnessToMip piecewise curve.
-      const mip0 = float(1.0).sub(rIn).mul(5.0).add(-2.0); // [0.8, 1.0] -> [-1, -2]
-      const mip1 = float(0.8).sub(rIn).mul(7.5).add(-1.0); // [0.4, 0.8] -> [2, -1]
-      const mip2 = float(0.4).sub(rIn).div(0.095).add(2.0); // [0.305, 0.4] -> [3, 2]
-      const mip3 = float(0.305).sub(rIn).div(0.095).add(3.0); // [0.21, 0.305] -> [4, 3]
-      const mip4 = log2(max(rIn.mul(1.16), float(1e-4))).mul(-2.0);
-      const mipRaw = select(
-        rIn.greaterThanEqual(0.8), mip0,
-        select(rIn.greaterThanEqual(0.4), mip1,
-          select(rIn.greaterThanEqual(0.305), mip2,
-            select(rIn.greaterThanEqual(0.21), mip3, mip4)))
-      );
-      const mip = clamp(mipRaw, float(-2), this.envMaxMip);
-      const mipInt = floor(mip);
-      const mipF = fract(mip);
-      const c0 = sampleCubeUvMip(d, mipInt);
-      const c1 = sampleCubeUvMip(d, mipInt.add(1));
-      return mix(c0, c1, mipF);
-    };
+              const filterInt = max(float(4).sub(mipRaw), float(0));
+              const mipInt = max(mipRaw, float(4));
+              const faceSize = exp2(mipInt);
+              const isBottom = face.greaterThan(2.5);
+              const col = select(isBottom, face.sub(3), face);
+              const uPix = faceUv.x.mul(faceSize.sub(2)).add(1).add(col.mul(faceSize)).add(filterInt.mul(48));
+              const vPix = faceUv.y.mul(faceSize.sub(2)).add(1)
+                .add(select(isBottom, faceSize, float(0)))
+                .add(this.envMaxSize.sub(faceSize).mul(4));
+              return this.envTexNode.sample(vec2(uPix.mul(this.envTexelWidth), vPix.mul(this.envTexelHeight))).level(float(0)).rgb;
+            };
 
-    // Reflection direction blended toward N by roughness^4 (matching Three's createRadianceContext).
-    const R = normalize(mix(reflect(V.negate(), N), N, a2));
-    const envSpec = samplePmrem(R, rough);
-    const envDiff = samplePmrem(N, float(1.0));
-    // Karis analytic DFG + multiscattering energy conservation (matching Three's PhysicalLightingModel).
-    const dfgR = rough.mul(vec4(-1, -0.0275, -0.572, 0.022)).add(vec4(1, 0.0425, 1.04, -0.04));
-    const a004 = min(dfgR.x.mul(dfgR.x), exp2(ndv.mul(-9.28))).mul(dfgR.x).add(dfgR.y);
-    const fab = vec2(-1.04, 1.04).mul(a004).add(dfgR.zw);
-    const fssEss = F0.mul(fab.x).add(fab.y);
-    const ess = fab.x.add(fab.y);
-    const ems = float(1).sub(ess);
-    const favg = F0.add(vec3(1).sub(F0).div(21));
-    const fms = fssEss.mul(favg).div(max(vec3(1).sub(favg.mul(ems)), vec3(1e-4)));
-    const totalSpec = fssEss.add(fms.mul(ems)).mul(envSpec);
-    const kD = max(vec3(1).sub(fssEss).sub(fms.mul(ems)), vec3(0)).mul(float(1).sub(metallic)).mul(albedo);
-    const ambientTerm = totalSpec.add(kD.mul(envDiff)).mul(this.ambientUniform).mul(this.envOn);
+            const samplePmrem = (dirWorld: TslNode, rIn: TslNode) => {
+              // PMREMGenerator renders into a render target with inverted Y.
+              const dw = vec3(dirWorld);
+              const d = vec3(dw.x, dw.y.negate(), dw.z);
+              // Three.js roughnessToMip piecewise curve.
+              const mip0 = float(1.0).sub(rIn).mul(5.0).add(-2.0); // [0.8, 1.0] -> [-1, -2]
+              const mip1 = float(0.8).sub(rIn).mul(7.5).add(-1.0); // [0.4, 0.8] -> [2, -1]
+              const mip2 = float(0.4).sub(rIn).div(0.095).add(2.0); // [0.305, 0.4] -> [3, 2]
+              const mip3 = float(0.305).sub(rIn).div(0.095).add(3.0); // [0.21, 0.305] -> [4, 3]
+              const mip4 = log2(max(rIn.mul(1.16), float(1e-4))).mul(-2.0);
+              const mipRaw = select(
+                rIn.greaterThanEqual(0.8), mip0,
+                select(rIn.greaterThanEqual(0.4), mip1,
+                  select(rIn.greaterThanEqual(0.305), mip2,
+                    select(rIn.greaterThanEqual(0.21), mip3, mip4)))
+              );
+              const mip = clamp(mipRaw, float(-2), this.envMaxMip);
+              const mipInt = floor(mip);
+              const mipF = fract(mip);
+              const c0 = sampleCubeUvMip(d, mipInt);
+              const c1 = sampleCubeUvMip(d, mipInt.add(1));
+              return mix(c0, c1, mipF);
+            };
 
-    // Point light items: irradiance E = π · radiance · (reach / d²).
-    const each = this.lights.map((light) => {
-      const toLight = light.position.sub(P);
-      const d2 = max(dot(toLight, toLight), float(1e-12));
-      const L = toLight.div(sqrt(d2));
-      const irradiance = light.radiance.mul(light.reach.div(d2)).mul(Math.PI);
-      return evalDirect(L, irradiance, this.objectWrap).mul(light.on);
-    });
-    const lit = each.reduce((sum, term) => sum.add(term), studioTerm.add(ambientTerm));
+            // Reflection direction blended toward N by roughness^4 (matching Three's createRadianceContext).
+            const R = normalize(mix(reflect(V.negate(), N), N, a2));
+            const envSpec = samplePmrem(R, rough);
+            // roughness = 1.0 maps directly to mip = -2 (mipF = 0): single texture fetch.
+            const envDiff = sampleCubeUvMip(vec3(N.x, N.y.negate(), N.z), float(-2));
+            // Karis analytic DFG + multiscattering energy conservation (matching Three's PhysicalLightingModel).
+            const dfgR = rough.mul(vec4(-1, -0.0275, -0.572, 0.022)).add(vec4(1, 0.0425, 1.04, -0.04));
+            const a004 = min(dfgR.x.mul(dfgR.x), exp2(ndv.mul(-9.28))).mul(dfgR.x).add(dfgR.y);
+            const fab = vec2(-1.04, 1.04).mul(a004).add(dfgR.zw);
+            const fssEss = F0.mul(fab.x).add(fab.y);
+            const ess = fab.x.add(fab.y);
+            const ems = float(1).sub(ess);
+            const favg = F0.add(oneMinusF0.div(21));
+            const fms = fssEss.mul(favg).div(max(vec3(1).sub(favg.mul(ems)), vec3(1e-4)));
+            const totalSpec = fssEss.add(fms.mul(ems)).mul(envSpec);
+            const kD = max(vec3(1).sub(fssEss).sub(fms.mul(ems)), vec3(0)).mul(oneMinusMetallic).mul(albedo);
+            lit.addAssign(totalSpec.add(kD.mul(envDiff)).mul(this.ambientUniform));
+          });
 
-    // Encode linear HDR radiance with unclamped sRGB OETF so Radix's draw-pass sRGB EOTF
-    // recovers exact linear HDR into Three's framebuffer, where renderer.toneMapping runs
-    // identically across meshes and material splats.
-    const shaded = sRGBTransferOETF(max(lit, vec3(0))) as unknown as ReturnType<typeof vec3>;
-    // Shaded off (Shift+S) or degenerate zero-normal splats show raw file colours.
-    const on = this.shadedOn.greaterThan(0.5).and(length(normal).greaterThan(1e-6));
-    return select(on, shaded, splat.get("rgb"));
+          // Point light items: irradiance E = π · radiance · (reach / d²).
+          // Each slot is guarded by a warp-uniform branch so unused slots execute zero ALU.
+          for (const light of this.lights) {
+            If(light.on.greaterThan(0.5), () => {
+              const toLight = light.position.sub(P);
+              const d2 = max(dot(toLight, toLight), float(1e-12));
+              const L = toLight.div(sqrt(d2));
+              const irradiance = light.radiance.mul(light.reach.div(d2)).mul(Math.PI);
+              lit.addAssign(evalDirect(L, irradiance, this.objectWrap));
+            });
+          }
+
+          // Encode linear HDR radiance with unclamped sRGB OETF so Radix's draw-pass sRGB EOTF
+          // recovers exact linear HDR into Three's framebuffer, where renderer.toneMapping runs
+          // identically across meshes and material splats.
+          outRgb.assign(sRGBTransferOETF(max(lit, vec3(0))) as unknown as ReturnType<typeof vec3>);
+        });
+      });
+      return outRgb;
+    })();
   }
 }

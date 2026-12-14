@@ -101,8 +101,9 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
     main.ts              entry/glue: host bridge, message channel, keyboard, status &
                          LoadingTracker progress bar
     loadingTracker.ts    LoadingTracker (pure concurrent load-progress state machine),
-                         fetchBytesWithProgress (streams ReadableStream with or without
-                         Content-Length), formatBytes, yieldToPaint; node-tested
+                         readStreamBytes / fetchBytesWithProgress (pre-allocated buffer
+                         when Content-Length is known, chunk-list fallback otherwise),
+                         formatBytes, yieldToPaint; node-tested
     colmapLoader.ts      loadColmapFromUrls(): fetch model files (streaming combined byte
                          progress) → pure parsers → ModelData
     dropZone.ts          drag-and-drop intake (all hosts): dropped files/folders → blob:
@@ -131,20 +132,19 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          ordinary Reconstruction/Asset layers, unchanged — except a
                          3DGS sequence with a stable layout, which is ONE layer
                          swapping its buffer (a FrameSource; see below)
-    splats.ts            3DGS: decodeSplats() (Spark, WASM in a worker) → SplatCloud,
-                         then buildSplatObject() in one of three render modes —
-                         "splatting" (default; a SplatObject adopting our packed
-                         buffer — Radix's packed layout is Spark's, byte for byte —
-                         real per-view-sorted splatting drawn by the Viewer's
-                         SplatDrawer), "ellipsoids" (one instanced icosphere per
-                         Gaussian, opacity- and budget-culled), or
-                         "points" (centers only). The latter two are approximations:
-                         no per-view sort, SH, or alpha falloff. Material PLYs
-                         (hasMaterial(): header declares roughness or metallic
-                         beside nx ny nz) also decode via readMaterial() through
-                         Radix's PLY reader ("ext" layout) plus a local SUBSURFACE
-                         bundle (unorm8 weight from optional float `sss` vertex
-                         property); SplatObject.lit flags these for SplatLighting
+    splats.ts            3DGS: decodeSplats() → SplatCloud, then buildSplatObject() in
+                         one of three render modes — "splatting" (default; a SplatObject
+                         drawn by the Viewer's SplatDrawer), "ellipsoids" (one instanced
+                         icosphere per Gaussian, opacity- and budget-culled), or "points"
+                         (centers only). Plain 3DGS decodes via Spark WASM into packed
+                         (Radix's packed layout is Spark's byte for byte); material PLYs
+                         (hasMaterial(): roughness or metallic) decode in a single pass
+                         via readMaterial() through Radix's PLY reader ("ext" layout) plus
+                         a local SUBSURFACE bundle (unorm8 weight from optional float
+                         `sss`, skipping Spark). Only finite count & AABB are scanned
+                         eagerly; CPU arrays materialize lazily via unpackSplatCloud()
+                         only for ellipsoids, points, or physics collision geometry.
+                         SplatObject.lit flags material splats for SceneLighting
     tracks.ts            3D point tracks: decodeTracks() picks (steps, tracks, 3)
                          arrays + their visibility masks out of a NumPy archive,
                          buildTrackLines() draws one polyline per track in a single
@@ -154,9 +154,11 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          and width are material tweaks; density (a stable hashed
                          subset) and smoothTracks() (a Gaussian along time, over the
                          visible samples only) do rebuild
-    splatDrawer.ts       SplatDrawer: the one Radix SplatRenderer, fed before each frame
-                         with the scene's visible SplatObjects (uploaded to the GPU on
-                         first draw, re-uploaded in place when a sequence swaps a frame);
+    splatDrawer.ts       SplatDrawer: the one Radix SplatRenderer (sortBits: 16 for 2-pass
+                         GPU / 1-pass CPU sorting, scale-invariant WebGL2 autoSort via
+                         setSceneScale, explicit prepareVideoView/disposeView for video
+                         renders), fed before each frame with root's visible SplatObjects
+                         (uploaded on first draw, re-uploaded in place on sequence swaps);
                          lit SplatObjects bind SceneLighting.generator
     lighting.ts          SceneLighting: unified scene lighting owning the built-in Studio
                          rig (world-space HemisphereLight + key DirectionalLight, toggled
@@ -168,12 +170,14 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          and syncing up to MAX_LIGHTS = 4 visible LightLayers to both
                          their three.js PointLights (meshes + ellipsoids, intensity =
                          intensity·π·reach at decay 2) and the material-splat GPU shader
-                         (GGX specular, wrapped Lambert, warm wrapped subsurface `sss`,
-                         Studio terms, and compute-safe PMREM CubeUV IBL with Karis DFG +
-                         multiscattering; encodes linear HDR via unclamped sRGBTransferOETF
-                         so Radix's sRGBTransferEOTF round-trips linear HDR into Three's
-                         framebuffer for unified tone mapping). show.shaded (Shift+S)
-                         toggles lit ↔ unlit albedo on material splats too
+                         (Fn-isolated with warp-uniform If branches on shaded/studio/IBL/
+                         each point light slot, GGX specular, wrapped Lambert, warm
+                         wrapped subsurface `sss`, and compute-safe PMREM CubeUV IBL with
+                         single-fetch diffuse mip -2 + Karis DFG + multiscattering;
+                         encodes linear HDR via unclamped sRGBTransferOETF so Radix's
+                         sRGBTransferEOTF round-trips linear HDR into Three's framebuffer
+                         for unified tone mapping). show.shaded (Shift+S) toggles lit ↔
+                         unlit albedo on material splats too
     lightLayer.ts        LightLayer (SceneLayer): a point light as a scene item (gizmo,
                          setTransform, hide, rename, remove, Inspector, hold L to place
                          at pointer). Holds a three.js PointLight (synced by

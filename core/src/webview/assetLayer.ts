@@ -29,7 +29,9 @@ import {
 import {
   decodeSplats,
   buildSplatObject,
+  hasMaterial,
   swapSplatCloud,
+  unpackSplatCloud,
   SplatObject,
 } from "./splats";
 import type { SplatCloud, SplatRenderMode } from "./splats";
@@ -242,7 +244,7 @@ export class AssetLayer implements FrameSource {
    * material arrays, never written), rebuild per frame and share nothing.
    */
   private buildFrameObject(cloud: SplatCloud): THREE.Object3D {
-    if (!this.clouds || this.opts.splatMode !== "splatting" || cloud.material) {
+    if (!this.clouds || this.opts.splatMode !== "splatting" || cloud.material || !cloud.packed || !cloud.encoding) {
       return buildSplatObject(cloud, this.opts.splatMode);
     }
     this.frameBuffer ??= new Uint32Array(cloud.packed.length);
@@ -353,10 +355,20 @@ export class AssetLayer implements FrameSource {
       for (let i = 0; i < attr.count; i++) out.set(v.fromBufferAttribute(attr, i).applyMatrix4(m).toArray(), at + 3 * i);
     };
     if (this.cloud) {
-      const { centers, opacities } = this.cloud;
-      const kept = centers.filter((_, k) => opacities[Math.floor(k / 3)] > 0.1);
-      const points = new Float32Array(kept.length);
-      transform(new THREE.BufferAttribute(kept, 3), toLayer.clone().multiply(current.matrixWorld), points, 0);
+      const { count, centers, opacities } = unpackSplatCloud(this.cloud);
+      let keptCount = 0;
+      for (let i = 0; i < count; i++) {
+        if (opacities[i] > 0.1) keptCount++;
+      }
+      const points = new Float32Array(keptCount * 3);
+      const mat = toLayer.clone().multiply(current.matrixWorld);
+      for (let i = 0, out = 0; i < count; i++) {
+        if (opacities[i] <= 0.1) continue;
+        v.set(centers[i * 3], centers[i * 3 + 1], centers[i * 3 + 2]).applyMatrix4(mat);
+        points[out++] = v.x;
+        points[out++] = v.y;
+        points[out++] = v.z;
+      }
       return { points };
     }
     const meshes: THREE.Mesh[] = [], clouds: THREE.BufferGeometry[] = [], cloudOwners: THREE.Object3D[] = [];
@@ -549,7 +561,7 @@ export async function loadSplatCloud(
   if (name.toLowerCase().endsWith(".ply") && !isSplatPly(bytes)) {
     throw new Error(`${name} is a mesh, not a 3DGS file`);
   }
-  onProgress?.({ phase: "Decoding splats", fraction: null });
+  onProgress?.({ phase: hasMaterial(bytes) ? "Reading material" : "Decoding splats", fraction: null });
   await yieldToPaint();
   return decodeSplats(bytes, name, (phase) => onProgress?.({ phase, fraction: null }));
 }
@@ -602,7 +614,7 @@ async function loadPly(
 ): Promise<LoadedAsset> {
   const bytes = await fetchBytesWithProgress(uri, onProgress);
   if (isSplatPly(bytes)) {
-    onProgress?.({ phase: "Decoding splats", fraction: null });
+    onProgress?.({ phase: hasMaterial(bytes) ? "Reading material" : "Decoding splats", fraction: null });
     await yieldToPaint();
     return buildSplatLayer(bytes, name, splatMode, onProgress);
   }

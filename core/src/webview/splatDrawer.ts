@@ -23,6 +23,7 @@ export class SplatDrawer {
    *  matrixWorld, so its own placement must stay the identity. */
   readonly mesh: SplatRenderer;
   private readonly uploaded = new Map<SplatObject, Uploaded>();
+  private readonly scratchVisible: SplatObject[] = [];
   private drawn: SplatObject[] = [];
   private sortLanded?: () => void;
 
@@ -36,6 +37,7 @@ export class SplatDrawer {
   ) {
     this.mesh = new SplatRenderer({
       renderer,
+      sortBits: 16,
       onInvalidate: () => {
         onDirty();
         this.sortLanded?.();
@@ -47,6 +49,23 @@ export class SplatDrawer {
    *  than within it (WebGPU sorts on the GPU, in the same frame). */
   get sortsLater(): boolean {
     return this.mesh.sortMode === "cpu";
+  }
+
+  /** Set WebGL2 autoSort thresholds relative to scene radius to avoid readPixels stalls
+   *  during sub-pixel damping glides while keeping sorting scale-invariant. */
+  setSceneScale(radius: number): void {
+    this.mesh.autoSort = { distance: Math.max(radius * 0.002, 1e-6), angle: 0.005 };
+  }
+
+  /** Give a dedicated video-export camera exact sorting (`distance: 0, angle: 0`) so
+   *  renderSettled never skips a sort on fine camera-path steps. */
+  prepareVideoView(camera: THREE.Camera): void {
+    this.mesh.viewFor(camera, { autoSort: { distance: 0, angle: 0 } });
+  }
+
+  /** Free a temporary camera's Radix SplatView (and its GPU index/key arrays) once done. */
+  disposeView(camera: THREE.Camera): void {
+    this.mesh.views.get(camera)?.dispose();
   }
 
   /** Re-sort before the next draw: splat objects moved relative to each other (physics). */
@@ -78,9 +97,10 @@ export class SplatDrawer {
    * An object that drops out (hidden, removed, an undrawn frame) is forgotten here;
    * Radix releases it — and its GPU arrays with it — once no pending sort needs it.
    */
-  gather(scene: THREE.Object3D): void {
-    const visible: SplatObject[] = [];
-    scene.traverseVisible((object) => {
+  gather(root: THREE.Object3D): void {
+    const visible = this.scratchVisible;
+    visible.length = 0;
+    root.traverseVisible((object) => {
       if (object instanceof SplatObject) {
         visible.push(object);
       }
@@ -107,7 +127,7 @@ export class SplatDrawer {
           this.uploaded.delete(object);
         }
       }
-      this.drawn = visible;
+      this.drawn = visible.slice();
       this.mesh.collection = new SplatCollection(visible.map((o) => this.uploaded.get(o)!.record));
     }
     // An empty collection does not stop Radix drawing what it last sorted: with every splat

@@ -19,7 +19,7 @@ import { ensureStyles } from "./ui/styles";
 import { isTouchOnly } from "./ui/components";
 import { loadColmapFromUrls } from "./colmapLoader";
 import { installDropZone } from "./dropZone";
-import { LoadingTracker } from "./loadingTracker";
+import { LoadingTracker, type ProgressCallback } from "./loadingTracker";
 
 // The host (VS Code or PyCharm/JCEF) installs `window.__viewerHost` before this
 // bundle runs; we never reference a host-specific API directly.
@@ -524,7 +524,7 @@ function nextGroupId(): string {
  * frustum textures load lazily and re-fetch after eviction (and the map is shared
  * across a chooser's models).
  */
-function loadColmapData(m: ColmapModelRef, onProgress?: (u: import("./loadingTracker").ProgressUpdate) => void) {
+function loadColmapData(m: ColmapModelRef, onProgress?: ProgressCallback) {
   return loadColmapFromUrls(m.urls, m.format, m.imageBaseUrl, m.imageUrls, onProgress).finally(() =>
     revokeColmapTrio(m.urls)
   );
@@ -539,13 +539,13 @@ function loadColmapModel(m: ColmapModelRef) {
     loading.update(m.id, u, m.label);
     updateStatus();
   })
-    .then((data) => {
+    .then(
+      (data) => viewer.addReconstruction(m.id, m.label, data, m.source),
+      (err) => viewer.fail(m.id, err instanceof Error ? err.message : String(err))
+    )
+    .finally(() => {
       loading.done(m.id);
-      viewer.addReconstruction(m.id, m.label, data, m.source);
-    })
-    .catch((err) => {
-      loading.done(m.id);
-      viewer.fail(m.id, err instanceof Error ? err.message : String(err));
+      updateStatus();
     });
 }
 

@@ -16,7 +16,7 @@ import {
   computeBounds,
 } from "../colmap";
 import type { CameraView, ModelData } from "../shared/messages";
-import { downloadProgress, yieldToPaint, type ProgressCallback } from "./loadingTracker";
+import { downloadProgress, readStreamBytes, yieldToPaint, type ProgressCallback } from "./loadingTracker";
 
 /** URLs of a COLMAP model's three files (same origin/scheme the host serves). */
 export interface ColmapUrls {
@@ -124,32 +124,22 @@ async function fetchTracked(
     emit();
     return buf;
   }
-  const reader = res.body.getReader();
-  const chunks: Uint8Array[] = [];
   let lastEmit = 0;
   emit();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    slot.loaded += value.length;
+  const out = await readStreamBytes(res.body, total, (loaded) => {
+    slot.loaded = loaded;
     const now = Date.now();
-    if (now - lastEmit >= 40 || (total > 0 && slot.loaded >= total)) {
+    if (now - lastEmit >= 40 || (total > 0 && loaded >= total)) {
       lastEmit = now;
       emit();
     }
-  }
+  });
+  slot.loaded = out.byteLength;
   if (!slot.known) {
-    slot.total = slot.loaded;
+    slot.total = out.byteLength;
     slot.known = true;
   }
   emit();
-  const out = new Uint8Array(slot.loaded);
-  let offset = 0;
-  for (const c of chunks) {
-    out.set(c, offset);
-    offset += c.length;
-  }
   return out;
 }
 

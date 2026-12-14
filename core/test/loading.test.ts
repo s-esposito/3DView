@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { downloadProgress, formatBytes, LoadingTracker } from "../src/webview/loadingTracker";
+import { downloadProgress, formatBytes, LoadingTracker, readStreamBytes } from "../src/webview/loadingTracker";
 
 test("formatBytes formats bytes, KB, and MB cleanly with or without a known total", () => {
   assert.equal(formatBytes(512, 0), "512 B");
@@ -67,4 +67,38 @@ test("LoadingTracker tracks concurrent tasks and stays active until all finish",
   tracker.done("a");
   assert.equal(tracker.active, false);
   assert.equal(tracker.summary(), null);
+});
+
+function streamOf(parts: Uint8Array[]): ReadableStream<Uint8Array> {
+  return new ReadableStream({
+    start(controller) {
+      for (const p of parts) controller.enqueue(p);
+      controller.close();
+    },
+  });
+}
+
+test("readStreamBytes handles exact, overestimated, underestimated, and missing Content-Length", async () => {
+  const a = new Uint8Array([1, 2, 3]);
+  const b = new Uint8Array([4, 5, 6, 7]);
+  const expected = [1, 2, 3, 4, 5, 6, 7];
+
+  // Exact total (fast pre-allocated single-buffer path).
+  const exactSeen: number[] = [];
+  const exact = await readStreamBytes(streamOf([a, b]), 7, (n) => exactSeen.push(n));
+  assert.deepEqual([...exact], expected);
+  assert.deepEqual(exactSeen, [3, 7]);
+
+  // Overestimated total (trimmed cleanly to actual byte length).
+  const over = await readStreamBytes(streamOf([a, b]), 20);
+  assert.deepEqual([...over], expected);
+  assert.equal(over.byteLength, 7);
+
+  // Underestimated total (e.g. compressed transfer: spills cleanly into chunk list).
+  const under = await readStreamBytes(streamOf([a, b]), 4);
+  assert.deepEqual([...under], expected);
+
+  // Unknown total (0).
+  const unknown = await readStreamBytes(streamOf([a, b]), 0);
+  assert.deepEqual([...unknown], expected);
 });
