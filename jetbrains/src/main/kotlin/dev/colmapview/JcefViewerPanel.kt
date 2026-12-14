@@ -129,7 +129,7 @@ class JcefViewerPanel(parent: Disposable) {
             html, body { margin: 0; height: 100%; overflow: hidden; background: #1e1e1e; }
             canvas { display: block; position: fixed; top: 0; left: 0; }
             #status {
-              position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+              position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center;
               font-family: sans-serif; color: #bbbbbb; pointer-events: none;
             }
           </style>

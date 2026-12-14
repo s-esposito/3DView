@@ -47,6 +47,19 @@ import { PhysicsRun, PhysicsRuntime, type PhysicsPreset } from "./physics/run";
 import { geometryShape, mountRigid, unmountRigid } from "./physics/rigidObject";
 import { ASSET_KIND_EXTS, extOf } from "../shared/messages";
 import { CameraInteraction, DEFAULT_FOV } from "./cameraInteraction";
+import {
+  nearestCardinalView,
+  resizeOrthoCamera,
+  standardViewDirection,
+  STEP_ANGLE_RAD,
+  stepOrbitOffset,
+  syncOrthoFromPerspective,
+  syncPerspectiveFromOrtho,
+  WalkController,
+  ZOOM_STEP_FACTOR,
+  type ProjectionMode,
+  type StandardView,
+} from "./blenderCamera";
 import { cameraPose, orderCameras, samplePath } from "./cameraPath";
 import { encodeVideo } from "./videoEncoder";
 
@@ -174,6 +187,8 @@ export interface ViewerState {
   frustumColor: number;
   /** Perspective field of view, in degrees. */
   fov: number;
+  /** Camera projection: perspective or orthographic (Numpad 5). */
+  projection: ProjectionMode;
   /** Camera roll (tilt) about the view axis, in degrees. */
   roll: number;
   /** Whether renders (viewpoint PNG, camera-path video) size points by the cloud's
@@ -182,6 +197,8 @@ export interface ViewerState {
   hasPoints: boolean;
   hasCameras: boolean;
   hasAssets: boolean;
+  /** Whether the scene currently draws any triangle meshes (mesh assets or splats in ellipsoids mode). */
+  hasMeshes: boolean;
   hasSplat: boolean;
   /** Whether any asset is a bare point cloud, so the "Point size" slider applies
    *  even in a scene with no reconstruction. */
@@ -295,9 +312,15 @@ export class Viewer {
   private renderer?: WebGPURenderer;
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
+  private readonly orthoCamera: THREE.OrthographicCamera;
+  private projection: ProjectionMode = "perspective";
   private readonly controls: OrbitControls;
+  private readonly walk: WalkController;
   private readonly root: THREE.Group;
   private readonly interaction: CameraInteraction;
+  private altSnappedDuringOrbit = false;
+  private orbitButtonDown = false;
+  private lastAnimTime = 0;
 
   private layers: SceneLayer[] = [];
   private readonly byId = new Map<string, SceneLayer>();
@@ -435,9 +458,78 @@ export class Viewer {
       0.01,
       1e6
     );
+    const initAspect = window.innerWidth / Math.max(window.innerHeight, 1);
+    this.orthoCamera = new THREE.OrthographicCamera(-initAspect, initAspect, 1, -1, 0.01, 1e6);
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enableDamping = true;
-    this.controls.addEventListener("end", () => this.refreshTextures());
+    // Hybrid Blender navigation: MMB = orbit, Shift+MMB = pan, Ctrl+MMB = zoom,
+    // while LMB = orbit and RMB = pan remain active for trackpads and web embeds.
+    this.controls.mouseButtons = {
+      LEFT: THREE.MOUSE.ROTATE,
+      MIDDLE: THREE.MOUSE.ROTATE,
+      RIGHT: THREE.MOUSE.PAN,
+    };
+    canvas.addEventListener(
+      "pointerdown",
+      (e) => {
+        if (e.button === 1) {
+          this.controls.mouseButtons.MIDDLE =
+            e.ctrlKey || e.metaKey ? THREE.MOUSE.DOLLY : THREE.MOUSE.ROTATE;
+        }
+        const isOrbitBtn =
+          (e.button === 0 || e.button === 1) && !e.shiftKey && !e.ctrlKey && !e.metaKey;
+        this.orbitButtonDown = isOrbitBtn;
+        this.altSnappedDuringOrbit = isOrbitBtn && e.altKey;
+      },
+      true
+    );
+    // Suppress browser middle-click autoscroll icon while using Blender MMB orbit/pan/zoom.
+    canvas.addEventListener("mousedown", (e) => {
+      if (e.button === 1) e.preventDefault();
+    });
+    canvas.addEventListener("auxclick", (e) => {
+      if (e.button === 1) e.preventDefault();
+    });
+    this.controls.addEventListener("end", () => {
+      if (this.altSnappedDuringOrbit) {
+        this.altSnappedDuringOrbit = false;
+        this.snapToNearestCardinal();
+      }
+      this.orbitButtonDown = false;
+      this.refreshTextures();
+    });
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Alt" && this.orbitButtonDown) {
+        this.altSnappedDuringOrbit = true;
+      }
+    });
+
+    this.walk = new WalkController({
+      dom: canvas,
+      camera: this.camera,
+      onConfirm: (forward, dist) => {
+        this.controls.target.copy(this.camera.position).addScaledVector(forward, dist);
+        this.controls.enabled = true;
+        this.controls.update();
+        this.gizmo.enabled = true;
+        this.refreshTextures();
+        this.requestRender();
+      },
+      onCancel: (saved) => {
+        this.camera.position.copy(saved.position);
+        this.controls.target.copy(saved.target);
+        this.rollDeg = saved.rollDeg;
+        this.controls.enabled = true;
+        this.gizmo.enabled = true;
+        if (saved.projection === "orthographic") {
+          this.setProjection("orthographic");
+        } else {
+          this.controls.update();
+          this.requestRender();
+        }
+      },
+      onMoved: this.requestRender,
+    });
 
     this.gizmo = new TransformControls(this.camera, canvas);
     this.gizmo.size = GIZMO_SIZE;
@@ -460,20 +552,29 @@ export class Viewer {
     this.scene.add(this.gizmo.getHelper());
     canvas.addEventListener("pointermove", (e) => {
       this.pointer.set(e.clientX, e.clientY);
+      if (this.orbitButtonDown && e.altKey) {
+        this.altSnappedDuringOrbit = true;
+      }
       if (this.placingLight) this.placeLight();
     });
 
     this.interaction = new CameraInteraction({
       dom: canvas,
-      camera: this.camera,
+      getCamera: () => this.activeCamera,
+      perspCamera: this.camera,
       controls: this.controls,
       root: this.root,
       reconstructions: () => this.reconstructionLayers(),
       boundsDiagonal: () => diagonalOf(this.bounds),
+      onEnterPov: () => {
+        if (this.projection === "orthographic") {
+          this.setProjection("perspective");
+        }
+      },
       onSelect: (cam) => this.onSelect?.(cam),
       requestRender: this.requestRender,
       onMiss: (ray) => this.viewClick(ray),
-      ignoreClick: () => this.gizmoPressed, // a click on the gizmo selects, flies or shoots nothing
+      ignoreClick: () => this.gizmoPressed || this.walk.active,
     });
     this.physics.onChange = () => this.physicsChanged();
 
@@ -548,11 +649,15 @@ export class Viewer {
       frustumLineWidth: this.opts.frustumLineWidth,
       frustumColor: this.opts.frustumColor,
       fov: this.camera.fov,
+      projection: this.projection,
       roll: this.rollDeg,
       adaptivePointSize: this.adaptivePointSize,
       hasPoints: recon.some((l) => l.pointCount > 0),
       hasCameras: recon.some((l) => l.cameraCount > 0),
       hasAssets: this.layers.some((l) => l.kind === "asset"),
+      hasMeshes: this.assetLayers().some(
+        (l) => l.type === "mesh" || (l.isSplat && this.assetOpts.splatMode === "ellipsoids")
+      ),
       hasSplat: this.assetLayers().some((l) => l.isSplat),
       hasPointCloud: this.assetLayers().some((l) => l.isPointCloud),
       trackSteps,
@@ -1140,7 +1245,7 @@ export class Viewer {
   /** Move the camera and its target together. */
   private shiftView(shift: THREE.Vector3): void {
     this.controls.target.add(shift);
-    this.camera.position.add(shift);
+    this.activeCamera.position.add(shift);
   }
 
   setPhysicsFollow(on: boolean): void {
@@ -1681,10 +1786,11 @@ export class Viewer {
     if (position) {
       layer.object.position.fromArray(position);
     } else {
-      this.camera.updateMatrixWorld();
-      const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
-      const up = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 1);
-      const back = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 2);
+      const cam = this.activeCamera;
+      cam.updateMatrixWorld();
+      const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
+      const up = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);
+      const back = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 2);
       const world = center.clone().addScaledVector(right, 0.6 * radius).addScaledVector(up, 0.8 * radius)
         .addScaledVector(back, 1.2 * radius);
       layer.object.position.copy(world.applyMatrix4(this.root.matrixWorld.clone().invert()));
@@ -1751,8 +1857,8 @@ export class Viewer {
       -(this.pointer.y / window.innerHeight) * 2 + 1
     );
     const ray = new THREE.Raycaster();
-    ray.setFromCamera(ndc, this.camera);
-    const facing = this.camera.getWorldDirection(new THREE.Vector3());
+    ray.setFromCamera(ndc, this.activeCamera);
+    const facing = this.activeCamera.getWorldDirection(new THREE.Vector3());
     const hit = ray.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(facing, center), new THREE.Vector3());
     if (!hit) return;
     hit.addScaledVector(ray.ray.direction, -0.4 * radius).applyMatrix4(this.root.matrixWorld.clone().invert());
@@ -1827,7 +1933,11 @@ export class Viewer {
         };
       }),
       selected: this.selectedId,
-      camera: { position: inScene(this.camera.position), target: inScene(this.controls.target), fov: this.camera.fov },
+      camera: {
+        position: inScene(this.projection === "orthographic" ? this.syncedPerspPosition() : this.camera.position),
+        target: inScene(this.controls.target),
+        fov: this.camera.fov,
+      },
       config: {
         theme: this.themeName,
         background: this.background ? `#${this.background.getHexString()}` : null,
@@ -1858,6 +1968,179 @@ export class Viewer {
 
   resetView(): void {
     this.fitCamera();
+  }
+
+  /** Currently active rendering camera (Perspective or Orthographic). */
+  private get activeCamera(): THREE.PerspectiveCamera | THREE.OrthographicCamera {
+    return this.projection === "orthographic" ? this.orthoCamera : this.camera;
+  }
+
+  /** Equivalent perspective camera position when orthographic mode is active (for getState). */
+  private syncedPerspPosition(): THREE.Vector3 {
+    const tmp = this.camera.clone();
+    syncPerspectiveFromOrtho(tmp, this.orthoCamera, this.controls.target);
+    return tmp.position;
+  }
+
+  /** Last known pointer coordinates in viewport pixels (for centering the `~` View Pie Menu). */
+  get pointerScreen(): { x: number; y: number } {
+    return {
+      x: this.pointer.x || window.innerWidth / 2,
+      y: this.pointer.y || window.innerHeight / 2,
+    };
+  }
+
+  get isWalking(): boolean {
+    return this.walk.active;
+  }
+
+  get projectionMode(): ProjectionMode {
+    return this.projection;
+  }
+
+  /** Switch between Perspective and Orthographic projection without jumping the framing (Numpad 5). */
+  setProjection(mode: ProjectionMode): void {
+    if (mode === this.projection) return;
+    if (mode === "orthographic") {
+      syncOrthoFromPerspective(this.orthoCamera, this.camera, this.controls.target, diagonalOf(this.bounds));
+    } else {
+      syncPerspectiveFromOrtho(this.camera, this.orthoCamera, this.controls.target);
+    }
+    this.projection = mode;
+    this.controls.object = this.activeCamera;
+    this.gizmo.camera = this.activeCamera;
+    this.controls.update();
+    this.onChange?.();
+    this.requestRender();
+  }
+
+  toggleProjection(): void {
+    this.setProjection(this.projection === "perspective" ? "orthographic" : "perspective");
+  }
+
+  /** Update OrbitControls immediately with zero residual damping glide. */
+  private snapControls(): void {
+    const prev = this.controls.enableDamping;
+    this.controls.enableDamping = false;
+    this.controls.update();
+    this.controls.enableDamping = prev;
+  }
+
+  /** Jump to one of Blender's 6 cardinal views (Numpad 1/3/7 and Ctrl+1/3/7). */
+  setStandardView(view: StandardView): void {
+    const cam = this.activeCamera;
+    const dist = Math.max(cam.position.distanceTo(this.controls.target), 1e-4);
+    const dir = standardViewDirection(view);
+    cam.up.set(0, 1, 0);
+    cam.position.copy(this.controls.target).addScaledVector(dir, dist);
+    this.rollDeg = 0;
+    this.snapControls();
+    this.refreshTextures();
+    this.requestRender();
+  }
+
+  /** Snap the current orbit view to the nearest cardinal axis (Alt+orbit). */
+  private snapToNearestCardinal(): void {
+    const offset = this.activeCamera.position.clone().sub(this.controls.target);
+    if (offset.lengthSq() < 1e-12) return;
+    this.setStandardView(nearestCardinalView(offset));
+  }
+
+  /** Flip 180° to the opposite side of the pivot (Numpad 9). */
+  flipView(): void {
+    const cam = this.activeCamera;
+    const offset = cam.position.clone().sub(this.controls.target);
+    cam.position.copy(this.controls.target).sub(offset);
+    this.snapControls();
+    this.refreshTextures();
+    this.requestRender();
+  }
+
+  /** Step-orbit by 15° increments around the pivot (Numpad 4/6/2/8). */
+  stepOrbit(yawSteps: number, pitchSteps: number): void {
+    const cam = this.activeCamera;
+    const offset = cam.position.clone().sub(this.controls.target);
+    const next = stepOrbitOffset(offset, yawSteps * STEP_ANGLE_RAD, pitchSteps * STEP_ANGLE_RAD);
+    cam.position.copy(this.controls.target).add(next);
+    this.snapControls();
+    this.refreshTextures();
+    this.requestRender();
+  }
+
+  /** Step camera roll by `deltaDeg` degrees, wrapped into [-180, 180] (Shift+Numpad 4/6). */
+  stepRoll(deltaDeg: number): void {
+    let next = ((this.rollDeg + deltaDeg + 180) % 360 + 360) % 360 - 180;
+    if (next === -180 && deltaDeg > 0) next = 180;
+    this.setRoll(Math.round(next));
+    this.onChange?.();
+  }
+
+  /** Discrete zoom in (+1) or out (-1) (Numpad + / -). */
+  stepZoom(dir: 1 | -1): void {
+    if (this.projection === "orthographic") {
+      const factor = dir > 0 ? ZOOM_STEP_FACTOR : 1 / ZOOM_STEP_FACTOR;
+      this.orthoCamera.zoom = Math.max(1e-3, Math.min(1e4, this.orthoCamera.zoom * factor));
+      this.orthoCamera.updateProjectionMatrix();
+    } else {
+      const factor = dir > 0 ? 1 / ZOOM_STEP_FACTOR : ZOOM_STEP_FACTOR;
+      const offset = this.camera.position.clone().sub(this.controls.target).multiplyScalar(factor);
+      this.camera.position.copy(this.controls.target).add(offset);
+    }
+    this.snapControls();
+    this.refreshTextures();
+    this.requestRender();
+  }
+
+  /** Frame the currently selected item (Numpad .), preserving the viewing direction; falls
+   *  back to framing the entire scene when nothing is selected. */
+  frameSelected(): void {
+    const layer = this.selectedId ? this.byId.get(this.selectedId) : undefined;
+    const local = layer ? itemBounds(layer) : undefined;
+    if (!local) {
+      this.fitCamera();
+      return;
+    }
+    this.root.updateMatrixWorld(true);
+    const world = transformBounds(local, this.root.matrixWorld);
+    const wMin = new THREE.Vector3().fromArray(world.min);
+    const wMax = new THREE.Vector3().fromArray(world.max);
+    const center = wMin.clone().add(wMax).multiplyScalar(0.5);
+    const diag = Math.max(wMin.distanceTo(wMax), 1e-3);
+    const cam = this.activeCamera;
+    const dir = cam.position.clone().sub(this.controls.target);
+    if (dir.lengthSq() < 1e-12) dir.set(1, 1, 1);
+    dir.normalize();
+    const dist = (diag * 0.9) / Math.min(1, this.camera.aspect);
+    this.controls.target.copy(center);
+    this.camera.position.copy(center).addScaledVector(dir, dist);
+    this.camera.updateProjectionMatrix();
+    if (this.projection === "orthographic") {
+      syncOrthoFromPerspective(this.orthoCamera, this.camera, center, Math.max(diagonalOf(this.bounds), diag));
+    }
+    this.snapControls();
+    this.refreshTextures();
+    this.requestRender();
+  }
+
+  /** Enter Blender-style first-person Walk / Fly mode (Shift+~). */
+  enterWalkMode(): void {
+    if (this.walk.active || this.videoRender) return;
+    const prevProjection = this.projection;
+    if (this.projection === "orthographic") {
+      this.setProjection("perspective");
+    }
+    const saved = {
+      position: this.camera.position.clone(),
+      target: this.controls.target.clone(),
+      projection: prevProjection,
+      rollDeg: this.rollDeg,
+      distance: Math.max(this.camera.position.distanceTo(this.controls.target), diagonalOf(this.bounds) * 0.2),
+    };
+    this.rollDeg = 0;
+    this.controls.enabled = false;
+    this.gizmo.enabled = false;
+    this.walk.enter(saved, diagonalOf(this.bounds));
+    this.requestRender();
   }
 
   /** Make `position` looking at `target` (scene frame) the home view, and go there. */
@@ -1981,7 +2264,7 @@ export class Viewer {
 
   private refreshTextures(): void {
     this.root.updateMatrixWorld(true); // also refreshes each layer's matrixWorld
-    this.reconstructionLayers().forEach((l) => l.refreshTextures(this.camera.position));
+    this.reconstructionLayers().forEach((l) => l.refreshTextures(this.activeCamera.position));
   }
 
   private applyOrientation(): void {
@@ -2011,6 +2294,9 @@ export class Viewer {
       this.controls.target.copy(center);
     }
     this.camera.updateProjectionMatrix();
+    if (this.projection === "orthographic") {
+      syncOrthoFromPerspective(this.orthoCamera, this.camera, this.controls.target, diag);
+    }
     this.controls.update();
     this.requestRender();
   }
@@ -2070,7 +2356,7 @@ export class Viewer {
     }
     const points = this.adaptPoints(scale);
     points.fit(this.camera.fov);
-    this.draw(this.camera);
+    this.draw(this.activeCamera);
     points.restore();
     const png = renderer.domElement.toDataURL("image/png");
     this.scene.background = prevBackground;
@@ -2228,8 +2514,10 @@ export class Viewer {
     if (this.videoRender) {
       return; // the drawing buffer is the video's size; renderCameraPath restores it after
     }
-    this.camera.aspect = window.innerWidth / window.innerHeight;
+    const aspect = window.innerWidth / Math.max(window.innerHeight, 1);
+    this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
+    resizeOrthoCamera(this.orthoCamera, aspect);
     this.renderer?.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
     this.renderer?.setSize(window.innerWidth, window.innerHeight);
     this.requestRender();
@@ -2287,24 +2575,32 @@ export class Viewer {
     if (this.videoRender) {
       return; // renderCameraPath owns the canvas until it's done
     }
+    const now = performance.now();
+    const dtSec = this.lastAnimTime ? Math.min((now - this.lastAnimTime) / 1000, 0.1) : 0;
+    this.lastAnimTime = now;
+
     this.advancePlayback();
     this.advancePhysics();
-    // OrbitControls.update() returns true while the camera is still moving
-    // (incl. damping glide); render then, or whenever a redraw was requested.
-    const moving = this.controls.update();
-    // Roll is a pure tilt about the view axis, layered on top of the orientation
-    // OrbitControls just wrote. Re-applied every frame (update() re-derives the
-    // un-rolled orientation from target + up each call, so this never accumulates),
-    // which also keeps the camera consistently rolled for pointer picking.
-    if (this.rollDeg !== 0) {
-      this.camera.rotateZ(THREE.MathUtils.degToRad(this.rollDeg));
+    let moving: boolean;
+    if (this.walk.active) {
+      moving = this.walk.tick(dtSec);
+    } else {
+      // OrbitControls.update() returns true while the camera is still moving
+      // (incl. damping glide); render then, or whenever a redraw was requested.
+      moving = this.controls.update();
+      // Roll is a pure tilt about the view axis, layered on top of the orientation
+      // OrbitControls just wrote. Re-applied every frame (update() re-derives the
+      // un-rolled orientation from target + up each call, so this never accumulates),
+      // which also keeps the camera consistently rolled for pointer picking.
+      if (this.rollDeg !== 0) {
+        this.activeCamera.rotateZ(THREE.MathUtils.degToRad(this.rollDeg));
+      }
     }
     if (moving || this.needsRender) {
-      this.draw(this.camera, true);
+      this.draw(this.activeCamera, !this.walk.active);
       this.needsRender = false;
       this.fpsFrames++;
     }
-    const now = performance.now();
     if (now - this.fpsSince >= 500) {
       this.onFps?.(this.fpsFrames ? Math.round((1000 * this.fpsFrames) / (now - this.fpsSince)) : null);
       this.fpsFrames = 0;

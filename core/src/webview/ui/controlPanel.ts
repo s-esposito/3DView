@@ -12,6 +12,7 @@ import { DEFAULT_AMBIENT, TONE_MAPPING_MODES } from "../lighting";
 import type { PhysicsPreset } from "../physics/run";
 import { EARTH_GRAVITY } from "../physics/sim";
 import { DEFAULT_FOV } from "../cameraInteraction";
+import type { ProjectionMode } from "../blenderCamera";
 import { SPLAT_RENDER_MODES } from "../splats";
 import type { SplatRenderMode } from "../splats";
 import {
@@ -91,9 +92,9 @@ const CLICK_MODES: Array<{ value: ClickMode; label: string; title: string }> = [
 /** Button copy for the 3DGS render modes; keyed exhaustively, so adding a mode to
  *  SPLAT_RENDER_MODES fails to compile until it is described here. */
 const SPLAT_MODE_COPY: Record<SplatRenderMode, { label: string; title: string }> = {
-  splatting: { label: "Splats", title: "True Gaussian splatting, sorted per viewpoint (Spark)" },
-  ellipsoids: { label: "Ellipsoids", title: "Each Gaussian as a solid oriented ellipsoid" },
-  points: { label: "Points", title: "Each Gaussian's center as a point (fastest)" },
+  splatting: { label: "Splats", title: "True Gaussian splatting, sorted per viewpoint (E cycles)" },
+  ellipsoids: { label: "Ellipsoids", title: "Each Gaussian as a solid oriented ellipsoid (E cycles)" },
+  points: { label: "Points", title: "Each Gaussian's center as a point, fastest (E cycles)" },
 };
 
 export class ControlPanel {
@@ -297,18 +298,32 @@ export class ControlPanel {
       toggles.append(toggle("Box", "B", "box", s.box));
     }
     toggles.append(toggle("Grid", "Shift+G", "grid", s.grid), toggle("Axes", "A", "axes", s.axes));
+    if (s.hasMeshes) {
+      const wire = checkbox("Wireframe", s.wireframe, (v) => this.viewer.setGlobal("wireframe", v));
+      wire.title = "Draw mesh and ellipsoid triangles as wireframes";
+      toggles.append(withKey(wire, "W"));
+    }
     body.append(section("Show", [toggles]));
 
-    // Lighting — scene-wide lighting switches (Studio rig + ambient + tone mapping).
+    // Lighting — scene-wide lighting switches (Studio rig + Shaded + Ambient + Tone mapping).
     const lighting = document.createElement("div");
     lighting.className = "viewer-toggles";
-    lighting.append(checkbox("Studio lights", s.studio, (v) => this.viewer.setGlobal("studio", v)));
+    const studioCb = checkbox("Studio lights", s.studio, (v) => this.viewer.setGlobal("studio", v));
+    studioCb.title = "Built-in key + hemisphere rig lighting meshes, ellipsoids, and material splats";
+    const shadedCb = checkbox("Shaded", s.shaded, (v) => this.viewer.setGlobal("shaded", v));
+    shadedCb.title = "Toggle PBR lighting vs. unlit base albedo across meshes and material splats";
+    lighting.append(studioCb, withKey(shadedCb, "Shift+S"));
+    const ambientSlider = slider("Ambient", 0, 2, 0.05, s.ambient, (v) => this.viewer.setAmbient(v), {
+      reset: DEFAULT_AMBIENT,
+    });
+    ambientSlider.title = "Environment IBL strength for reflections and fill light across meshes and material splats";
     const tmCopy: Record<ToneMappingMode, { label: string; title: string }> = {
-      none: { label: "None", title: "No tone mapping (sRGB clamp at 1.0)" },
-      aces: { label: "ACES", title: "ACES filmic tone mapping across meshes and material splats" },
+      none: { label: "None", title: "No tone mapping — linear radiance clips directly at 1.0" },
+      aces: { label: "ACES", title: "ACES filmic tone mapping — rolls off bright HDR highlights smoothly across meshes and material splats" },
     };
     const tmRow = document.createElement("div");
     tmRow.className = "viewer-row";
+    tmRow.title = "Maps bright HDR light into screen colors — None clips at 1.0; ACES rolls off highlights smoothly";
     const tmLabel = document.createElement("span");
     tmLabel.className = "viewer-label";
     tmLabel.textContent = "Tone mapping";
@@ -318,19 +333,7 @@ export class ControlPanel {
         this.viewer.setToneMapping(m)
       )
     );
-    body.append(section("Lighting", [
-      lighting,
-      slider("Ambient", 0, 2, 0.05, s.ambient, (v) => this.viewer.setAmbient(v), { reset: DEFAULT_AMBIENT }),
-      tmRow,
-    ]));
-
-    // Meshes — how mesh assets are drawn (two independent switches).
-    if (s.hasAssets) {
-      const modes = document.createElement("div");
-      modes.className = "viewer-toggles";
-      modes.append(toggle("Shaded", "Shift+S", "shaded", s.shaded), toggle("Wireframe", "W", "wireframe", s.wireframe));
-      body.append(section("Meshes", [modes]));
-    }
+    body.append(section("Lighting", [lighting, ambientSlider, tmRow]));
 
     // Gaussians — how 3DGS assets are drawn; only when the scene holds one.
     if (s.hasSplat) {
@@ -408,12 +411,30 @@ export class ControlPanel {
     view.push(withKey(button("Fit view", () => this.viewer.resetView(), true), "Home"));
     body.append(section("View", view));
 
-    // Camera — controls OrbitControls' drag can't reach: perspective FOV and a
-    // roll (tilt) about the view axis. Reset snaps both sliders back to default.
+    // Camera — projection (Persp/Ortho), perspective FOV, and roll about the view axis.
+    const projOptions: Array<{ value: ProjectionMode; label: string; title: string }> = [
+      { value: "perspective", label: "Persp", title: "Perspective projection (5 toggles)" },
+      { value: "orthographic", label: "Ortho", title: "Orthographic projection, no foreshortening (5 toggles)" },
+    ];
+    const projRow = document.createElement("div");
+    projRow.className = "viewer-row";
+    projRow.title = "Switch between Perspective and Orthographic camera projection (5)";
+    const projLabel = document.createElement("span");
+    projLabel.className = "viewer-label";
+    projLabel.textContent = "Projection";
+    projRow.append(
+      projLabel,
+      choiceRow(projOptions, s.projection, (m) => this.viewer.setProjection(m))
+    );
+    const fovSlider = slider("Field of view", 20, 90, 1, s.fov, (v) => this.viewer.setFov(v),
+      { format: (v) => `${v}°`, reset: DEFAULT_FOV });
+    if (s.projection === "orthographic") {
+      fovSlider.title = "Applies in Perspective mode (press 5 to switch)";
+    }
     body.append(
       section("Camera", [
-        slider("Field of view", 20, 90, 1, s.fov, (v) => this.viewer.setFov(v),
-          { format: (v) => `${v}°`, reset: DEFAULT_FOV }),
+        projRow,
+        fovSlider,
         slider("Roll", -180, 180, 1, s.roll, (v) => this.viewer.setRoll(v), { format: (v) => `${v}°`, reset: 0 }),
         button(
           "Default lens",
@@ -870,9 +891,17 @@ export class ControlPanel {
       wrap.append(this.buildLightSection(item.id, item.light));
     }
     if (item.material && s.interaction.edit) {
-      wrap.append(section("Material", [
-        slider("Translucency", 0, 1, 0.01, item.material.wrap, (v) => this.viewer.setMaterial(item.id, { wrap: v }), { reset: 0 }),
-      ]));
+      const wrapSlider = slider(
+        "Translucency",
+        0,
+        1,
+        0.01,
+        item.material.wrap,
+        (v) => this.viewer.setMaterial(item.id, { wrap: v }),
+        { reset: 0 }
+      );
+      wrapSlider.title = "Wraps diffuse light around the surface (0 = opaque, 1 = soft translucent wrap)";
+      wrap.append(section("Material", [wrapSlider]));
     }
     if (item.physics && s.interaction.physics) {
       wrap.append(this.buildPhysicsSection(item, s.physics?.objects.find((o) => o.id === item.id)));
@@ -884,10 +913,17 @@ export class ControlPanel {
   private buildLightSection(id: string, light: LightSettings): HTMLElement {
     const set = (params: LightParams) => this.viewer.setLight(id, params);
     const hex = (n: number) => "#" + n.toString(16).padStart(6, "0");
-    return section("Light", [
-      colorRow("Colour", light.color, (c) => set({ color: hex(c) })),
-      slider("Intensity", 0, 10, 0.1, light.intensity, (v) => set({ intensity: v }), { reset: DEFAULT_LIGHT.intensity }),
-    ]);
+    const color = colorRow("Color", light.color, (c) => set({ color: hex(c) }));
+    color.title = "Light color tint";
+    const intensity = slider("Intensity", 0, 10, 0.1, light.intensity, (v) => set({ intensity: v }), {
+      reset: DEFAULT_LIGHT.intensity,
+    });
+    intensity.title = "Irradiance at the scene center (matches meshes and material splats)";
+    const rows: HTMLElement[] = [color, intensity];
+    if (!isTouchOnly()) {
+      rows.push(hint("Hold L to move this light to the pointer."));
+    }
+    return section("Light", rows);
   }
 
   /**
@@ -953,10 +989,11 @@ export class ControlPanel {
     const wrap = document.createElement("div");
     wrap.className = "viewer-xform";
 
+    const isLight = item.kind === "light";
     const reset = document.createElement("button");
     reset.className = "viewer-xform-reset";
     reset.textContent = "Reset placement";
-    reset.title = "Back to the origin, unrotated, its own size";
+    reset.title = isLight ? "Move this light back to the origin" : "Back to the origin, unrotated, its own size";
     reset.addEventListener("click", () => {
       this.viewer.resetItemTransform(item.id);
       this.render(); // a click, not a keystroke — re-reading the fields is safe here
@@ -965,15 +1002,19 @@ export class ControlPanel {
     wrap.append(
       vectorRow("Position", item.transform.position, positionStep, (v) =>
         this.viewer.setItemTransform(item.id, { position: v })
-      ),
-      lockable(vectorRow("Rotation°", item.transform.rotation, 1, (v) =>
-        this.viewer.setItemTransform(item.id, { rotation: v })
-      ), rotateLocked),
-      lockable(vectorRow("Scale", item.transform.scale, 0.1, (v) =>
-        this.viewer.setItemTransform(item.id, { scale: v })
-      ), scaleLocked),
-      reset
+      )
     );
+    if (!isLight) {
+      wrap.append(
+        lockable(vectorRow("Rotation°", item.transform.rotation, 1, (v) =>
+          this.viewer.setItemTransform(item.id, { rotation: v })
+        ), rotateLocked),
+        lockable(vectorRow("Scale", item.transform.scale, 0.1, (v) =>
+          this.viewer.setItemTransform(item.id, { scale: v })
+        ), scaleLocked)
+      );
+    }
+    wrap.append(reset);
     return wrap;
   }
 
@@ -1147,7 +1188,7 @@ const ITEM_TYPE_LABELS: Record<ItemType, string> = {
 
 /** What a Scene item is, for the Inspector: its type and, where known, its size. */
 function itemDescription(item: SceneItem): string {
-  const type = ITEM_TYPE_LABELS[item.type];
+  const type = item.material ? "3D Gaussian splats · PBR" : ITEM_TYPE_LABELS[item.type];
   if (item.cameraCount > 0) return `${type} · ${item.cameraCount} cameras`;
   if (item.frameCount > 0) return `${type} · ${item.frameCount} frames`;
   return type;

@@ -93,7 +93,7 @@ and a **browser demo**, over one shared core.
 **VS Code — from a release** ([Releases](https://github.com/s-esposito/3DView/releases)):
 
 ```bash
-curl -fsSL https://github.com/s-esposito/3DView/releases/download/v2.1.0/3dview-2.1.0.vsix -o /tmp/3dview.vsix && code --install-extension /tmp/3dview.vsix --force && rm /tmp/3dview.vsix
+curl -fsSL https://github.com/s-esposito/3DView/releases/download/v2.1.1/3dview-2.1.1.vsix -o /tmp/3dview.vsix && code --install-extension /tmp/3dview.vsix --force && rm /tmp/3dview.vsix
 ```
 
 **From source:**
@@ -134,7 +134,12 @@ flush the ten-entry list).
 
 | Action | Input |
 |--------|-------|
-| Orbit / zoom / pan | drag / scroll / right‑drag |
+| Orbit / pan / zoom | **MMB** or **LMB** drag / **Shift+MMB** or **RMB** drag / **Ctrl+MMB** or scroll |
+| Snap orbit to nearest cardinal axis | hold **Alt** while orbiting |
+| Front · Right · Top (Ctrl: Back · Left · Bottom) / Flip | **1** · **3** · **7** (**Ctrl+** opposite) / **9** (Numpad or top row) |
+| Step-orbit 15° / Roll ±15° / Zoom step | **2** · **4** · **6** · **8** / **Shift+4** · **6** / **+** · **−** |
+| Perspective ↔ Orthographic / Frame selected / Fit all | **5** / **.** / **Home** |
+| View pie menu / Walk & Fly mode (WASD + Q/E) | **`** / **Shift+`** |
 | Fly to a camera's view | click its frustum (**Esc** to exit) |
 | Cancel a video render | **Esc** |
 | Fit view | **Home** |

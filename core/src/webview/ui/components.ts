@@ -15,11 +15,11 @@ export function isTouchOnly(): boolean {
   return matchMedia("(hover: none) and (pointer: coarse)").matches;
 }
 
-/** Give a control its keyboard shortcut: in its tooltip (the label stays plain) and for
- *  assistive tech; nothing on a touch-only device. The "?" overlay lists them all. */
+/** Give a control its keyboard shortcut: in its tooltip (preserving any existing
+ *  description) and for assistive tech; nothing on a touch-only device. */
 export function withKey<T extends HTMLElement>(el: T, key: string): T {
   if (!isTouchOnly()) {
-    el.title = `Shortcut: ${key}`;
+    el.title = el.title ? `${el.title} (${key})` : `Shortcut: ${key}`;
     el.setAttribute("aria-keyshortcuts", key);
   }
   return el;

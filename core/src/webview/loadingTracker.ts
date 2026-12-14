@@ -203,7 +203,24 @@ export async function fetchBytesWithProgress(
   return out;
 }
 
-/** Let the browser paint a newly-reported phase ("Decoding", "Parsing") before sync CPU work. */
+/** Let the browser actually paint a newly-reported phase ("Decoding", "Reading material",
+ *  "Parsing") before synchronous CPU work blocks the main thread. Waits for an animation
+ *  frame + macrotask when visible, with a bounded fallback for hidden tabs and Node tests. */
 export function yieldToPaint(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 0));
+  if (typeof requestAnimationFrame !== "function") {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      resolve();
+    };
+    const fallback = setTimeout(finish, 50);
+    requestAnimationFrame(() => {
+      clearTimeout(fallback);
+      setTimeout(finish, 0);
+    });
+  });
 }

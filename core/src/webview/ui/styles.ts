@@ -194,6 +194,7 @@ body[data-viewer-theme="dim"]{--vscode-editor-background:#152433;--vscode-editor
 @keyframes viewer-pop{from{opacity:0;transform:scale(.96) translateY(-4px)}to{opacity:1;transform:none}}
 @keyframes viewer-squish{0%{scale:1 1}45%{scale:1.32 1}100%{scale:1 1}}
 @keyframes viewer-seg-squish{0%{scale:1 1}45%{scale:1.12 1}100%{scale:1 1}}
+#status{z-index:20}
 #status:has(.viewer-status.busy){padding:0;background:transparent;border:none;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
 .viewer-status{display:inline-flex;flex-direction:column;align-items:stretch;gap:7px}
 .viewer-status.busy{min-width:240px;max-width:min(420px,calc(100vw - 48px));padding:10px 14px;border-radius:10px;background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 82%,transparent);border:1px solid color-mix(in srgb,var(--vscode-foreground,#ddd) 14%,transparent);box-shadow:0 8px 28px rgba(0,0,0,.35);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);color:var(--vscode-foreground,#e6e6e6);font-size:12.5px}
@@ -206,6 +207,13 @@ body[data-viewer-theme="dim"]{--vscode-editor-background:#152433;--vscode-editor
 @keyframes viewer-spin{to{transform:rotate(360deg)}}
 @keyframes viewer-indeterminate{0%{transform:translateX(-110%)}100%{transform:translateX(310%)}}
 .viewer-drop{position:fixed;inset:0;z-index:30;display:none;align-items:center;justify-content:center;padding:24px;pointer-events:none;background:color-mix(in srgb,var(--vscode-editor-background,#1e1e1e) 55%,transparent);backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px);animation:viewer-fade .15s ease}
+.viewer-pie-backdrop{position:fixed;inset:0;z-index:35}
+.viewer-pie{position:fixed;width:0;height:0;animation:viewer-pop .12s ease}
+.viewer-pie-hub{position:absolute;width:12px;height:12px;transform:translate(-50%,-50%);border-radius:50%;background:color-mix(in srgb,var(--vscode-focusBorder,#03d5ff) 65%,transparent);border:1px solid color-mix(in srgb,var(--vscode-widget-border,#fff) 50%,transparent);pointer-events:none}
+.viewer-pie-item{position:absolute;transform:translate(-50%,-50%);display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:99em;cursor:pointer;white-space:nowrap;font:12px var(--vscode-font-family,sans-serif);color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 86%,transparent);backdrop-filter:var(--viewer-blur);-webkit-backdrop-filter:var(--viewer-blur);border:1px solid color-mix(in srgb,var(--vscode-widget-border,#fff) 45%,transparent);box-shadow:var(--glass-shadow-sm);transition:background .1s ease,border-color .1s ease,transform .1s ease}
+.viewer-pie-item:hover{background:color-mix(in srgb,var(--vscode-focusBorder,#03d5ff) 24%,var(--vscode-editorWidget-background,#1e1e1e));border-color:var(--vscode-focusBorder,#03d5ff);transform:translate(-50%,-50%) scale(1.05)}
+.viewer-pie-key{font-size:10px;opacity:.6;font-variant-numeric:tabular-nums}
+.viewer-walk-hud{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:25;padding:7px 14px;border-radius:99em;pointer-events:none;white-space:nowrap;max-width:calc(100vw - 24px);overflow:hidden;text-overflow:ellipsis;font:12px var(--vscode-font-family,sans-serif);color:var(--vscode-foreground,#e6e6e6);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 84%,transparent);backdrop-filter:var(--viewer-blur);-webkit-backdrop-filter:var(--viewer-blur);border:1px solid color-mix(in srgb,var(--vscode-focusBorder,#03d5ff) 55%,transparent);box-shadow:var(--glass-shadow-sm)}
 .viewer-drop.active{display:flex}
 .viewer-drop-inner{padding:28px 40px;border-radius:14px;border:2px dashed color-mix(in srgb,var(--vscode-focusBorder,#0e639c) 80%,transparent);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 78%,transparent);color:var(--vscode-foreground,#ddd);font:600 14px var(--vscode-font-family,sans-serif);text-align:center;box-shadow:0 10px 40px rgba(0,0,0,0.45)}
 @keyframes viewer-fade{from{opacity:0}to{opacity:1}}
