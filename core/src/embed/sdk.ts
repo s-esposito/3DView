@@ -3,8 +3,8 @@
 // over the same messages and events the IDE hosts use (messages.ts), nothing of its own. Each
 // method is named after the message it sends. A plain script that defines the global `ThreeDView`.
 import type {
-  CaptureMsg, HostToWebview, LightParams, PhysicsMode, PhysicsMsg, SetViewMsg, ViewerConfig, ViewerSnapshot,
-  WebviewToHost,
+  CaptureMsg, HostToWebview, LightParams, MaterialParams, PhysicsMode, PhysicsMsg, SetViewMsg, ViewerConfig,
+  ViewerSnapshot, WebviewToHost,
 } from "../shared/messages";
 import { itemMessage, type EmbedItem } from "./items";
 
@@ -14,6 +14,8 @@ const HERE = (document.currentScript as HTMLScriptElement | null)?.src ?? locati
 export interface MountOptions {
   /** How the viewer looks and what a person may do, applied before anything is drawn. */
   config?: ViewerConfig;
+  /** URL of a scene manifest JSON to load (relative URLs inside resolve against the manifest's URL). */
+  manifest?: string;
   /** Items to show at once (relative URLs resolve against the page). */
   items?: EmbedItem[];
   /** The camera's starting position and the point it looks at, in the scene's frame. */
@@ -112,6 +114,10 @@ export class EmbeddedViewer {
   /** Change a light's parameters (the fields given). */
   setLight(id: string, params: LightParams): void {
     this.send({ type: "setLight", id, ...params });
+  }
+  /** Change a lit splat item's material parameters (translucency wrap). */
+  setMaterial(id: string, params: MaterialParams): void {
+    this.send({ type: "setMaterial", id, ...params });
   }
   selectItem(id: string | null): void {
     this.send({ type: "selectItem", id });
@@ -218,6 +224,7 @@ export async function mount(target: HTMLElement | string, options: MountOptions 
   if (!el) throw new Error(`ThreeDView.mount: no element ${String(target)}`);
   const src = new URL(options.src ?? "../embed.html", HERE);
   if (options.config) src.searchParams.set("config", JSON.stringify(options.config));
+  if (options.manifest) src.searchParams.set("manifest", new URL(options.manifest, document.baseURI).href);
   const iframe = document.createElement("iframe");
   iframe.src = src.href;
   iframe.title = "3DView";

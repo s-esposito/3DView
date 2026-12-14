@@ -70,15 +70,109 @@ export function itemMessage(item: EmbedItem, id: string, base: string): AddAsset
 /** URL parameters that set one configuration field each, over `config`. */
 export const CONFIG_SHORTHANDS = ["preset", "theme", "background"] as const;
 
+/** Message types a scene manifest is allowed to contain. */
+export const MANIFEST_MESSAGE_TYPES = new Set([
+  "configure",
+  "setView",
+  "addAsset",
+  "loadColmap",
+  "addGroup",
+  "addLight",
+  "setLight",
+  "setMaterial",
+  "setTransform",
+  "setItemVisible",
+  "setItemLabel",
+  "selectItem",
+  "setFrame",
+  "setPlaying",
+  "setPhysicsMode",
+  "physics",
+]);
+
+/** Resolve relative URIs inside one manifest message against `manifestUrl`. */
+function resolveManifestMessage(raw: unknown, manifestUrl: string, index: number): HostToWebview {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error(`manifest sources[${index}] must be an object`);
+  }
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.type !== "string" || !MANIFEST_MESSAGE_TYPES.has(obj.type)) {
+    throw new Error(`manifest sources[${index}] has unsupported message type "${String(obj.type)}"`);
+  }
+  const abs = (u: string) => new URL(u, manifestUrl).href;
+  const folder = (u: string) => abs(u.endsWith("/") ? u : `${u}/`);
+
+  if (obj.type === "addAsset") {
+    const a = obj.asset as Record<string, unknown> | undefined;
+    if (!a || typeof a.uri !== "string" || typeof a.name !== "string") {
+      throw new Error(`manifest sources[${index}] (addAsset) requires asset.uri and asset.name`);
+    }
+    return { ...obj, asset: { ...a, uri: abs(a.uri) } } as HostToWebview;
+  }
+  if (obj.type === "loadColmap") {
+    const urls = obj.urls as Record<string, unknown> | undefined;
+    if (!urls || typeof urls.cameras !== "string" || typeof urls.images !== "string" || typeof urls.points3d !== "string") {
+      throw new Error(`manifest sources[${index}] (loadColmap) requires urls.{cameras,images,points3d}`);
+    }
+    const resolved: Record<string, unknown> = {
+      ...obj,
+      urls: { cameras: abs(urls.cameras), images: abs(urls.images), points3d: abs(urls.points3d) },
+    };
+    if (typeof obj.imageBaseUrl === "string") resolved.imageBaseUrl = folder(obj.imageBaseUrl);
+    if (obj.imageUrls && typeof obj.imageUrls === "object" && !Array.isArray(obj.imageUrls)) {
+      resolved.imageUrls = Object.fromEntries(
+        Object.entries(obj.imageUrls as Record<string, unknown>).map(([k, v]) => {
+          if (typeof v !== "string") throw new Error(`manifest sources[${index}].imageUrls["${k}"] must be a string`);
+          return [k, abs(v)];
+        })
+      );
+    }
+    return resolved as unknown as HostToWebview;
+  }
+  if (obj.type === "addGroup") {
+    if (!Array.isArray(obj.members)) {
+      throw new Error(`manifest sources[${index}] (addGroup) requires a members array`);
+    }
+    const members = obj.members.map((m, k) => {
+      const resolved = resolveManifestMessage(m, manifestUrl, k);
+      if (resolved.type !== "addAsset" && resolved.type !== "loadColmap") {
+        throw new Error(`manifest sources[${index}].members[${k}] must be addAsset or loadColmap`);
+      }
+      return resolved;
+    });
+    return { ...obj, members } as unknown as HostToWebview;
+  }
+  return obj as unknown as HostToWebview;
+}
+
+/**
+ * Validate a parsed scene manifest JSON and resolve all relative URIs against `manifestUrl`
+ * (the manifest's own URL, so a scene and its files side by side stay portable). Throws on any
+ * malformed or disallowed entry before anything is emitted.
+ */
+export function parseManifest(json: unknown, manifestUrl: string): HostToWebview[] {
+  if (!json || typeof json !== "object" || Array.isArray(json)) {
+    throw new Error("manifest must be a JSON object");
+  }
+  const { sources } = json as { sources?: unknown };
+  if (!Array.isArray(sources)) {
+    throw new Error('manifest must have a "sources" array');
+  }
+  return sources.map((entry, i) => resolveManifestMessage(entry, manifestUrl, i));
+}
+
 /** What embed.html's URL parameters ask for: the configuration, read before anything is drawn,
- *  and the messages to send once the viewer is ready. Throws on a malformed parameter. */
+ *  an optional scene manifest URL to fetch, and the messages to send once the viewer is ready.
+ *  Throws on a malformed parameter. */
 export interface EmbedSetup {
   config?: ViewerConfig;
+  manifest?: string;
   messages: HostToWebview[];
 }
 
 /**
  * embed.html's query string as an EmbedSetup. Items keep the order of their parameters:
+ * `manifest=<url>` (a scene manifest JSON whose relative URIs resolve against its own URL),
  * `asset=<url>`, `colmap=<folder url>`, `sequence=<url>,<url>,...` (each repeatable) and
  * `items=<JSON EmbedItem[]>`; `view=px,py,pz,tx,ty,tz` (the camera position and the point it
  * looks at); `config=<JSON ViewerConfig>`, and the shorthands `preset`, `theme`, `background`
@@ -96,8 +190,16 @@ export function parseEmbedParams(search: string, base: string): EmbedSetup {
   const messages: HostToWebview[] = [];
   const add = (item: EmbedItem) => messages.push(itemMessage(item, `item-${messages.length + 1}`, base));
   let config: ViewerConfig | undefined;
+  let manifest: string | undefined;
   for (const [key, value] of params) {
-    if (key === "asset") add({ url: value });
+    if (key === "manifest") {
+      try {
+        manifest = new URL(value, base).href;
+      } catch {
+        throw new Error(`"manifest" is not a valid URL`);
+      }
+    }
+    else if (key === "asset") add({ url: value });
     else if (key === "colmap") add({ colmap: value });
     else if (key === "sequence") add({ sequence: value.split(",").filter(Boolean) });
     else if (key === "items") json<EmbedItem[]>(key, value).forEach(add);
@@ -114,5 +216,5 @@ export function parseEmbedParams(search: string, base: string): EmbedSetup {
     const value = params.get(key);
     if (value !== null) config = { ...config, [key]: value };
   }
-  return { config, messages };
+  return { config, ...(manifest !== undefined && { manifest }), messages };
 }

@@ -1,7 +1,7 @@
 // A point light as a scene item: selected, moved (the gizmo, setTransform), hidden, renamed
-// and removed like any other, with its own parameters. It lights the splats whose file carries
-// a material (lighting.ts); meshes keep the scene's own lights. Drawn as a small ball in its
-// colour, which a capture leaves out.
+// and removed like any other, with its own parameters. It carries a three.js PointLight (for
+// meshes and splat ellipsoids) and drives the splat relighting shader (lighting.ts). Drawn as
+// a small ball in its colour, which a capture leaves out.
 import * as THREE from "three";
 import type { Bounds, LightParams } from "../shared/messages";
 import type { AssetOptions, SceneLayer } from "./sceneLayer";
@@ -10,11 +10,9 @@ import type { AssetOptions, SceneLayer } from "./sceneLayer";
 export interface LightSettings {
   color: number;
   intensity: number;
-  ambient: number;
-  wrap: number;
 }
 
-export const DEFAULT_LIGHT: LightSettings = { color: 0xffffff, intensity: 3, ambient: 0.05, wrap: 0 };
+export const DEFAULT_LIGHT: LightSettings = { color: 0xffffff, intensity: 3 };
 
 /** `params` over `base`: a CSS colour becomes 0xRRGGBB. */
 export function mergeLight(base: LightSettings, params: LightParams): LightSettings {
@@ -26,25 +24,38 @@ export function mergeLight(base: LightSettings, params: LightParams): LightSetti
 export class LightLayer implements SceneLayer {
   readonly kind = "light" as const;
   readonly object = new THREE.Group();
+  /** The analytic point light lighting meshes and ellipsoids; configured every frame by SceneLighting. */
+  readonly pointLight: THREE.PointLight;
   visible = true;
   private readonly marker: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
+  private _size: number;
 
   /** `size`: the ball's radius, in the scene's units (it is picked and drawn by it). */
   constructor(
     readonly id: string,
     public label: string,
     public settings: LightSettings,
-    private readonly size: number
+    size: number
   ) {
-    this.marker = new THREE.Mesh(new THREE.SphereGeometry(size, 16, 12), new THREE.MeshBasicMaterial());
-    this.object.add(this.marker);
+    this._size = size;
+    this.marker = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial());
+    this.marker.scale.setScalar(size);
+    this.pointLight = new THREE.PointLight(0xffffff, 0, 0, 2);
+    this.object.add(this.marker, this.pointLight);
     this.set({});
+  }
+
+  /** Resize the light's marker ball when the scene's bounds change (recomputeBounds). */
+  setSize(size: number): void {
+    this._size = size;
+    this.marker.scale.setScalar(size);
   }
 
   /** Change its parameters: the fields given merge in. */
   set(params: LightParams): void {
     this.settings = mergeLight(this.settings, params);
     this.marker.material.color.setHex(this.settings.color);
+    this.pointLight.color.setHex(this.settings.color);
   }
 
   /** The ball on or off (off in a capture), without changing whether the light shines. */
@@ -58,7 +69,7 @@ export class LightLayer implements SceneLayer {
   }
 
   bounds(): Bounds {
-    const r = this.size;
+    const r = this._size;
     return { min: [-r, -r, -r], max: [r, r, r] };
   }
 
@@ -70,5 +81,6 @@ export class LightLayer implements SceneLayer {
   dispose(): void {
     this.marker.geometry.dispose();
     this.marker.material.dispose();
+    this.pointLight.dispose();
   }
 }

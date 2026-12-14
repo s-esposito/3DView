@@ -16,6 +16,7 @@ import {
   computeBounds,
 } from "../colmap";
 import type { CameraView, ModelData } from "../shared/messages";
+import { downloadProgress, yieldToPaint, type ProgressCallback } from "./loadingTracker";
 
 /** URLs of a COLMAP model's three files (same origin/scheme the host serves). */
 export interface ColmapUrls {
@@ -36,34 +37,40 @@ export async function loadColmapFromUrls(
   urls: ColmapUrls,
   format: "bin" | "txt",
   imageBaseUrl?: string,
-  imageUrls?: Record<string, string>
+  imageUrls?: Record<string, string>,
+  onProgress?: ProgressCallback
 ): Promise<ModelData> {
+  const tracked = [
+    { loaded: 0, total: 0, known: false },
+    { loaded: 0, total: 0, known: false },
+    { loaded: 0, total: 0, known: false },
+  ];
+  const emitDownload = () => {
+    if (!onProgress) return;
+    const loaded = tracked.reduce((s, t) => s + t.loaded, 0);
+    const total = tracked.every((t) => t.known) ? tracked.reduce((s, t) => s + t.total, 0) : 0;
+    onProgress(downloadProgress(loaded, total));
+  };
+  const [cam, img, pts] = await Promise.all([
+    fetchTracked(urls.cameras, tracked[0], emitDownload),
+    fetchTracked(urls.images, tracked[1], emitDownload),
+    fetchTracked(urls.points3d, tracked[2], emitDownload),
+  ]);
+  onProgress?.({ phase: "Parsing COLMAP", fraction: null });
+  await yieldToPaint();
+  const decoder = format === "txt" ? new TextDecoder() : null;
   const model =
     format === "bin"
-      ? await (async () => {
-          const [cam, img, pts] = await Promise.all([
-            fetchBytes(urls.cameras),
-            fetchBytes(urls.images),
-            fetchBytes(urls.points3d),
-          ]);
-          return {
-            cameras: parseCamerasBin(cam),
-            images: parseImagesBin(img),
-            points: parsePoints3DBin(pts),
-          };
-        })()
-      : await (async () => {
-          const [cam, img, pts] = await Promise.all([
-            fetchText(urls.cameras),
-            fetchText(urls.images),
-            fetchText(urls.points3d),
-          ]);
-          return {
-            cameras: parseCamerasText(cam),
-            images: parseImagesText(img),
-            points: parsePoints3DText(pts),
-          };
-        })();
+      ? {
+          cameras: parseCamerasBin(cam),
+          images: parseImagesBin(img),
+          points: parsePoints3DBin(pts),
+        }
+      : {
+          cameras: parseCamerasText(decoder!.decode(cam)),
+          images: parseImagesText(decoder!.decode(img)),
+          points: parsePoints3DText(decoder!.decode(pts)),
+        };
 
   const cameras: CameraView[] = [];
   for (const pose of imagesToPoses(model.images)) {
@@ -97,20 +104,53 @@ export async function loadColmapFromUrls(
   };
 }
 
-async function fetchBytes(url: string): Promise<Uint8Array> {
+async function fetchTracked(
+  url: string,
+  slot: { loaded: number; total: number; known: boolean },
+  emit: () => void
+): Promise<Uint8Array<ArrayBuffer>> {
   const res = await fetch(url);
   if (!res.ok) {
     throw new Error(`Failed to fetch ${url} (${res.status})`);
   }
-  return new Uint8Array(await res.arrayBuffer());
-}
-
-async function fetchText(url: string): Promise<string> {
-  const res = await fetch(url);
-  if (!res.ok) {
-    throw new Error(`Failed to fetch ${url} (${res.status})`);
+  const total = Number(res.headers.get("Content-Length")) || 0;
+  slot.total = total;
+  slot.known = total > 0;
+  if (!res.body) {
+    const buf = new Uint8Array(await res.arrayBuffer());
+    slot.loaded = buf.byteLength;
+    slot.total = buf.byteLength;
+    slot.known = true;
+    emit();
+    return buf;
   }
-  return res.text();
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let lastEmit = 0;
+  emit();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    slot.loaded += value.length;
+    const now = Date.now();
+    if (now - lastEmit >= 40 || (total > 0 && slot.loaded >= total)) {
+      lastEmit = now;
+      emit();
+    }
+  }
+  if (!slot.known) {
+    slot.total = slot.loaded;
+    slot.known = true;
+  }
+  emit();
+  const out = new Uint8Array(slot.loaded);
+  let offset = 0;
+  for (const c of chunks) {
+    out.set(c, offset);
+    offset += c.length;
+  }
+  return out;
 }
 
 /**

@@ -67,7 +67,9 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          PyCharm do, via a save dialog; elsewhere the webview
                          downloads them in-page, so an embedding page needs nothing;
                          opensArchives: whether the "+" menu offers "COLMAP (zip)" —
-                         the "archive" AddKind — only the demo sets it)
+                         the "archive" AddKind — only the demo sets it;
+                         syncsLights: whether the host persists lights across panel
+                         recreates via `syncLights` messages — VS Code sets it)
     naming.ts            compareNatural + sharedFolderName: how items opened together
                          are ordered and named, shared by the hosts and the webview
     uriList.ts           text/uri-list: the payload a drag that names files (rather
@@ -86,15 +88,23 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
   src/embed/             The embedding kit for web pages (2.0): published per major on Pages;
                          its reference is docs/embedding.md, and test/embeddingDocs.test.ts fails
                          on any message, config field, URL parameter or SDK method it lacks
-    items.ts             EmbedItem ({url} | {colmap} | {sequence}) → the add messages, and
-                         parseEmbedParams (embed.html's URL parameters); pure, node-tested
+    items.ts             EmbedItem ({url} | {colmap} | {sequence}) → the add messages,
+                         parseEmbedParams (embed.html's URL parameters), and parseManifest
+                         (validates manifest `sources`, allowlists message types, resolves
+                         relative URIs against the manifest URL); pure, node-tested
     frame.ts             → out/embed-frame.js: embed.html's host bridge (config from the URL,
-                         its items sent on ready, every viewer message posted to the parent)
+                         optional async `?manifest=<url>` fetch, items sent on ready, every
+                         viewer message posted to the parent)
     sdk.ts               → out/embed.js: the SDK, global ThreeDView.mount() → EmbeddedViewer
                          (promises over the same messages; events filtered by iframe window)
   src/webview/           Browser UI (DOM + three) → out/webview.js
-    main.ts              entry/glue: host bridge, message channel, keyboard, status
-    colmapLoader.ts      loadColmapFromUrls(): fetch model files → pure parsers → ModelData
+    main.ts              entry/glue: host bridge, message channel, keyboard, status &
+                         LoadingTracker progress bar
+    loadingTracker.ts    LoadingTracker (pure concurrent load-progress state machine),
+                         fetchBytesWithProgress (streams ReadableStream with or without
+                         Content-Length), formatBytes, yieldToPaint; node-tested
+    colmapLoader.ts      loadColmapFromUrls(): fetch model files (streaming combined byte
+                         progress) → pure parsers → ModelData
     dropZone.ts          drag-and-drop intake (all hosts): dropped files/folders → blob:
                          URLs → host-shaped loadColmap/addAsset, fed to main.ts's
                          handler; a drop carrying only URIs (a drag out of the
@@ -129,7 +139,12 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          SplatDrawer), "ellipsoids" (one instanced icosphere per
                          Gaussian, opacity- and budget-culled), or
                          "points" (centers only). The latter two are approximations:
-                         no per-view sort, SH, or alpha falloff
+                         no per-view sort, SH, or alpha falloff. Material PLYs
+                         (hasMaterial(): header declares roughness or metallic
+                         beside nx ny nz) also decode via readMaterial() through
+                         Radix's PLY reader ("ext" layout) plus a local SUBSURFACE
+                         bundle (unorm8 weight from optional float `sss` vertex
+                         property); SplatObject.lit flags these for SplatLighting
     tracks.ts            3D point tracks: decodeTracks() picks (steps, tracks, 3)
                          arrays + their visibility masks out of a NumPy archive,
                          buildTrackLines() draws one polyline per track in a single
@@ -141,7 +156,29 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          visible samples only) do rebuild
     splatDrawer.ts       SplatDrawer: the one Radix SplatRenderer, fed before each frame
                          with the scene's visible SplatObjects (uploaded to the GPU on
-                         first draw, re-uploaded in place when a sequence swaps a frame)
+                         first draw, re-uploaded in place when a sequence swaps a frame);
+                         lit SplatObjects bind SceneLighting.generator
+    lighting.ts          SceneLighting: unified scene lighting owning the built-in Studio
+                         rig (world-space HemisphereLight + key DirectionalLight, toggled
+                         by show.studio), scene-wide Ambient (configure.ambient, default
+                         0.6, driving both mesh environmentIntensity and material-splat
+                         PMREM IBL), scene-wide tone mapping (configure.toneMapping:
+                         "none" default for v2.0.2 parity or "aces", applied via
+                         renderer.toneMapping), per-object wrap bound in generator.bind(),
+                         and syncing up to MAX_LIGHTS = 4 visible LightLayers to both
+                         their three.js PointLights (meshes + ellipsoids, intensity =
+                         intensity·π·reach at decay 2) and the material-splat GPU shader
+                         (GGX specular, wrapped Lambert, warm wrapped subsurface `sss`,
+                         Studio terms, and compute-safe PMREM CubeUV IBL with Karis DFG +
+                         multiscattering; encodes linear HDR via unclamped sRGBTransferOETF
+                         so Radix's sRGBTransferEOTF round-trips linear HDR into Three's
+                         framebuffer for unified tone mapping). show.shaded (Shift+S)
+                         toggles lit ↔ unlit albedo on material splats too
+    lightLayer.ts        LightLayer (SceneLayer): a point light as a scene item (gizmo,
+                         setTransform, hide, rename, remove, Inspector, hold L to place
+                         at pointer). Holds a three.js PointLight (synced by
+                         SceneLighting) and a colour-tinted marker sphere (hidden in
+                         captures via showMarker(false)); excluded from scene bounds
     physics/             (exp/physics) a chunked object breaking apart:
       box3d.ts             loadBox3d(): the vendored box3d-wasm, compiled on first use
       sim.ts               World: one box3d world + the ground, stepped as one, holding any
@@ -249,9 +286,13 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          chooser, temporal-grouping prompt)
   test/                  pure unit tests, run under `node --test`: colmap.test.ts
                          (parsers/poses/grouping), builders.test.ts (bounds + scene
-                         math), splats.test.ts (3DGS render-mode geometry),
+                         math), splats.test.ts (3DGS render-mode geometry + material/
+                         sss decode), lights.test.ts (light param merge + defaults),
                          tracks.test.ts (NumPy reader + track polylines),
-                         naming.test.ts, uriList.test.ts, temporal.test.ts
+                         naming.test.ts, uriList.test.ts, temporal.test.ts,
+                         cameraPath.test.ts, config.test.ts, embed.test.ts,
+                         embeddingDocs.test.ts, physics.test.ts, voxelize.test.ts,
+                         rigid.test.ts, chunkedObject.test.ts
   scripts/check-boundaries.mjs   boundary guard (run by core's build)
 vscode/                3dview — VS Code extension (Node + vscode) → out/extension.js
   src/host/
@@ -498,6 +539,11 @@ routinely carries `dense/fused.ply` and friends.
   `roughnessMap`) reflects the environment and renders black without it. Only
   `MeshStandard`/`Physical` sample `environment`; unlit points/lines/image planes
   and the albedo `MeshBasic` twins ignore it. Don't drop it to "simplify lighting."
+- **Lights stay out of scene bounds.** `LightLayer` items (`kind === "light"`) may
+  sit well outside the geometry they illuminate, so `Viewer.recomputeBounds` skips
+  them — scene extent, grid, fit-to-view, and physics floor follow content only.
+  `Viewer.updateLights(live)` hides light marker spheres during captures (`live=false`)
+  and reads `root.matrixWorld` without walking the scene graph (`updateWorldMatrix(false, false)`).
 - **`shared/messages.ts` is the single source of truth** for the host↔webview
   contract. Extend the `HostToWebview`/`WebviewToHost` unions there and handle in
   `main.ts`. Keep it dependency-free. Reconstructions arrive two ways:

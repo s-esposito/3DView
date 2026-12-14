@@ -1,0 +1,967 @@
+#!/usr/bin/env node
+// Visual baseline & regression diff harness for 3DView.
+// Launches headless Chrome over CDP (no external npm dependencies), serves `demo/` plus
+// deterministic synthetic fixtures (mesh, plain splats, COLMAP model, material splat with sss),
+// renders each scene through `embed.html`'s `capture` message, and compares pixels against
+// reference PNGs.
+//
+// Usage:
+//   node scripts/capture-diff.mjs record [--out scripts/baseline] [--dist demo] [--only a,b] [--gpu webgpu-gl]
+//   node scripts/capture-diff.mjs diff   [--ref scripts/baseline] [--dist demo] [--only a,b] [--max-diff 0] [--out /tmp/actual]
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import zlib from "node:zlib";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const VIEWPORT = { width: 512, height: 512 };
+const SH_C0 = 0.28209479177387814;
+
+// --- Synthetic deterministic fixtures ---------------------------------------
+
+/** Build a UV sphere mesh (positions, normals, triangle indices). */
+function sphereGeometry(latSegs = 20, lonSegs = 32, radius = 1) {
+  const positions = [];
+  const normals = [];
+  const indices = [];
+  for (let y = 0; y <= latSegs; y++) {
+    const v = y / latSegs;
+    const phi = v * Math.PI;
+    for (let x = 0; x <= lonSegs; x++) {
+      const u = x / lonSegs;
+      const theta = u * Math.PI * 2;
+      const nx = -Math.cos(theta) * Math.sin(phi);
+      const ny = Math.cos(phi);
+      const nz = Math.sin(theta) * Math.sin(phi);
+      positions.push(nx * radius, ny * radius, nz * radius);
+      normals.push(nx, ny, nz);
+    }
+  }
+  const stride = lonSegs + 1;
+  for (let y = 0; y < latSegs; y++) {
+    for (let x = 0; x < lonSegs; x++) {
+      const a = y * stride + x;
+      const b = a + stride;
+      if (y > 0) indices.push(a, b, a + 1);
+      if (y < latSegs - 1) indices.push(a + 1, b, b + 1);
+    }
+  }
+  return {
+    positions: new Float32Array(positions),
+    normals: new Float32Array(normals),
+    indices: new Uint16Array(indices),
+  };
+}
+
+/** Minimal self-contained .gltf (embedded base64 buffer) for a PBR sphere. */
+function makeSphereGltf({ color = [0.75, 0.75, 0.75, 1], metallic = 0.2, roughness = 0.45 } = {}) {
+  const { positions, normals, indices } = sphereGeometry();
+  const posBytes = Buffer.from(positions.buffer, positions.byteOffset, positions.byteLength);
+  const normBytes = Buffer.from(normals.buffer, normals.byteOffset, normals.byteLength);
+  const idxBytes = Buffer.from(indices.buffer, indices.byteOffset, indices.byteLength);
+  const pad = (n) => (4 - (n % 4)) % 4;
+  const idxPad = Buffer.alloc(pad(idxBytes.length));
+  const bin = Buffer.concat([posBytes, normBytes, idxBytes, idxPad]);
+
+  const gltf = {
+    asset: { version: "2.0" },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0 }],
+    materials: [{
+      pbrMetallicRoughness: {
+        baseColorFactor: color,
+        metallicFactor: metallic,
+        roughnessFactor: roughness,
+      },
+    }],
+    meshes: [{
+      primitives: [{
+        attributes: { POSITION: 0, NORMAL: 1 },
+        indices: 2,
+        material: 0,
+      }],
+    }],
+    buffers: [{
+      byteLength: bin.length,
+      uri: `data:application/octet-stream;base64,${bin.toString("base64")}`,
+    }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: posBytes.length, target: 34962 },
+      { buffer: 0, byteOffset: posBytes.length, byteLength: normBytes.length, target: 34962 },
+      { buffer: 0, byteOffset: posBytes.length + normBytes.length, byteLength: idxBytes.length, target: 34963 },
+    ],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: positions.length / 3, type: "VEC3", min: [-1, -1, -1], max: [1, 1, 1] },
+      { bufferView: 1, componentType: 5126, count: normals.length / 3, type: "VEC3" },
+      { bufferView: 2, componentType: 5123, count: indices.length, type: "SCALAR" },
+    ],
+  };
+  return Buffer.from(JSON.stringify(gltf));
+}
+
+/** Fibonacci-sphere Gaussians as a binary little-endian 3DGS PLY (plain or material+sss). */
+function makeSplatPly({ count = 360, material = false, uniform = null } = {}) {
+  const props = [
+    "x", "y", "z", "nx", "ny", "nz",
+    "f_dc_0", "f_dc_1", "f_dc_2",
+    "opacity", "scale_0", "scale_1", "scale_2",
+    "rot_0", "rot_1", "rot_2", "rot_3",
+    ...(material ? ["roughness", "metallic", "sss"] : []),
+  ];
+  const header = Buffer.from(
+    [
+      "ply",
+      "format binary_little_endian 1.0",
+      `element vertex ${count}`,
+      ...props.map((p) => `property float ${p}`),
+      "end_header\n",
+    ].join("\n"),
+    "ascii"
+  );
+  const stride = props.length;
+  const floats = new Float32Array(count * stride);
+  const golden = Math.PI * (3 - Math.sqrt(5));
+  const lnScale = Math.log(uniform ? (uniform.scale ?? 0.14) : (material ? 0.13 : 0.14));
+
+  for (let i = 0; i < count; i++) {
+    const y = 1 - (i / (count - 1)) * 2;
+    const r = Math.sqrt(Math.max(0, 1 - y * y));
+    const theta = golden * i;
+    const x = Math.cos(theta) * r;
+    const z = Math.sin(theta) * r;
+
+    // In COLMAP data frame (+y down), upright flips Y; pick deterministic colours & material zones.
+    const cr = uniform ? uniform.color[0] : (material ? 0.85 : 0.25 + 0.65 * (x * 0.5 + 0.5));
+    const cg = uniform ? uniform.color[1] : (material ? 0.80 : 0.25 + 0.65 * (y * 0.5 + 0.5));
+    const cb = uniform ? uniform.color[2] : (material ? 0.72 : 0.25 + 0.65 * (z * 0.5 + 0.5));
+
+    const o = i * stride;
+    floats[o + 0] = x;
+    floats[o + 1] = y;
+    floats[o + 2] = z;
+    floats[o + 3] = material ? x : 0;
+    floats[o + 4] = material ? y : 0;
+    floats[o + 5] = material ? z : 0;
+    floats[o + 6] = (cr - 0.5) / SH_C0;
+    floats[o + 7] = (cg - 0.5) / SH_C0;
+    floats[o + 8] = (cb - 0.5) / SH_C0;
+    floats[o + 9] = uniform ? 5.0 : 3.0; // high opacity for dense uniform comparison sphere
+    floats[o + 10] = lnScale;
+    floats[o + 11] = lnScale;
+    floats[o + 12] = lnScale;
+    floats[o + 13] = 1; // rot_0 (w)
+    floats[o + 14] = 0;
+    floats[o + 15] = 0;
+    floats[o + 16] = 0;
+    if (material) {
+      floats[o + 17] = uniform ? uniform.roughness : (x < 0 ? 0.22 : 0.75);
+      floats[o + 18] = uniform ? uniform.metallic : (y < 0 ? 0.85 : 0.0);
+      floats[o + 19] = uniform ? (uniform.sss ?? 0) : (y >= 0 ? 0.65 : 0.0);
+    }
+  }
+  return Buffer.concat([header, Buffer.from(floats.buffer)]);
+}
+
+/** Deterministic COLMAP text model: 1 PINHOLE camera, 2 images, 6x6x6 colored point cloud. */
+function makeColmapFiles() {
+  const cameras = [
+    "# CAMERA_ID, MODEL, WIDTH, HEIGHT, PARAMS[]",
+    "1 PINHOLE 640 480 500 500 320 240",
+  ].join("\n");
+  // Camera 1 at (0, 0, -3) looking +z; Camera 2 rotated 90° around Y at (-3, 0, 0) looking +x.
+  const s = Math.SQRT1_2;
+  const images = [
+    "# IMAGE_ID, QW, QX, QY, QZ, TX, TY, TZ, CAMERA_ID, NAME",
+    "1 1 0 0 0 0 0 3 1 img0.jpg",
+    "",
+    `2 ${s} 0 ${-s} 0 0 0 3 1 img1.jpg`,
+    "",
+  ].join("\n");
+  const pts = ["# POINT3D_ID, X, Y, Z, R, G, B, ERROR, TRACK[]"];
+  let id = 1;
+  for (let ix = 0; ix < 6; ix++) {
+    for (let iy = 0; iy < 6; iy++) {
+      for (let iz = 0; iz < 6; iz++) {
+        const x = (ix / 5) * 2 - 1;
+        const y = (iy / 5) * 2 - 1;
+        const z = (iz / 5) * 2 - 1;
+        const r = Math.round((ix / 5) * 255);
+        const g = Math.round((iy / 5) * 255);
+        const b = Math.round((iz / 5) * 255);
+        pts.push(`${id++} ${x.toFixed(3)} ${y.toFixed(3)} ${z.toFixed(3)} ${r} ${g} ${b} 0`);
+      }
+    }
+  }
+  return {
+    "cameras.txt": Buffer.from(cameras),
+    "images.txt": Buffer.from(images),
+    "points3D.txt": Buffer.from(pts.join("\n")),
+  };
+}
+
+function buildFixtures() {
+  const colmap = makeColmapFiles();
+  return new Map([
+    ["/fixtures/sphere.gltf", { body: makeSphereGltf(), type: "model/gltf+json" }],
+    ["/fixtures/lambert-sphere.gltf", { body: makeSphereGltf({ color: [1, 1, 1, 1], metallic: 0, roughness: 1 }), type: "model/gltf+json" }],
+    ["/fixtures/metal-sphere.gltf", { body: makeSphereGltf({ color: [0.9, 0.9, 0.9, 1], metallic: 1, roughness: 0.1 }), type: "model/gltf+json" }],
+    ["/fixtures/plain.ply", { body: makeSplatPly({ material: false }), type: "application/octet-stream" }],
+    ["/fixtures/material.ply", { body: makeSplatPly({ material: true }), type: "application/octet-stream" }],
+    ["/fixtures/scene.json", {
+      body: Buffer.from(JSON.stringify({
+        sources: [
+          { type: "configure", preset: "presentation", theme: "dark", show: { grid: false, axes: false, box: false, studio: false }, ambient: 0.25, toneMapping: "aces" },
+          { type: "setView", position: [0, -0.4, -3.4], target: [0, 0, 0] },
+          { type: "addAsset", id: "mat-1", label: "Relief", asset: { uri: "material.ply", name: "material.ply" } },
+          { type: "setMaterial", id: "mat-1", wrap: 0.35 },
+          { type: "addLight", id: "key-1", label: "Key", position: [-1.8, -1.4, -2.2], color: "#ffd8a8", intensity: 2.0 },
+        ],
+      })),
+      type: "application/json",
+    }],
+    ["/fixtures/bad-manifest.json", {
+      body: Buffer.from(JSON.stringify({ sources: [{ type: "notAMessage" }] })),
+      type: "application/json",
+    }],
+    ["/fixtures/lambert-splat.ply", { body: makeSplatPly({ count: 2400, material: true, uniform: { color: [1, 1, 1], metallic: 0, roughness: 1, sss: 0, scale: 0.075 } }), type: "application/octet-stream" }],
+    ["/fixtures/metal-splat.ply", { body: makeSplatPly({ count: 2400, material: true, uniform: { color: [0.9, 0.9, 0.9], metallic: 1, roughness: 0.1, sss: 0, scale: 0.075 } }), type: "application/octet-stream" }],
+    ["/fixtures/colmap/cameras.txt", { body: colmap["cameras.txt"], type: "text/plain" }],
+    ["/fixtures/colmap/images.txt", { body: colmap["images.txt"], type: "text/plain" }],
+    ["/fixtures/colmap/points3D.txt", { body: colmap["points3D.txt"], type: "text/plain" }],
+  ]);
+}
+
+const BASE_CONFIG = {
+  preset: "presentation",
+  theme: "dark",
+  show: { grid: false, axes: false, box: false },
+  ui: { panels: false, footer: false },
+};
+
+function buildScenes(baseUrl) {
+  return {
+    mesh: {
+      waitIds: ["mesh-1"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG },
+        { type: "setView", position: [0, -0.4, -3.4], target: [0, 0, 0] },
+        { type: "addAsset", id: "mesh-1", label: "sphere.gltf", asset: { uri: `${baseUrl}/fixtures/sphere.gltf`, name: "sphere.gltf" } },
+      ],
+    },
+    splats: {
+      waitIds: ["splat-1"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG },
+        { type: "setView", position: [0, -0.4, -3.4], target: [0, 0, 0] },
+        { type: "addAsset", id: "splat-1", label: "plain.ply", asset: { uri: `${baseUrl}/fixtures/plain.ply`, name: "plain.ply" } },
+      ],
+    },
+    colmap: {
+      waitIds: ["colmap-1"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG },
+        { type: "setView", position: [2.6, -1.6, -3.6], target: [0, 0, 0] },
+        {
+          type: "loadColmap",
+          id: "colmap-1",
+          label: "colmap",
+          format: "txt",
+          urls: {
+            cameras: `${baseUrl}/fixtures/colmap/cameras.txt`,
+            images: `${baseUrl}/fixtures/colmap/images.txt`,
+            points3d: `${baseUrl}/fixtures/colmap/points3D.txt`,
+          },
+        },
+      ],
+    },
+    "material-splat": {
+      waitIds: ["mat-1", "key-1"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG },
+        { type: "setView", position: [0, -0.4, -3.4], target: [0, 0, 0] },
+        { type: "addLight", id: "key-1", label: "Key", position: [-1.8, -1.4, -2.2], color: "#ffffff", intensity: 2.2 },
+        { type: "addAsset", id: "mat-1", label: "material.ply", asset: { uri: `${baseUrl}/fixtures/material.ply`, name: "material.ply" } },
+      ],
+    },
+    "pair-studio-off": {
+      waitIds: ["mesh-1", "mat-1", "key-1"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG, show: { ...BASE_CONFIG.show, studio: false } },
+        { type: "setView", position: [0, -0.4, -4.8], target: [0, 0, 0] },
+        { type: "addLight", id: "key-1", label: "Key", position: [-2.4, -1.4, -2.4], color: "#ffd8a8", intensity: 1.8 },
+        { type: "addAsset", id: "mesh-1", label: "sphere.gltf", asset: { uri: `${baseUrl}/fixtures/sphere.gltf`, name: "sphere.gltf" } },
+        { type: "addAsset", id: "mat-1", label: "material.ply", asset: { uri: `${baseUrl}/fixtures/material.ply`, name: "material.ply" } },
+        { type: "setTransform", id: "mesh-1", matrix: [1,0,0,-1.3, 0,1,0,0, 0,0,1,0, 0,0,0,1] },
+        { type: "setTransform", id: "mat-1", matrix: [1,0,0,1.3, 0,1,0,0, 0,0,1,0, 0,0,0,1] },
+      ],
+    },
+    "m2-wrap": {
+      waitIds: ["mat-a", "mat-b", "key-1"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG, show: { ...BASE_CONFIG.show, studio: false }, ambient: 0 },
+        { type: "setView", position: [0, 0, -4.8], target: [0, 0, 0] },
+        { type: "addLight", id: "key-1", label: "Key", position: [0, -2.5, -2.5], color: "#ffffff", intensity: 1.6 },
+        { type: "addAsset", id: "mat-a", label: "wrap0.ply", asset: { uri: `${baseUrl}/fixtures/material.ply`, name: "material.ply" } },
+        { type: "addAsset", id: "mat-b", label: "wrap09.ply", asset: { uri: `${baseUrl}/fixtures/material.ply`, name: "material.ply" } },
+        { type: "setMaterial", id: "mat-a", wrap: 0 },
+        { type: "setMaterial", id: "mat-b", wrap: 0.9 },
+        { type: "setTransform", id: "mat-a", matrix: [1,0,0,-1.3, 0,1,0,0, 0,0,1,0, 0,0,0,1] },
+        { type: "setTransform", id: "mat-b", matrix: [1,0,0,1.3, 0,1,0,0, 0,0,1,0, 0,0,0,1] },
+      ],
+    },
+    "m3-lambert-none": {
+      waitIds: ["mesh-1", "mat-1", "key-1"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG, show: { ...BASE_CONFIG.show, studio: false }, ambient: 0, toneMapping: "none" },
+        { type: "setView", position: [0, 0, -5.0], target: [0, 0, 0] },
+        { type: "addLight", id: "key-1", label: "Key", position: [0, 0, -5.0], color: "#ffffff", intensity: 0.7 },
+        { type: "addAsset", id: "mesh-1", label: "lambert.gltf", asset: { uri: `${baseUrl}/fixtures/lambert-sphere.gltf`, name: "lambert-sphere.gltf" } },
+        { type: "addAsset", id: "mat-1", label: "lambert.ply", asset: { uri: `${baseUrl}/fixtures/lambert-splat.ply`, name: "lambert-splat.ply" } },
+        { type: "setTransform", id: "mesh-1", matrix: [1,0,0,-1.3, 0,1,0,0, 0,0,1,0, 0,0,0,1] },
+        { type: "setTransform", id: "mat-1", matrix: [1,0,0,1.3, 0,1,0,0, 0,0,1,0, 0,0,0,1] },
+      ],
+    },
+    "m3-lambert-aces": {
+      waitIds: ["mesh-1", "mat-1", "key-1"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG, show: { ...BASE_CONFIG.show, studio: false }, ambient: 0, toneMapping: "aces" },
+        { type: "setView", position: [0, 0, -5.0], target: [0, 0, 0] },
+        { type: "addLight", id: "key-1", label: "Key", position: [0, 0, -5.0], color: "#ffffff", intensity: 1.8 },
+        { type: "addAsset", id: "mesh-1", label: "lambert.gltf", asset: { uri: `${baseUrl}/fixtures/lambert-sphere.gltf`, name: "lambert-sphere.gltf" } },
+        { type: "addAsset", id: "mat-1", label: "lambert.ply", asset: { uri: `${baseUrl}/fixtures/lambert-splat.ply`, name: "lambert-splat.ply" } },
+        { type: "setTransform", id: "mesh-1", matrix: [1,0,0,-1.3, 0,1,0,0, 0,0,1,0, 0,0,0,1] },
+        { type: "setTransform", id: "mat-1", matrix: [1,0,0,1.3, 0,1,0,0, 0,0,1,0, 0,0,0,1] },
+      ],
+    },
+    "m4-metal-env": {
+      waitIds: ["mesh-1", "mat-1"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG, show: { ...BASE_CONFIG.show, studio: false }, ambient: 0.6, toneMapping: "none" },
+        { type: "setView", position: [0, 0, -5.0], target: [0, 0, 0] },
+        { type: "addAsset", id: "mesh-1", label: "metal.gltf", asset: { uri: `${baseUrl}/fixtures/metal-sphere.gltf`, name: "metal-sphere.gltf" } },
+        { type: "addAsset", id: "mat-1", label: "metal.ply", asset: { uri: `${baseUrl}/fixtures/metal-splat.ply`, name: "metal-splat.ply" } },
+        { type: "setTransform", id: "mesh-1", matrix: [1,0,0,-1.3, 0,1,0,0, 0,0,1,0, 0,0,0,1] },
+        { type: "setTransform", id: "mat-1", matrix: [1,0,0,1.3, 0,1,0,0, 0,0,1,0, 0,0,0,1] },
+      ],
+    },
+  };
+}
+
+// --- Static + harness HTTP server -------------------------------------------
+
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".mjs": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".png": "image/png",
+  ".svg": "image/svg+xml",
+  ".webmanifest": "application/manifest+json",
+};
+
+const HARNESS_HTML = `<!doctype html>
+<html>
+<head><meta charset="utf-8"><style>html,body{margin:0;padding:0;overflow:hidden;background:#000}</style></head>
+<body>
+<script>
+window.runScene = (embedSrc, messages, waitIds) => new Promise((resolve, reject) => {
+  const existing = document.querySelector("iframe");
+  if (existing) existing.remove();
+  const frame = document.createElement("iframe");
+  frame.style.cssText = "width:${VIEWPORT.width}px;height:${VIEWPORT.height}px;border:0;display:block;";
+  const pending = new Set(waitIds);
+  const errors = [];
+  let stage = "init";
+  let reqId = 0;
+  let lastData = null;
+  let pollTimer = null;
+  const timer = setTimeout(() => {
+    cleanup();
+    reject(new Error("timeout in stage " + stage + " (pending: " + [...pending].join(",") + ")"));
+  }, 30000);
+
+  function cleanup() {
+    clearTimeout(timer);
+    clearTimeout(pollTimer);
+    window.removeEventListener("message", onMsg);
+  }
+  function askCapture() {
+    reqId += 1;
+    frame.contentWindow.postMessage({ type: "capture", requestId: reqId, scale: 1, transparent: false }, "*");
+  }
+  function isUniformUrl(dataUrl) {
+    return new Promise((res) => {
+      const img = new Image();
+      img.onload = () => {
+        const c = document.createElement("canvas");
+        c.width = img.width; c.height = img.height;
+        const ctx = c.getContext("2d");
+        ctx.drawImage(img, 0, 0);
+        const d = ctx.getImageData(0, 0, c.width, c.height).data;
+        const r0 = d[0], g0 = d[1], b0 = d[2], a0 = d[3];
+        for (let i = 4; i < d.length; i += 4) {
+          if (d[i] !== r0 || d[i + 1] !== g0 || d[i + 2] !== b0 || d[i + 3] !== a0) return res(false);
+        }
+        res(true);
+      };
+      img.src = dataUrl;
+    });
+  }
+  function onMsg(ev) {
+    if (ev.source !== frame.contentWindow) return;
+    const m = ev.data;
+    if (!m || typeof m.type !== "string") return;
+    if (m.type === "ready") {
+      stage = "loading";
+      for (const msg of messages) frame.contentWindow.postMessage(msg, "*");
+      return;
+    }
+    if (m.type === "itemFailed") {
+      errors.push("itemFailed " + m.id + ": " + m.message);
+      cleanup();
+      reject(new Error(errors.join("; ")));
+      return;
+    }
+    if (m.type === "itemLoaded") {
+      pending.delete(m.id);
+      if (pending.size === 0 && stage === "loading") {
+        stage = "capturing";
+        // Poll until non-blank and two consecutive captures match (WebGL2 worker sort settled).
+        pollTimer = setTimeout(askCapture, 200);
+      }
+      return;
+    }
+    if (m.type === "captured" && m.requestId === reqId) {
+      if (m.error) { cleanup(); return reject(new Error("capture error: " + m.error)); }
+      isUniformUrl(m.data).then((blank) => {
+        if (!blank && lastData === m.data) {
+          cleanup();
+          resolve({ dataUrl: m.data, errors });
+          return;
+        }
+        lastData = blank ? null : m.data;
+        pollTimer = setTimeout(askCapture, 250);
+      });
+    }
+  }
+  frame.addEventListener("load", () => {
+    try {
+      const cw = frame.contentWindow;
+      const origErr = cw.console.error.bind(cw.console);
+      const origWarn = cw.console.warn.bind(cw.console);
+      cw.console.error = (...a) => { errors.push("ERR: " + a.map(String).join(" ")); origErr(...a); };
+      cw.console.warn = (...a) => { errors.push("WARN: " + a.map(String).join(" ")); origWarn(...a); };
+      cw.addEventListener("error", (e) => errors.push("window.error: " + e.message));
+      cw.addEventListener("unhandledrejection", (e) => errors.push("rejection: " + e.reason));
+    } catch {}
+  });
+  window.addEventListener("message", onMsg);
+  frame.src = embedSrc;
+  document.body.appendChild(frame);
+});
+window.runManifest = (embedSrc, waitIds) => new Promise((resolve, reject) => {
+  const existing = document.querySelector("iframe");
+  if (existing) existing.remove();
+  const frame = document.createElement("iframe");
+  frame.style.cssText = "width:${VIEWPORT.width}px;height:${VIEWPORT.height}px;border:0;display:block;";
+  const pending = new Set(waitIds);
+  const timer = setTimeout(() => { cleanup(); reject(new Error("manifest timeout (pending: " + [...pending].join(",") + ")")); }, 20000);
+  function cleanup() { clearTimeout(timer); window.removeEventListener("message", onMsg); }
+  function askState() { frame.contentWindow.postMessage({ type: "getState", requestId: 99 }, "*"); }
+  function onMsg(ev) {
+    if (ev.source !== frame.contentWindow) return;
+    const m = ev.data;
+    if (!m || typeof m.type !== "string") return;
+    if (m.type === "itemLoaded") {
+      pending.delete(m.id);
+      if (pending.size === 0) setTimeout(askState, 300);
+    } else if (m.type === "ready" && waitIds.length === 0) {
+      // Malformed manifest test: wait briefly for error status, then read state + #status text.
+      setTimeout(askState, 600);
+    } else if (m.type === "state" && m.requestId === 99) {
+      const statusText = frame.contentDocument?.getElementById("status")?.textContent ?? "";
+      cleanup();
+      resolve({ state: m.state, statusText });
+    }
+  }
+  window.addEventListener("message", onMsg);
+  frame.src = embedSrc;
+  document.body.appendChild(frame);
+});
+window.runProgressTest = (embedSrc, slowUrl) => new Promise((resolve, reject) => {
+  const existing = document.querySelector("iframe");
+  if (existing) existing.remove();
+  const frame = document.createElement("iframe");
+  frame.style.cssText = "width:${VIEWPORT.width}px;height:${VIEWPORT.height}px;border:0;display:block;";
+  const seen = [];
+  let loaded = false;
+  let sampler = null;
+  const timer = setTimeout(() => { cleanup(); reject(new Error("progress test timeout")); }, 20000);
+  function cleanup() { clearTimeout(timer); clearInterval(sampler); window.removeEventListener("message", onMsg); }
+  function sample() {
+    const doc = frame.contentDocument;
+    if (!doc) return;
+    const st = doc.getElementById("status");
+    const bar = doc.querySelector(".viewer-progress");
+    const text = doc.querySelector(".viewer-status-text")?.textContent ?? "";
+    if (st && st.style.display !== "none" && bar) {
+      seen.push({ text, valuenow: bar.getAttribute("aria-valuenow") });
+    }
+  }
+  function onMsg(ev) {
+    if (ev.source !== frame.contentWindow) return;
+    const m = ev.data;
+    if (!m || typeof m.type !== "string") return;
+    if (m.type === "ready") {
+      sampler = setInterval(sample, 50);
+      // Load slow asset AND immediately add a light (triggers onChange mid-download).
+      frame.contentWindow.postMessage({ type: "addAsset", id: "slow-1", label: "slow.ply", asset: { uri: slowUrl, name: "slow.ply" } }, "*");
+      setTimeout(() => {
+        frame.contentWindow.postMessage({ type: "addLight", id: "key-1", position: [0, -1, -2], intensity: 2 }, "*");
+      }, 120);
+    } else if (m.type === "itemLoaded" && m.id === "slow-1") {
+      loaded = true;
+      setTimeout(() => {
+        const st = frame.contentDocument?.getElementById("status");
+        const hiddenAfter = !st || st.style.display === "none";
+        cleanup();
+        resolve({ seen, hiddenAfter, loaded });
+      }, 150);
+    } else if (m.type === "itemFailed") {
+      cleanup();
+      reject(new Error("itemFailed: " + m.message));
+    }
+  }
+  window.addEventListener("message", onMsg);
+  frame.src = embedSrc;
+  document.body.appendChild(frame);
+});
+</script>
+</body>
+</html>`;
+
+function startServer(distDir) {
+  const fixtures = buildFixtures();
+  const server = http.createServer((req, res) => {
+    const urlPath = new URL(req.url, "http://127.0.0.1").pathname;
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    if (urlPath === "/favicon.ico") {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    if (urlPath === "/harness.html") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(HARNESS_HTML);
+      return;
+    }
+    if (urlPath === "/fixtures/slow-material.ply") {
+      // Stream the material PLY in 4 chunks over ~600ms with Content-Length so tests can observe
+      // determinate download progress + non-hiding under concurrent onChange.
+      const body = fixtures.get("/fixtures/material.ply").body;
+      res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": String(body.length) });
+      const step = Math.ceil(body.length / 4);
+      let off = 0;
+      const push = () => {
+        if (off >= body.length) { res.end(); return; }
+        res.write(body.subarray(off, Math.min(off + step, body.length)));
+        off += step;
+        setTimeout(push, 150);
+      };
+      push();
+      return;
+    }
+    const fixture = fixtures.get(urlPath);
+    if (fixture) {
+      res.writeHead(200, { "Content-Type": fixture.type });
+      res.end(fixture.body);
+      return;
+    }
+    const safePath = path.normalize(urlPath).replace(/^(\.\.(\/|\\|$))+/, "");
+    const filePath = path.join(distDir, safePath === "/" ? "embed.html" : safePath);
+    if (!filePath.startsWith(distDir) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+      if (urlPath !== "/favicon.ico") console.error(`[server 404] ${urlPath}`);
+      res.writeHead(404);
+      res.end("Not found");
+      return;
+    }
+    const ext = path.extname(filePath);
+    res.writeHead(200, { "Content-Type": MIME[ext] || "application/octet-stream" });
+    fs.createReadStream(filePath).pipe(res);
+  });
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      resolve({ server, baseUrl: `http://127.0.0.1:${port}` });
+    });
+  });
+}
+
+// --- Minimal CDP client -----------------------------------------------------
+
+function findChrome() {
+  const candidates = [
+    process.env.CHROME_BIN,
+    "/usr/bin/google-chrome",
+    "/usr/bin/google-chrome-stable",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+  ].filter(Boolean);
+  for (const bin of candidates) {
+    if (fs.existsSync(bin)) return bin;
+  }
+  throw new Error("No Chrome/Chromium binary found (set CHROME_BIN)");
+}
+
+async function launchChrome(gpu) {
+  const bin = findChrome();
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "3dview-cdp-"));
+  const args = [
+    "--headless=new",
+    "--no-sandbox",
+    "--disable-dev-shm-usage",
+    `--user-data-dir=${userDataDir}`,
+    `--window-size=${VIEWPORT.width},${VIEWPORT.height}`,
+    "--remote-debugging-port=0",
+    "--no-first-run",
+    "--no-default-browser-check",
+    ...(gpu === "webgpu"
+      ? ["--enable-unsafe-webgpu"]
+      : ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]),
+    "about:blank",
+  ];
+  const proc = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"] });
+  const wsUrl = await new Promise((resolve, reject) => {
+    let stderr = "";
+    const timer = setTimeout(() => reject(new Error(`Chrome failed to start:\n${stderr}`)), 15000);
+    proc.stderr.on("data", (chunk) => {
+      stderr += chunk.toString();
+      const m = /DevTools listening on (ws:\/\/[^\s]+)/.exec(stderr);
+      if (m) {
+        clearTimeout(timer);
+        resolve(m[1]);
+      }
+    });
+    proc.once("exit", (code) => {
+      clearTimeout(timer);
+      reject(new Error(`Chrome exited early (${code}):\n${stderr}`));
+    });
+  });
+  const port = new URL(wsUrl).port;
+  const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+  const page = targets.find((t) => t.type === "page");
+  if (!page?.webSocketDebuggerUrl) throw new Error("No page target from Chrome");
+
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    ws.addEventListener("open", resolve, { once: true });
+    ws.addEventListener("error", reject, { once: true });
+  });
+
+  let nextId = 0;
+  const inflight = new Map();
+  const consoleErrors = [];
+  ws.addEventListener("message", (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.id) {
+      const p = inflight.get(msg.id);
+      if (!p) return;
+      inflight.delete(msg.id);
+      if (msg.error) p.reject(new Error(`CDP ${msg.error.message}`));
+      else p.resolve(msg.result);
+    } else if (msg.method === "Runtime.exceptionThrown") {
+      const d = msg.params.exceptionDetails;
+      consoleErrors.push(d.exception?.description || d.text || "uncaught exception");
+    } else if (msg.method === "Runtime.consoleAPICalled") {
+      const text = (msg.params.args || []).map((a) => a.value ?? a.description ?? "").join(" ");
+      if (msg.params.type === "error") consoleErrors.push(text);
+      else if (process.env.DEBUG_CONSOLE) console.log(`  [console.${msg.params.type}] ${text}`);
+    }
+  });
+
+  const send = (method, params = {}) =>
+    new Promise((resolve, reject) => {
+      const id = ++nextId;
+      inflight.set(id, { resolve, reject });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+
+  await send("Page.enable");
+  await send("Runtime.enable");
+  await send("Log.enable");
+  ws.addEventListener("message", (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.method === "Log.entryAdded" && (msg.params.entry.level === "error" || process.env.DEBUG_CONSOLE)) {
+      console.log(`  [log.${msg.params.entry.level}] ${msg.params.entry.text}`);
+    }
+  });
+
+  const close = async () => {
+    try { ws.close(); } catch {}
+    if (proc.exitCode === null) {
+      const exited = new Promise((resolve) => proc.once("exit", resolve));
+      try { proc.kill("SIGTERM"); } catch {}
+      await Promise.race([exited, new Promise((r) => setTimeout(r, 2000))]);
+      if (proc.exitCode === null) {
+        try { proc.kill("SIGKILL"); } catch {}
+      }
+    }
+    try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}
+  };
+  return { send, consoleErrors, close };
+}
+
+// --- Pure-Node RGBA PNG decoder (for exact pixel diff) ----------------------
+
+function paeth(a, b, c) {
+  const p = a + b - c;
+  const pa = Math.abs(p - a);
+  const pb = Math.abs(p - b);
+  const pc = Math.abs(p - c);
+  return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+}
+
+function decodePng(buf) {
+  const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  if (!buf.subarray(0, 8).equals(sig)) throw new Error("Not a PNG");
+  let pos = 8;
+  let width = 0;
+  let height = 0;
+  let colorType = 0;
+  const idats = [];
+  while (pos < buf.length) {
+    const len = buf.readUInt32BE(pos);
+    const type = buf.subarray(pos + 4, pos + 8).toString("ascii");
+    const data = buf.subarray(pos + 8, pos + 8 + len);
+    pos += 12 + len;
+    if (type === "IHDR") {
+      width = data.readUInt32BE(0);
+      height = data.readUInt32BE(4);
+      const bitDepth = data[8];
+      colorType = data[9];
+      if (bitDepth !== 8 || (colorType !== 6 && colorType !== 2)) {
+        throw new Error(`Unsupported PNG format: depth=${bitDepth} colorType=${colorType}`);
+      }
+    } else if (type === "IDAT") {
+      idats.push(data);
+    } else if (type === "IEND") {
+      break;
+    }
+  }
+  const bpp = colorType === 6 ? 4 : 3;
+  const stride = width * bpp;
+  const raw = zlib.inflateSync(Buffer.concat(idats));
+  const out = new Uint8Array(width * height * bpp);
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)];
+    const srcOff = y * (stride + 1) + 1;
+    const dstOff = y * stride;
+    for (let x = 0; x < stride; x++) {
+      const v = raw[srcOff + x];
+      const a = x >= bpp ? out[dstOff + x - bpp] : 0;
+      const b = y > 0 ? out[dstOff - stride + x] : 0;
+      const c = x >= bpp && y > 0 ? out[dstOff - stride + x - bpp] : 0;
+      let recon = v;
+      if (filter === 1) recon = (v + a) & 0xff;
+      else if (filter === 2) recon = (v + b) & 0xff;
+      else if (filter === 3) recon = (v + ((a + b) >> 1)) & 0xff;
+      else if (filter === 4) recon = (v + paeth(a, b, c)) & 0xff;
+      out[dstOff + x] = recon;
+    }
+  }
+  return { width, height, bpp, pixels: out };
+}
+
+function isUniform(decoded) {
+  const { pixels, bpp, width, height } = decoded;
+  for (let i = 1; i < width * height; i++) {
+    for (let c = 0; c < bpp; c++) {
+      if (pixels[i * bpp + c] !== pixels[c]) return false;
+    }
+  }
+  return true;
+}
+
+function diffPngs(aBuf, bBuf) {
+  const a = decodePng(aBuf);
+  const b = decodePng(bBuf);
+  if (a.width !== b.width || a.height !== b.height || a.bpp !== b.bpp) {
+    return { mismatch: `size/format ${a.width}x${a.height}x${a.bpp} vs ${b.width}x${b.height}x${b.bpp}`, maxDiff: 255, meanDiff: 255, changedPixels: a.width * a.height };
+  }
+  let maxDiff = 0;
+  let sumDiff = 0;
+  let changedPixels = 0;
+  const nPixels = a.width * a.height;
+  for (let i = 0; i < nPixels; i++) {
+    let pxDiff = 0;
+    for (let c = 0; c < a.bpp; c++) {
+      const d = Math.abs(a.pixels[i * a.bpp + c] - b.pixels[i * a.bpp + c]);
+      if (d > pxDiff) pxDiff = d;
+      sumDiff += d;
+    }
+    if (pxDiff > 0) changedPixels++;
+    if (pxDiff > maxDiff) maxDiff = pxDiff;
+  }
+  return { maxDiff, meanDiff: sumDiff / (nPixels * a.bpp), changedPixels, totalPixels: nPixels };
+}
+
+// --- CLI --------------------------------------------------------------------
+
+function parseArgs(argv) {
+  const mode = argv[0];
+  if (mode !== "record" && mode !== "diff" && mode !== "verify-embed") {
+    console.error("Usage: node scripts/capture-diff.mjs <record|diff|verify-embed> [--ref dir] [--out dir] [--dist dir] [--only a,b] [--gpu webgpu-gl] [--max-diff 0]");
+    process.exit(2);
+  }
+  const opts = {
+    mode,
+    ref: path.join(ROOT, "scripts/baseline"),
+    out: mode === "record" ? path.join(ROOT, "scripts/baseline") : null,
+    dist: path.join(ROOT, "demo"),
+    only: null,
+    gpu: "webgpu-gl",
+    maxDiff: 0,
+  };
+  for (let i = 1; i < argv.length; i++) {
+    const k = argv[i];
+    const v = argv[++i];
+    if (k === "--ref") opts.ref = path.resolve(v);
+    else if (k === "--out") opts.out = path.resolve(v);
+    else if (k === "--dist") opts.dist = path.resolve(v);
+    else if (k === "--only") opts.only = v.split(",").filter(Boolean);
+    else if (k === "--gpu") opts.gpu = v;
+    else if (k === "--max-diff") opts.maxDiff = Number(v);
+    else throw new Error(`Unknown option: ${k}`);
+  }
+  return opts;
+}
+
+async function main() {
+  const opts = parseArgs(process.argv.slice(2));
+  const { server, baseUrl } = await startServer(opts.dist);
+  const chrome = await launchChrome(opts.gpu);
+  try {
+    await chrome.send("Page.navigate", { url: `${baseUrl}/harness.html` });
+    await new Promise((r) => setTimeout(r, 300));
+
+    if (opts.mode === "verify-embed") {
+      // 1. Valid manifest with relative URI, setMaterial, addLight, toneMapping, ambient
+      const goodSrc = `${baseUrl}/embed.html?gpu=${opts.gpu}&manifest=${encodeURIComponent(`${baseUrl}/fixtures/scene.json`)}`;
+      const goodRes = await chrome.send("Runtime.evaluate", {
+        expression: `window.runManifest(${JSON.stringify(goodSrc)}, ["mat-1", "key-1"])`,
+        awaitPromise: true,
+        returnByValue: true,
+      });
+      if (goodRes.exceptionDetails) throw new Error(goodRes.exceptionDetails.exception?.description || "good manifest failed");
+      const { state } = goodRes.result.value;
+      const mat = state.items.find((i) => i.id === "mat-1");
+      const key = state.items.find((i) => i.id === "key-1");
+      if (!mat || mat.material?.wrap !== 0.35) throw new Error(`Expected mat-1 wrap=0.35, got ${JSON.stringify(mat)}`);
+      if (!key || key.light?.color !== "#ffd8a8" || key.light?.intensity !== 2) throw new Error(`Expected key-1 light, got ${JSON.stringify(key)}`);
+      if (state.config.show.studio !== false || state.config.ambient !== 0.25 || state.config.toneMapping !== "aces") {
+        throw new Error(`Unexpected config: ${JSON.stringify(state.config)}`);
+      }
+      console.log("PASS embed manifest + getState (light, material, config)");
+
+      // 2. Malformed manifest shows error and adds nothing
+      const badSrc = `${baseUrl}/embed.html?gpu=${opts.gpu}&manifest=${encodeURIComponent(`${baseUrl}/fixtures/bad-manifest.json`)}`;
+      const badRes = await chrome.send("Runtime.evaluate", {
+        expression: `window.runManifest(${JSON.stringify(badSrc)}, [])`,
+        awaitPromise: true,
+        returnByValue: true,
+      });
+      if (badRes.exceptionDetails) throw new Error(badRes.exceptionDetails.exception?.description || "bad manifest failed");
+      const bad = badRes.result.value;
+      if (bad.state.items.length !== 0) throw new Error(`Expected 0 items on malformed manifest, got ${bad.state.items.length}`);
+      if (!bad.statusText.includes("unsupported message type")) throw new Error(`Expected error status, got "${bad.statusText}"`);
+      console.log(`PASS malformed manifest rejected cleanly ("${bad.statusText}")`);
+
+      // 3. Throttled download progress bar stays visible across concurrent addLight onChange, reports %, and hides on done
+      const progSrc = `${baseUrl}/embed.html?gpu=${opts.gpu}&preset=presentation`;
+      const progRes = await chrome.send("Runtime.evaluate", {
+        expression: `window.runProgressTest(${JSON.stringify(progSrc)}, ${JSON.stringify(`${baseUrl}/fixtures/slow-material.ply`)})`,
+        awaitPromise: true,
+        returnByValue: true,
+      });
+      if (progRes.exceptionDetails) throw new Error(progRes.exceptionDetails.exception?.description || "progress test failed");
+      const prog = progRes.result.value;
+      const determinate = prog.seen.filter((s) => s.valuenow !== null && Number(s.valuenow) > 0 && Number(s.valuenow) <= 100);
+      if (determinate.length === 0) {
+        throw new Error(`Expected determinate progress bar updates, saw: ${JSON.stringify(prog.seen)}`);
+      }
+      if (!prog.hiddenAfter) {
+        throw new Error("Expected progress bar to hide after load completed");
+      }
+      console.log(`PASS progress bar (${prog.seen.length} samples, e.g. "${determinate[0].text}", hidden after load)`);
+      return;
+    }
+
+    const allScenes = buildScenes(baseUrl);
+    const names = opts.only ?? Object.keys(allScenes);
+    const embedSrc = `${baseUrl}/embed.html?gpu=${opts.gpu}`;
+    if (opts.out) fs.mkdirSync(opts.out, { recursive: true });
+
+    let failed = false;
+    for (const name of names) {
+      const scene = allScenes[name];
+      if (!scene) throw new Error(`Unknown scene: ${name}`);
+      chrome.consoleErrors.length = 0;
+
+      const expr = `window.runScene(${JSON.stringify(embedSrc)}, ${JSON.stringify(scene.messages)}, ${JSON.stringify(scene.waitIds)})`;
+      const res = await chrome.send("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true });
+      if (res.exceptionDetails) {
+        throw new Error(`Scene "${name}" failed: ${res.exceptionDetails.exception?.description || res.exceptionDetails.text}`);
+      }
+      if (chrome.consoleErrors.length > 0) {
+        console.error(`[${name}] console errors:\n  ${chrome.consoleErrors.join("\n  ")}`);
+        failed = true;
+      }
+
+      const { dataUrl, errors: frameErrors } = res.result.value;
+      if (frameErrors?.length) {
+        console.error(`[${name}] frame errors:\n  ${frameErrors.join("\n  ")}`);
+        failed = true;
+      }
+      const png = Buffer.from(dataUrl.replace(/^data:image\/png;base64,/, ""), "base64");
+      const decoded = decodePng(png);
+      if (isUniform(decoded)) {
+        throw new Error(`Scene "${name}" rendered a completely uniform/blank image!`);
+      }
+      if (opts.out) {
+        fs.writeFileSync(path.join(opts.out, `${name}.png`), png);
+      }
+
+      if (opts.mode === "record") {
+        console.log(`recorded ${name} (${decoded.width}x${decoded.height}, ${png.length} bytes)`);
+      } else {
+        const refPath = path.join(opts.ref, `${name}.png`);
+        if (!fs.existsSync(refPath)) {
+          console.error(`FAIL ${name}: missing reference ${refPath}`);
+          failed = true;
+          continue;
+        }
+        const d = diffPngs(png, fs.readFileSync(refPath));
+        const ok = !d.mismatch && d.maxDiff <= opts.maxDiff;
+        const status = ok ? "PASS" : "FAIL";
+        console.log(
+          `${status} ${name}: maxDiff=${d.maxDiff} meanDiff=${d.meanDiff.toFixed(4)} changed=${d.changedPixels}/${d.totalPixels ?? "?"}${d.mismatch ? ` (${d.mismatch})` : ""}`
+        );
+        if (!ok) failed = true;
+      }
+    }
+    if (failed) process.exitCode = 1;
+  } finally {
+    await chrome.close();
+    server.close();
+  }
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

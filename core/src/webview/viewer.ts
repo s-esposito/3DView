@@ -10,7 +10,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import type {
   CameraView, Bounds, ModelData, AddKind, ViewerConfig, ViewerEvent, ItemType, PhysicsMode, ViewerSnapshot,
-  PanelName, ShowName, LightParams,
+  PanelName, ShowName, LightParams, MaterialParams, ToneMappingMode, SavedLight,
 } from "../shared/messages";
 import { API_VERSION } from "../shared/messages";
 import { expand, FULL_INTERACTION, FULL_UI, type InteractionConfig, type UiConfig } from "./config";
@@ -38,7 +38,8 @@ import {
 import { AssetLayer, loadSplatCloud } from "./assetLayer";
 import { TemporalLayer } from "./temporalLayer";
 import { SplatDrawer } from "./splatDrawer";
-import { MAX_LIGHTS, SplatLighting } from "./lighting";
+import type { ProgressUpdate } from "./loadingTracker";
+import { MAX_LIGHTS, SceneLighting, threeToneMapping } from "./lighting";
 import { DEFAULT_LIGHT, LightLayer, mergeLight, type LightSettings } from "./lightLayer";
 import { SPLAT_RENDER_MODES, sameSplatLayout } from "./splats";
 import type { SplatCloud, SplatRenderMode } from "./splats";
@@ -112,6 +113,10 @@ export interface SceneItem {
   type: ItemType;
   /** A light's parameters; undefined for anything else. */
   light?: LightSettings;
+  /** True for a visible light beyond MAX_LIGHTS that does not currently shine. */
+  lightDimmed?: boolean;
+  /** A lit splat item's material controls (translucency wrap); undefined for anything else. */
+  material?: { wrap: number };
   /** Its physics mode and the modes it can take; null when it cannot take part (tracks, a
    *  sequence). Off by default, but for a breakable object. */
   physics: { mode: PhysicsMode; modes: PhysicsMode[]; shape: boolean } | null;
@@ -154,6 +159,9 @@ export interface ViewerState {
   axes: boolean;
   wireframe: boolean;
   shaded: boolean;
+  studio: boolean;
+  ambient: number;
+  toneMapping: ToneMappingMode;
   splatMode: SplatRenderMode;
   orientation: Orientation;
   theme: ThemeName;
@@ -209,6 +217,7 @@ export interface ViewerState {
   /** The configured chrome, and what a person may do (Viewer.configure). */
   ui: UiConfig;
   interaction: InteractionConfig;
+  rotateLocked: boolean;
   scaleLocked: boolean;
 }
 
@@ -259,8 +268,8 @@ export class Viewer {
   onChange?: () => void;
   /** Fired when async content (e.g. an asset) fails to load. */
   onError?: (message: string) => void;
-  /** Fired with a human-readable loading phase (download %, "Decoding") for async assets. */
-  onProgress?: (message: string) => void;
+  /** Fired with structured loading progress (`update` null clears task `id`). */
+  onProgress?: (id: string, label: string, update: ProgressUpdate | null) => void;
   /** Fired as a temporal item plays, so the panel can move the playhead in place.
    *  Deliberately not onChange — that would rebuild the slider several times a second. */
   onFrame?: (id: string, frame: number) => void;
@@ -297,8 +306,8 @@ export class Viewer {
   /** The splat renderer — one per scene, created lazily the first time splatting
    *  is used and removed once no splat asset is left (see syncSplats). */
   private splats?: SplatDrawer;
-  /** What the light items cast on splats that carry a material (lighting.ts). */
-  private readonly lighting = new SplatLighting();
+  /** Unified scene lighting: built-in Studio rig + point light items for meshes and material splats. */
+  private readonly lighting = new SceneLighting();
   /** The light the pointer moves while the L key is held, and where the pointer last was. */
   private placingLight: LightLayer | null = null;
   private lightCount = 0;
@@ -414,10 +423,7 @@ export class Viewer {
     this.root = new THREE.Group();
     this.scene.add(this.root);
 
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x333344, 1.5));
-    const key = new THREE.DirectionalLight(0xffffff, 2.0);
-    key.position.set(1, 2, 1);
-    this.scene.add(key);
+    this.scene.add(this.lighting.studioGroup);
 
     this.camera = new THREE.PerspectiveCamera(
       DEFAULT_FOV,
@@ -495,6 +501,7 @@ export class Viewer {
     const renderer = await createRenderer({ canvas, antialias: true, directCanvas: false });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
     renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.toneMapping = threeToneMapping(this.lighting.toneMapping);
     // Lighting for lit mesh materials (glTF PBR, PLY/OBJ). The image-based light
     // is load-bearing, not decoration: without it metalness/roughness maps render
     // black (metals reflect the environment, not analytic lights). Intensities are
@@ -502,7 +509,8 @@ export class Viewer {
     const pmrem = new PMREMGenerator(renderer);
     const room = new RoomEnvironment();
     this.scene.environment = pmrem.fromScene(room, 0.04).texture;
-    this.scene.environmentIntensity = 0.6;
+    this.scene.environmentIntensity = this.lighting.ambient;
+    this.lighting.setEnvironment(this.scene.environment);
     room.dispose(); // free the room's geometry/materials; PMREM keeps only the cubemap
     pmrem.dispose();
     this.renderer = renderer;
@@ -524,6 +532,9 @@ export class Viewer {
       axes: this.showAxes,
       wireframe: this.wireframe,
       shaded: this.shaded,
+      studio: this.lighting.studio,
+      ambient: this.lighting.ambient,
+      toneMapping: this.lighting.toneMapping,
       splatMode: this.assetOpts.splatMode,
       orientation: this.orientation,
       theme: this.themeName,
@@ -573,22 +584,28 @@ export class Viewer {
       gizmoMode: this.gizmoMode,
       ui: this.ui,
       interaction: this.allowed,
+      rotateLocked: this.rotateLocked(),
       scaleLocked: this.scaleLocked(),
-      items: this.layers.map((l) => ({
-        id: l.id,
-        label: l.label,
-        kind: l.kind,
-        type: itemType(l),
-        physics: this.physicsModes(l),
-        visible: l.visible,
-        source: l.source,
-        transform: readTransform(l.object),
-        frameCount: l instanceof TemporalLayer ? l.frameCount : 0,
-        frame: l instanceof TemporalLayer ? l.frame : 0,
-        playing: l instanceof TemporalLayer && this.playingLayers.has(l),
-        cameraCount: l instanceof ReconstructionLayer ? l.cameraCount : 0,
-        light: l instanceof LightLayer ? { ...l.settings } : undefined,
-      })),
+      items: (() => {
+        const shiningLights = new Set(this.lightLayers().filter((l) => l.visible).slice(0, MAX_LIGHTS));
+        return this.layers.map((l) => ({
+          id: l.id,
+          label: l.label,
+          kind: l.kind,
+          type: itemType(l),
+          physics: this.physicsModes(l),
+          visible: l.visible,
+          source: l.source,
+          transform: readTransform(l.object),
+          frameCount: l instanceof TemporalLayer ? l.frameCount : 0,
+          frame: l instanceof TemporalLayer ? l.frame : 0,
+          playing: l instanceof TemporalLayer && this.playingLayers.has(l),
+          cameraCount: l instanceof ReconstructionLayer ? l.cameraCount : 0,
+          light: l instanceof LightLayer ? { ...l.settings } : undefined,
+          lightDimmed: l instanceof LightLayer && l.visible && !shiningLights.has(l) ? true : undefined,
+          material: l instanceof AssetLayer && l.isLit ? { wrap: l.wrap } : undefined,
+        }));
+      })(),
     };
   }
 
@@ -652,8 +669,9 @@ export class Viewer {
     this.byId.set(id, layer);
     this.root.add(layer.object);
     this.onEvent?.({ type: "itemAdded", id, label });
+    this.onProgress?.(id, label, { phase: "Loading", fraction: null });
     layer
-      .load(uri, name, this.assetOpts, (phase) => this.onProgress?.(`${label} — ${phase}`))
+      .load(uri, name, this.assetOpts, (u) => this.onProgress?.(id, label, u))
       .then(() => {
         layer.setVisible(layer.visible); // as wanted: a host or the eye may have hidden it meanwhile
         if (layer.physics && this.byId.get(id) === layer) {
@@ -664,8 +682,6 @@ export class Viewer {
         this.syncLayerState(layer);
         this.syncSplats(); // this asset may be the scene's first splat
         this.refreshScene(this.layers.length === 1); // fit only if it's the first item
-        // Splats with a material in a scene with no light: one, so they show lit.
-        if (layer.isLit && this.lightLayers().length === 0) this.addLight();
         this.loaded(id);
       })
       .catch((err: Error) => {
@@ -677,7 +693,10 @@ export class Viewer {
       // The asset bytes are fetched exactly once during load; free a blob: URL
       // (a dropped / demo file) afterward so it isn't pinned for the session. A
       // no-op on non-blob host URLs (VS Code / PyCharm).
-      .finally(() => URL.revokeObjectURL(uri));
+      .finally(() => {
+        this.onProgress?.(id, label, null);
+        URL.revokeObjectURL(uri);
+      });
   }
 
   /**
@@ -708,48 +727,57 @@ export class Viewer {
     // swaps between them, which is the only way the splat renderer shows a new
     // frame without first re-sorting it (see AssetLayer.showFrame).
     this.expectItem(id);
-    const clouds = await this.decodeSplatFrames(label, frames);
-    if (clouds) {
-      if (!this.landed(id)) return; // removed while it decoded
-      this.attachSplatSequence(id, label, source, frames, clouds, color);
-      this.loaded(id);
-      return;
-    }
-
-    const layer = new TemporalLayer(id, label, first.kind, source);
-    for (const [at, frame] of frames.entries()) {
-      const progress = (phase: string) =>
-        this.onProgress?.(`${label} — frame ${at + 1}/${frames.length} — ${phase}`);
-      let built: SceneLayer;
-      try {
-        built = await this.buildFrame(frame, progress, color);
-      } catch (err) {
-        this.onError?.(`${frame.label}: ${err instanceof Error ? err.message : String(err)}`);
-        continue;
-      }
-      if (layer.frameCount > 0 && !this.byId.has(id)) {
-        built.dispose(); // removed from the Scene list while this frame was loading
+    this.onProgress?.(id, label, { phase: `Frame 1/${frames.length}`, fraction: 0 });
+    try {
+      const clouds = await this.decodeSplatFrames(id, label, frames);
+      if (clouds) {
+        if (!this.landed(id)) return; // removed while it decoded
+        this.attachSplatSequence(id, label, source, frames, clouds, color);
+        this.loaded(id);
         return;
       }
-      layer.addFrame(built);
-      if (layer.frameCount === 1) {
-        if (!this.landed(id)) {
-          layer.dispose(); // removed while its first frame loaded
+
+      const layer = new TemporalLayer(id, label, first.kind, source);
+      for (const [at, frame] of frames.entries()) {
+        const progress = (u: ProgressUpdate) =>
+          this.onProgress?.(id, label, {
+            phase: `Frame ${at + 1}/${frames.length} — ${u.phase}`,
+            fraction: (at + (u.fraction ?? 0.5)) / frames.length,
+            detail: u.detail,
+          });
+        let built: SceneLayer;
+        try {
+          built = await this.buildFrame(frame, progress, color);
+        } catch (err) {
+          this.onError?.(`${frame.label}: ${err instanceof Error ? err.message : String(err)}`);
+          continue;
+        }
+        if (layer.frameCount > 0 && !this.byId.has(id)) {
+          built.dispose(); // removed from the Scene list while this frame was loading
           return;
         }
-        // Show the sequence as soon as it has content, so fit-to-view lands on
-        // something real and the remaining frames have somewhere to appear.
-        this.attach(layer);
+        layer.addFrame(built);
+        if (layer.frameCount === 1) {
+          if (!this.landed(id)) {
+            layer.dispose(); // removed while its first frame loaded
+            return;
+          }
+          // Show the sequence as soon as it has content, so fit-to-view lands on
+          // something real and the remaining frames have somewhere to appear.
+          this.attach(layer);
+        }
       }
+      if (layer.frameCount === 0) {
+        this.fail(id, `${label}: no frame could be loaded.`);
+        return;
+      }
+      layer.frames.forEach((f) => this.syncLayerState(f));
+      this.syncSplats(); // the sequence may hold the scene's first splat
+      this.refreshScene(fitWhenLoaded);
+      this.loaded(id);
+    } finally {
+      this.onProgress?.(id, label, null);
     }
-    if (layer.frameCount === 0) {
-      this.fail(id, `${label}: no frame could be loaded.`);
-      return;
-    }
-    layer.frames.forEach((f) => this.syncLayerState(f));
-    this.syncSplats(); // the sequence may hold the scene's first splat
-    this.refreshScene(fitWhenLoaded);
-    this.loaded(id);
   }
 
   /**
@@ -760,6 +788,7 @@ export class Viewer {
    * a decode failure — cost at most the one download that revealed it.
    */
   private async decodeSplatFrames(
+    id: string,
     label: string,
     frames: TemporalFrame[]
   ): Promise<SplatCloud[] | undefined> {
@@ -773,8 +802,12 @@ export class Viewer {
     for (const [at, asset] of assets.entries()) {
       try {
         clouds.push(
-          await loadSplatCloud(asset.uri, asset.name, (phase) =>
-            this.onProgress?.(`${label} — frame ${at + 1}/${assets.length} — ${phase}`)
+          await loadSplatCloud(asset.uri, asset.name, (u) =>
+            this.onProgress?.(id, label, {
+              phase: `Frame ${at + 1}/${assets.length} — ${u.phase}`,
+              fraction: (at + (u.fraction ?? 0.5)) / assets.length,
+              detail: u.detail,
+            })
           )
         );
       } catch {
@@ -827,7 +860,7 @@ export class Viewer {
   /** One frame of a temporal item, built the same way a lone item of its kind is. */
   private async buildFrame(
     frame: TemporalFrame,
-    onProgress: (phase: string) => void,
+    onProgress: (update: ProgressUpdate) => void,
     fallbackColor: number
   ): Promise<SceneLayer> {
     if (frame.kind === "reconstruction") {
@@ -937,10 +970,9 @@ export class Viewer {
     this.onChange?.();
   }
 
-  /** What the gizmo does: move, rotate or scale the selected item (scale is refused while it is
-   *  locked: a breakable object with its physics on). */
+  /** What the gizmo does: move, rotate or scale the selected item (rotate/scale are refused while locked). */
   setGizmoMode(mode: GizmoMode): void {
-    if (mode === "scale" && this.scaleLocked()) {
+    if ((mode === "rotate" && this.rotateLocked()) || (mode === "scale" && this.scaleLocked())) {
       return;
     }
     this.gizmoMode = mode;
@@ -949,15 +981,23 @@ export class Viewer {
     this.requestRender();
   }
 
+  /** Point lights have no orientation, so Rotate is locked when one is selected. */
+  private rotateLocked(): boolean {
+    const layer = this.selectedId ? this.byId.get(this.selectedId) : undefined;
+    return layer instanceof LightLayer;
+  }
+
   /** The selected item's scale is locked (scaleLockedFor). */
   private scaleLocked(): boolean {
     return this.scaleLockedFor(this.selectedId ? this.byId.get(this.selectedId) : undefined);
   }
 
-  /** A breakable object whose physics is on: its welds are calibrated to its size, and its chunks
-   *  are its bodies (no holder to carry a scale), so its scale stays 1. */
+  /** A point light (no size) or a breakable object whose physics is on (welds calibrated to its size). */
   private scaleLockedFor(layer: SceneLayer | undefined): boolean {
-    return layer instanceof AssetLayer && layer.physics !== undefined && this.runOf(layer) !== undefined;
+    return (
+      layer instanceof LightLayer ||
+      (layer instanceof AssetLayer && layer.physics !== undefined && this.runOf(layer) !== undefined)
+    );
   }
 
   /** A rigid item's mode (off when it has no body). */
@@ -983,7 +1023,7 @@ export class Viewer {
     const layer = this.selectedId ? this.byId.get(this.selectedId) : undefined;
     if (layer?.visible && this.allowed.edit) this.gizmo.attach(layer.object);
     else this.gizmo.detach();
-    if (this.gizmoMode === "scale" && this.scaleLocked()) {
+    if ((this.gizmoMode === "rotate" && this.rotateLocked()) || (this.gizmoMode === "scale" && this.scaleLocked())) {
       this.gizmoMode = "translate";
       this.gizmo.setMode("translate");
     }
@@ -1170,10 +1210,11 @@ export class Viewer {
         : layer instanceof AssetLayer ? layer.geometrySize : layer instanceof ReconstructionLayer ? layer.pointCount : 0;
       if (size > BIG_GEOMETRY) {
         // Reading and voxelizing it runs on this thread: say so, and let that paint first.
-        this.onProgress?.(`${layer.label} — building its collision shape`);
+        this.onProgress?.(`phys-${id}`, layer.label, { phase: "Building collision shape", fraction: null });
         announced = true;
         await new Promise((resolve) => setTimeout(resolve, 30));
         if (this.modeCalls.get(id) !== call || !this.byId.has(id)) {
+          this.onProgress?.(`phys-${id}`, layer.label, null);
           return; // switched again, or removed, meanwhile: the later call decides
         }
       }
@@ -1195,8 +1236,11 @@ export class Viewer {
       void this.physics.prepared(); // it joins the World at once
     }
     this.attachGizmo(); // a breakable object's scale locks while its physics is on
+    if (announced) {
+      this.onProgress?.(`phys-${id}`, layer.label, null);
+    }
     if (notify || announced) {
-      this.onChange?.(); // (also what takes the status message down)
+      this.onChange?.();
     }
     this.requestRender();
   }
@@ -1362,6 +1406,7 @@ export class Viewer {
   }
 
   removeItem(id: string): void {
+    this.onProgress?.(id, "", null);
     const layer = this.byId.get(id);
     if (!layer) {
       if (this.pending.delete(id)) {
@@ -1426,7 +1471,11 @@ export class Viewer {
         break;
       case "shaded":
         this.shaded = on;
+        this.lighting.setShaded(on);
         this.layers.forEach((l) => l.setShaded(on));
+        break;
+      case "studio":
+        this.lighting.setStudio(on);
         break;
       default:
         this.opts[toggle] = on; // points | frustums
@@ -1597,6 +1646,8 @@ export class Viewer {
     for (const [name, on] of Object.entries(c.show!)) {
       if (on !== undefined) this.setGlobal(name as ShowName, on);
     }
+    if (c.ambient !== undefined) this.setAmbient(c.ambient);
+    if (c.toneMapping !== undefined) this.setToneMapping(c.toneMapping);
     if (c.upright !== undefined) this.setOrientation(c.upright ? "upright" : "raw");
     if (c.splatMode) this.setSplatMode(c.splatMode);
     const { panels, open, ...rest } = c.ui!;
@@ -1639,11 +1690,37 @@ export class Viewer {
     this.requestRender();
   }
 
+  /** Scene-wide ambient lighting strength (mesh environment intensity & material splat ambient). */
+  setAmbient(value: number): void {
+    this.lighting.setAmbient(value);
+    this.scene.environmentIntensity = this.lighting.ambient;
+    this.requestRender();
+    this.onChange?.();
+  }
+
+  /** Scene-wide tone mapping applied identically to meshes and material splats. */
+  setToneMapping(mode: ToneMappingMode): void {
+    this.lighting.setToneMapping(mode, this.renderer);
+    this.requestRender();
+    this.onChange?.();
+  }
+
   /** Change a light's parameters: the fields given merge in. Not a light: nothing. */
   setLight(id: string, params: LightParams): void {
     const layer = this.byId.get(id);
     if (!(layer instanceof LightLayer)) return;
     layer.set(params);
+    this.requestRender();
+    this.onChange?.();
+  }
+
+  /** Change a lit splat item's material parameters (translucency wrap). Works while loading too. */
+  setMaterial(id: string, params: MaterialParams): void {
+    const layer = this.byId.get(id);
+    if (!(layer instanceof AssetLayer)) return;
+    if (params.wrap !== undefined) {
+      layer.setWrap(params.wrap);
+    }
     this.requestRender();
     this.onChange?.();
   }
@@ -1690,26 +1767,22 @@ export class Viewer {
     return { center: lo.clone().add(hi).multiplyScalar(0.5), radius: Math.max(lo.distanceTo(hi) / 2, 1e-9) };
   }
 
-  /** Hand the shader the shining lights, in the world (lighting.ts); their balls only `live`. */
+  /** Sync light markers, three.js PointLights, and the splat shader uniforms (lighting.ts). */
   private updateLights(live: boolean): void {
-    const lights = this.lightLayers();
-    lights.forEach((l) => l.showMarker(live));
-    const shining = lights.filter((l) => l.visible).slice(0, MAX_LIGHTS);
     const { center } = this.sceneSphere();
-    this.lighting.any.value = shining.length > 0 ? 1 : 0;
-    this.lighting.lights.forEach((u, i) => {
-      const light = shining[i];
-      u.on.value = light ? 1 : 0;
-      if (!light) return;
-      const { color, intensity, ambient, wrap } = light.settings;
-      light.object.updateWorldMatrix(true, false);
-      u.position.value.setFromMatrixPosition(light.object.matrixWorld);
-      const { r, g, b } = new THREE.Color(color);
-      u.radiance.value.set(r, g, b).multiplyScalar(intensity);
-      u.reach.value = Math.max(u.position.value.distanceToSquared(center), 1e-12);
-      u.ambient.value = ambient;
-      u.wrap.value = wrap;
-    });
+    this.lighting.update(this.lightLayers(), center, live);
+  }
+
+  /** Current scene lights in replayable form (for hosts with syncsLights, e.g. VS Code). */
+  savedLights(): SavedLight[] {
+    return this.lightLayers().map((l) => ({
+      id: l.id,
+      label: l.label,
+      position: l.object.position.toArray() as Vec3,
+      color: `#${l.settings.color.toString(16).padStart(6, "0")}`,
+      intensity: l.settings.intensity,
+      visible: l.visible,
+    }));
   }
 
   /** The state an embedding host reads (messages.ts ViewerSnapshot, the `getState` reply). */
@@ -1735,6 +1808,10 @@ export class Viewer {
           frame: temporal ? l.frame : 0,
           playing: temporal && this.playingLayers.has(l),
           physics: physics && { mode: physics.mode, modes: physics.modes },
+          ...(l instanceof LightLayer && {
+            light: { color: `#${l.settings.color.toString(16).padStart(6, "0")}`, intensity: l.settings.intensity },
+          }),
+          ...(l instanceof AssetLayer && l.isLit && { material: { wrap: l.wrap } }),
         };
       }),
       selected: this.selectedId,
@@ -1745,7 +1822,10 @@ export class Viewer {
         show: {
           grid: this.showGrid, axes: this.showAxes, box: this.opts.box, points: this.opts.points,
           frustums: this.opts.frustums, images: this.opts.images, shaded: this.shaded, wireframe: this.wireframe,
+          studio: this.lighting.studio,
         },
+        ambient: this.lighting.ambient,
+        toneMapping: this.lighting.toneMapping,
         upright: this.orientation === "upright",
         splatMode: this.assetOpts.splatMode,
         ui: { ...this.ui, panels: [...this.ui.panels] },
@@ -1866,6 +1946,8 @@ export class Viewer {
     const parts = this.layers.filter((l) => l.kind !== "light").map(itemBounds).filter((b): b is Bounds => b != null);
     this.bounds = unionBounds(parts);
     this.frustumScaleMax = diagonalOf(this.bounds) * 0.16;
+    const radius = Math.max(diagonalOf(this.bounds) / 2, 1e-9);
+    this.lightLayers().forEach((l) => l.setSize(radius * 0.03));
     this.placeFloor(); // the floor follows the scene's bottom
   }
 
@@ -2041,7 +2123,10 @@ export class Viewer {
         frames.length,
         video.fps,
         async (i) => {
-          this.onProgress?.(`Rendering video: frame ${i + 1} of ${frames.length}`);
+          this.onProgress?.("video", "Rendering video", {
+            phase: `Frame ${i + 1}/${frames.length}`,
+            fraction: (i + 1) / frames.length,
+          });
           camera.position.copy(frames[i].position);
           camera.quaternion.copy(frames[i].quaternion);
           camera.fov = video.fov ?? frames[i].fov;
@@ -2058,6 +2143,7 @@ export class Viewer {
       this.onError?.(`Video render failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       this.videoRender = undefined;
+      this.onProgress?.("video", "Rendering video", null);
       points.restore();
       frustums.forEach((o, i) => (o.visible = frustumsShown[i]));
       renderer.setPixelRatio(prevRatio);

@@ -24,19 +24,93 @@ const all = (src: string, re: RegExp) => [...new Set([...src.matchAll(re)].map((
 const missing = (names: string[], documented: (n: string) => boolean) => names.filter((n) => !documented(n));
 const coded = (n: string) => DOC.includes(`\`${n}\``);
 
+/** The markdown section starting with `heading`, up to the next heading of the same or higher level. */
+function section(doc: string, heading: string): string {
+  const level = /^(#+)\s/.exec(heading)?.[1].length ?? 2;
+  const from = doc.indexOf(heading);
+  assert.ok(from >= 0, `${heading} not found`);
+  const rest = doc.slice(from + heading.length);
+  const next = new RegExp(`^#{1,${level}} `, "m").exec(rest);
+  return doc.slice(from, next ? from + heading.length + next.index : doc.length);
+}
+
+/** First-column backticked names from markdown table rows `| \`name\` |`. */
+const tableKeys = (md: string) => all(md, /^\|\s*`([^`]+)`\s*\|/gm);
+
+/** Top-level and one-level-nested (`ui.x`, `interaction.x`) field names of `ViewerConfig`. */
+function configFields(src: string): string[] {
+  const lines = block(src, "export interface ViewerConfig {").split("\n");
+  const fields: string[] = [];
+  let group: string | null = null;
+  for (const line of lines) {
+    if (group && /^ {2}\};/.test(line)) {
+      group = null;
+      continue;
+    }
+    const nested = /^ {2}(\w+)\?:\s*\{$/.exec(line);
+    if (nested) {
+      group = nested[1];
+      continue;
+    }
+    const prop = (group ? /^ {4}(\w+)\?:/ : /^ {2}(\w+)\?:/).exec(line);
+    if (prop) {
+      fields.push(group ? `${group}.${prop[1]}` : prop[1]);
+    }
+  }
+  return fields;
+}
+
 test("every message and event type is documented", () => {
   const types = all(MESSAGES, /type:\s*"(\w+)"/g);
   assert.ok(types.length > 25, `only ${types.length} types read`);
   assert.deepEqual(missing(types, coded), []);
 });
 
-test("every configuration field and display switch is documented", () => {
-  const config = block(MESSAGES, "export interface ViewerConfig {");
-  const fields = all(config, /^\s+(\w+)\?:/gm);
-  assert.ok(fields.includes("themeSwitcher") && fields.includes("physics"), "nested fields read");
-  assert.deepEqual(missing(fields, (f) => coded(f) || coded(`ui.${f}`) || coded(`interaction.${f}`)), []);
+test("every configuration field and display switch matches the Configuration table", () => {
+  const cfgSection = section(DOC, "## Configuration");
+  const documented = tableKeys(cfgSection);
+  const fields = configFields(MESSAGES);
+  assert.ok(fields.includes("ui.themeSwitcher") && fields.includes("interaction.physics"), "nested fields read");
+  // Every code field is a table row in ## Configuration, and no stale row remains.
+  assert.deepEqual(missing(fields, (f) => documented.includes(f)), []);
+  assert.deepEqual(missing(documented, (d) => fields.includes(d)), []);
+
+  // Every ShowName appears inside the `show` row itself, and no stale switch remains.
+  const showRow = cfgSection.split("\n").find((l) => l.startsWith("| `show` |")) ?? "";
+  assert.ok(showRow.length > 0, "`show` row not found");
   const shows = all(block(MESSAGES, "export type ShowName", ""), /"(\w+)"/g);
-  assert.deepEqual(missing(shows, (s) => DOC.includes(s)), []);
+  const docShows = all(showRow.match(/\{([^}]+)\}/)?.[1] ?? "", /(\w+)/g);
+  assert.deepEqual(missing(shows, (s) => docShows.includes(s)), []);
+  assert.deepEqual(missing(docShows, (s) => shows.includes(s)), []);
+});
+
+test("every LightParams field matches the addLight table", () => {
+  const lightSection = section(DOC, "#### `addLight`");
+  const documented = tableKeys(lightSection).filter((k) => k !== "position");
+  const fields = all(block(MESSAGES, "export interface LightParams {"), /^ {2}(\w+)\??:/gm);
+  assert.ok(fields.includes("color") && fields.includes("intensity"), "LightParams fields read");
+  assert.deepEqual(missing(fields, (f) => documented.includes(f)), []);
+  assert.deepEqual(missing(documented, (d) => fields.includes(d)), []);
+});
+
+test("every message's own fields are mentioned in its Messages section", () => {
+  const decls = [
+    ...MESSAGES.matchAll(/export interface (\w+Msg) \{\n[\s\S]*?\n\}/g),
+    ...MESSAGES.matchAll(/export type (\w+Msg) = \{\n[\s\S]*?\n\}[^;\n]*;/g),
+  ];
+  assert.ok(decls.length >= 12, `only ${decls.length} *Msg declarations read`);
+  for (const [body] of decls) {
+    const typeMatch = /type:\s*"(\w+)"/.exec(body);
+    if (!typeMatch) continue;
+    const msgType = typeMatch[1];
+    const msgSection = section(DOC, `#### \`${msgType}\``);
+    const fields = all(body, /^ {2}(\w+)\??:/gm).filter((f) => f !== "type");
+    assert.deepEqual(
+      missing(fields, (f) => msgSection.includes(`\`${f}\``) || msgSection.includes(`"${f}"`)),
+      [],
+      `undocumented fields in ${msgType}`
+    );
+  }
 });
 
 test("every embed.html URL parameter and item field is documented", () => {

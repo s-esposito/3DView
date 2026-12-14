@@ -1,8 +1,8 @@
 import * as vscode from "vscode";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { AddItem, HostToWebview, WebviewToHost, ModelData } from "@3dview/core";
-import { sharedFolderName } from "@3dview/core";
+import type { AddItem, HostToWebview, WebviewToHost, ModelData, SavedLight } from "@3dview/core";
+import { replayLightMessages, sharedFolderName } from "@3dview/core";
 import { buildModelData } from "./modelData";
 
 // What the user asked to open. Also persisted as the Recents schema
@@ -49,6 +49,7 @@ export class ViewerPanel {
   private readonly disposables: vscode.Disposable[] = [];
   private readonly allowedRoots: string[];
   private content: Item[];
+  private lights: SavedLight[];
   private webviewReady = false;
   private readonly pending: Array<() => void> = [];
 
@@ -84,15 +85,17 @@ export class ViewerPanel {
       return;
     }
 
+    const lights = current?.lights ?? [];
     current?.dispose();
-    ViewerPanel.create(context, column, roots, content).replay();
+    ViewerPanel.create(context, column, roots, content, lights).replay();
   }
 
   private static create(
     context: vscode.ExtensionContext,
     column: vscode.ViewColumn | undefined,
     roots: string[],
-    content: Item[]
+    content: Item[],
+    lights: SavedLight[]
   ): ViewerPanel {
     const localResourceRoots = [
       vscode.Uri.joinPath(context.extensionUri, "out"),
@@ -104,7 +107,7 @@ export class ViewerPanel {
       column ?? vscode.ViewColumn.One,
       { enableScripts: true, retainContextWhenHidden: true, localResourceRoots }
     );
-    const panel = new ViewerPanel(webviewPanel, context, roots, content);
+    const panel = new ViewerPanel(webviewPanel, context, roots, content, lights);
     ViewerPanel.current = panel;
     return panel;
   }
@@ -113,11 +116,13 @@ export class ViewerPanel {
     panel: vscode.WebviewPanel,
     context: vscode.ExtensionContext,
     roots: string[],
-    content: Item[]
+    content: Item[],
+    lights: SavedLight[]
   ) {
     this.panel = panel;
     this.allowedRoots = roots;
     this.content = content;
+    this.lights = lights;
     this.panel.webview.html = this.getHtml(context.extensionUri);
     this.panel.onDidDispose(() => this.dispose(), null, this.disposables);
     this.panel.webview.onDidReceiveMessage(
@@ -141,6 +146,10 @@ export class ViewerPanel {
       }
     }
     batches.forEach((batch) => this.applyItems(batch));
+    for (const msg of replayLightMessages(this.lights)) {
+      if (this.webviewReady) this.post(msg);
+      else this.pending.push(() => this.post(msg));
+    }
   }
 
   private onMessage(msg: WebviewToHost) {
@@ -175,6 +184,9 @@ export class ViewerPanel {
         break;
       case "saveFile":
         void this.saveFile(msg.data, msg.suggestedName);
+        break;
+      case "syncLights":
+        this.lights = msg.lights;
         break;
     }
   }
@@ -348,7 +360,7 @@ export class ViewerPanel {
        is the ONLY place acquireVsCodeApi is named; the bundle never references it. -->
   <script nonce="${nonce}">
     const api = acquireVsCodeApi();
-    window.__viewerHost = { postMessage: (msg) => api.postMessage(msg), opensUris: true, savesFiles: true };
+    window.__viewerHost = { postMessage: (msg) => api.postMessage(msg), opensUris: true, savesFiles: true, syncsLights: true };
   </script>
   <script nonce="${nonce}" src="${scriptUri}"></script>
 </body>

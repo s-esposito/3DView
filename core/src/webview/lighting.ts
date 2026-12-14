@@ -1,19 +1,20 @@
-// Relighting: the scene's point lights (lightLayer.ts) on the splats whose file carries a
-// material (a normal, roughness and metallic per Gaussian: Radix's "ext" layout, which its PLY
-// reader fills from `nx ny nz`, `roughness`, `metallic`; and a subsurface weight, `sss`, in a
-// bundle of ours, splats.ts). Each such splat's colour is computed on the GPU from its own
-// normal and material as it is projected, every frame, so moving a light or the camera needs
-// no re-upload and no re-sort. The file's colour is the albedo.
+// Unified scene lighting: owns the built-in Studio lights (world-space hemisphere + key
+// directional) and syncs every visible LightLayer (up to MAX_LIGHTS) to both its three.js
+// PointLight (for meshes and splat ellipsoids) and the GPU relighting shader for material
+// splats (PLYs carrying roughness/metallic beside nx ny nz, plus optional subsurface `sss`).
 //
-// The shading is per Gaussian (not per pixel): right for small Gaussians, faceted for large
-// ones. No shadows. Per light: GGX specular + Lambert diffuse with Fresnel-Schlick, the diffuse
-// optionally wrapped past the terminator (translucency), a warm wrapped term on the subsurface
-// weight (light coming back out of marble, wax, skin), and an ambient share; summed, then
-// ACES tone mapping. With no light shining, lit splats show their file's colours.
+// Each material splat's colour is computed on the GPU from its normal and material as Radix
+// projects it, every frame, so moving a light or the camera needs no re-upload and no re-sort.
+// The shading is per Gaussian (not per pixel), with no shadows.
 import * as THREE from "three";
-import { clamp, dot, float, length, max, mix, normalize, pow, select, sqrt, uniform, vec3, vec4 } from "three/tsl";
+import {
+  abs, clamp, dot, exp2, float, floor, fract, length, log2, max, min, mix, normalize, pow, reflect, select,
+  sqrt, sRGBTransferEOTF, sRGBTransferOETF, texture as sampleTexture, uniform, vec2, vec3, vec4,
+} from "three/tsl";
 import { GpuArrayReader, GpuSplatReader, GpuSplats } from "@sparkjsdev/radix";
 import type { SplatGenerator, SplatGeneratorContext, SplatNode, PbrNode, StoredSplats, TslNode } from "@sparkjsdev/radix";
+import type { ToneMappingMode } from "../shared/messages";
+import type { LightLayer } from "./lightLayer";
 import { SUBSURFACE } from "./splats";
 
 /** The subsurface term: its tint (what is left of white light scattered back out), strength
@@ -22,10 +23,54 @@ const SUBSURFACE_TINT = [1, 0.68, 0.44] as const;
 const SUBSURFACE_STRENGTH = 0.24;
 const SUBSURFACE_WRAP = 0.5;
 
-/** Lights the shader takes at once; the scene's first ones that shine. */
+/** Built-in Studio rig: matches the viewer's v2.0.2 mesh lighting exactly. */
+export const STUDIO_HEMI_SKY = 0xffffff;
+export const STUDIO_HEMI_GROUND = 0x333344;
+export const STUDIO_HEMI_INTENSITY = 1.5;
+export const STUDIO_KEY_COLOR = 0xffffff;
+export const STUDIO_KEY_INTENSITY = 2.0;
+export const STUDIO_KEY_POSITION = [1, 2, 1] as const;
+
+/** Default scene-wide ambient strength (matches Three's v2.0.2 environmentIntensity). */
+export const DEFAULT_AMBIENT = 0.6;
+
+/** Available scene tone-mapping modes, in Display UI order. */
+export const TONE_MAPPING_MODES: readonly ToneMappingMode[] = ["none", "aces"];
+export const DEFAULT_TONE_MAPPING: ToneMappingMode = "none";
+
+/** Map our public ToneMappingMode string to three.js's ToneMapping enum. */
+export function threeToneMapping(mode: ToneMappingMode): THREE.ToneMapping {
+  return mode === "aces" ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+}
+
+/** CubeUV dimensions matching Three.js PMREMGenerator (`_generateCubeUVSize`). */
+export function cubeUvParams(imageHeight: number): { texelWidth: number; texelHeight: number; maxMip: number } {
+  const maxMip = Math.log2(imageHeight) - 2;
+  const texelHeight = 1 / imageHeight;
+  const texelWidth = 1 / (3 * Math.max(Math.pow(2, maxMip), 7 * 16));
+  return { texelWidth, texelHeight, maxMip };
+}
+
+/** 1x1 black placeholder texture used before Viewer.initRenderer builds the PMREM. */
+function emptyEnvTexture(): THREE.DataTexture {
+  const tex = new THREE.DataTexture(new Uint8Array(4), 1, 1, THREE.RGBAFormat);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** Lights the shader takes at once; the scene's first visible ones that shine. */
 export const MAX_LIGHTS = 4;
 
-/** One light as the shader reads it: in the three.js world. */
+/**
+ * Three.js PointLight intensity (decay = 2) that matches the splat shader's irradiance at
+ * distance d: both deliver E = π · intensity · (reach / d²), so at the scene centre (d² = reach)
+ * a white Lambert surface facing the light reflects its albedo (E / π = intensity).
+ */
+export function pointLightIntensity(intensity: number, reach: number): number {
+  return intensity * Math.PI * reach;
+}
+
+/** One point light as the splat shader reads it: in the three.js world. */
 class LightUniforms {
   readonly on = uniform(0);
   readonly position = uniform(new THREE.Vector3());
@@ -34,20 +79,46 @@ class LightUniforms {
   /** Its squared distance to the scene's centre: the intensity is what falls there, whatever
    *  the scene's units. */
   readonly reach = uniform(1);
-  readonly ambient = uniform(0);
-  /** How far its diffuse light wraps past the terminator (0: none). */
-  readonly wrap = uniform(0);
 }
 
-export class SplatLighting {
+export type LitSplatData = StoredSplats & { wrap?: () => number };
+
+export class SceneLighting {
+  /** Built-in Studio lights in world space (added directly to `scene`, not `root`). */
+  readonly studioGroup = new THREE.Group();
+  readonly hemisphere: THREE.HemisphereLight;
+  readonly key: THREE.DirectionalLight;
+
   readonly lights = Array.from({ length: MAX_LIGHTS }, () => new LightUniforms());
-  /** Any light shining: off, lit splats keep their file's colours. */
-  readonly any = uniform(0);
+  readonly studioOn = uniform(1);
+  readonly shadedOn = uniform(1);
+  /** Scene-wide ambient strength (mirrors scene.environmentIntensity for meshes). */
+  readonly ambientUniform = uniform(DEFAULT_AMBIENT);
+  /** Per-object diffuse wrap (translucency), bound before each lit splat object's projection. */
+  readonly objectWrap = uniform(0);
+  /** PMREM environment map shared with meshes (set once Viewer.initRenderer builds it). */
+  private readonly envTexNode = sampleTexture(emptyEnvTexture());
+  private readonly envOn = uniform(0);
+  private readonly envTexelWidth = uniform(1);
+  private readonly envTexelHeight = uniform(1);
+  private readonly envMaxMip = uniform(4);
 
   /** Lit splats' source: one program for every lit object, each bound to its arrays. */
-  readonly generator: SplatGenerator<StoredSplats>;
+  readonly generator: SplatGenerator<LitSplatData>;
+
+  private _studio = true;
+  private _shaded = true;
+  private _ambient = DEFAULT_AMBIENT;
+  private _toneMapping: ToneMappingMode = DEFAULT_TONE_MAPPING;
+  private readonly tmpPos = new THREE.Vector3();
+  private readonly tmpColor = new THREE.Color();
 
   constructor() {
+    this.hemisphere = new THREE.HemisphereLight(STUDIO_HEMI_SKY, STUDIO_HEMI_GROUND, STUDIO_HEMI_INTENSITY);
+    this.key = new THREE.DirectionalLight(STUDIO_KEY_COLOR, STUDIO_KEY_INTENSITY);
+    this.key.position.set(...STUDIO_KEY_POSITION);
+    this.studioGroup.add(this.hemisphere, this.key);
+
     const reader = GpuSplatReader.for("extSplats");
     const subsurface = new GpuArrayReader(SUBSURFACE);
     this.generator = {
@@ -63,15 +134,103 @@ export class SplatLighting {
           splat.get("index")
         );
       },
-      bind: ({ splats }) => {
+      bind: ({ splats, wrap }) => {
         reader.bind(splats);
         subsurface.bind(splats, "subsurface");
+        this.objectWrap.value = wrap ? wrap() : 0;
       },
     };
   }
 
-  /** The splat's colour under the lights. Its center and normal are in the object's frame,
-   *  the lights in the world's: shaded in the world (the camera through the object's). */
+  get studio(): boolean {
+    return this._studio;
+  }
+
+  setStudio(on: boolean): void {
+    this._studio = on;
+    this.hemisphere.visible = on;
+    this.key.visible = on;
+    this.studioOn.value = on ? 1 : 0;
+  }
+
+  get shaded(): boolean {
+    return this._shaded;
+  }
+
+  setShaded(on: boolean): void {
+    this._shaded = on;
+    this.shadedOn.value = on ? 1 : 0;
+  }
+
+  get ambient(): number {
+    return this._ambient;
+  }
+
+  setAmbient(value: number): void {
+    this._ambient = Math.max(0, value);
+    this.ambientUniform.value = this._ambient;
+  }
+
+  get toneMapping(): ToneMappingMode {
+    return this._toneMapping;
+  }
+
+  setToneMapping(mode: ToneMappingMode, renderer?: { toneMapping: THREE.ToneMapping }): void {
+    this._toneMapping = mode;
+    if (renderer) {
+      renderer.toneMapping = threeToneMapping(mode);
+    }
+  }
+
+  /** Bind the scene's PMREM environment texture (the same one meshes reflect) to material splats. */
+  setEnvironment(env: THREE.Texture | null): void {
+    if (!env) {
+      this.envOn.value = 0;
+      return;
+    }
+    const image = env.image as { height?: number } | undefined;
+    const height = image?.height ?? 256;
+    const { texelWidth, texelHeight, maxMip } = cubeUvParams(height);
+    this.envTexNode.value = env;
+    this.envTexelWidth.value = texelWidth;
+    this.envTexelHeight.value = texelHeight;
+    this.envMaxMip.value = maxMip;
+    this.envOn.value = 1;
+  }
+
+  /** Sync every LightLayer's marker, PointLight, and the splat shader's light uniforms. */
+  update(layers: readonly LightLayer[], center: THREE.Vector3, live: boolean): void {
+    for (const l of layers) {
+      l.showMarker(live);
+    }
+    const shining = layers.filter((l) => l.visible).slice(0, MAX_LIGHTS);
+    const shiningSet = new Set(shining);
+    for (const l of layers) {
+      if (!shiningSet.has(l)) {
+        l.pointLight.visible = false;
+      }
+    }
+    this.lights.forEach((u, i) => {
+      const light = shining[i];
+      u.on.value = light ? 1 : 0;
+      if (!light) return;
+      const { color, intensity } = light.settings;
+      light.object.updateWorldMatrix(true, false);
+      this.tmpPos.setFromMatrixPosition(light.object.matrixWorld);
+      const reach = Math.max(this.tmpPos.distanceToSquared(center), 1e-12);
+      // Sync three.js PointLight (meshes + ellipsoids) to match the splat irradiance.
+      light.pointLight.visible = true;
+      light.pointLight.color.setHex(color);
+      light.pointLight.intensity = pointLightIntensity(intensity, reach);
+      // Sync splat shader uniforms.
+      u.position.value.copy(this.tmpPos);
+      this.tmpColor.setHex(color);
+      u.radiance.value.set(this.tmpColor.r, this.tmpColor.g, this.tmpColor.b).multiplyScalar(intensity);
+      u.reach.value = reach;
+    });
+  }
+
+  /** The splat's colour under the Studio rig and point lights, shaded in world space. */
   private shade(splat: SplatNode, pbr: PbrNode, sss: TslNode, context: SplatGeneratorContext) {
     const toWorld = context.objectToWorld;
     const P = toWorld.mul(vec4(splat.get("center"), 1)).xyz;
@@ -80,7 +239,7 @@ export class SplatLighting {
     const N = normalize(normal);
     const V = normalize(eye.sub(P));
     const ndv = max(dot(N, V), float(1e-3));
-    const albedo = pow(max(splat.get("rgb"), vec3(0)), vec3(2.2));
+    const albedo = sRGBTransferEOTF(max(splat.get("rgb"), vec3(0))) as unknown as ReturnType<typeof vec3>;
     const metallic = pbr.get("metallic");
     const rough = max(pbr.get("roughness"), float(0.04));
     const a2 = rough.mul(rough).mul(rough).mul(rough);
@@ -89,13 +248,11 @@ export class SplatLighting {
     // a metal lets no light in
     const scattered = albedo.mul(vec3(...SUBSURFACE_TINT)).mul(SUBSURFACE_STRENGTH).mul(sss).mul(float(1).sub(metallic));
 
-    const each = this.lights.map((light) => {
-      const toLight = light.position.sub(P);
-      const d2 = max(dot(toLight, toLight), float(1e-12));
-      const L = toLight.div(sqrt(d2));
+    // Shared GGX + Lambert direct light evaluation for a given light direction L, irradiance E, and diffuse wrap.
+    const evalDirect = (L: TslNode, irradiance: TslNode, wrap: TslNode) => {
       const H = normalize(L.add(V));
       const ndl = max(dot(N, L), float(0));
-      const ndlWrap = max(dot(N, L).add(light.wrap).div(light.wrap.add(1)), float(0));
+      const ndlWrap = max(dot(N, L).add(wrap).div(wrap.add(1)), float(0));
       const ndh = max(dot(N, H), float(0));
       const vdh = clamp(dot(V, H), 0, 1);
       const denom = ndh.mul(ndh).mul(a2.sub(1)).add(1);
@@ -104,18 +261,115 @@ export class SplatLighting {
       const F = F0.add(vec3(1).sub(F0).mul(pow(float(1).sub(vdh), 5)));
       const specular = F.mul(D.mul(G).div(max(ndl, float(1e-3)).mul(ndv).mul(4)));
       const diffuse = vec3(1).sub(F).mul(float(1).sub(metallic)).mul(albedo).div(Math.PI);
-      const radiance = light.radiance.mul(light.reach.div(d2));
-      const direct = diffuse.mul(ndlWrap).add(specular.mul(ndl)).mul(Math.PI).mul(radiance);
+      const direct = diffuse.mul(ndlWrap).add(specular.mul(ndl)).mul(irradiance);
       const glow = max(dot(N, L).add(SUBSURFACE_WRAP), float(0)).div(1 + SUBSURFACE_WRAP);
-      return direct.add(scattered.mul(glow).mul(radiance)).add(albedo.mul(light.ambient)).mul(light.on);
-    });
-    const lit = each.slice(1).reduce((sum, term) => sum.add(term), each[0]);
+      return direct.add(scattered.mul(glow).mul(irradiance.div(Math.PI)));
+    };
 
-    // ACES (Narkowicz), then back to the display's gamma, as the file's colours are.
-    const mapped = clamp(lit.mul(lit.mul(2.51).add(0.03)).div(lit.mul(lit.mul(2.43).add(0.59)).add(0.14)), 0, 1);
-    const shaded = pow(mapped, vec3(1 / 2.2));
-    // A splat with no normal (a plain 3DGS file's zeros) keeps its own colour.
-    const on = this.any.greaterThan(0.5).and(length(normal).greaterThan(1e-6));
+    // Studio lights (world space): matches Three's HemisphereLight + DirectionalLight physical irradiance.
+    const sky = new THREE.Color(STUDIO_HEMI_SKY);
+    const ground = new THREE.Color(STUDIO_HEMI_GROUND);
+    const keyCol = new THREE.Color(STUDIO_KEY_COLOR);
+    const keyDir = new THREE.Vector3(...STUDIO_KEY_POSITION).normalize();
+    const hemiWeight = dot(N, vec3(0, 1, 0)).mul(0.5).add(0.5);
+    const hemiIrradiance = mix(vec3(ground.r, ground.g, ground.b), vec3(sky.r, sky.g, sky.b), hemiWeight).mul(STUDIO_HEMI_INTENSITY);
+    const studioHemi = float(1).sub(metallic).mul(albedo).div(Math.PI).mul(hemiIrradiance);
+    const studioKey = evalDirect(
+      vec3(keyDir.x, keyDir.y, keyDir.z),
+      vec3(keyCol.r, keyCol.g, keyCol.b).mul(STUDIO_KEY_INTENSITY),
+      this.objectWrap
+    );
+    const studioTerm = studioHemi.add(studioKey).mul(this.studioOn);
+
+    // Environment lighting (PMREM IBL, matching Three's MeshStandardMaterial).
+    // Uses explicit LOD 0 (`sample(uv).level(0)`) so it is legal in WebGPU compute shaders as
+    // well as WebGL2, and Karis's analytic DFG approximation (no LUT texture fetch).
+    const sampleCubeUvMip = (dir: ReturnType<typeof vec3>, mipRaw: TslNode) => {
+      const ad = abs(dir);
+      const xDom = ad.x.greaterThan(ad.z).and(ad.x.greaterThan(ad.y));
+      const zDom = ad.x.greaterThan(ad.z).not().and(ad.z.greaterThan(ad.y));
+      const faceX = select(dir.x.greaterThan(0), float(0), float(3));
+      const faceY = select(dir.y.greaterThan(0), float(1), float(4));
+      const faceZ = select(dir.z.greaterThan(0), float(2), float(5));
+      const face = select(xDom, faceX, select(zDom, faceZ, faceY));
+
+      const ax = max(ad.x, float(1e-6));
+      const ay = max(ad.y, float(1e-6));
+      const az = max(ad.z, float(1e-6));
+      const uvX = select(dir.x.greaterThan(0), vec2(dir.z, dir.y), vec2(dir.z.negate(), dir.y)).div(ax);
+      const uvY = select(dir.y.greaterThan(0), vec2(dir.x.negate(), dir.z.negate()), vec2(dir.x.negate(), dir.z)).div(ay);
+      const uvZ = select(dir.z.greaterThan(0), vec2(dir.x.negate(), dir.y), vec2(dir.x, dir.y)).div(az);
+      const faceUv = select(xDom, uvX, select(zDom, uvZ, uvY)).add(1).mul(0.5);
+
+      const filterInt = max(float(4).sub(mipRaw), float(0));
+      const mipInt = max(mipRaw, float(4));
+      const faceSize = exp2(mipInt);
+      const isBottom = face.greaterThan(2.5);
+      const col = select(isBottom, face.sub(3), face);
+      const uPix = faceUv.x.mul(faceSize.sub(2)).add(1).add(col.mul(faceSize)).add(filterInt.mul(48));
+      const vPix = faceUv.y.mul(faceSize.sub(2)).add(1)
+        .add(select(isBottom, faceSize, float(0)))
+        .add(exp2(this.envMaxMip).sub(faceSize).mul(4));
+      return this.envTexNode.sample(vec2(uPix.mul(this.envTexelWidth), vPix.mul(this.envTexelHeight))).level(float(0)).rgb;
+    };
+
+    const samplePmrem = (dirWorld: TslNode, rIn: TslNode) => {
+      // PMREMGenerator renders into a render target with inverted Y.
+      const dw = vec3(dirWorld);
+      const d = vec3(dw.x, dw.y.negate(), dw.z);
+      // Three.js roughnessToMip piecewise curve.
+      const mip0 = float(1.0).sub(rIn).mul(5.0).add(-2.0); // [0.8, 1.0] -> [-1, -2]
+      const mip1 = float(0.8).sub(rIn).mul(7.5).add(-1.0); // [0.4, 0.8] -> [2, -1]
+      const mip2 = float(0.4).sub(rIn).div(0.095).add(2.0); // [0.305, 0.4] -> [3, 2]
+      const mip3 = float(0.305).sub(rIn).div(0.095).add(3.0); // [0.21, 0.305] -> [4, 3]
+      const mip4 = log2(max(rIn.mul(1.16), float(1e-4))).mul(-2.0);
+      const mipRaw = select(
+        rIn.greaterThanEqual(0.8), mip0,
+        select(rIn.greaterThanEqual(0.4), mip1,
+          select(rIn.greaterThanEqual(0.305), mip2,
+            select(rIn.greaterThanEqual(0.21), mip3, mip4)))
+      );
+      const mip = clamp(mipRaw, float(-2), this.envMaxMip);
+      const mipInt = floor(mip);
+      const mipF = fract(mip);
+      const c0 = sampleCubeUvMip(d, mipInt);
+      const c1 = sampleCubeUvMip(d, mipInt.add(1));
+      return mix(c0, c1, mipF);
+    };
+
+    // Reflection direction blended toward N by roughness^4 (matching Three's createRadianceContext).
+    const R = normalize(mix(reflect(V.negate(), N), N, a2));
+    const envSpec = samplePmrem(R, rough);
+    const envDiff = samplePmrem(N, float(1.0));
+    // Karis analytic DFG + multiscattering energy conservation (matching Three's PhysicalLightingModel).
+    const dfgR = rough.mul(vec4(-1, -0.0275, -0.572, 0.022)).add(vec4(1, 0.0425, 1.04, -0.04));
+    const a004 = min(dfgR.x.mul(dfgR.x), exp2(ndv.mul(-9.28))).mul(dfgR.x).add(dfgR.y);
+    const fab = vec2(-1.04, 1.04).mul(a004).add(dfgR.zw);
+    const fssEss = F0.mul(fab.x).add(fab.y);
+    const ess = fab.x.add(fab.y);
+    const ems = float(1).sub(ess);
+    const favg = F0.add(vec3(1).sub(F0).div(21));
+    const fms = fssEss.mul(favg).div(max(vec3(1).sub(favg.mul(ems)), vec3(1e-4)));
+    const totalSpec = fssEss.add(fms.mul(ems)).mul(envSpec);
+    const kD = max(vec3(1).sub(fssEss).sub(fms.mul(ems)), vec3(0)).mul(float(1).sub(metallic)).mul(albedo);
+    const ambientTerm = totalSpec.add(kD.mul(envDiff)).mul(this.ambientUniform).mul(this.envOn);
+
+    // Point light items: irradiance E = π · radiance · (reach / d²).
+    const each = this.lights.map((light) => {
+      const toLight = light.position.sub(P);
+      const d2 = max(dot(toLight, toLight), float(1e-12));
+      const L = toLight.div(sqrt(d2));
+      const irradiance = light.radiance.mul(light.reach.div(d2)).mul(Math.PI);
+      return evalDirect(L, irradiance, this.objectWrap).mul(light.on);
+    });
+    const lit = each.reduce((sum, term) => sum.add(term), studioTerm.add(ambientTerm));
+
+    // Encode linear HDR radiance with unclamped sRGB OETF so Radix's draw-pass sRGB EOTF
+    // recovers exact linear HDR into Three's framebuffer, where renderer.toneMapping runs
+    // identically across meshes and material splats.
+    const shaded = sRGBTransferOETF(max(lit, vec3(0))) as unknown as ReturnType<typeof vec3>;
+    // Shaded off (Shift+S) or degenerate zero-normal splats show raw file colours.
+    const on = this.shadedOn.greaterThan(0.5).and(length(normal).greaterThan(1e-6));
     return select(on, shaded, splat.get("rgb"));
   }
 }

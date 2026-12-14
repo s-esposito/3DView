@@ -27,10 +27,11 @@ and a **browser demo**, over one shared core.
   **Points** — bare centers, the cheap fallback for huge scenes.
   **Relighting**: a splat `.ply` that carries a material per Gaussian (`roughness` and/or
   `metallic` beside its normal `nx ny nz`, and optionally a subsurface weight `sss`) is
-  shaded by the scene's **point lights**, its colours taken as albedo. A light is a scene item like any other (moved with its gizmo,
-  hidden, renamed, removed); "+" → **Light** adds one, its Inspector sets its colour,
-  intensity, ambient and wrap, and holding **L** moves the selected light to the pointer. Such
-  a file loaded into a scene without a light brings one. Per Gaussian, no shadows yet.
+  shaded by the scene's **Studio lights**, **environment reflections**, and **point lights**
+  alike (with **Ambient** and **Tone mapping** in Display → **Lighting**), its colours taken as
+  albedo. A light is a scene item like any other (moved with its gizmo,
+  hidden, renamed, removed) and illuminates meshes, ellipsoids, and material splats; "+" → **Light** adds one, its Inspector sets its colour and
+  intensity, a lit splat's Inspector sets **Translucency** (`wrap`), and holding **L** moves the selected light to the pointer. Per Gaussian, no shadows yet.
   A point cloud that carries no colors of its own is drawn in a color from a shared
   palette — a different one per scene item, so several clouds stay tellable apart —
   and the **Point size** slider sizes every cloud in the scene, COLMAP's included.

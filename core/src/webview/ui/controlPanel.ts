@@ -6,8 +6,9 @@
 // the Viewer: they read `getState()` to render and call Viewer setters on interaction; the
 // Viewer owns all state.
 import type { Viewer, ViewerState, SceneItem, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
-import type { LightParams, PanelName } from "../../shared/messages";
+import type { LightParams, PanelName, ToneMappingMode } from "../../shared/messages";
 import { DEFAULT_LIGHT, type LightSettings } from "../lightLayer";
+import { DEFAULT_AMBIENT, TONE_MAPPING_MODES } from "../lighting";
 import type { PhysicsPreset } from "../physics/run";
 import { EARTH_GRAVITY } from "../physics/sim";
 import { DEFAULT_FOV } from "../cameraInteraction";
@@ -297,6 +298,31 @@ export class ControlPanel {
     }
     toggles.append(toggle("Grid", "Shift+G", "grid", s.grid), toggle("Axes", "A", "axes", s.axes));
     body.append(section("Show", [toggles]));
+
+    // Lighting — scene-wide lighting switches (Studio rig + ambient + tone mapping).
+    const lighting = document.createElement("div");
+    lighting.className = "viewer-toggles";
+    lighting.append(checkbox("Studio lights", s.studio, (v) => this.viewer.setGlobal("studio", v)));
+    const tmCopy: Record<ToneMappingMode, { label: string; title: string }> = {
+      none: { label: "None", title: "No tone mapping (sRGB clamp at 1.0)" },
+      aces: { label: "ACES", title: "ACES filmic tone mapping across meshes and material splats" },
+    };
+    const tmRow = document.createElement("div");
+    tmRow.className = "viewer-row";
+    const tmLabel = document.createElement("span");
+    tmLabel.className = "viewer-label";
+    tmLabel.textContent = "Tone mapping";
+    tmRow.append(
+      tmLabel,
+      choiceRow(TONE_MAPPING_MODES.map((value) => ({ value, ...tmCopy[value] })), s.toneMapping, (m) =>
+        this.viewer.setToneMapping(m)
+      )
+    );
+    body.append(section("Lighting", [
+      lighting,
+      slider("Ambient", 0, 2, 0.05, s.ambient, (v) => this.viewer.setAmbient(v), { reset: DEFAULT_AMBIENT }),
+      tmRow,
+    ]));
 
     // Meshes — how mesh assets are drawn (two independent switches).
     if (s.hasAssets) {
@@ -767,6 +793,13 @@ export class ControlPanel {
       }
 
       row.append(this.visibilityToggle(item), label, kind);
+      if (item.lightDimmed) {
+        const dimmed = document.createElement("span");
+        dimmed.className = "kind temporal";
+        dimmed.textContent = "off";
+        dimmed.title = "At most 4 visible lights shine at once — hide another light to turn this one on";
+        row.append(dimmed);
+      }
       if (item.frameCount > 0) {
         // What marks an item as temporal in the Scene list.
         const frames = document.createElement("span");
@@ -818,17 +851,28 @@ export class ControlPanel {
     head.append(name, what);
     const gizmo = choiceRow(GIZMO_MODES.map((g) => ({ ...g, title: `${g.title} (${g.key})` })), s.gizmoMode,
       (m) => this.viewer.setGizmoMode(m));
+    const gizmoButtons = gizmo.querySelectorAll<HTMLButtonElement>("button");
+    if (s.rotateLocked) {
+      gizmoButtons[1].disabled = true;
+      gizmoButtons[1].title = "A point light has no orientation";
+    }
     if (s.scaleLocked) {
-      const scale = gizmo.querySelector<HTMLButtonElement>("button:last-child")!;
-      scale.disabled = true;
-      scale.title = "A breakable object's welds are calibrated to its size: turn its physics Off to scale it";
+      gizmoButtons[2].disabled = true;
+      gizmoButtons[2].title = item.kind === "light"
+        ? "A point light has no size"
+        : "A breakable object's welds are calibrated to its size: turn its physics Off to scale it";
     }
     wrap.append(head);
     if (s.interaction.edit) {
-      wrap.append(section("Placement", [gizmo, this.buildTransformEditor(item, s.positionStep, s.scaleLocked)]));
+      wrap.append(section("Placement", [gizmo, this.buildTransformEditor(item, s.positionStep, s.rotateLocked, s.scaleLocked)]));
     }
     if (item.light && s.interaction.edit) {
       wrap.append(this.buildLightSection(item.id, item.light));
+    }
+    if (item.material && s.interaction.edit) {
+      wrap.append(section("Material", [
+        slider("Translucency", 0, 1, 0.01, item.material.wrap, (v) => this.viewer.setMaterial(item.id, { wrap: v }), { reset: 0 }),
+      ]));
     }
     if (item.physics && s.interaction.physics) {
       wrap.append(this.buildPhysicsSection(item, s.physics?.objects.find((o) => o.id === item.id)));
@@ -843,8 +887,6 @@ export class ControlPanel {
     return section("Light", [
       colorRow("Colour", light.color, (c) => set({ color: hex(c) })),
       slider("Intensity", 0, 10, 0.1, light.intensity, (v) => set({ intensity: v }), { reset: DEFAULT_LIGHT.intensity }),
-      slider("Ambient", 0, 0.5, 0.01, light.ambient, (v) => set({ ambient: v }), { reset: DEFAULT_LIGHT.ambient }),
-      slider("Wrap", 0, 1, 0.01, light.wrap, (v) => set({ wrap: v }), { reset: DEFAULT_LIGHT.wrap }),
     ]);
   }
 
@@ -907,7 +949,7 @@ export class ControlPanel {
    * the scene. Edits go straight to the Viewer and update nothing else in the panel,
    * so a field keeps focus while it is being typed in or nudged.
    */
-  private buildTransformEditor(item: SceneItem, positionStep: number, scaleLocked: boolean): HTMLElement {
+  private buildTransformEditor(item: SceneItem, positionStep: number, rotateLocked: boolean, scaleLocked: boolean): HTMLElement {
     const wrap = document.createElement("div");
     wrap.className = "viewer-xform";
 
@@ -924,9 +966,9 @@ export class ControlPanel {
       vectorRow("Position", item.transform.position, positionStep, (v) =>
         this.viewer.setItemTransform(item.id, { position: v })
       ),
-      vectorRow("Rotation°", item.transform.rotation, 1, (v) =>
+      lockable(vectorRow("Rotation°", item.transform.rotation, 1, (v) =>
         this.viewer.setItemTransform(item.id, { rotation: v })
-      ),
+      ), rotateLocked),
       lockable(vectorRow("Scale", item.transform.scale, 0.1, (v) =>
         this.viewer.setItemTransform(item.id, { scale: v })
       ), scaleLocked),

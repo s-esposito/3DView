@@ -1,0 +1,70 @@
+// Unified loading progress tracker & byte formatting (webview/loadingTracker.ts).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import { downloadProgress, formatBytes, LoadingTracker } from "../src/webview/loadingTracker";
+
+test("formatBytes formats bytes, KB, and MB cleanly with or without a known total", () => {
+  assert.equal(formatBytes(512, 0), "512 B");
+  assert.equal(formatBytes(25_000, 0), "25 KB");
+  assert.equal(formatBytes(12_400_000, 0), "12.4 MB");
+  assert.equal(formatBytes(24_300_000, 78_000_000), "24.3 / 78.0 MB");
+  assert.equal(formatBytes(120_000, 500_000), "120 / 500 KB");
+});
+
+test("downloadProgress produces determinate fraction when total > 0, indeterminate otherwise", () => {
+  const known = downloadProgress(39_000_000, 78_000_000);
+  assert.equal(known.phase, "Downloading");
+  assert.equal(known.fraction, 0.5);
+  assert.equal(known.detail, "39.0 / 78.0 MB");
+
+  const unknown = downloadProgress(5_000_000, 0);
+  assert.equal(unknown.fraction, null);
+  assert.equal(unknown.detail, "5.0 MB");
+});
+
+test("LoadingTracker tracks concurrent tasks and stays active until all finish", () => {
+  const tracker = new LoadingTracker();
+  assert.equal(tracker.active, false);
+  assert.equal(tracker.summary(), null);
+
+  tracker.start("a", "marble.ply", "Downloading", 0);
+  assert.equal(tracker.active, true);
+  assert.deepEqual(tracker.summary(), {
+    text: "marble.ply — Downloading 0%",
+    fraction: 0,
+    count: 1,
+  });
+
+  tracker.update("a", { phase: "Downloading", fraction: 0.4, detail: "31.2 / 78.0 MB" });
+  assert.deepEqual(tracker.summary(), {
+    text: "marble.ply — Downloading 40% (31.2 / 78.0 MB)",
+    fraction: 0.4,
+    count: 1,
+  });
+
+  // Second concurrent load averages fractions when both are determinate.
+  tracker.start("b", "mug.glb", "Downloading", 0.8);
+  const both = tracker.summary()!;
+  assert.equal(both.count, 2);
+  assert.ok(Math.abs(both.fraction! - 0.6) < 1e-9);
+  assert.match(both.text, /\(\+1 more\)$/);
+
+  // Switching one task to indeterminate ("Decoding") makes combined bar indeterminate.
+  tracker.update("b", { phase: "Decoding", fraction: null });
+  assert.equal(tracker.summary()!.fraction, null);
+
+  // Finishing task b keeps task a active!
+  tracker.done("b");
+  assert.equal(tracker.active, true);
+  assert.equal(tracker.summary()!.count, 1);
+  assert.equal(tracker.summary()!.fraction, 0.4);
+
+  // Late updates for a finished task are ignored.
+  tracker.update("b", { phase: "Downloading", fraction: 1 });
+  assert.equal(tracker.count, 1);
+
+  tracker.done("a");
+  assert.equal(tracker.active, false);
+  assert.equal(tracker.summary(), null);
+});

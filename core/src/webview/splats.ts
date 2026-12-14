@@ -20,6 +20,7 @@ import { ArrayData, defineBundle, PlyFile, Splats } from "@sparkjsdev/radix/core
 import type { Bounds } from "../shared/messages";
 import { computeBounds } from "../colmap/bounds";
 import { buildColoredPoints, DEFAULT_POINT_SIZE, PointCloud, sphereFromBounds } from "./builders";
+import { yieldToPaint } from "./loadingTracker";
 
 /** How a decoded splat cloud is rendered, in decreasing fidelity — also the order
  *  the E key cycles and the control panel lists. */
@@ -92,7 +93,12 @@ export interface SplatCloud {
  * ±Infinity/NaN. We drop those: a single non-finite point would poison the bounds,
  * blowing up fit-to-view and the world grid.
  */
-export async function decodeSplats(input: Uint8Array, name: string): Promise<SplatCloud> {
+export async function decodeSplats(
+  input: Uint8Array,
+  name: string,
+  onPhase?: (phase: string) => void
+): Promise<SplatCloud> {
+  onPhase?.("Decoding splats");
   // Decoding only: the PackedSplats is dropped once its arrays are taken, and it
   // allocates no GPU textures until something draws it.
   const { packedArray, numSplats, splatEncoding } = await new PackedSplats({
@@ -134,6 +140,12 @@ export async function decodeSplats(input: Uint8Array, name: string): Promise<Spl
     console.warn(`3DView: dropped ${numSplats - n} splat(s) with non-finite centers`);
   }
   const cloudCenters = trim(centers, n * 3);
+  let material: ArrayData | undefined;
+  if (hasMaterial(input)) {
+    onPhase?.("Reading material");
+    await yieldToPaint();
+    material = await readMaterial(input);
+  }
   return {
     packed: packedArray,
     packedCount: numSplats,
@@ -145,7 +157,7 @@ export async function decodeSplats(input: Uint8Array, name: string): Promise<Spl
     quats: trim(quats, n * 4),
     opacities: trim(opacities, n),
     bounds: computeBounds(cloudCenters),
-    material: hasMaterial(input) ? await readMaterial(input) : undefined,
+    material,
   };
 }
 
@@ -240,6 +252,8 @@ export class SplatObject extends THREE.Object3D {
   readonly data: ArrayData;
   /** Its splats carry a material (a decoded cloud's `material`), so the drawer lights them. */
   readonly lit: boolean;
+  /** Diffuse wrap (translucency) for this lit splat object (0 = none). Read per-object in bind(). */
+  wrap = 0;
 
   constructor(packed: Uint32Array, count: number, encoding: SplatEncoding);
   constructor(material: ArrayData);

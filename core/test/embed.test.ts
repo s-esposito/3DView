@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { itemMessage, nameOf, parseEmbedParams } from "../src/embed/items";
+import { itemMessage, nameOf, parseEmbedParams, parseManifest } from "../src/embed/items";
 
 const PAGE = "https://example.org/gallery/page.html";
 
@@ -61,4 +61,57 @@ test("URL parameters: nothing asked, nothing sent; malformed ones say which", ()
   assert.deepEqual(parseEmbedParams("", PAGE), { config: undefined, messages: [] });
   assert.throws(() => parseEmbedParams("?config={oops", PAGE), /"config" is not valid JSON/);
   assert.throws(() => parseEmbedParams("?view=1,2,3", PAGE), /six numbers/);
+  assert.equal(
+    parseEmbedParams("?manifest=scenes/marble.json", PAGE).manifest,
+    "https://example.org/gallery/scenes/marble.json"
+  );
+});
+
+test("manifest: relative URIs resolve against the manifest URL, not the page", () => {
+  const manifestUrl = "https://storage.googleapis.com/bucket/relief/scene.json";
+  const msgs = parseManifest(
+    {
+      sources: [
+        { type: "configure", theme: "dark", toneMapping: "aces" },
+        { type: "addAsset", id: "relief", label: "Relief", asset: { uri: "relief.ply", name: "relief.ply" } },
+        { type: "setMaterial", id: "relief", wrap: 0.3 },
+        { type: "addLight", id: "key", position: [0, -1, -2], color: "#ffd8a8", intensity: 2 },
+        {
+          type: "loadColmap",
+          id: "c",
+          label: "colmap",
+          format: "bin",
+          urls: { cameras: "sparse/cameras.bin", images: "sparse/images.bin", points3d: "sparse/points3D.bin" },
+          imageBaseUrl: "images",
+          imageUrls: { "0.jpg": "img/0.jpg" },
+        },
+        {
+          type: "addGroup",
+          id: "seq",
+          label: "seq",
+          grouping: "temporal",
+          members: [
+            { type: "addAsset", id: "seq/0", label: "0.ply", asset: { uri: "frames/0.ply", name: "0.ply" } },
+          ],
+        },
+      ],
+    },
+    manifestUrl
+  );
+  assert.equal(msgs.length, 6);
+  assert.equal((msgs[1] as { asset: { uri: string } }).asset.uri, "https://storage.googleapis.com/bucket/relief/relief.ply");
+  const colmap = msgs[4] as { urls: { cameras: string }; imageBaseUrl: string; imageUrls: Record<string, string> };
+  assert.equal(colmap.urls.cameras, "https://storage.googleapis.com/bucket/relief/sparse/cameras.bin");
+  assert.equal(colmap.imageBaseUrl, "https://storage.googleapis.com/bucket/relief/images/");
+  assert.equal(colmap.imageUrls["0.jpg"], "https://storage.googleapis.com/bucket/relief/img/0.jpg");
+  const group = msgs[5] as { members: Array<{ asset: { uri: string } }> };
+  assert.equal(group.members[0].asset.uri, "https://storage.googleapis.com/bucket/relief/frames/0.ply");
+});
+
+test("manifest: malformed JSON or disallowed message type throws and emits nothing", () => {
+  const url = "https://x.org/scene.json";
+  assert.throws(() => parseManifest(null, url), /JSON object/);
+  assert.throws(() => parseManifest({}, url), /"sources" array/);
+  assert.throws(() => parseManifest({ sources: [{ type: "evil", x: 1 }] }, url), /unsupported message type/);
+  assert.throws(() => parseManifest({ sources: [{ type: "addAsset", id: "a", label: "a" }] }, url), /asset\.uri/);
 });
