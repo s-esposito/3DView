@@ -313,6 +313,13 @@ export class ControlPanel {
     const shadedCb = checkbox("Shaded", s.shaded, (v) => this.viewer.setGlobal("shaded", v));
     shadedCb.title = "Toggle PBR lighting vs. unlit base albedo across meshes and material splats";
     lighting.append(studioCb, withKey(shadedCb, "Shift+S"));
+    if (s.hasLights) {
+      const markersCb = checkbox("Light markers", s.lightMarkers, (v) =>
+        this.viewer.setGlobal("lightMarkers", v)
+      );
+      markersCb.title = "Show or hide the spheres marking scene lights (lights keep shining)";
+      lighting.append(markersCb);
+    }
     const ambientSlider = slider("Ambient", 0, 2, 0.05, s.ambient, (v) => this.viewer.setAmbient(v), {
       reset: DEFAULT_AMBIENT,
     });
@@ -322,7 +329,7 @@ export class ControlPanel {
       aces: { label: "ACES", title: "ACES filmic tone mapping — rolls off bright HDR highlights smoothly across meshes and material splats" },
     };
     const tmRow = document.createElement("div");
-    tmRow.className = "viewer-row";
+    tmRow.className = "viewer-action";
     tmRow.title = "Maps bright HDR light into screen colors — None clips at 1.0; ACES rolls off highlights smoothly";
     const tmLabel = document.createElement("span");
     tmLabel.className = "viewer-label";
@@ -390,7 +397,7 @@ export class ControlPanel {
       // One rate & mode for every temporal item: each owns its playhead, but they share a
       // clock, which keeps the per-item rows to a scrubber and a play button.
       const playRow = document.createElement("div");
-      playRow.className = "viewer-row";
+      playRow.className = "viewer-action";
       playRow.title = "Loop wraps back to frame 1; Bounce reverses cleanly at both ends";
       const playLabel = document.createElement("span");
       playLabel.className = "viewer-label";
@@ -429,7 +436,7 @@ export class ControlPanel {
       { value: "orthographic", label: "Ortho", title: "Orthographic projection, no foreshortening (5 toggles)" },
     ];
     const projRow = document.createElement("div");
-    projRow.className = "viewer-row";
+    projRow.className = "viewer-action";
     projRow.title = "Switch between Perspective and Orthographic camera projection (5)";
     const projLabel = document.createElement("span");
     projLabel.className = "viewer-label";

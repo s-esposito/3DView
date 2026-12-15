@@ -87,11 +87,15 @@ test("SceneLighting toggles Studio and Shaded, and syncs PointLights + uniforms 
 
   lighting.update(layers, new THREE.Vector3(0, 0, 0), false);
   assert.equal(layers[0].pointLight.visible, true);
+  assert.equal(layers[0].object.children[0].visible, false); // marker hidden when showMarkers=false
   assert.equal(layers[1].pointLight.visible, false);
   assert.equal(layers[2].pointLight.visible, true);
   assert.equal(layers[3].pointLight.visible, true);
   assert.equal(layers[4].pointLight.visible, true);
   assert.equal(layers[5].pointLight.visible, false); // beyond MAX_LIGHTS
+
+  lighting.update(layers, new THREE.Vector3(0, 0, 0), true);
+  assert.equal(layers[0].object.children[0].visible, true); // marker shown when showMarkers=true
 
   // Slot 0 matches layer 0 at distance 2 (reach = 4, intensity = 1).
   assert.equal(lighting.lights[0].on.value, 1);

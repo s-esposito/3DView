@@ -212,7 +212,7 @@ export interface SetTransformMsg {
 export type PanelName = "scene" | "display" | "physics" | "capture";
 
 /** A helper or display switch (the Display panel's Show / Lighting / Meshes toggles). */
-export type ShowName = "grid" | "axes" | "box" | "points" | "frustums" | "images" | "shaded" | "wireframe" | "studio";
+export type ShowName = "grid" | "axes" | "box" | "points" | "frustums" | "images" | "shaded" | "wireframe" | "studio" | "lightMarkers";
 
 /** Scene-wide tone mapping applied identically to meshes and material splats. */
 export type ToneMappingMode = "none" | "aces";

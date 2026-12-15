@@ -569,6 +569,7 @@ routinely carries `dense/fused.ply` and friends.
   sit well outside the geometry they illuminate, so `Viewer.recomputeBounds` skips
   them — scene extent, grid, fit-to-view, and physics floor follow content only.
   `Viewer.updateLights(live)` hides light marker spheres during captures (`live=false`)
+  or when `show.lightMarkers` is off (skipping hidden markers in `viewClick` picking too),
   and reads `root.matrixWorld` without walking the scene graph (`updateWorldMatrix(false, false)`).
 - **`shared/messages.ts` is the single source of truth** for the host↔webview
   contract. Extend the `HostToWebview`/`WebviewToHost` unions there and handle in

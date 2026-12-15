@@ -89,6 +89,7 @@ const RESET_CONFIG: HostToWebview = {
     shaded: true,
     wireframe: false,
     studio: true,
+    lightMarkers: true,
   },
   ambient: 0.6,
   toneMapping: "none",
