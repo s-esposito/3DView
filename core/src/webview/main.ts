@@ -564,6 +564,7 @@ function handleHostMessage(msg: HostToWebview) {
     case "physics":
       if (msg.action === "restoreAll") viewer.resetPhysics();
       else viewer.playPhysics(msg.action === "play");
+      if (msg.clickMode) viewer.setClickMode(msg.clickMode);
       break;
     case "error":
       showError(msg.message);

@@ -258,6 +258,7 @@ field left out keeps its value; at startup that is the preset's, else the full U
 | `upright` | boolean | `true` | show +y up (the scene turned 180° about x) or the raw COLMAP frame |
 | `splatMode` | `"splatting"` \| `"ellipsoids"` \| `"points"` | `"splatting"` | how Gaussian splats are drawn |
 | `playbackFps` | number (`1`–`60`) | `10` | playback frame rate for temporal sequences |
+| `playbackMode` | `"loop"` \| `"bounce"` | `"loop"` | wrap back to frame 0 (`loop`) or ping-pong (`bounce`) |
 | `ui.panels` | `("scene" \| "display" \| "physics" \| "capture")[]` \| `false` | all four | the icon rail's panels, in order; `false`: no rail, no panels |
 | `ui.open` | panel name \| `null` | `"scene"` | the panel to open now (`null`: rail only). Opens once; the person may close it |
 | `ui.footer` | boolean | `true` | the footer under the panels (frame rate, backend, version, help, theme) |
@@ -479,7 +480,8 @@ person can turn it off in the Physics panel.
 ```
 
 `"play"` runs the simulation, `"pause"` stops it, `"restoreAll"` puts every object back where it
-started.
+started. Optional `clickMode` (`"select"` | `"shoot"` | `"blast"`) activates that click tool once
+a physics object is ready.
 
 ### Requests
 

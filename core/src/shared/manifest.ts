@@ -1,8 +1,70 @@
 // Pure serializer turning a ViewerSnapshot (+ per-item source hints) into a
 // replayable `scene.json` manifest (parseManifest-compatible, embed.html?manifest=...).
-import type { HostToWebview, ViewerSnapshot } from "./messages";
+import type { AddAssetMsg, AddGroupMsg, HostToWebview, LoadColmapMsg, ViewerSnapshot } from "./messages";
+import { parseManifest } from "../embed/items";
 
 const basename = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? "";
+const DROP_ORIGIN = "https://drop.local/";
+
+/**
+ * Resolve a dropped `scene.json` manifest against sibling dropped files (mapped by path relative
+ * to the drop root, and fallback by basename). Remote `http(s)://` URLs in the manifest stay
+ * intact, while relative paths resolve to the matching dropped file's `blob:` URL.
+ */
+export function resolveDroppedManifest(
+  json: unknown,
+  manifestPath: string,
+  lookupBlob: (relPath: string, name: string) => string | undefined,
+  allDroppedImages?: () => Record<string, string>
+): HostToWebview[] {
+  const dir = manifestPath.includes("/") ? manifestPath.slice(0, manifestPath.lastIndexOf("/") + 1) : "";
+  const baseUrl = `${DROP_ORIGIN}${dir}`;
+  const msgs = parseManifest(json, baseUrl);
+
+  const mapUri = (uri: string): string => {
+    if (!uri.startsWith(DROP_ORIGIN)) return uri;
+    const rel = decodeURIComponent(uri.slice(DROP_ORIGIN.length));
+    const found = lookupBlob(rel, basename(rel));
+    if (!found) {
+      throw new Error(`Manifest references "${rel}", which was not included in the drop.`);
+    }
+    return found;
+  };
+
+  const rewrite = (m: HostToWebview): HostToWebview => {
+    if (m.type === "addAsset") {
+      return { ...m, asset: { ...m.asset, uri: mapUri(m.asset.uri) } } satisfies AddAssetMsg;
+    }
+    if (m.type === "loadColmap") {
+      const next: LoadColmapMsg = {
+        ...m,
+        urls: {
+          cameras: mapUri(m.urls.cameras),
+          images: mapUri(m.urls.images),
+          points3d: mapUri(m.urls.points3d),
+        },
+      };
+      if (m.imageBaseUrl?.startsWith(DROP_ORIGIN)) {
+        delete next.imageBaseUrl;
+        const imgs = allDroppedImages?.();
+        if (imgs && Object.keys(imgs).length > 0) next.imageUrls = imgs;
+      }
+      if (m.imageUrls) {
+        next.imageUrls = Object.fromEntries(Object.entries(m.imageUrls).map(([k, v]) => [k, mapUri(v)]));
+      }
+      return next;
+    }
+    if (m.type === "addGroup") {
+      return {
+        ...m,
+        members: m.members.map((member) => rewrite(member) as AddGroupMsg["members"][number]),
+      };
+    }
+    return m;
+  };
+
+  return msgs.map(rewrite);
+}
 
 export interface ManifestItemSource {
   id: string;
@@ -58,6 +120,7 @@ export function buildSceneManifest(
     upright: cfg.upright,
     splatMode: cfg.splatMode,
     ...(hasSequence && cfg.playbackFps !== undefined ? { playbackFps: cfg.playbackFps } : {}),
+    ...(hasSequence && cfg.playbackMode && cfg.playbackMode !== "loop" ? { playbackMode: cfg.playbackMode } : {}),
   });
 
   out.push({
@@ -147,6 +210,10 @@ export function buildSceneManifest(
         out.push({ type: "setPhysicsMode", id: item.id, mode: item.physics.mode });
       }
     }
+  }
+
+  if (snapshot.physics?.running) {
+    out.push({ type: "physics", action: "play" });
   }
 
   return { version: 2, sources: out };

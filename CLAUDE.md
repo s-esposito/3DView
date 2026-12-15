@@ -77,7 +77,9 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          webview's drop zone and a host's own drop targets
     manifest.ts          buildSceneManifest(): pure serializer turning ViewerSnapshot
                          (+ per-item source hints) into a replayable `scene.json`
-                         manifest (parseManifest-compatible; Capture → Scene manifest)
+                         manifest (parseManifest-compatible; Capture → Scene manifest),
+                         plus resolveDroppedManifest() for dropping a `scene.json`
+                         (with optional sibling files) back onto the viewport
   src/colmap/            Pure COLMAP library: parsing + pose + bounds (byte buffers/strings)
     reader.ts            little-endian binary cursor
     cameras.ts/images.ts/points3d.ts   .bin + .txt parsers
@@ -110,9 +112,10 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
     colmapLoader.ts      loadColmapFromUrls(): fetch model files (streaming combined byte
                          progress) → pure parsers → ModelData
     dropZone.ts          drag-and-drop intake (all hosts): dropped files/folders → blob:
-                         URLs → host-shaped loadColmap/addAsset, fed to main.ts's
-                         handler; a drop carrying only URIs (a drag out of the
-                         editor's file explorer) goes back to the host as openUris
+                         URLs → host-shaped loadColmap/addAsset (or a dropped `scene.json`
+                         manifest resolved against sibling dropped files/remote URLs),
+                         fed to main.ts's handler; a drop carrying only URIs (a drag out
+                         of the editor's file explorer) goes back to the host as openUris
     viewer.ts            Viewer: scene graph/camera/layers/global display — THE seam
     sceneLayer.ts        SceneLayer interface + ReconstructionLayer + DisplayOptions
                          (per-reconstruction) + AssetOptions (3DGS mode, track
@@ -326,6 +329,9 @@ vscode/                3dview — VS Code extension (Node + vscode) → out/exte
   esbuild.js (extension + copies core's webview.js) · tsconfig · .vscodeignore · media/
 demo/                  3dview-demo — GitHub Pages web host → dist/
   src/host.ts            installs window.__viewerHost (file-picker bridge; blob-URL loadColmap/addAsset)
+  src/examples.ts        top-left frosted-glass Examples gallery (standalone demo only — never
+                         in VS Code, PyCharm, or embed.html); auto-opens on desktop (>= 640px)
+                         when landing empty; loads curated scenes from GCS with `?example=<id>`
   src/main.ts            entry: install the bridge before the bundle loads; registers sw.js
   src/archive.ts         readZip(): a zipped COLMAP project's model files + images as
                          {path, file} entries (fflate), fed to host.ts's sendColmap
@@ -367,7 +373,7 @@ tracks) under a single
 `setFrustumColor`, `setTrackTrail`/`setTrackOpacity`/`setTrackDensity`/
 `setTrackLineWidth`/`setTrackSmoothing`, `setSplatMode`/`toggleSplatMode`, `setFov`/`setRoll`/`resetCamera`,
 `setOrientation`, `setTheme`, `resetView`, `setHomeView`, `exitPov`, `saveViewpoint`, `renderCameraPath`/`cancelVideo`, `setAdaptivePointSize`, `getState`,
-`addTemporal`/`setItemFrame`/`setItemPlaying`/`setPlaybackFps`, +
+`addTemporal`/`setItemFrame`/`setItemPlaying`/`setPlaybackFps`/`setPlaybackMode`, +
 `onSelect`/`onChange`/`onError`/`onFrame`/`onRequestAdd`/`onEvent`/`onSaveFile`
 callbacks; `onEvent` carries messages.ts `ViewerEvent`s — itemAdded / itemLoaded / itemFailed /
 removed / selected — which main.ts posts to the host as they are; `snapshot()` and `capture()`
@@ -452,12 +458,15 @@ which is the persisted Recents schema. Per-item controls are
 visibility + remove; appearance (point/frustum size, images, grid, axes, orientation)
 is global across the scene.
 
-**Frustum size is measured, not guessed** (`frustumScaleFromDepth`, applied once in
-`addReconstruction`). Each camera's frustum reaches `NEAR_FRACTION` of the way to
+**Frustum size is measured, not guessed** (`frustumScaleFromDepth` + `frustumScaleFromSpacing`,
+applied once in `addReconstruction` and reset when the last reconstruction is removed).
+Each camera's frustum reaches `NEAR_FRACTION` of the way to
 the nearest thing that camera actually sees: the cloud is projected into every
 camera, points behind it or outside the image are dropped, and a low quantile is
 taken of the depths — per camera, then across cameras, since one scale is drawn for
-all of them. Sizing off the scene's diagonal instead (what this used to do) fails in
+all of them. For dense rigs (4+ cameras), `frustumScaleFromSpacing` additionally caps
+the image-plane width at 75% of the median nearest-neighbor camera spacing so adjacent
+frustums don't pile over one another. Sizing off the scene's diagonal instead (what this used to do) fails in
 both directions: one far background point shrinks every frustum to nothing, and a
 camera standing close to its subject gets one that buries it. The measurement
 returns **0** when a model gives it nothing (no cloud, or cameras pointed away), so
@@ -645,7 +654,7 @@ routinely carries `dense/fused.ply` and friends.
 - **Texture budget:** frustum textures decode **at scale** (fetch blob →
   `createImageBitmap(blob, {resizeWidth/Height})`, sized from the camera's pixel
   dims; `<img>` fallback if `fetch` is blocked), downscaled to `maxSize=256`,
-  concurrency-limited (8), and only the nearest `MAX_RESIDENT_TEXTURES=48` are
+  concurrency-limited (8), and only the nearest `MAX_RESIDENT_TEXTURES=256` are
   resident (see `textures.ts`/`cameraLayer.ts`). The flip is baked into the
   bitmap (`imageOrientation:"flipY"` + `texture.flipY=false`) — ImageBitmap
   ignores `flipY`. The click-popup uses the full-res `<img>` (one at a time).

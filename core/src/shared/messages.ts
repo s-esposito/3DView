@@ -217,6 +217,9 @@ export type ShowName = "grid" | "axes" | "box" | "points" | "frustums" | "images
 /** Scene-wide tone mapping applied identically to meshes and material splats. */
 export type ToneMappingMode = "none" | "aces";
 
+/** Temporal sequence playback direction: wrap back to frame 0 ("loop") or reverse at ends ("bounce"). */
+export type PlaybackMode = "loop" | "bounce";
+
 /**
  * How the viewer looks and what a person may do in it. Every field is optional: one left out
  * keeps its current value (at startup: the preset's, else the full UI). Given at startup as
@@ -244,6 +247,8 @@ export interface ViewerConfig {
   splatMode?: "splatting" | "ellipsoids" | "points";
   /** Temporal sequence playback rate, in frames per second (1–60; default 10). */
   playbackFps?: number;
+  /** Temporal sequence playback direction ("loop" wraps to start; "bounce" ping-pongs). */
+  playbackMode?: PlaybackMode;
   /** The viewer's chrome. */
   ui?: {
     /** Which panels the icon rail offers, in rail order; false = no rail and no panels. */
@@ -427,6 +432,8 @@ export interface CaptureMsg {
 export interface PhysicsMsg {
   type: "physics";
   action: "play" | "pause" | "restoreAll";
+  /** Optional click tool ("select" | "shoot" | "blast") to activate once a physics object is ready. */
+  clickMode?: "select" | "shoot" | "blast";
 }
 
 /** The two ways a multi-item add can resolve. Named as the modal's own answers, so

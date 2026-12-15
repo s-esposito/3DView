@@ -17,9 +17,10 @@ import {
 
 const FRUSTUM_HOVER = 0x9ad1ff;
 const FRUSTUM_SELECTED = 0xffcc00;
-// Cap on how many image textures are resident at once (per reconstruction). Only
-// the cameras nearest the current view are loaded; the rest stay bare frustums.
-const MAX_RESIDENT_TEXTURES = 48;
+// Cap on how many image textures are resident at once (per reconstruction). At 256px
+// max edge (~170 KB RGBA8 each, no mipmaps), 256 textures stay under ~43 MB VRAM while
+// displaying every image plane simultaneously in typical 100-250 camera captures.
+const MAX_RESIDENT_TEXTURES = 256;
 
 /** Identifies a picked camera: which reconstruction layer and which camera. */
 export interface CameraHit {

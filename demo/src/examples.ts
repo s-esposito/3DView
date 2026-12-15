@@ -34,7 +34,7 @@ export const DEMO_EXAMPLES: readonly DemoExample[] = [
   {
     id: "basketball",
     title: "4D Basketball",
-    tag: "Dynamic 4DGS · 11 frames",
+    tag: "Dynamic 4DGS · 11 frames · 25 MB",
     manifest: `${BUCKET}/basketball/scene.json`,
   },
 ];
@@ -95,6 +95,7 @@ const RESET_CONFIG: HostToWebview = {
   upright: true,
   splatMode: "splatting",
   playbackFps: 10,
+  playbackMode: "loop",
 };
 
 export function createExamplesController(send: (msg: HostToWebview) => void): ExamplesController {
@@ -291,8 +292,11 @@ export function createExamplesController(send: (msg: HostToWebview) => void): Ex
         void loadManifestUrl(new URL(manifestParam, location.href).href, "scene");
         return;
       }
-      // Empty landing on the web app: open the Examples card so visitors see the demos in 1 click.
-      setOpen(true);
+      // Empty landing on desktop web: open the Examples card so visitors see the demos in 1 click.
+      // On narrow mobile screens (< 640px), keep it collapsed to the pill so it never overlaps Scene.
+      if (window.innerWidth >= 640) {
+        setOpen(true);
+      }
     },
     onItemAdded(id: string) {
       activeIds.add(id);

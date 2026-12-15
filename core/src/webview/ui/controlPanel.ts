@@ -6,7 +6,7 @@
 // the Viewer: they read `getState()` to render and call Viewer setters on interaction; the
 // Viewer owns all state.
 import type { Viewer, ViewerState, SceneItem, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
-import type { LightParams, PanelName, ToneMappingMode } from "../../shared/messages";
+import type { LightParams, PanelName, PlaybackMode, ToneMappingMode } from "../../shared/messages";
 import { DEFAULT_LIGHT, type LightSettings } from "../lightLayer";
 import { DEFAULT_AMBIENT, TONE_MAPPING_MODES } from "../lighting";
 import type { PhysicsPreset } from "../physics/run";
@@ -387,10 +387,22 @@ export class ControlPanel {
       );
     }
     if (s.items.some((i) => i.frameCount > 0)) {
-      // One rate for every temporal item: each owns its playhead, but they share a
+      // One rate & mode for every temporal item: each owns its playhead, but they share a
       // clock, which keeps the per-item rows to a scrubber and a play button.
+      const playRow = document.createElement("div");
+      playRow.className = "viewer-row";
+      playRow.title = "Loop wraps back to frame 1; Bounce reverses cleanly at both ends";
+      const playLabel = document.createElement("span");
+      playLabel.className = "viewer-label";
+      playLabel.textContent = "Playback";
+      const playOpts: Array<{ value: PlaybackMode; label: string; title: string }> = [
+        { value: "loop", label: "Loop", title: "Wrap back to the first frame at the end" },
+        { value: "bounce", label: "Bounce", title: "Ping-pong forward and backward cleanly" },
+      ];
+      playRow.append(playLabel, choiceRow(playOpts, s.playbackMode, (m) => this.viewer.setPlaybackMode(m)));
       appearance.push(
-        slider("Playback FPS", 1, 60, 1, s.playbackFps, (v) => this.viewer.setPlaybackFps(v))
+        slider("Playback FPS", 1, 60, 1, s.playbackFps, (v) => this.viewer.setPlaybackFps(v)),
+        playRow
       );
     }
     if (appearance.length > 0) {

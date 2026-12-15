@@ -25,6 +25,7 @@ import type { AddAssetMsg, HostToWebview, ColmapModelRef } from "../shared/messa
 import { ASSET_EXTS, extOf } from "../shared/messages";
 import { sharedFolderName } from "../shared/naming";
 import { parseUriList, URI_LIST_MIME } from "../shared/uriList";
+import { resolveDroppedManifest } from "../shared/manifest";
 import { basename, groupColmapModels, isImagePath, type ColmapModelPaths } from "../colmap";
 
 // A dropped file with its path relative to the drop (folders recursed); the path's
@@ -118,7 +119,12 @@ async function handleDrop(
       // Bytes win over URIs when a drag carries both: an OS drag names paths on the
       // machine running this browser, which over a remote connection is not the
       // machine the host resolves paths against.
-      onContent(buildContent(files));
+      const manifestMsgs = await tryBuildManifest(files);
+      if (manifestMsgs) {
+        manifestMsgs.forEach(onContent);
+      } else {
+        onContent(buildContent(files));
+      }
     } else if (onUris && uris.length > 0) {
       // No bytes, but the host owns paths. It reports its own progress and its own
       // failures, so nothing is shown from here.
@@ -192,6 +198,44 @@ function readDir(dir: FileSystemDirectoryEntry): Promise<FileSystemEntry[]> {
       }, reject);
     next();
   });
+}
+
+/** If the drop carries a scene manifest (`scene.json`, or a lone `.json` with `sources`),
+ *  parse it and map any relative asset/COLMAP paths to sibling dropped files' `blob:` URLs. */
+async function tryBuildManifest(files: DroppedFile[]): Promise<HostToWebview[] | null> {
+  const candidate =
+    files.find((f) => basename(f.path).toLowerCase() === "scene.json") ??
+    (files.length === 1 && extOf(files[0].path) === "json" ? files[0] : undefined);
+  if (!candidate) return null;
+  let json: unknown;
+  try {
+    json = JSON.parse(await candidate.file.text());
+  } catch {
+    throw new Error(`${basename(candidate.path)} is not valid JSON.`);
+  }
+  if (!json || typeof json !== "object" || !Array.isArray((json as { sources?: unknown }).sources)) {
+    throw new Error(`${basename(candidate.path)} is not a 3DView scene manifest (missing "sources" array).`);
+  }
+  const byPath = new Map(files.map((f) => [f.path, f.file]));
+  const byName = new Map(files.map((f) => [basename(f.path), f.file]));
+  const blobCache = new Map<File, string>();
+  const toBlob = (file: File) => {
+    let url = blobCache.get(file);
+    if (!url) {
+      url = URL.createObjectURL(file);
+      blobCache.set(file, url);
+    }
+    return url;
+  };
+  return resolveDroppedManifest(
+    json,
+    candidate.path,
+    (rel, name) => {
+      const f = byPath.get(rel) ?? byName.get(name);
+      return f ? toBlob(f) : undefined;
+    },
+    () => buildImageUrls(files)
+  );
 }
 
 /** Classify the dropped files into COLMAP reconstruction(s) or asset file(s) (else throw). */
@@ -276,7 +320,7 @@ function buildOverlay(): HTMLElement {
   overlay.className = "viewer-drop";
   const inner = document.createElement("div");
   inner.className = "viewer-drop-inner";
-  inner.textContent = "Drop a reconstruction or asset to add it to the scene";
+  inner.textContent = "Drop a reconstruction, asset, or scene.json to add it to the scene";
   overlay.append(inner);
   return overlay;
 }
