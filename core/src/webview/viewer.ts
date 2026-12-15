@@ -43,6 +43,7 @@ import { SplatDrawer } from "./splatDrawer";
 import type { ProgressUpdate } from "./loadingTracker";
 import { MAX_LIGHTS, SceneLighting, threeToneMapping } from "./lighting";
 import { DEFAULT_LIGHT, LightLayer, mergeLight, type LightSettings } from "./lightLayer";
+import { HistoryStack } from "./history";
 import { SPLAT_RENDER_MODES, sameSplatLayout } from "./splats";
 import type { SplatCloud, SplatRenderMode } from "./splats";
 import { PhysicsRun, PhysicsRuntime, type PhysicsPreset } from "./physics/run";
@@ -340,6 +341,10 @@ export class Viewer {
   private splats?: SplatDrawer;
   /** Unified scene lighting: built-in Studio rig + point light items for meshes and material splats. */
   private readonly lighting = new SceneLighting();
+  /** Bounded undo/redo stack for reversible scene edits (transforms, lights, materials, visibility, rename). */
+  private readonly history = new HistoryStack();
+  private dragBefore: ItemTransform | null = null;
+  private placeLightBefore: ItemTransform | null = null;
   /** The light the pointer moves while the L key is held, and where the pointer last was. */
   private placingLight: LightLayer | null = null;
   private lightCount = 0;
@@ -569,8 +574,23 @@ export class Viewer {
       const object = this.gizmo.object;
       if (e.value && object) {
         this.scaleBefore.copy(object.scale);
+        this.dragBefore = readTransform(object);
       } else if (this.selectedId) {
-        this.placed(this.selectedId, !this.scaleBefore.equals(object?.scale ?? this.scaleBefore));
+        const id = this.selectedId;
+        const before = this.dragBefore;
+        this.dragBefore = null;
+        this.placed(id, !this.scaleBefore.equals(object?.scale ?? this.scaleBefore));
+        const layer = this.byId.get(id);
+        if (before && layer) {
+          const after = readTransform(layer.object);
+          if (!sameTransform(before, after)) {
+            this.history.push({
+              label: `Transform ${layer.label}`,
+              undo: () => this.applyTransformSnapshot(id, before),
+              redo: () => this.applyTransformSnapshot(id, after),
+            });
+          }
+        }
       }
     });
     this.scene.add(this.gizmo.getHelper());
@@ -1140,10 +1160,10 @@ export class Viewer {
     this.requestRender();
   }
 
-  /** Point lights have no orientation, so Rotate is locked when one is selected. */
+  /** Point lights have no orientation, so Rotate is locked when one is selected (Sun lights rotate). */
   private rotateLocked(): boolean {
     const layer = this.selectedId ? this.byId.get(this.selectedId) : undefined;
-    return layer instanceof LightLayer;
+    return layer instanceof LightLayer && layer.settings.kind === "point";
   }
 
   /** The selected item's scale is locked (scaleLockedFor). */
@@ -1495,13 +1515,20 @@ export class Viewer {
     this.onChange?.();
   }
 
-  setItemVisible(id: string, visible: boolean): void {
+  setItemVisible(id: string, visible: boolean, record = true): void {
     const layer = this.byId.get(id);
-    layer?.setVisible(visible);
-    if (layer) {
-      this.runOf(layer)?.setEnabled(visible); // a hidden object leaves the World: nothing hits it
-    }
+    if (!layer) return;
+    const prev = layer.visible;
+    layer.setVisible(visible);
+    this.runOf(layer)?.setEnabled(visible); // a hidden object leaves the World: nothing hits it
     this.attachGizmo();
+    if (record && prev !== visible) {
+      this.history.push({
+        label: `${visible ? "Show" : "Hide"} ${layer.label}`,
+        undo: () => this.setItemVisible(id, prev, false),
+        redo: () => this.setItemVisible(id, visible, false),
+      });
+    }
     if (layer instanceof LightLayer) {
       // Refresh "off" badges when >MAX_LIGHTS exist and persist visibility to hosts (VS Code).
       this.onChange?.();
@@ -1517,11 +1544,12 @@ export class Viewer {
    * Deliberately does not fire `onChange` — the caller is a live number field, and
    * a panel re-render would steal its focus mid-edit.
    */
-  setItemTransform(id: string, patch: Partial<ItemTransform>): void {
+  setItemTransform(id: string, patch: Partial<ItemTransform>, record = true): void {
     const layer = this.byId.get(id);
     if (!layer) {
       return;
     }
+    const before = record ? readTransform(layer.object) : null;
     if (patch.position) {
       layer.object.position.fromArray(patch.position);
     }
@@ -1536,6 +1564,33 @@ export class Viewer {
     this.placed(id, rescaled, false); // no onChange: the field being typed in keeps its focus
     if (layer instanceof LightLayer) {
       this.onLightsChange?.(); // persist typed light coordinates to hosts without rebuilding Inspector
+    }
+    if (before) {
+      const after = readTransform(layer.object);
+      if (!sameTransform(before, after)) {
+        this.history.push({
+          key: `xform:${id}`,
+          label: `Transform ${layer.label}`,
+          undo: () => this.applyTransformSnapshot(id, before),
+          redo: () => this.applyTransformSnapshot(id, after),
+        });
+      }
+    }
+  }
+
+  private applyTransformSnapshot(id: string, xform: ItemTransform): void {
+    const layer = this.byId.get(id);
+    if (!layer) return;
+    const scaleBefore = layer.object.scale.clone();
+    layer.object.position.fromArray(xform.position);
+    const [x, y, z] = xform.rotation.map(THREE.MathUtils.degToRad);
+    layer.object.rotation.set(x, y, z);
+    if (!this.scaleLockedFor(layer)) {
+      layer.object.scale.fromArray(xform.scale.map((v) => Math.max(1e-3, v)));
+    }
+    this.placed(id, !layer.object.scale.equals(scaleBefore), true);
+    if (layer instanceof LightLayer) {
+      this.onLightsChange?.();
     }
   }
 
@@ -1573,17 +1628,58 @@ export class Viewer {
 
   /** Put a scene item back at the origin, unrotated. */
   resetItemTransform(id: string): void {
-    this.setItemTransform(id, { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] });
+    const layer = this.byId.get(id);
+    if (!layer) return;
+    const before = readTransform(layer.object);
+    const after: ItemTransform = {
+      position: [0, 0, 0],
+      rotation: [0, 0, 0],
+      scale: this.scaleLockedFor(layer) ? before.scale : [1, 1, 1],
+    };
+    if (sameTransform(before, after)) return;
+    this.applyTransformSnapshot(id, after);
+    this.history.push({
+      label: `Reset ${layer.label}`,
+      undo: () => this.applyTransformSnapshot(id, before),
+      redo: () => this.applyTransformSnapshot(id, after),
+    });
   }
 
   /** Rename a scene item's display label; re-renders the Scene list via onChange. */
-  renameItem(id: string, label: string): void {
+  renameItem(id: string, label: string, record = true): void {
     const layer = this.byId.get(id);
     if (!layer) {
       return;
     }
+    const prev = layer.label;
+    if (prev === label) return;
     layer.label = label;
+    if (record) {
+      this.history.push({
+        label: `Rename ${prev}`,
+        undo: () => this.renameItem(id, prev, false),
+        redo: () => this.renameItem(id, label, false),
+      });
+    }
     this.onChange?.();
+  }
+
+  /** Undo the most recent reversible scene edit (Ctrl+Z). */
+  undo(): boolean {
+    const label = this.history.undo();
+    if (!label) return false;
+    this.onChange?.();
+    this.requestRender();
+    return true;
+  }
+
+  /** Redo the most recently undone scene edit (Ctrl+Shift+Z / Ctrl+Y). */
+  redo(): boolean {
+    const label = this.history.redo();
+    if (!label) return false;
+    this.onChange?.();
+    this.requestRender();
+    return true;
   }
 
   removeItem(id: string): void {
@@ -1859,18 +1955,21 @@ export class Viewer {
   }
 
   /**
-   * Add a point light (a scene item, lightLayer.ts). `position` is in the scene's frame; left
-   * out, it goes above the scene and toward the camera, to the right. `select`: select it (a
-   * person adding one gets the gizmo on it).
+   * Add a point or directional sun light (a scene item, lightLayer.ts). `position` / `rotation`
+   * (Euler XYZ degrees) are in the scene's frame; omitted, placed above the scene toward the
+   * camera (and directional lights auto-aim at the scene center).
    */
-  addLight({ id, label, position, select = false, ...params }: LightParams & {
-    id?: string; label?: string; position?: Vec3; select?: boolean;
+  addLight({ id, label, position, rotation, select = false, ...params }: LightParams & {
+    id?: string; label?: string; position?: Vec3; rotation?: Vec3; select?: boolean;
   } = {}): void {
     this.lightCount += 1;
     id ??= `light-${this.lightCount}`;
     if (this.byId.has(id)) return;
     const { center, radius } = this.sceneSphere();
-    const layer = new LightLayer(id, label ?? `Light ${this.lightCount}`, mergeLight(DEFAULT_LIGHT, params), radius * 0.03);
+    const settings = mergeLight(DEFAULT_LIGHT, params);
+    const defaultLabel = settings.kind === "directional" ? `Sun ${this.lightCount}` : `Light ${this.lightCount}`;
+    const layer = new LightLayer(id, label ?? defaultLabel, settings, radius * 0.03);
+    const worldCenter = center.clone(); // sceneSphere() reuses scratchCenter
     if (position) {
       layer.object.position.fromArray(position);
     } else {
@@ -1879,13 +1978,25 @@ export class Viewer {
       const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
       const up = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);
       const back = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 2);
-      const world = center.clone().addScaledVector(right, 0.6 * radius).addScaledVector(up, 0.8 * radius)
+      const world = worldCenter.clone().addScaledVector(right, 0.6 * radius).addScaledVector(up, 0.8 * radius)
         .addScaledVector(back, 1.2 * radius);
       layer.object.position.copy(world.applyMatrix4(this.root.matrixWorld.clone().invert()));
     }
     this.attach(layer);
+    if (rotation) {
+      const [rx, ry, rz] = rotation.map(THREE.MathUtils.degToRad);
+      layer.object.rotation.set(rx, ry, rz);
+      layer.object.updateMatrix();
+    } else if (settings.kind === "directional") {
+      this.root.updateMatrixWorld(true);
+      layer.object.lookAt(worldCenter);
+      layer.object.updateMatrix();
+    }
     this.loaded(id);
-    if (select && this.allowed.select) this.selectItem(id);
+    if (select && this.allowed.select) {
+      this.selectItem(id);
+      if (settings.kind === "directional") this.setGizmoMode("rotate");
+    }
     this.requestRender();
   }
 
@@ -1906,10 +2017,46 @@ export class Viewer {
 
   /** Change a light's parameters: the fields given merge in. Not a light: nothing.
    *  Skips onChange (slider/color picker stays live); notifies onLightsChange for host persistence. */
-  setLight(id: string, params: LightParams): void {
+  setLight(id: string, params: LightParams, record = true): void {
     const layer = this.byId.get(id);
     if (!(layer instanceof LightLayer)) return;
+    const before = record ? { ...layer.settings } : null;
+    const prevKind = layer.settings.kind;
     layer.set(params);
+    const kindChanged = prevKind !== layer.settings.kind;
+    if (kindChanged && layer.settings.kind === "directional") {
+      // Aim newly switched sun light at the scene center if still at identity rotation.
+      const r = layer.object.rotation;
+      if (Math.abs(r.x) + Math.abs(r.y) + Math.abs(r.z) < 1e-6) {
+        const { center } = this.sceneSphere();
+        this.root.updateMatrixWorld(true);
+        layer.object.lookAt(center);
+        layer.object.updateMatrix();
+      }
+    }
+    if (
+      before &&
+      (before.kind !== layer.settings.kind ||
+        before.color !== layer.settings.color ||
+        before.intensity !== layer.settings.intensity)
+    ) {
+      const after = { ...layer.settings };
+      const hex = (c: number) => `#${(c & 0xffffff).toString(16).padStart(6, "0")}`;
+      this.history.push({
+        key: kindChanged ? undefined : `light:${id}`,
+        label: `Edit ${layer.label}`,
+        undo: () =>
+          this.setLight(id, { kind: before.kind, color: hex(before.color), intensity: before.intensity }, false),
+        redo: () =>
+          this.setLight(id, { kind: after.kind, color: hex(after.color), intensity: after.intensity }, false),
+      });
+    }
+    if (kindChanged) {
+      if (this.selectedId === id && this.rotateLocked() && this.gizmoMode === "rotate") {
+        this.setGizmoMode("translate");
+      }
+      this.onChange?.();
+    }
     this.requestRender();
     this.onLightsChange?.();
   }
@@ -1917,7 +2064,7 @@ export class Viewer {
   /** Change a splat item's material parameters (`wrap`, opt-in `relight`). Works on lone assets
    *  (including while loading) and splat sequences. Only fires onChange when `relight` toggles so
    *  dragging the Translucency slider never rebuilds the Inspector mid-drag. */
-  setMaterial(id: string, params: MaterialParams): void {
+  setMaterial(id: string, params: MaterialParams, record = true): void {
     const layer = this.byId.get(id);
     const targets: AssetLayer[] =
       layer instanceof AssetLayer
@@ -1926,9 +2073,19 @@ export class Viewer {
           ? layer.frames.filter((f): f is AssetLayer => f instanceof AssetLayer)
           : [];
     if (targets.length === 0) return;
+    const before = record ? { wrap: targets[0].wrap, relight: targets[0].relight } : null;
     for (const t of targets) {
       if (params.wrap !== undefined) t.setWrap(params.wrap);
       if (params.relight !== undefined) t.setRelight(params.relight);
+    }
+    if (before && (before.wrap !== targets[0].wrap || before.relight !== targets[0].relight)) {
+      const after = { wrap: targets[0].wrap, relight: targets[0].relight };
+      this.history.push({
+        key: params.relight !== undefined ? undefined : `mat:${id}`,
+        label: `Material ${layer!.label}`,
+        undo: () => this.setMaterial(id, before, false),
+        redo: () => this.setMaterial(id, after, false),
+      });
     }
     this.requestRender();
     if (params.relight !== undefined) {
@@ -1956,9 +2113,28 @@ export class Viewer {
     const was = this.placingLight;
     const lights = this.lightLayers();
     const selected = lights.find((l) => l.id === this.selectedId);
-    this.placingLight = on ? (selected ?? lights[0] ?? null) : null;
+    const next = on ? (selected ?? lights[0] ?? null) : null;
+    if (next && !was) {
+      this.placeLightBefore = readTransform(next.object);
+    }
+    this.placingLight = next;
     if (this.placingLight) this.placeLight();
-    else if (was) this.placed(was.id, false); // said once, when placed: not on every move
+    else if (was) {
+      this.placed(was.id, false); // said once, when placed: not on every move
+      const before = this.placeLightBefore;
+      this.placeLightBefore = null;
+      if (before) {
+        const after = readTransform(was.object);
+        if (!sameTransform(before, after)) {
+          const id = was.id;
+          this.history.push({
+            label: `Move ${was.label}`,
+            undo: () => this.applyTransformSnapshot(id, before),
+            redo: () => this.applyTransformSnapshot(id, after),
+          });
+        }
+      }
+    }
   }
 
   private placeLight(): void {
@@ -1977,6 +2153,10 @@ export class Viewer {
     // Just the light's own matrix: it is not in the scene's bounds, grid or textures (placed()
     // runs once, on release, for the Inspector).
     light.object.position.copy(hit);
+    if (light.settings.kind === "directional") {
+      this.root.updateMatrixWorld(true);
+      light.object.lookAt(center);
+    }
     light.object.updateMatrix();
     this.requestRender();
   }
@@ -2008,7 +2188,9 @@ export class Viewer {
     return this.lightLayers().map((l) => ({
       id: l.id,
       label: l.label,
+      ...(l.settings.kind !== "point" ? { kind: l.settings.kind } : {}),
       position: l.object.position.toArray() as Vec3,
+      ...(l.settings.kind === "directional" ? { rotation: readTransform(l.object).rotation } : {}),
       color: `#${l.settings.color.toString(16).padStart(6, "0")}`,
       intensity: l.settings.intensity,
       visible: l.visible,
@@ -2039,7 +2221,11 @@ export class Viewer {
           playing: temporal && this.playingLayers.has(l),
           physics: physics && { mode: physics.mode, modes: physics.modes },
           ...(l instanceof LightLayer && {
-            light: { color: `#${l.settings.color.toString(16).padStart(6, "0")}`, intensity: l.settings.intensity },
+            light: {
+              ...(l.settings.kind !== "point" ? { kind: l.settings.kind } : {}),
+              color: `#${l.settings.color.toString(16).padStart(6, "0")}`,
+              intensity: l.settings.intensity,
+            },
           }),
           ...(() => {
             const mat = this.itemMaterialState(l);
@@ -2791,6 +2977,14 @@ function readTransform(object: THREE.Object3D): ItemTransform {
     rotation: [x, y, z].map(THREE.MathUtils.radToDeg) as Vec3,
     scale: object.scale.toArray() as Vec3,
   };
+}
+
+function sameVec3(a: Vec3, b: Vec3): boolean {
+  return Math.abs(a[0] - b[0]) < 1e-6 && Math.abs(a[1] - b[1]) < 1e-6 && Math.abs(a[2] - b[2]) < 1e-6;
+}
+
+function sameTransform(a: ItemTransform, b: ItemTransform): boolean {
+  return sameVec3(a.position, b.position) && sameVec3(a.rotation, b.rotation) && sameVec3(a.scale, b.scale);
 }
 
 /** Round down to the nearest power of ten (1, 0.1, 0.01, …), so a nudge step reads

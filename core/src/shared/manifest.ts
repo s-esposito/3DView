@@ -132,14 +132,19 @@ export function buildSceneManifest(
   for (const item of snapshot.items) {
     const meta = sourcesById.get(item.id);
     if (item.type === "light" && item.light) {
+      const isDir = item.light.kind === "directional";
       out.push({
         type: "addLight",
         id: item.id,
         label: item.label,
+        ...(isDir ? { kind: "directional" } : {}),
         position: roundVec3([item.matrix[3], item.matrix[7], item.matrix[11]]),
         color: item.light.color,
         intensity: round(item.light.intensity),
       });
+      if (isDir && !isIdentity(item.matrix)) {
+        out.push({ type: "setTransform", id: item.id, matrix: item.matrix.map(round) });
+      }
       if (!item.visible) {
         out.push({ type: "setItemVisible", id: item.id, visible: false });
       }

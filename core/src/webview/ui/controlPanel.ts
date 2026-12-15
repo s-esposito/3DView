@@ -6,7 +6,7 @@
 // the Viewer: they read `getState()` to render and call Viewer setters on interaction; the
 // Viewer owns all state.
 import type { Viewer, ViewerState, SceneItem, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
-import type { LightParams, PanelName, PlaybackMode, ToneMappingMode } from "../../shared/messages";
+import type { LightKind, LightParams, PanelName, PlaybackMode, ToneMappingMode } from "../../shared/messages";
 import { DEFAULT_LIGHT, type LightSettings } from "../lightLayer";
 import { DEFAULT_AMBIENT, TONE_MAPPING_MODES } from "../lighting";
 import type { PhysicsPreset } from "../physics/run";
@@ -27,6 +27,8 @@ import {
   vectorRow,
   iconButton,
   menuButton,
+  infoTip,
+  hideTooltip,
   isTouchOnly,
   withKey,
 } from "./components";
@@ -136,6 +138,7 @@ export class ControlPanel {
 
   /** Render (or re-render) the UI from current Viewer state. */
   render(): void {
+    hideTooltip();
     // This rebuilds the UI wholesale — on every rename, remove and load — so a scrolled
     // body would jump back to the top. Carry its offset across.
     const shown = document.querySelector<HTMLElement>("#viewer-ui .viewer-panel");
@@ -181,6 +184,7 @@ export class ControlPanel {
     const body = ui.querySelector<HTMLElement>(".viewer-body");
     if (body && this.open) {
       body.scrollTop = this.scrollTops.get(this.open) ?? 0;
+      body.addEventListener("scroll", hideTooltip, { passive: true });
     }
     if (s.physics && s.interaction.physics) {
       document.body.appendChild(this.buildTransport(s.physics, s.clickMode));
@@ -307,38 +311,43 @@ export class ControlPanel {
 
     // Lighting — scene-wide lighting switches (Studio rig + Shaded + Ambient + Tone mapping).
     const lighting = document.createElement("div");
-    lighting.className = "viewer-toggles";
-    const studioCb = checkbox("Studio lights", s.studio, (v) => this.viewer.setGlobal("studio", v));
-    studioCb.title = "Built-in key + hemisphere rig lighting meshes, ellipsoids, and material splats";
-    const shadedCb = checkbox("Shaded", s.shaded, (v) => this.viewer.setGlobal("shaded", v));
-    shadedCb.title = "Toggle PBR lighting vs. unlit base albedo across meshes and material splats";
+    lighting.className = "viewer-toggles-stack";
+    const studioCb = checkbox(
+      "Studio lights",
+      s.studio,
+      (v) => this.viewer.setGlobal("studio", v),
+      "Built-in key + hemisphere rig lighting meshes, ellipsoids, and material splats."
+    );
+    const shadedCb = checkbox(
+      "Shaded",
+      s.shaded,
+      (v) => this.viewer.setGlobal("shaded", v),
+      "Toggle PBR lighting vs. unlit base albedo across meshes and relit/material splats."
+    );
     lighting.append(studioCb, withKey(shadedCb, "Shift+S"));
     if (s.hasLights) {
-      const markersCb = checkbox("Light markers", s.lightMarkers, (v) =>
-        this.viewer.setGlobal("lightMarkers", v)
+      const markersCb = checkbox(
+        "Light markers",
+        s.lightMarkers,
+        (v) => this.viewer.setGlobal("lightMarkers", v),
+        "Show or hide the colored spheres marking scene lights. Lights keep shining when hidden."
       );
-      markersCb.title = "Show or hide the spheres marking scene lights (lights keep shining)";
       lighting.append(markersCb);
     }
     const ambientSlider = slider("Ambient", 0, 2, 0.05, s.ambient, (v) => this.viewer.setAmbient(v), {
       reset: DEFAULT_AMBIENT,
+      info: "Environment IBL strength for reflections and fill light across meshes and material splats.",
     });
-    ambientSlider.title = "Environment IBL strength for reflections and fill light across meshes and material splats";
     const tmCopy: Record<ToneMappingMode, { label: string; title: string }> = {
       none: { label: "None", title: "No tone mapping — linear radiance clips directly at 1.0" },
-      aces: { label: "ACES", title: "ACES filmic tone mapping — rolls off bright HDR highlights smoothly across meshes and material splats" },
+      aces: { label: "ACES", title: "ACES filmic tone mapping — rolls off bright HDR highlights smoothly" },
     };
-    const tmRow = document.createElement("div");
-    tmRow.className = "viewer-action";
-    tmRow.title = "Maps bright HDR light into screen colors — None clips at 1.0; ACES rolls off highlights smoothly";
-    const tmLabel = document.createElement("span");
-    tmLabel.className = "viewer-label";
-    tmLabel.textContent = "Tone mapping";
-    tmRow.append(
-      tmLabel,
+    const tmRow = actionRow(
+      "Tone mapping",
       choiceRow(TONE_MAPPING_MODES.map((value) => ({ value, ...tmCopy[value] })), s.toneMapping, (m) =>
         this.viewer.setToneMapping(m)
-      )
+      ),
+      "Maps bright HDR lighting into screen colors. None clips directly at 1.0; ACES rolls off highlights smoothly."
     );
     body.append(section("Lighting", [lighting, ambientSlider, tmRow]));
 
@@ -346,9 +355,11 @@ export class ControlPanel {
     if (s.hasSplat) {
       const modes = SPLAT_RENDER_MODES.map((value) => ({ value, ...SPLAT_MODE_COPY[value] }));
       body.append(
-        section("Gaussians", [
-          choiceRow(modes, s.splatMode, (mode) => this.viewer.setSplatMode(mode)),
-        ])
+        section(
+          "Gaussians",
+          [choiceRow(modes, s.splatMode, (mode) => this.viewer.setSplatMode(mode))],
+          "Switch 3DGS rendering between sorted Splats, solid oriented Ellipsoids, or lightweight Point centers (press E)."
+        )
       );
     }
 
@@ -384,29 +395,29 @@ export class ControlPanel {
           this.viewer.setTrackOpacity(v)
         ),
         slider("Track density", 0.05, 1, 0.05, s.trackDensity, (v) =>
-          this.viewer.setTrackDensity(v)
+          this.viewer.setTrackDensity(v),
+          { info: "Draws a stable random subset of tracks to keep dense trajectories readable." }
         ),
         slider("Track line width", 1, 10, 0.5, s.trackLineWidth, (v) => this.viewer.setTrackLineWidth(v),
           { format: (v) => `${v} px` }),
         slider("Track smoothing", 0, 5, 0.25, s.trackSmoothing, (v) =>
-          this.viewer.setTrackSmoothing(v)
+          this.viewer.setTrackSmoothing(v),
+          { info: "Gaussian temporal filter over visible samples to reduce tracker jitter without bridging occlusions." }
         )
       );
     }
     if (s.items.some((i) => i.frameCount > 0)) {
       // One rate & mode for every temporal item: each owns its playhead, but they share a
       // clock, which keeps the per-item rows to a scrubber and a play button.
-      const playRow = document.createElement("div");
-      playRow.className = "viewer-action";
-      playRow.title = "Loop wraps back to frame 1; Bounce reverses cleanly at both ends";
-      const playLabel = document.createElement("span");
-      playLabel.className = "viewer-label";
-      playLabel.textContent = "Playback";
       const playOpts: Array<{ value: PlaybackMode; label: string; title: string }> = [
         { value: "loop", label: "Loop", title: "Wrap back to the first frame at the end" },
         { value: "bounce", label: "Bounce", title: "Ping-pong forward and backward cleanly" },
       ];
-      playRow.append(playLabel, choiceRow(playOpts, s.playbackMode, (m) => this.viewer.setPlaybackMode(m)));
+      const playRow = actionRow(
+        "Playback",
+        choiceRow(playOpts, s.playbackMode, (m) => this.viewer.setPlaybackMode(m)),
+        "Loop wraps back to frame 1; Bounce reverses cleanly at both ends."
+      );
       appearance.push(
         slider("Playback FPS", 1, 60, 1, s.playbackFps, (v) => this.viewer.setPlaybackFps(v)),
         playRow
@@ -418,13 +429,20 @@ export class ControlPanel {
 
     // View — orientation, following a simulation, reset.
     const view: HTMLElement[] = [
-      withKey(checkbox("Upright Y-up", s.orientation === "upright", (on) =>
-        this.viewer.setOrientation(on ? "upright" : "raw")
+      withKey(checkbox(
+        "Upright Y-up",
+        s.orientation === "upright",
+        (on) => this.viewer.setOrientation(on ? "upright" : "raw"),
+        "Flips COLMAP's +Y-down world frame 180° around X so scenes stand upright."
       ), "U"),
     ];
     if (s.physics) {
-      const follow = checkbox("Follow the pieces", s.physics.follow, (on) => this.viewer.setPhysicsFollow(on));
-      follow.title = "Keep the camera on the object last acted on while its pieces move";
+      const follow = checkbox(
+        "Follow the pieces",
+        s.physics.follow,
+        (on) => this.viewer.setPhysicsFollow(on),
+        "Ease the camera toward the object last acted on while its physics pieces move."
+      );
       view.push(follow);
     }
     view.push(withKey(button("Fit view", () => this.viewer.resetView(), true), "Home"));
@@ -435,15 +453,10 @@ export class ControlPanel {
       { value: "perspective", label: "Persp", title: "Perspective projection (5 toggles)" },
       { value: "orthographic", label: "Ortho", title: "Orthographic projection, no foreshortening (5 toggles)" },
     ];
-    const projRow = document.createElement("div");
-    projRow.className = "viewer-action";
-    projRow.title = "Switch between Perspective and Orthographic camera projection (5)";
-    const projLabel = document.createElement("span");
-    projLabel.className = "viewer-label";
-    projLabel.textContent = "Projection";
-    projRow.append(
-      projLabel,
-      choiceRow(projOptions, s.projection, (m) => this.viewer.setProjection(m))
+    const projRow = actionRow(
+      "Projection",
+      choiceRow(projOptions, s.projection, (m) => this.viewer.setProjection(m)),
+      "Perspective uses a realistic camera lens; Orthographic removes foreshortening (press 5)."
     );
     const isOrtho = s.projection === "orthographic";
     const fovSlider = slider("Field of view", 20, 90, 1, s.fov, (v) => this.viewer.setFov(v),
@@ -478,17 +491,28 @@ export class ControlPanel {
    */
   private buildPhysicsBody(p: PhysicsView): HTMLElement {
     const gravity = slider("Gravity", 0, 20, 0.1, p.gravity, (v) => this.viewer.setPhysicsGravity(v),
-      { format: (v) => `${v.toFixed(1)} m/s²`, reset: EARTH_GRAVITY });
-    gravity.title = "Moon 1.6, Mars 3.7, Earth 9.8. The welds keep the strength calibrated under Earth's";
+      {
+        format: (v) => `${v.toFixed(1)} m/s²`,
+        reset: EARTH_GRAVITY,
+        info: "Moon 1.6, Mars 3.7, Earth 9.8 m/s². Welds keep the strength calibrated under Earth gravity.",
+      });
     const body = document.createElement("div");
     body.className = "viewer-body";
-    const floor = checkbox("Floor at the scene's bottom", p.floor, (on) => this.viewer.setPhysicsFloor(on));
-    floor.title = "An endless floor under everything; off, what falls past the scene is lost";
+    const floor = checkbox(
+      "Floor at the scene's bottom",
+      p.floor,
+      (on) => this.viewer.setPhysicsFloor(on),
+      "Places an endless ground plane under the scene. Off: anything falling past the bottom is lost."
+    );
     // The scene's unit on a log scale, 1 mm to 1 km: COLMAP's units are arbitrary, the physics'
     // are metres.
     const unit = slider("Scene unit", -3, 3, 0.1, Math.log10(p.unit), (v) => this.viewer.setPhysicsUnit(10 ** v),
-      { format: (v) => `${Number((10 ** v).toPrecision(2))} m`, parse: (t) => Math.log10(parseFloat(t)), reset: 0 });
-    unit.title = "How many metres one unit of the scene is (gravity, drop heights and shot speeds are in metres)";
+      {
+        format: (v) => `${Number((10 ** v).toPrecision(2))} m`,
+        parse: (t) => Math.log10(parseFloat(t)),
+        reset: 0,
+        info: "How many metres one scene unit represents (gravity, drop heights, and shot speeds run in metres).",
+      });
     body.append(section("World", [gravity, floor, unit]));
     return body;
   }
@@ -555,8 +579,12 @@ export class ControlPanel {
     if (!item) {
       return section("Physics", [modeRow]);
     }
-    const showShape = checkbox("Show collision shape", shape, (on) => this.viewer.setPhysicsShape(sceneItem.id, on));
-    showShape.title = "Its bodies' boxes, as a wireframe: what the physics collides with";
+    const showShape = checkbox(
+      "Show collision shape",
+      shape,
+      (on) => this.viewer.setPhysicsShape(sceneItem.id, on),
+      "Draw the voxelized rigid-body collision boxes as a wireframe."
+    );
     const line = hint(item.status);
     this.physicsLines.set(item.id, (status) => {
       line.textContent = status;
@@ -577,15 +605,22 @@ export class ControlPanel {
     // stands above 1x; shatter's top step is "off".
     const glue = slider("Glue", -0.5, 2.5, 0.05, Math.log10(item.strength),
       (v) => this.viewer.setPhysicsStrength(item.id, 10 ** v),
-      { format: (v) => `${fmtGlue(10 ** v)}×`, parse: (t) => Math.log10(parseFloat(t)), reset: 1 });
-    glue.title = "Each weld breaks at this multiple of the load it carries at rest";
+      {
+        format: (v) => `${fmtGlue(10 ** v)}×`,
+        parse: (t) => Math.log10(parseFloat(t)),
+        reset: 1,
+        info: "Weld breaking threshold as a multiple of each joint's settled rest load (below 1× crumbles).",
+      });
     const shatterTop = 10.5;
     const shatter = slider("Shatter above", 1, shatterTop,
       0.5, Math.min(item.shatterSpeed, shatterTop),
       (v) => this.viewer.setPhysicsShatterSpeed(item.id, v >= shatterTop ? Number.POSITIVE_INFINITY : v),
-      { format: (v) => (v >= shatterTop ? "off" : `${v} m/s`),
-        parse: (t) => (/off/i.test(t) ? shatterTop : parseFloat(t)), reset: shatterTop });
-    shatter.title = "A piece hit faster than this comes loose (brittle)";
+      {
+        format: (v) => (v >= shatterTop ? "off" : `${v} m/s`),
+        parse: (t) => (/off/i.test(t) ? shatterTop : parseFloat(t)),
+        reset: shatterTop,
+        info: "Chunks impacted faster than this speed break loose immediately (brittle fracture).",
+      });
     const presets = document.createElement("div");
     presets.className = "viewer-scale-row";
     const presetCopy: Array<[PhysicsPreset, string, string]> = [
@@ -633,8 +668,12 @@ export class ControlPanel {
       if (!hasPoints) {
         return [];
       }
-      const row = checkbox("Fill point gaps", s.adaptivePointSize, (on) => this.viewer.setAdaptivePointSize(on));
-      row.title = "Size points by each cloud's own spacing, so surfaces stay filled at high resolution";
+      const row = checkbox(
+        "Fill point gaps",
+        s.adaptivePointSize,
+        (on) => this.viewer.setAdaptivePointSize(on),
+        "Sizes points in world units by each cloud's local spacing so surfaces stay filled in high-res captures."
+      );
       return [row];
     };
 
@@ -788,8 +827,9 @@ export class ControlPanel {
       // Every asset in a folder, as one temporal item — a per-frame capture, and the
       // way in where a host's file dialog can't select several files at once.
       { label: "Asset folder", onClick: () => this.viewer.requestAdd("assetFolder") },
-      // Needs no file: a point light for splats that carry a material.
-      { label: "Light", onClick: () => this.viewer.addLight({ select: true }) },
+      // Needs no file: scene lights for meshes, ellipsoids, and relit/material splats.
+      { label: "Point light", onClick: () => this.viewer.addLight({ kind: "point", select: true }) },
+      { label: "Sun light", onClick: () => this.viewer.addLight({ kind: "directional", select: true }) },
     ]);
   }
 
@@ -910,7 +950,7 @@ export class ControlPanel {
     if (s.scaleLocked) {
       gizmoButtons[2].disabled = true;
       gizmoButtons[2].title = item.kind === "light"
-        ? "A point light has no size"
+        ? "A light has no size"
         : "A breakable object's welds are calibrated to its size: turn its physics Off to scale it";
     }
     wrap.append(head);
@@ -923,11 +963,12 @@ export class ControlPanel {
     if (item.material && s.interaction.edit) {
       const matRows: HTMLElement[] = [];
       if (!item.material.native) {
-        const relightCb = checkbox("Relight", item.material.relight, (on) =>
-          this.viewer.setMaterial(item.id, { relight: on })
+        const relightCb = checkbox(
+          "Relight",
+          item.material.relight,
+          (on) => this.viewer.setMaterial(item.id, { relight: on }),
+          "Shade plain 3DGS against Studio lights, Ambient IBL, and scene lights using each Gaussian's thinnest axis as its normal."
         );
-        relightCb.title =
-          "Relight plain 3DGS with Studio lights, Ambient IBL, and point lights using each Gaussian's thinnest axis as its normal";
         matRows.push(relightCb);
       }
       if (item.material.native || item.material.relight) {
@@ -938,9 +979,11 @@ export class ControlPanel {
           0.01,
           item.material.wrap,
           (v) => this.viewer.setMaterial(item.id, { wrap: v }),
-          { reset: 0 }
+          {
+            reset: 0,
+            info: "Wraps diffuse light past the terminator around the surface (0 = crisp opaque, 1 = soft translucent wrap).",
+          }
         );
-        wrapSlider.title = "Wraps diffuse light around the surface (0 = opaque, 1 = soft translucent wrap)";
         matRows.push(wrapSlider);
       }
       wrap.append(section("Material", matRows));
@@ -951,19 +994,34 @@ export class ControlPanel {
     return wrap;
   }
 
-  /** A light's own parameters (lightLayer.ts); hold L to move it to the pointer. */
+  /** A light's own parameters (lightLayer.ts); hold L to place/aim it with the pointer. */
   private buildLightSection(id: string, light: LightSettings): HTMLElement {
     const set = (params: LightParams) => this.viewer.setLight(id, params);
     const hex = (n: number) => "#" + n.toString(16).padStart(6, "0");
+    const kindOpts: Array<{ value: LightKind; label: string; title: string }> = [
+      { value: "point", label: "Point", title: "Omnidirectional bulb with inverse-square falloff" },
+      { value: "directional", label: "Sun", title: "Parallel directional rays steered by rotation (press R)" },
+    ];
+    const kindRow = actionRow(
+      "Type",
+      choiceRow(kindOpts, light.kind, (kind) => set({ kind })),
+      "Point shines in all directions from its position; Sun casts parallel rays along its rotation arrow."
+    );
     const color = colorRow("Color", light.color, (c) => set({ color: hex(c) }));
     color.title = "Light color tint";
     const intensity = slider("Intensity", 0, 10, 0.1, light.intensity, (v) => set({ intensity: v }), {
       reset: DEFAULT_LIGHT.intensity,
+      info: "Irradiance delivered at the scene center (calibrated to match meshes, ellipsoids, and material splats).",
     });
-    intensity.title = "Irradiance at the scene center (matches meshes and material splats)";
-    const rows: HTMLElement[] = [color, intensity];
+    const rows: HTMLElement[] = [kindRow, color, intensity];
     if (!isTouchOnly()) {
-      rows.push(hint("Hold L to move this light to the pointer."));
+      rows.push(
+        hint(
+          light.kind === "directional"
+            ? "Press R to aim the sun rays, or hold L to aim toward the scene center."
+            : "Hold L to move this light to the pointer."
+        )
+      );
     }
     return section("Light", rows);
   }
@@ -1046,11 +1104,15 @@ export class ControlPanel {
         this.viewer.setItemTransform(item.id, { position: v })
       )
     );
+    if (!rotateLocked) {
+      wrap.append(
+        vectorRow("Rotation°", item.transform.rotation, 1, (v) =>
+          this.viewer.setItemTransform(item.id, { rotation: v })
+        )
+      );
+    }
     if (!isLight) {
       wrap.append(
-        lockable(vectorRow("Rotation°", item.transform.rotation, 1, (v) =>
-          this.viewer.setItemTransform(item.id, { rotation: v })
-        ), rotateLocked),
         lockable(vectorRow("Scale", item.transform.scale, 0.1, (v) =>
           this.viewer.setItemTransform(item.id, { scale: v })
         ), scaleLocked)
@@ -1137,12 +1199,17 @@ function scaleButtons(
   return row;
 }
 
-/** A caption + the buttons it names, aligned with the slider labels above it. */
-function actionRow(label: string, buttons: HTMLElement): HTMLElement {
+/** A caption (with optional ⓘ tooltip) + the buttons it names, aligned with slider labels. */
+function actionRow(label: string, buttons: HTMLElement, info?: string): HTMLElement {
   const row = document.createElement("div");
   row.className = "viewer-action";
   const caption = document.createElement("span");
-  caption.textContent = label;
+  caption.className = "viewer-action-label";
+  const text = document.createElement("span");
+  text.className = "viewer-slider-label-text";
+  text.textContent = label;
+  caption.append(text);
+  if (info) caption.append(infoTip(info));
   row.append(caption, buttons);
   return row;
 }
@@ -1230,6 +1297,9 @@ const ITEM_TYPE_LABELS: Record<ItemType, string> = {
 
 /** What a Scene item is, for the Inspector: its type and, where known, its size. */
 function itemDescription(item: SceneItem): string {
+  if (item.light) {
+    return item.light.kind === "directional" ? "Sun light (directional)" : "Point light";
+  }
   const type = item.material?.native
     ? "3D Gaussian splats · PBR"
     : item.material?.relight

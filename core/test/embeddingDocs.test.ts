@@ -86,7 +86,7 @@ test("every configuration field and display switch matches the Configuration tab
 
 test("every LightParams field matches the addLight table", () => {
   const lightSection = section(DOC, "#### `addLight`");
-  const documented = tableKeys(lightSection).filter((k) => k !== "position");
+  const documented = tableKeys(lightSection).filter((k) => k !== "position" && k !== "rotation");
   const fields = all(block(MESSAGES, "export interface LightParams {"), /^ {2}(\w+)\??:/gm);
   assert.ok(fields.includes("color") && fields.includes("intensity"), "LightParams fields read");
   assert.deepEqual(missing(fields, (f) => documented.includes(f)), []);

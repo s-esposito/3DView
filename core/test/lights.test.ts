@@ -5,7 +5,7 @@ import * as THREE from "three";
 
 import { replayLightMessages } from "../src/shared/messages";
 import { DEFAULT_LIGHT, LightLayer, mergeLight } from "../src/webview/lightLayer";
-import { cubeUvParams, DEFAULT_AMBIENT, DEFAULT_TONE_MAPPING, MAX_LIGHTS, pointLightIntensity, SceneLighting, threeToneMapping } from "../src/webview/lighting";
+import { cubeUvParams, DEFAULT_AMBIENT, DEFAULT_TONE_MAPPING, directionalLightIntensity, MAX_LIGHTS, pointLightIntensity, SceneLighting, threeToneMapping } from "../src/webview/lighting";
 
 test("a light's parameters merge field by field, a CSS colour becoming 0xRRGGBB", () => {
   assert.deepEqual(mergeLight(DEFAULT_LIGHT, {}), DEFAULT_LIGHT);
@@ -130,4 +130,30 @@ test("SceneLighting toggles Studio and Shaded, and syncs PointLights + uniforms 
   assert.ok(Math.abs(p.texelWidth - 1 / (3 * 256)) < 1e-12);
 
   layers.forEach((l) => l.dispose());
+});
+
+test("SceneLighting syncs directional (Sun) lights and matches Three.js DirectionalLight irradiance", () => {
+  const lighting = new SceneLighting();
+  const root = new THREE.Group();
+  const sun = new LightLayer("sun", "Sun 1", { kind: "directional", color: 0xffe0b2, intensity: 2.5 }, 0.2);
+  root.add(sun.object);
+  root.updateMatrixWorld(true);
+
+  lighting.update([sun], new THREE.Vector3(0, 0, 0), true);
+  assert.equal(sun.pointLight.visible, false);
+  assert.equal(sun.directionalLight.visible, true);
+  assert.ok(Math.abs(sun.directionalLight.intensity - directionalLightIntensity(2.5)) < 1e-9);
+  assert.equal(lighting.lights[0].on.value, 1);
+  assert.equal(lighting.lights[0].directional.value, 1);
+  assert.ok(Math.abs(lighting.lights[0].position.value.z - -1) < 1e-6);
+
+  // Rotating 90° around X tilts local +Z toward -Y, so worldDirectionToward points along +Y.
+  sun.object.rotation.set(Math.PI / 2, 0, 0);
+  root.updateMatrixWorld(true);
+  lighting.update([sun], new THREE.Vector3(0, 0, 0), false);
+  assert.equal(sun.object.children[0].visible, false);
+  assert.ok(Math.abs(lighting.lights[0].position.value.y - 1) < 1e-6);
+
+  sun.dispose();
+  assert.equal(sun.object.parent, null);
 });
