@@ -199,7 +199,7 @@ export class ViewerPanel {
     const folder = vscode.workspace.workspaceFolders?.[0]?.uri;
     const uri = await vscode.window.showSaveDialog({
       defaultUri: folder ? vscode.Uri.joinPath(folder, suggestedName) : vscode.Uri.file(suggestedName),
-      filters: { [ext === "png" ? "Images" : "Videos"]: [ext] },
+      filters: { [ext === "png" ? "Images" : ext === "json" ? "JSON" : "Videos"]: [ext] },
     });
     if (!uri) {
       return;

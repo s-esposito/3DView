@@ -97,6 +97,13 @@ export function showShortcuts(): void {
 
 export type PieViewAction = StandardView | "frameSelected" | "toggleProjection";
 
+let activePieDismiss: (() => void) | undefined;
+
+/** Dismiss the radial View Pie Menu if open, removing all its event listeners. */
+export function dismissViewPieMenu(): void {
+  activePieDismiss?.();
+}
+
 /**
  * Blender-style radial View Pie Menu (`~` / Backquote). Centered at `(x, y)` (clamped inside
  * the viewport), offering the 6 cardinal views + Frame Selected + Persp/Ortho toggle.
@@ -107,9 +114,8 @@ export function showViewPieMenu(
   projection: ProjectionMode,
   onAction: (action: PieViewAction) => void
 ): void {
-  const existing = document.getElementById("viewer-pie");
-  if (existing) {
-    existing.remove();
+  if (activePieDismiss) {
+    activePieDismiss();
     return;
   }
   const backdrop = document.createElement("div");
@@ -142,8 +148,11 @@ export function showViewPieMenu(
 
   const dismiss = () => {
     document.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("blur", dismiss);
     backdrop.remove();
+    if (activePieDismiss === dismiss) activePieDismiss = undefined;
   };
+  activePieDismiss = dismiss;
   const pick = (action: PieViewAction) => {
     dismiss();
     onAction(action);
@@ -180,6 +189,7 @@ export function showViewPieMenu(
     if (e.target === backdrop) dismiss();
   });
   document.addEventListener("keydown", onKey, true);
+  window.addEventListener("blur", dismiss);
   backdrop.append(ring);
   document.body.appendChild(backdrop);
 }

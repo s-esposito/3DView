@@ -257,6 +257,7 @@ field left out keeps its value; at startup that is the preset's, else the full U
 | `toneMapping` | `"none"` \| `"aces"` | `"none"` | scene-wide tone mapping applied identically to meshes and material splats |
 | `upright` | boolean | `true` | show +y up (the scene turned 180° about x) or the raw COLMAP frame |
 | `splatMode` | `"splatting"` \| `"ellipsoids"` \| `"points"` | `"splatting"` | how Gaussian splats are drawn |
+| `playbackFps` | number (`1`–`60`) | `10` | playback frame rate for temporal sequences |
 | `ui.panels` | `("scene" \| "display" \| "physics" \| "capture")[]` \| `false` | all four | the icon rail's panels, in order; `false`: no rail, no panels |
 | `ui.open` | panel name \| `null` | `"scene"` | the panel to open now (`null`: rail only). Opens once; the person may close it |
 | `ui.footer` | boolean | `true` | the footer under the panels (frame rate, backend, version, help, theme) |
@@ -386,7 +387,7 @@ API 2. Change a light's parameters: the fields given merge in. Not a light: igno
 
 #### `setMaterial`
 
-API 2. Change a lit splat item's material parameters. Non-asset or unknown ids are ignored; may
+API 2. Change a splat item's material parameters. Non-asset or unknown ids are ignored; may
 arrive while the asset is still loading.
 
 ```json
@@ -396,6 +397,7 @@ arrive while the asset is still loading.
 | Field | Default | |
 |-------|---------|-|
 | `wrap` | `0` | how far diffuse light wraps past the shadow line, softening it as in a translucent material (about `0.4` for marble, wax, skin) |
+| `relight` | `false` | opt-in relighting for a plain 3DGS item using each Gaussian's thinnest axis as its surface normal (roughness `1`, file colour as albedo); ignored on native material PLYs (always lit) |
 
 #### `selectItem`
 

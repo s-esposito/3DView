@@ -1,0 +1,311 @@
+// Built-in showcase examples for the standalone GitHub Pages demo ONLY (never loaded in
+// VS Code, PyCharm, or embed.html iframes). Renders a top-left frosted-glass pill + dropdown
+// matching the viewer's own theme tokens, and wires `?example=<id>` shareable links.
+import { parseManifest, type HostToWebview } from "@3dview/core";
+
+export interface DemoExample {
+  readonly id: string;
+  readonly title: string;
+  readonly tag: string;
+  readonly manifest: string;
+}
+
+const BUCKET = "https://storage.googleapis.com/3dview-examples-public";
+
+export const DEMO_EXAMPLES: readonly DemoExample[] = [
+  {
+    id: "bust",
+    title: "Relit Marble Bust",
+    tag: "Material 3DGS · SSS · 20 MB",
+    manifest: `${BUCKET}/bust/scene.json`,
+  },
+  {
+    id: "garden",
+    title: "Garden (COLMAP)",
+    tag: "185 cameras · SfM · 12 MB",
+    manifest: `${BUCKET}/garden/scene.json`,
+  },
+  {
+    id: "sloth",
+    title: "Breakable Sloth",
+    tag: "3DGS Physics · 17 MB",
+    manifest: `${BUCKET}/sloth/scene.json`,
+  },
+  {
+    id: "basketball",
+    title: "4D Basketball",
+    tag: "Dynamic 4DGS · 11 frames",
+    manifest: `${BUCKET}/basketball/scene.json`,
+  },
+];
+
+const ICON_SPARK = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>`;
+const ICON_CHEVRON = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`;
+const ICON_LINK = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>`;
+
+const CSS = `
+#demo-examples{position:fixed;top:calc(12px + env(safe-area-inset-top,0px));left:calc(12px + env(safe-area-inset-left,0px));z-index:40;font:12px/1.4 var(--vscode-font-family,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif);color:var(--vscode-foreground,#e0e0e0);user-select:none}
+.demo-ex-bar{display:flex;align-items:center;gap:6px}
+.demo-ex-pill,.demo-ex-share{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 12px;border:none;border-radius:99em;cursor:pointer;color:inherit;font:inherit;font-weight:500;background:var(--glass-bg,rgba(30,30,32,.66));backdrop-filter:var(--glass-blur,blur(14px) saturate(1.4));-webkit-backdrop-filter:var(--glass-blur,blur(14px) saturate(1.4));box-shadow:var(--glass-shadow,0 8px 28px rgba(0,0,0,.45),inset 0 0 0 1px rgba(255,255,255,.12));transition:background .15s ease,transform .1s ease}
+.demo-ex-share{padding:0 10px;font-weight:400;font-size:11px;color:var(--vscode-descriptionForeground,#aaa)}
+.demo-ex-pill:hover,.demo-ex-share:hover{background:color-mix(in srgb,var(--glass-bg,rgba(30,30,32,.72)) 78%,var(--vscode-foreground,#fff) 10%);color:var(--vscode-foreground,#fff)}
+.demo-ex-chev{display:inline-flex;opacity:.7;transition:transform .18s ease}
+#demo-examples.open .demo-ex-chev{transform:rotate(180deg)}
+.demo-ex-menu{margin-top:8px;width:258px;max-width:calc(100vw - 24px);padding:6px;border-radius:12px;background:var(--glass-bg,rgba(30,30,32,.72));backdrop-filter:var(--glass-blur,blur(14px) saturate(1.4));-webkit-backdrop-filter:var(--glass-blur,blur(14px) saturate(1.4));box-shadow:var(--glass-shadow,0 12px 32px rgba(0,0,0,.48),inset 0 0 0 1px rgba(255,255,255,.12));display:none;flex-direction:column;gap:2px}
+#demo-examples.open .demo-ex-menu{display:flex}
+.demo-ex-head{padding:4px 8px 5px;font-size:10px;font-weight:600;letter-spacing:.6px;text-transform:uppercase;color:var(--vscode-descriptionForeground,#999)}
+.demo-ex-item{display:flex;align-items:center;gap:8px;width:100%;padding:7px 9px;border:none;border-radius:8px;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;transition:background .12s ease}
+.demo-ex-item:hover{background:color-mix(in srgb,var(--vscode-foreground,#fff) 10%,transparent)}
+.demo-ex-item.active{background:color-mix(in srgb,var(--vscode-focusBorder,#0e639c) 24%,transparent)}
+.demo-ex-dot{width:6px;height:6px;border-radius:50%;flex:none;background:transparent}
+.demo-ex-item.active .demo-ex-dot{background:var(--vscode-focusBorder,#03d5ff)}
+.demo-ex-meta{display:flex;flex-direction:column;min-width:0;flex:1}
+.demo-ex-title{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.demo-ex-tag{font-size:10.5px;color:var(--vscode-descriptionForeground,#999);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+`;
+
+export interface ExamplesController {
+  /** Called once the webview signals `ready`. */
+  onReady(): void;
+  /** Track scene item ids so switching examples clears the previous scene cleanly. */
+  onItemAdded(id: string): void;
+  onItemRemoved(id: string): void;
+  /** Collapse the menu when the user opens a local file via `+` or drag-and-drop. */
+  collapse(): void;
+}
+
+/** Reset scene-level lighting/display settings to defaults before applying an example manifest
+ *  so one example's dark/ACES/Studio-off setup doesn't leak into the next. */
+const RESET_CONFIG: HostToWebview = {
+  type: "configure",
+  background: null,
+  show: {
+    grid: true,
+    axes: true,
+    box: true,
+    points: true,
+    frustums: true,
+    images: true,
+    shaded: true,
+    wireframe: false,
+    studio: true,
+  },
+  ambient: 0.6,
+  toneMapping: "none",
+  upright: true,
+  splatMode: "splatting",
+  playbackFps: 10,
+};
+
+export function createExamplesController(send: (msg: HostToWebview) => void): ExamplesController {
+  const activeIds = new Set<string>();
+  let activeExample: DemoExample | null = null;
+  let loadSeq = 0;
+
+  // Inject styles once.
+  if (!document.getElementById("demo-examples-style")) {
+    const style = document.createElement("style");
+    style.id = "demo-examples-style";
+    style.textContent = CSS;
+    document.head.appendChild(style);
+  }
+
+  const root = document.createElement("div");
+  root.id = "demo-examples";
+
+  const bar = document.createElement("div");
+  bar.className = "demo-ex-bar";
+
+  const pill = document.createElement("button");
+  pill.type = "button";
+  pill.className = "demo-ex-pill";
+  pill.title = "Open a built-in example scene";
+  const pillText = document.createElement("span");
+  pillText.textContent = "Examples";
+  const chev = document.createElement("span");
+  chev.className = "demo-ex-chev";
+  chev.innerHTML = ICON_CHEVRON;
+  pill.innerHTML = ICON_SPARK;
+  pill.append(pillText, chev);
+
+  const share = document.createElement("button");
+  share.type = "button";
+  share.className = "demo-ex-share";
+  share.style.display = "none";
+  share.title = "Copy direct link to this example";
+  const shareLabel = document.createElement("span");
+  shareLabel.textContent = "Share";
+  share.innerHTML = ICON_LINK;
+  share.append(shareLabel);
+
+  bar.append(pill, share);
+
+  const menu = document.createElement("div");
+  menu.className = "demo-ex-menu";
+  const head = document.createElement("div");
+  head.className = "demo-ex-head";
+  head.textContent = "Examples";
+  menu.append(head);
+
+  const buttons = new Map<string, HTMLButtonElement>();
+  for (const ex of DEMO_EXAMPLES) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "demo-ex-item";
+    btn.dataset.example = ex.id;
+    const dot = document.createElement("span");
+    dot.className = "demo-ex-dot";
+    const meta = document.createElement("span");
+    meta.className = "demo-ex-meta";
+    const title = document.createElement("span");
+    title.className = "demo-ex-title";
+    title.textContent = ex.title;
+    const tag = document.createElement("span");
+    tag.className = "demo-ex-tag";
+    tag.textContent = ex.tag;
+    meta.append(title, tag);
+    btn.append(dot, meta);
+    btn.addEventListener("click", () => {
+      void loadExample(ex);
+    });
+    buttons.set(ex.id, btn);
+    menu.append(btn);
+  }
+
+  root.append(bar, menu);
+  document.body.appendChild(root);
+
+  const setOpen = (open: boolean) => {
+    root.classList.toggle("open", open);
+    pill.setAttribute("aria-expanded", String(open));
+  };
+
+  pill.addEventListener("click", (e) => {
+    e.stopPropagation();
+    setOpen(!root.classList.contains("open"));
+  });
+
+  share.addEventListener("click", async () => {
+    if (!activeExample) return;
+    const url = new URL(location.href);
+    url.searchParams.set("example", activeExample.id);
+    try {
+      await navigator.clipboard.writeText(url.href);
+      shareLabel.textContent = "Copied!";
+      setTimeout(() => {
+        shareLabel.textContent = "Share";
+      }, 1500);
+    } catch {
+      // Clipboard may be unavailable on non-HTTPS origins; URL bar already holds ?example=...
+      shareLabel.textContent = "Link in URL";
+      setTimeout(() => {
+        shareLabel.textContent = "Share";
+      }, 1500);
+    }
+  });
+
+  document.addEventListener("pointerdown", (e) => {
+    if (root.classList.contains("open") && !root.contains(e.target as Node)) {
+      setOpen(false);
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && root.classList.contains("open")) {
+      setOpen(false);
+    }
+  });
+
+  function syncHeader(): void {
+    pillText.textContent = activeExample ? activeExample.title : "Examples";
+    share.style.display = activeExample ? "inline-flex" : "none";
+    for (const [id, btn] of buttons) {
+      btn.classList.toggle("active", activeExample?.id === id);
+    }
+  }
+
+  function clearScene(): void {
+    for (const id of [...activeIds]) {
+      send({ type: "removeItem", id });
+    }
+    activeIds.clear();
+  }
+
+  async function loadManifestUrl(url: string, label: string): Promise<void> {
+    const seq = ++loadSeq;
+    setOpen(false);
+    clearScene();
+    send({ type: "loading", message: `Loading ${label}` });
+    try {
+      const res = await fetch(url);
+      if (!res.ok) {
+        throw new Error(`Failed to fetch ${label} (${res.status})`);
+      }
+      const json: unknown = await res.json();
+      if (seq !== loadSeq) return; // superseded by another click
+      const msgs = parseManifest(json, res.url || url);
+      send(RESET_CONFIG);
+      for (const m of msgs) {
+        if (
+          m.type === "addAsset" ||
+          m.type === "loadColmap" ||
+          m.type === "addGroup" ||
+          m.type === "addLight"
+        ) {
+          activeIds.add(m.id);
+        }
+        send(m);
+      }
+    } catch (err) {
+      if (seq !== loadSeq) return;
+      const message = err instanceof Error ? err.message : String(err);
+      send({ type: "error", message });
+    }
+  }
+
+  async function loadExample(ex: DemoExample): Promise<void> {
+    activeExample = ex;
+    syncHeader();
+    try {
+      const url = new URL(location.href);
+      url.searchParams.set("example", ex.id);
+      history.replaceState(null, "", url.href);
+    } catch {
+      // Ignore history errors on file:// or sandboxed origins.
+    }
+    await loadManifestUrl(ex.manifest, ex.title);
+  }
+
+  return {
+    onReady() {
+      const params = new URLSearchParams(location.search);
+      const exId = params.get("example");
+      const manifestParam = params.get("manifest");
+      if (exId) {
+        const match = DEMO_EXAMPLES.find((e) => e.id === exId);
+        if (match) {
+          void loadExample(match);
+          return;
+        }
+        send({ type: "error", message: `Unknown example "${exId}".` });
+      } else if (manifestParam) {
+        void loadManifestUrl(new URL(manifestParam, location.href).href, "scene");
+        return;
+      }
+      // Empty landing on the web app: open the Examples card so visitors see the demos in 1 click.
+      setOpen(true);
+    },
+    onItemAdded(id: string) {
+      activeIds.add(id);
+      if (!activeExample) {
+        // User dropped or added a local file — get the Examples dropdown out of the way.
+        setOpen(false);
+      }
+    },
+    onItemRemoved(id: string) {
+      activeIds.delete(id);
+    },
+    collapse() {
+      setOpen(false);
+    },
+  };
+}

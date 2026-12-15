@@ -58,6 +58,9 @@ export async function loadColmapFromUrls(
   ]);
   onProgress?.({ phase: "Parsing COLMAP", fraction: null });
   await yieldToPaint();
+  if (format !== "bin" && format !== "txt") {
+    throw new Error(`Unsupported COLMAP format "${String(format)}" (expected "bin" or "txt")`);
+  }
   const decoder = format === "txt" ? new TextDecoder() : null;
   const model =
     format === "bin"

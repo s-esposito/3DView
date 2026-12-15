@@ -120,7 +120,11 @@ class ColmapViewerService(private val project: Project) : Disposable {
             return
         }
         val ext = suggestedName.substringAfterLast('.', "")
-        val what = if (ext == "png") "the rendered viewpoint as a PNG" else "the camera-path video"
+        val what = when (ext) {
+            "png" -> "the rendered viewpoint as a PNG"
+            "json" -> "the scene manifest as JSON"
+            else -> "the camera-path video"
+        }
         val descriptor = FileSaverDescriptor("Save Render", "Save $what", ext)
         val wrapper = FileChooserFactory.getInstance()
             .createSaveFileDialog(descriptor, project)

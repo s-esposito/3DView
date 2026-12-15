@@ -242,6 +242,8 @@ export interface ViewerConfig {
   upright?: boolean;
   /** How 3D Gaussian splats are drawn. */
   splatMode?: "splatting" | "ellipsoids" | "points";
+  /** Temporal sequence playback rate, in frames per second (1–60; default 10). */
+  playbackFps?: number;
   /** The viewer's chrome. */
   ui?: {
     /** Which panels the icon rail offers, in rail order; false = no rail and no panels. */
@@ -295,8 +297,8 @@ export interface ItemState {
   physics: { mode: PhysicsMode; modes: PhysicsMode[] } | null;
   /** A light item's parameters (`color` as "#rrggbb", `intensity`); undefined for anything else. */
   light?: { color: string; intensity: number };
-  /** A lit splat item's material parameters (`wrap`); undefined for anything else. */
-  material?: { wrap: number };
+  /** A lit or relit splat item's material parameters (`wrap`, optional `relight`); undefined for anything else. */
+  material?: { wrap: number; relight?: boolean };
 }
 
 /** The viewer's state, in `state`. Positions are in the scene's frame (COLMAP's, +y down). */
@@ -342,11 +344,14 @@ export interface LightParams {
   intensity?: number;
 }
 
-/** Per-asset material controls for a lit splat item (a PLY with roughness/metallic). */
+/** Per-asset material controls for a material splat or a plain 3DGS item. */
 export interface MaterialParams {
   /** How far diffuse light wraps past the shadow line, softening it as in a translucent
    *  material (0: none; about 0.4 for marble, wax or skin). */
   wrap?: number;
+  /** Opt-in relighting for a plain 3DGS item using each Gaussian's thinnest axis as its normal
+   *  (roughness 1, file colour as albedo). Ignored on native material PLYs (always lit). */
+  relight?: boolean;
 }
 
 /** Add a point light: a scene item (moved by `setTransform`, hidden, renamed and removed like

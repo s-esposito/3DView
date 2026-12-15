@@ -144,6 +144,8 @@ body[data-viewer-theme="dim"]{--vscode-editor-background:#152433;--vscode-editor
 .viewer-slider-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .viewer-slider-val{text-align:right;color:var(--vscode-descriptionForeground,#999);font-variant-numeric:tabular-nums;cursor:text}
 .viewer-slider input{width:100%;min-width:0;margin:0;accent-color:var(--vscode-focusBorder,#0e639c);cursor:pointer}
+.viewer-slider.disabled{opacity:.45}
+.viewer-slider.disabled input,.viewer-slider.disabled .viewer-slider-val{cursor:default}
 .viewer-colorrow{display:flex;align-items:center;justify-content:space-between;margin-top:12px;cursor:pointer}
 .viewer-color{appearance:none;-webkit-appearance:none;flex:none;width:36px;height:20px;padding:0;background:none;border:1px solid color-mix(in srgb,var(--vscode-widget-border,#fff) 55%,transparent);border-radius:6px;box-shadow:var(--glass-shadow-sm);cursor:pointer}
 .viewer-color::-webkit-color-swatch-wrapper{padding:2px}

@@ -75,6 +75,9 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
     uriList.ts           text/uri-list: the payload a drag that names files (rather
                          than handing over bytes) carries, decoded once for both the
                          webview's drop zone and a host's own drop targets
+    manifest.ts          buildSceneManifest(): pure serializer turning ViewerSnapshot
+                         (+ per-item source hints) into a replayable `scene.json`
+                         manifest (parseManifest-compatible; Capture → Scene manifest)
   src/colmap/            Pure COLMAP library: parsing + pose + bounds (byte buffers/strings)
     reader.ts            little-endian binary cursor
     cameras.ts/images.ts/points3d.ts   .bin + .txt parsers
@@ -158,8 +161,11 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          GPU / 1-pass CPU sorting, scale-invariant WebGL2 autoSort via
                          setSceneScale, explicit prepareVideoView/disposeView for video
                          renders), fed before each frame with root's visible SplatObjects
-                         (uploaded on first draw, re-uploaded in place on sequence swaps);
-                         lit SplatObjects bind SceneLighting.generator
+                         (uploaded on first draw, re-uploaded in place on sequence swaps —
+                         including variable-count 4DGS sequences padded to maxCount with
+                         zero-opacity tails); lit SplatObjects bind SceneLighting.generator,
+                         and opt-in relit plain SplatObjects rebind SceneLighting.packedGenerator
+                         over the same ref-counted GpuArrays without re-uploading
     lighting.ts          SceneLighting: unified scene lighting owning the built-in Studio
                          rig (world-space HemisphereLight + key DirectionalLight, toggled
                          by show.studio), scene-wide Ambient (configure.ambient, default
@@ -167,17 +173,20 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          PMREM IBL), scene-wide tone mapping (configure.toneMapping:
                          "none" default for v2.0.2 parity or "aces", applied via
                          renderer.toneMapping), per-object wrap bound in generator.bind(),
-                         and syncing up to MAX_LIGHTS = 4 visible LightLayers to both
-                         their three.js PointLights (meshes + ellipsoids, intensity =
-                         intensity·π·reach at decay 2) and the material-splat GPU shader
-                         (Fn-isolated with warp-uniform If branches on shaded/studio/IBL/
-                         each point light slot, GGX specular, wrapped Lambert, warm
-                         wrapped subsurface `sss`, and compute-safe PMREM CubeUV IBL with
-                         single-fetch diffuse mip -2 + Karis DFG + multiscattering;
-                         encodes linear HDR via unclamped sRGBTransferOETF so Radix's
-                         sRGBTransferEOTF round-trips linear HDR into Three's framebuffer
-                         for unified tone mapping). show.shaded (Shift+S) toggles lit ↔
-                         unlit albedo on material splats too
+                         both `generator` (material PLYs) and `packedGenerator` (opt-in
+                         plain 3DGS relighting via `GpuSplats.normalOf` flipped toward
+                         viewer, roughness 1, metallic 0, sss 0), and syncing up to
+                         MAX_LIGHTS = 4 visible LightLayers to both their three.js
+                         PointLights (meshes + ellipsoids, intensity = intensity·π·reach
+                         at decay 2) and the splat GPU shader (Fn-isolated with
+                         warp-uniform If branches on shaded/studio/IBL/each point light
+                         slot, GGX specular, wrapped Lambert, warm wrapped subsurface
+                         `sss`, and compute-safe PMREM CubeUV IBL with single-fetch
+                         diffuse mip -2 + Karis DFG + multiscattering; encodes linear HDR
+                         via unclamped NaN-proof sRGB OETF clamping pow base >= 0.0031308
+                         so Radix's sRGBTransferEOTF round-trips linear HDR into Three's
+                         framebuffer for unified tone mapping). show.shaded (Shift+S)
+                         toggles lit ↔ unlit albedo on lit/relit splats too
     lightLayer.ts        LightLayer (SceneLayer): a point light as a scene item (gizmo,
                          setTransform, hide, rename, remove, Inspector, hold L to place
                          at pointer). Holds a three.js PointLight (synced by

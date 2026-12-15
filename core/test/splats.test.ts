@@ -161,12 +161,22 @@ test("swapping a frame writes into the object's buffer, not the frame's", () => 
   assert.equal(meta.encoding.rgbMax, 4, "and drawn under frame B's encoding");
 });
 
-test("a swap is refused unless the frame fits the object exactly", () => {
-  const first = packedCloud(1, 1);
-  const object = new SplatObject(first.packed!, first.packedCount, first.encoding!);
-  assert.equal(swapSplatCloud(object, packedCloud(2, 9)), false, "different splat count");
-  assert.equal(swapSplatCloud(new THREE.Group(), packedCloud(1, 9)), false, "not a splat object");
-  assert.equal(swapSplatCloud(undefined, packedCloud(1, 9)), false, "nothing to swap");
+test("a swap is refused when a frame exceeds the object's capacity, and pads shorter frames with zeros", () => {
+  const small = packedCloud(1, 111);
+  const large = packedCloud(3, 222);
+  const smallObj = new SplatObject(small.packed!.slice(), small.packedCount, small.encoding!);
+  assert.equal(swapSplatCloud(smallObj, large), false, "frame exceeds buffer capacity");
+  assert.equal(swapSplatCloud(new THREE.Group(), small), false, "not a splat object");
+  assert.equal(swapSplatCloud(undefined, small), false, "nothing to swap");
+
+  // Variable-count 4DGS sequence: buffer sized to maxCount accepts shorter frames and zero-fills the tail.
+  const maxBuf = large.packed!.slice();
+  const maxObj = new SplatObject(maxBuf, large.packedCount, large.encoding!);
+  assert.equal(swapSplatCloud(maxObj, small), true, "shorter frame fits max-sized buffer");
+  assert.equal(maxBuf[0], 111, "active splat words copied");
+  assert.equal(maxBuf[small.packedCount * 4 - 1], 111, "last active splat word copied");
+  assert.equal(maxBuf[small.packedCount * 4], 0, "first tail word zero-filled");
+  assert.ok(maxBuf.subarray(small.packedCount * 4).every((v) => v === 0), "entire tail zero-filled (opacity = 0)");
 });
 
 /** A PLY header (no body: only the header is read) with these vertex properties. */
