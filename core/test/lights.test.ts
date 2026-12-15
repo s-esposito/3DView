@@ -28,7 +28,11 @@ test("a light item is picked by its ball and leaves the scene's content alone", 
   // Marker sphere resizes dynamically on recomputeBounds via setSize().
   light.setSize(0.25);
   assert.deepEqual(light.bounds(), { min: [-0.25, -0.25, -0.25], max: [0.25, 0.25, 0.25] });
+  const parent = new THREE.Group();
+  parent.add(light.object);
+  assert.equal(light.object.parent, parent);
   light.dispose();
+  assert.equal(light.object.parent, null, "dispose detaches light from scene graph");
 });
 
 test("replayLightMessages reproduces saved lights and their hidden state across panel recreates", () => {

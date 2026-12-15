@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { buildSceneManifest } from "../src/shared/manifest";
+import { buildSceneManifest, resolveDroppedManifest } from "../src/shared/manifest";
 import { parseManifest } from "../src/embed/items";
 import type { ViewerSnapshot } from "../src/shared/messages";
 
@@ -116,4 +116,27 @@ test("buildSceneManifest emits valid scene.json that round-trips through parseMa
   assert.ok(parsed.some((m) => m.type === "addLight" && m.id === "key" && m.position?.[1] === -2));
   assert.ok(parsed.some((m) => m.type === "addGroup" && m.id === "bb" && m.members.length === 2));
   assert.ok(parsed.some((m) => m.type === "setPlaying" && m.id === "bb" && m.playing === true));
+});
+
+test("resolveDroppedManifest maps relative files to dropped blobs while keeping remote URLs", () => {
+  const manifest = {
+    version: 2,
+    sources: [
+      { type: "addAsset", id: "local", label: "Local", asset: { uri: "bust.ply", name: "bust.ply" } },
+      { type: "addAsset", id: "remote", label: "Remote", asset: { uri: "https://cdn.example.org/a.glb", name: "a.glb" } },
+      { type: "physics", action: "play", clickMode: "shoot" },
+    ],
+  };
+  const msgs = resolveDroppedManifest(manifest, "folder/scene.json", (rel, name) =>
+    rel === "folder/bust.ply" || name === "bust.ply" ? "blob:bust-1" : undefined
+  );
+  assert.equal(msgs.length, 3);
+  assert.equal(msgs[0].type === "addAsset" && msgs[0].asset.uri, "blob:bust-1");
+  assert.equal(msgs[1].type === "addAsset" && msgs[1].asset.uri, "https://cdn.example.org/a.glb");
+  assert.equal(msgs[2].type === "physics" && msgs[2].clickMode, "shoot");
+
+  assert.throws(
+    () => resolveDroppedManifest(manifest, "folder/scene.json", () => undefined),
+    /not included in the drop/
+  );
 });

@@ -556,6 +556,49 @@ export function frustumScaleFromDepth(data: ModelData): number {
 }
 
 /**
+ * Upper bound on frustum depth so adjacent camera frustums in dense rigs (e.g. a 185-camera
+ * 360° ring) don't overlap into a tangle. Returns 0 when fewer than 4 cameras exist or spacing
+ * cannot be measured. Caps image-plane width (`scale * width / fx`) to 75% of the median
+ * nearest-neighbor distance between camera centers.
+ */
+export function frustumScaleFromSpacing(cameras: readonly CameraView[]): number {
+  const valid = cameras.filter((c) => c.fx > 0 && c.width > 0);
+  if (valid.length < 4) {
+    return 0;
+  }
+  // Sample up to 200 cameras evenly so O(k^2) stays under 1 ms on 10k-camera reconstructions.
+  const stride = Math.max(1, Math.floor(valid.length / 200));
+  const sample: CameraView[] = [];
+  for (let i = 0; i < valid.length; i += stride) {
+    sample.push(valid[i]);
+  }
+  const nn: number[] = [];
+  const aspectWidths: number[] = [];
+  for (let i = 0; i < sample.length; i++) {
+    const a = sample[i].center;
+    let bestSq = Infinity;
+    for (let j = 0; j < sample.length; j++) {
+      if (i === j) continue;
+      const b = sample[j].center;
+      const d2 = (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
+      if (d2 > 1e-12 && d2 < bestSq) bestSq = d2;
+    }
+    if (Number.isFinite(bestSq)) {
+      nn.push(Math.sqrt(bestSq));
+      aspectWidths.push(sample[i].width / sample[i].fx);
+    }
+  }
+  if (nn.length === 0) {
+    return 0;
+  }
+  nn.sort((a, b) => a - b);
+  aspectWidths.sort((a, b) => a - b);
+  const medianSpacing = nn[Math.floor(nn.length / 2)];
+  const medianWidthPerDepth = Math.max(aspectWidths[Math.floor(aspectWidths.length / 2)], 1e-3);
+  return (0.75 * medianSpacing) / medianWidthPerDepth;
+}
+
+/**
  * The AABB of `b`'s eight corners after `matrix` — how a layer's local bounds read
  * once its own placement (or the root's upright flip) is applied. Axis-aligned in,
  * axis-aligned out, so a rotation grows the box; that is the intent for fit-to-view

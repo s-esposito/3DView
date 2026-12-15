@@ -10,6 +10,7 @@ import {
   unionBounds,
   sphereFromBounds,
   frustumScaleFromDepth,
+  frustumScaleFromSpacing,
   buildPlyPoints,
   buildColoredPoints,
   buildImagePlane,
@@ -122,6 +123,13 @@ test("frustumScaleFromDepth reports 0 when there is nothing to measure", () => {
   assert.equal(frustumScaleFromDepth(modelOf([[0, 0, 4]], [])), 0, "no cameras");
   // Cameras that see nothing: the cloud sits behind this one.
   assert.equal(frustumScaleFromDepth(modelOf([[0, 0, -4]], [cameraAtOrigin()])), 0, "out of view");
+});
+
+test("frustumScaleFromSpacing caps frustum size for dense multi-camera rigs", () => {
+  assert.equal(frustumScaleFromSpacing([cameraAtOrigin(), cameraAtOrigin([1, 0, 0])]), 0, "too few cameras");
+  // 8 cameras spaced 0.5 units apart with width/fx = 100/50 = 2 -> cap = 0.75 * 0.5 / 2 = 0.1875.
+  const cams = Array.from({ length: 8 }, (_, i) => cameraAtOrigin([i * 0.5, 0, 0]));
+  assert.ok(Math.abs(frustumScaleFromSpacing(cams) - 0.1875) < 1e-6);
 });
 
 

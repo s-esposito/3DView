@@ -10,7 +10,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import type {
   CameraView, Bounds, ModelData, AddKind, ViewerConfig, ViewerEvent, ItemType, PhysicsMode, ViewerSnapshot,
-  PanelName, ShowName, LightParams, MaterialParams, ToneMappingMode, SavedLight,
+  PanelName, ShowName, LightParams, MaterialParams, ToneMappingMode, PlaybackMode, SavedLight,
 } from "../shared/messages";
 import { API_VERSION } from "../shared/messages";
 import { buildSceneManifest, type ManifestItemSource } from "../shared/manifest";
@@ -24,6 +24,7 @@ import {
   transformBounds,
   computeLocalBounds,
   frustumScaleFromDepth,
+  frustumScaleFromSpacing,
   disposeObject,
   FRUSTUM_COLOR,
   estimatePointSpacing,
@@ -220,6 +221,7 @@ export interface ViewerState {
   positionStep: number;
   /** How fast temporal items play back, in frames per second (shared by all of them). */
   playbackFps: number;
+  playbackMode: PlaybackMode;
   /** Which GPU backend draws the scene; null until the renderer is up. */
   backend: "WebGPU" | "WebGL2" | null;
   items: SceneItem[];
@@ -381,6 +383,7 @@ export class Viewer {
   // several sequences advance together). Empty is the common case: the clock in
   // `animate` costs one Set size check per frame.
   private readonly playingLayers = new Set<TemporalLayer>();
+  private readonly playDirs = new WeakMap<TemporalLayer, 1 | -1>();
   /** The scene's physics: every physics object's run, in one World. */
   private readonly physics = new PhysicsRuntime();
   /** Whether something moved in the last frame (advancePhysics). */
@@ -415,6 +418,8 @@ export class Viewer {
   /** Chunked objects switched off (they take part by default). */
   private readonly physicsOff = new Set<string>();
   private clickMode: ClickMode = "select";
+  /** Deferred clickMode from a manifest `physics` message that arrived while its asset was loading. */
+  private pendingClickMode?: ClickMode;
   /** The configured chrome and interaction (configure; the "full" preset until then), and the
    *  viewport background replacing the theme's, if any. */
   private ui: UiConfig = { ...FULL_UI };
@@ -429,6 +434,7 @@ export class Viewer {
   private readonly scaleBefore = new THREE.Vector3();
   private readonly canvas: HTMLCanvasElement;
   private playbackFps = 10;
+  private playbackMode: PlaybackMode = "loop";
   private lastStep = 0;
   // Camera roll (tilt) about the view axis, in degrees. Re-applied every frame
   // after OrbitControls.update() (which owns the un-rolled orientation).
@@ -688,6 +694,7 @@ export class Viewer {
       trackSmoothing: this.assetOpts.trackSmoothing,
       positionStep: roundToPowerOfTen(diagonalOf(this.bounds) / 100),
       playbackFps: this.playbackFps,
+      playbackMode: this.playbackMode,
       backend: this.renderer
         ? (this.renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend
           ? "WebGPU"
@@ -783,10 +790,10 @@ export class Viewer {
       // for a model that gives nothing to measure, and capped at the slider's own
       // maximum so the initial value is always one it can express.
       const measured = frustumScaleFromDepth(data);
-      this.opts.frustumScale = Math.min(
-        measured || this.frustumScaleMax / 80,
-        this.frustumScaleMax
-      );
+      const spacingCap = frustumScaleFromSpacing(data.cameras);
+      const initial = measured || this.frustumScaleMax / 80;
+      const capped = spacingCap > 0 ? Math.min(initial, spacingCap) : initial;
+      this.opts.frustumScale = Math.min(capped, this.frustumScaleMax);
       this.frustumInitialized = true;
     }
     return new ReconstructionLayer(id, label, data, this.opts, this.requestRender, source);
@@ -806,6 +813,15 @@ export class Viewer {
         if (layer.physics && this.byId.get(id) === layer) {
           layer.physics.setEnabled(layer.visible); // hidden while loading: nothing hits it
           this.physics.add(layer.physics); // not if it was removed while loading
+          if (this.pendingClickMode) {
+            const m = this.pendingClickMode;
+            this.pendingClickMode = undefined;
+            this.setClickMode(m);
+          }
+          if (this.physics.running) {
+            // A manifest or host started physics before this asset finished loading: join now.
+            void this.physics.play();
+          }
         }
         // The scene state may have changed while this was loading; a no-op otherwise.
         this.syncLayerState(layer);
@@ -1097,6 +1113,12 @@ export class Viewer {
   /** What a click in the view does; anything but Select shows a crosshair. Shoot and Blast need
    *  a physics object in the scene. */
   setClickMode(mode: ClickMode): void {
+    if (this.physics.runs.length === 0 && mode !== "select" && this.allowed.physics) {
+      // Allow a manifest to request Shoot / Blast before its breakable .npz finishes decoding.
+      this.pendingClickMode = mode;
+      return;
+    }
+    this.pendingClickMode = undefined;
     this.clickMode = this.physics.runs.length > 0 && this.allowed.physics ? mode : "select";
     this.canvas.style.cursor = this.clickMode === "select" ? "" : "crosshair";
     this.onChange?.();
@@ -1389,8 +1411,10 @@ export class Viewer {
     if (this.followRun && !this.physics.runs.includes(this.followRun)) {
       this.followRun = undefined;
     }
-    if (this.physics.runs.length === 0 && this.clickMode !== "select") {
-      this.setClickMode("select");
+    if (this.physics.runs.length === 0) {
+      this.pendingClickMode = undefined;
+      if (this.clickMode !== "select") this.setClickMode("select");
+      if (this.physics.running) this.physics.pause();
     }
   }
 
@@ -1457,6 +1481,12 @@ export class Viewer {
   /** How fast temporal items play back, in frames per second (shared by all of them). */
   setPlaybackFps(fps: number): void {
     this.playbackFps = Math.max(1, Math.min(60, fps));
+  }
+
+  /** Loop back to frame 0 or ping-pong ("bounce") at sequence ends. */
+  setPlaybackMode(mode: PlaybackMode): void {
+    this.playbackMode = mode;
+    this.onChange?.();
   }
 
   setItemVisible(id: string, visible: boolean): void {
@@ -1581,9 +1611,13 @@ export class Viewer {
     this.physicsDropped();
     clearTimeout(this.reshapes.get(id));
     this.reshapes.delete(id);
+    this.root.remove(layer.object);
     layer.dispose();
     this.layers = this.layers.filter((l) => l !== layer);
     this.byId.delete(id);
+    if (this.reconstructionLayers().length === 0) {
+      this.frustumInitialized = false; // next reconstruction re-measures its own frustum scale
+    }
     this.syncSplats(); // that may have been the scene's last splat
     this.recomputeBounds();
     this.rebuildHelpers();
@@ -1804,6 +1838,7 @@ export class Viewer {
     if (c.upright !== undefined) this.setOrientation(c.upright ? "upright" : "raw");
     if (c.splatMode) this.setSplatMode(c.splatMode);
     if (c.playbackFps !== undefined) this.setPlaybackFps(c.playbackFps);
+    if (c.playbackMode !== undefined) this.playbackMode = c.playbackMode;
     const { panels, open, ...rest } = c.ui!;
     this.ui = { ...this.ui, ...rest, ...(panels !== undefined && { panels: panels || [] }) };
     if (open !== undefined) this.onOpenPanel?.(open);
@@ -2023,6 +2058,7 @@ export class Viewer {
         upright: this.orientation === "upright",
         splatMode: this.assetOpts.splatMode,
         playbackFps: this.playbackFps,
+        playbackMode: this.playbackMode,
         ui: { ...this.ui, panels: [...this.ui.panels] },
         interaction: { ...this.allowed },
       },
@@ -2658,7 +2694,22 @@ export class Viewer {
     }
     this.lastStep = now;
     for (const layer of this.playingLayers) {
-      this.showFrame(layer, (layer.frame + 1) % layer.frameCount, false);
+      let next: number;
+      if (this.playbackMode === "bounce" && layer.frameCount > 1) {
+        let dir = this.playDirs.get(layer) ?? 1;
+        next = layer.frame + dir;
+        if (next >= layer.frameCount) {
+          dir = -1;
+          next = layer.frameCount - 2;
+        } else if (next < 0) {
+          dir = 1;
+          next = 1;
+        }
+        this.playDirs.set(layer, dir);
+      } else {
+        next = (layer.frame + 1) % layer.frameCount;
+      }
+      this.showFrame(layer, next, false);
       this.onFrame?.(layer.id, layer.frame);
     }
   }

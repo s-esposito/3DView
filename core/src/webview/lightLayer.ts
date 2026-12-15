@@ -79,6 +79,7 @@ export class LightLayer implements SceneLayer {
   applyAssetOptions(_opts: AssetOptions): void {}
 
   dispose(): void {
+    this.object.removeFromParent();
     this.marker.geometry.dispose();
     this.marker.material.dispose();
     this.pointLight.dispose();
