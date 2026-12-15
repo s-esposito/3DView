@@ -10,9 +10,10 @@ An interactive **WebGPU / WebGL2** 3D viewer for **COLMAP reconstructions**, **3
 
 Click any scene below to open it live in the browser (no install required):
 
-| [![Relit Marble Bust](docs/teasers/bust.jpg)](https://s-esposito.github.io/3DView/?example=bust)<br>**[Relit Marble Bust](https://s-esposito.github.io/3DView/?example=bust)** — Material 3DGS (`roughness` + `sss`), ACES, movable warm/cool lights | [![Garden (COLMAP)](docs/teasers/garden.jpg)](https://s-esposito.github.io/3DView/?example=garden)<br>**[Garden (COLMAP)](https://s-esposito.github.io/3DView/?example=garden)** — 185 SfM camera frustums, sparse cloud, click-frustum POV |
+| [![Relit Marble Bust](docs/teasers/bust.jpg)](https://s-esposito.github.io/3DView/?example=bust)<br>**[Relit Marble Bust](https://s-esposito.github.io/3DView/?example=bust)** — Material 3DGS (`roughness` + `sss`), ACES, movable warm/cool lights | [![Damaged Helmet (HDRI)](docs/teasers/helmet.jpg)](https://s-esposito.github.io/3DView/?example=helmet)<br>**[Damaged Helmet (HDRI)](https://s-esposito.github.io/3DView/?example=helmet)** — PBR `.glb` mesh, `.hdr` skybox + IBL, Directional Sun light, ACES |
 | :---: | :---: |
-| [![Breakable Sloth](docs/teasers/sloth.jpg)](https://s-esposito.github.io/3DView/?example=sloth)<br>**[Breakable Sloth](https://s-esposito.github.io/3DView/?example=sloth)** — Interactive 3DGS physics (Shoot, Blast, Drop) | [![4D Basketball](docs/teasers/basketball.jpg)](https://s-esposito.github.io/3DView/?example=basketball)<br>**[4D Basketball](https://s-esposito.github.io/3DView/?example=basketball)** — Dynamic 4DGS `.spz` sequence with bounce playback & opt-in relighting |
+| [![Garden (COLMAP)](docs/teasers/garden.jpg)](https://s-esposito.github.io/3DView/?example=garden)<br>**[Garden (COLMAP)](https://s-esposito.github.io/3DView/?example=garden)** — 185 SfM camera frustums, sparse cloud, click-frustum POV | [![Breakable Sloth](docs/teasers/sloth.jpg)](https://s-esposito.github.io/3DView/?example=sloth)<br>**[Breakable Sloth](https://s-esposito.github.io/3DView/?example=sloth)** — Interactive 3DGS physics (Shoot, Blast, Drop) |
+| [![4D Basketball](docs/teasers/basketball.jpg)](https://s-esposito.github.io/3DView/?example=basketball)<br>**[4D Basketball](https://s-esposito.github.io/3DView/?example=basketball)** — Dynamic 4DGS `.spz` sequence with bounce playback & opt-in relighting | |
 
 ---
 
@@ -117,4 +118,4 @@ npm run lint && npm run check && npm run build && npm test
 
 ## License & Acknowledgments
 
-MIT License. Glassmorphism UI styling adapted from [fooontic's CodePen](https://codepen.io/fooontic/pen/KwpRaGr).
+MIT License. Glassmorphism UI styling adapted from [fooontic's CodePen](https://codepen.io/fooontic/pen/KwpRaGr). Demo assets include [DamagedHelmet](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/DamagedHelmet) (CC-BY 4.0, Khronos Group) and [Venice Sunset](https://polyhaven.com/a/venice_sunset) HDRI (CC0, Poly Haven).
