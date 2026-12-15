@@ -77,9 +77,11 @@ export class AssetLayer implements FrameSource {
   private cloud?: SplatCloud;
   /** Every frame of an adopted splat sequence; `cloud` is the one on screen. */
   private clouds?: SplatCloud[];
-  /** The buffer a sequence's splat mesh renders from — one frame wide, written by
-   *  each swap. The mesh must not share a frame's decoded array: swapping writes. */
+  /** The buffer a sequence's splat mesh renders from — sized to the largest frame in
+   *  the sequence, written by each swap (shorter frames zero-fill the tail). */
   private frameBuffer?: Uint32Array;
+  private frameMaxWords = 0;
+  private frameMaxCount = 0;
   private tracks?: TrackSet;
   /** Whether the loaded asset is a bare point cloud. Recorded at load time beside
    *  `cloud`/`tracks` rather than read back off the built object, so the answer does
@@ -93,8 +95,10 @@ export class AssetLayer implements FrameSource {
   // in the same state the Viewer last set (its materials are new objects).
   private wireframe = false;
   private shaded = true;
-  /** Per-asset translucency (diffuse wrap) for lit splats; applied to SplatObject on attach. */
+  /** Per-asset translucency (diffuse wrap) for lit/relit splats; applied to SplatObject on attach. */
   private _wrap = 0;
+  /** Opt-in relighting for plain 3DGS assets (thinnest-axis normal); applied to SplatObject on attach. */
+  private _relight = false;
 
   constructor(
     readonly id: string,
@@ -154,7 +158,7 @@ export class AssetLayer implements FrameSource {
     return this.cloud?.material != null;
   }
 
-  /** Per-asset translucency (diffuse wrap, >= 0) for lit splats. */
+  /** Per-asset translucency (diffuse wrap, >= 0) for lit/relit splats. */
   get wrap(): number {
     return this._wrap;
   }
@@ -163,6 +167,18 @@ export class AssetLayer implements FrameSource {
     this._wrap = Math.max(0, wrap);
     if (this.current instanceof SplatObject) {
       this.current.wrap = this._wrap;
+    }
+  }
+
+  /** Opt-in relighting state for plain packed 3DGS assets (always true for native material PLYs). */
+  get relight(): boolean {
+    return this.isLit || this._relight;
+  }
+
+  setRelight(on: boolean): void {
+    this._relight = on;
+    if (this.current instanceof SplatObject && !this.current.lit) {
+      this.current.relight = on;
     }
   }
 
@@ -212,6 +228,9 @@ export class AssetLayer implements FrameSource {
     this.clouds = clouds;
     this.opts = { ...opts };
     this.cloud = clouds[0];
+    this.frameBuffer = undefined;
+    this.frameMaxWords = clouds.reduce((m, c) => Math.max(m, c.packed?.length ?? 0), 0);
+    this.frameMaxCount = clouds.reduce((m, c) => Math.max(m, c.packedCount), 0);
     // The union across frames, so the box and fit-to-view hold still while playing.
     this.currentBounds = unionBounds(clouds.map((c) => c.bounds));
     this.attachCurrent(this.buildFrameObject(clouds[0]));
@@ -247,9 +266,15 @@ export class AssetLayer implements FrameSource {
     if (!this.clouds || this.opts.splatMode !== "splatting" || cloud.material || !cloud.packed || !cloud.encoding) {
       return buildSplatObject(cloud, this.opts.splatMode);
     }
-    this.frameBuffer ??= new Uint32Array(cloud.packed.length);
-    this.frameBuffer.set(cloud.packed);
-    return new SplatObject(this.frameBuffer, cloud.packedCount, cloud.encoding);
+    const words = Math.max(this.frameMaxWords, cloud.packed.length);
+    const count = Math.max(this.frameMaxCount, cloud.packedCount);
+    this.frameBuffer ??= new Uint32Array(words);
+    const usedWords = Math.min(cloud.packed.length, cloud.packedCount * 4);
+    this.frameBuffer.set(cloud.packed.subarray(0, usedWords));
+    if (usedWords < this.frameBuffer.length) {
+      this.frameBuffer.fill(0, usedWords);
+    }
+    return new SplatObject(this.frameBuffer, count, cloud.encoding);
   }
 
   /** Time steps in this asset's point tracks, or 0 if it holds none. */
@@ -429,6 +454,7 @@ export class AssetLayer implements FrameSource {
     this.setShaded(this.shaded);
     if (object instanceof SplatObject) {
       object.wrap = this._wrap;
+      if (!object.lit) object.relight = this._relight;
     }
     setPointsSize(object, this.opts.pointSize);
     setTrackTrail(object, this.opts.trackTrail);

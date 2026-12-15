@@ -163,6 +163,7 @@ export class WalkController {
   private readonly right = new THREE.Vector3();
   private readonly move = new THREE.Vector3();
   private lastPointer?: { x: number; y: number };
+  private hadPointerLock = false;
   private hud?: HTMLElement;
 
   constructor(private readonly cb: WalkCallbacks) {}
@@ -184,6 +185,7 @@ export class WalkController {
     this.speed = Math.max(sceneDiag * 0.35, 0.05);
     this.keys.clear();
     this.lastPointer = undefined;
+    this.hadPointerLock = false;
     this.euler.setFromQuaternion(this.cb.camera.quaternion, "YXZ");
     this.euler.z = 0;
 
@@ -194,9 +196,11 @@ export class WalkController {
     window.addEventListener("wheel", this.onWheel, { capture: true, passive: false });
     window.addEventListener("contextmenu", this.onContextMenu, true);
     window.addEventListener("blur", this.onBlur);
+    document.addEventListener("pointerlockchange", this.onPointerLockChange);
 
     try {
-      this.cb.dom.requestPointerLock?.();
+      // Modern Chromium returns a Promise that rejects asynchronously in sandboxed webviews.
+      void Promise.resolve(this.cb.dom.requestPointerLock?.()).catch(() => {});
     } catch {
       // Sandboxed webviews may refuse pointer lock; relative mousemove still works.
     }
@@ -253,6 +257,7 @@ export class WalkController {
     this.saved = undefined;
     this.keys.clear();
     this.lastPointer = undefined;
+    this.hadPointerLock = false;
     window.removeEventListener("keydown", this.onKeyDown, true);
     window.removeEventListener("keyup", this.onKeyUp, true);
     window.removeEventListener("mousemove", this.onMouseMove, true);
@@ -260,6 +265,7 @@ export class WalkController {
     window.removeEventListener("wheel", this.onWheel, true);
     window.removeEventListener("contextmenu", this.onContextMenu, true);
     window.removeEventListener("blur", this.onBlur);
+    document.removeEventListener("pointerlockchange", this.onPointerLockChange);
     if (document.pointerLockElement === this.cb.dom) {
       document.exitPointerLock?.();
     }
@@ -347,5 +353,16 @@ export class WalkController {
 
   private onBlur = (): void => {
     this.cancel();
+  };
+
+  private onPointerLockChange = (): void => {
+    if (!this._active) return;
+    if (document.pointerLockElement === this.cb.dom) {
+      this.hadPointerLock = true;
+    } else if (this.hadPointerLock) {
+      // Esc under Pointer Lock exits lock in Chromium/Electron without reliably delivering
+      // keydown("Escape") to the page — cancel Walk mode immediately.
+      this.cancel();
+    }
   };
 }

@@ -1,0 +1,119 @@
+// Unit tests for buildSceneManifest (shared/manifest.ts) + round-trip through parseManifest.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import { buildSceneManifest } from "../src/shared/manifest";
+import { parseManifest } from "../src/embed/items";
+import type { ViewerSnapshot } from "../src/shared/messages";
+
+function baseSnapshot(overrides: Partial<ViewerSnapshot> = {}): ViewerSnapshot {
+  return {
+    version: "2.2.0",
+    apiVersion: 2,
+    items: [],
+    selected: null,
+    camera: { position: [1.234567, -2, 3], target: [0, 0, 0], fov: 60 },
+    config: {
+      theme: "dark",
+      background: null,
+      show: {
+        grid: false, axes: false, box: false, points: true, frustums: true,
+        images: true, shaded: true, wireframe: false, studio: false,
+      },
+      ambient: 0.25,
+      toneMapping: "aces",
+      upright: true,
+      splatMode: "splatting",
+      playbackFps: 24,
+      ui: { panels: ["scene", "display"], footer: true, fps: true, themeSwitcher: true, help: true, keyboard: true },
+      interaction: { select: true, edit: true, physics: true },
+    },
+    physics: null,
+    ...overrides,
+  };
+}
+
+test("buildSceneManifest emits valid scene.json that round-trips through parseManifest", () => {
+  const snap = baseSnapshot({
+    items: [
+      {
+        id: "bust",
+        label: "bust.ply",
+        type: "splats",
+        visible: true,
+        matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+        bounds: null,
+        frameCount: 0,
+        frame: 0,
+        playing: false,
+        physics: { mode: "off", modes: ["off", "static", "dynamic"] },
+        material: { wrap: 0.3 },
+      },
+      {
+        id: "splat-relit",
+        label: "plain.ply",
+        type: "splats",
+        visible: true,
+        matrix: [1, 0, 0, 2, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+        bounds: null,
+        frameCount: 0,
+        frame: 0,
+        playing: false,
+        physics: null,
+        material: { wrap: 0, relight: true },
+      },
+      {
+        id: "key",
+        label: "Warm Key",
+        type: "light",
+        visible: true,
+        matrix: [1, 0, 0, 1, 0, 1, 0, -2, 0, 0, 1, 3, 0, 0, 0, 1],
+        bounds: null,
+        frameCount: 0,
+        frame: 0,
+        playing: false,
+        physics: null,
+        light: { color: "#ffd8a8", intensity: 2.2 },
+      },
+      {
+        id: "bb",
+        label: "Basketball",
+        type: "sequence",
+        visible: true,
+        matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+        bounds: null,
+        frameCount: 2,
+        frame: 0,
+        playing: true,
+        physics: null,
+      },
+    ],
+  });
+  const sources = new Map([
+    ["bust", { id: "bust", source: "blob:https://example.com/uuid-1" }],
+    ["splat-relit", { id: "splat-relit", source: "https://cdn.example.com/plain.ply" }],
+    ["bb", {
+      id: "bb",
+      frames: [
+        { id: "bb/0", label: "001.compressed.ply", source: "blob:https://example.com/f1" },
+        { id: "bb/1", label: "002.compressed.ply", source: "blob:https://example.com/f2" },
+      ],
+    }],
+  ]);
+
+  const manifest = buildSceneManifest(snap, sources);
+  assert.equal(manifest.version, 2);
+
+  // Round-trip through parseManifest to prove every emitted message is allowlisted and valid.
+  const parsed = parseManifest(manifest, "https://example.org/demo/scene.json");
+  assert.ok(parsed.some((m) => m.type === "configure" && m.toneMapping === "aces" && m.playbackFps === 24));
+  assert.ok(parsed.some((m) => m.type === "setView" && m.position[0] === 1.23457));
+  assert.ok(parsed.some((m) => m.type === "addAsset" && m.id === "bust" && m.asset.uri === "https://example.org/demo/bust.ply"));
+  assert.ok(parsed.some((m) => m.type === "addAsset" && m.id === "splat-relit" && m.asset.uri === "https://cdn.example.com/plain.ply"));
+  assert.ok(parsed.some((m) => m.type === "setTransform" && m.id === "splat-relit" && m.matrix[3] === 2));
+  assert.ok(parsed.some((m) => m.type === "setMaterial" && m.id === "bust" && m.wrap === 0.3));
+  assert.ok(parsed.some((m) => m.type === "setMaterial" && m.id === "splat-relit" && m.relight === true));
+  assert.ok(parsed.some((m) => m.type === "addLight" && m.id === "key" && m.position?.[1] === -2));
+  assert.ok(parsed.some((m) => m.type === "addGroup" && m.id === "bb" && m.members.length === 2));
+  assert.ok(parsed.some((m) => m.type === "setPlaying" && m.id === "bb" && m.playing === true));
+});

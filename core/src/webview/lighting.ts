@@ -9,10 +9,10 @@
 import * as THREE from "three";
 import {
   Fn, If, abs, clamp, dot, exp2, float, floor, fract, log2, max, min, mix, normalize, reflect, select,
-  sqrt, sRGBTransferEOTF, sRGBTransferOETF, texture as sampleTexture, uniform, vec2, vec3, vec4,
+  sqrt, sRGBTransferEOTF, step, texture as sampleTexture, uniform, vec2, vec3, vec4,
 } from "three/tsl";
 import { GpuArrayReader, GpuSplatReader, GpuSplats } from "@sparkjsdev/radix";
-import type { SplatGenerator, SplatGeneratorContext, SplatNode, PbrNode, StoredSplats, TslNode } from "@sparkjsdev/radix";
+import type { SplatGenerator, SplatGeneratorContext, SplatNode, StoredSplats, TslNode } from "@sparkjsdev/radix";
 import type { ToneMappingMode } from "../shared/messages";
 import type { LightLayer } from "./lightLayer";
 import { SUBSURFACE } from "./splats";
@@ -104,8 +104,10 @@ export class SceneLighting {
   private readonly envMaxMip = uniform(4);
   private readonly envMaxSize = uniform(16);
 
-  /** Lit splats' source: one program for every lit object, each bound to its arrays. */
+  /** Lit splats' source (material PLYs): one program for every native material object. */
   readonly generator: SplatGenerator<LitSplatData>;
+  /** Opt-in relit source for plain packed 3DGS: derives normal from each Gaussian's thinnest axis. */
+  readonly packedGenerator: SplatGenerator<LitSplatData>;
 
   private _studio = true;
   private _shaded = true;
@@ -125,7 +127,20 @@ export class SceneLighting {
     this.generator = {
       generateSplat: (index, context) => {
         const splat = reader.loadSplat(index);
-        const rgb = this.shade(splat, () => reader.loadPbr(index), () => subsurface.load("weight", index), context!);
+        const rgb = this.shade(
+          splat,
+          () => {
+            const pbr = reader.loadPbr(index);
+            return {
+              normal: pbr.get("normal"),
+              roughness: pbr.get("roughness"),
+              metallic: pbr.get("metallic"),
+              sss: subsurface.load("weight", index),
+            };
+          },
+          context!,
+          false
+        );
         return GpuSplats.Splat(
           splat.get("center"),
           splat.get("scales"),
@@ -138,6 +153,36 @@ export class SceneLighting {
       bind: ({ splats, wrap }) => {
         reader.bind(splats);
         subsurface.bind(splats, "subsurface");
+        this.objectWrap.value = wrap ? wrap() : 0;
+      },
+    };
+
+    const packedReader = GpuSplatReader.for("packedSplats");
+    this.packedGenerator = {
+      generateSplat: (index, context) => {
+        const splat = packedReader.loadSplat(index);
+        const rgb = this.shade(
+          splat,
+          () => ({
+            normal: GpuSplats.normalOf(splat),
+            roughness: float(1),
+            metallic: float(0),
+            sss: float(0),
+          }),
+          context!,
+          true
+        );
+        return GpuSplats.Splat(
+          splat.get("center"),
+          splat.get("scales"),
+          splat.get("quaternion"),
+          rgb,
+          splat.get("opacity"),
+          splat.get("index")
+        );
+      },
+      bind: ({ splats, wrap }) => {
+        packedReader.bind(splats, "splats");
         this.objectWrap.value = wrap ? wrap() : 0;
       },
     };
@@ -231,25 +276,33 @@ export class SceneLighting {
   }
 
   /** The splat's colour under the Studio rig and point lights, shaded in world space. */
-  private shade(splat: SplatNode, loadPbr: () => PbrNode, loadSss: () => TslNode, context: SplatGeneratorContext) {
+  private shade(
+    splat: SplatNode,
+    loadSurface: () => { normal: TslNode; roughness: TslNode; metallic: TslNode; sss: TslNode },
+    context: SplatGeneratorContext,
+    faceViewer: boolean
+  ) {
     return Fn(() => {
       const outRgb = vec3(splat.get("rgb")).toVar();
       // Warp-uniform branch: when Shaded is off (Shift+S), skip PBR reads and all shading.
       If(this.shadedOn.greaterThan(0.5), () => {
         const toWorld = context.objectToWorld;
-        const pbr = loadPbr();
-        const normal = toWorld.mul(vec4(pbr.get("normal"), 0)).xyz;
+        const surf = loadSurface();
+        const normal = toWorld.mul(vec4(surf.normal, 0)).xyz;
         // Degenerate zero-normal splats keep their raw file colours.
         If(dot(normal, normal).greaterThan(1e-12), () => {
           const P = toWorld.mul(vec4(splat.get("center"), 1)).xyz;
           const eye = toWorld.mul(vec4(context.viewOrigin, 1)).xyz;
-          const N = normalize(vec3(normal));
-          const V = normalize(vec3(eye.sub(P)));
+          const nRaw = normalize(vec3(normal));
+          const toEye = vec3(eye.sub(P));
+          const V = toEye.div(sqrt(max(dot(toEye, toEye), float(1e-12))));
+          // Plain 3DGS thinnest-axis normals have a ± sign ambiguity: orient toward the viewer.
+          const N = faceViewer ? select(dot(nRaw, V).lessThan(0), nRaw.negate(), nRaw) : nRaw;
           const ndv = max(dot(N, V), float(1e-3));
           const albedo = sRGBTransferEOTF(max(splat.get("rgb"), vec3(0))) as unknown as ReturnType<typeof vec3>;
-          const metallic = pbr.get("metallic");
+          const metallic = surf.metallic;
           const oneMinusMetallic = float(1).sub(metallic);
-          const rough = max(pbr.get("roughness"), float(0.04));
+          const rough = max(surf.roughness, float(0.04));
           const rough2 = rough.mul(rough);
           const a2 = rough2.mul(rough2);
           const rPlus1 = rough.add(1);
@@ -261,12 +314,13 @@ export class SceneLighting {
           const oneMinusF0 = vec3(1).sub(F0);
           const diffuseBase = oneMinusMetallic.mul(albedo).mul(invPi);
           // a metal lets no light in
-          const sss = loadSss();
+          const sss = surf.sss;
           const scattered = albedo.mul(vec3(...SUBSURFACE_TINT)).mul(SUBSURFACE_STRENGTH).mul(sss).mul(oneMinusMetallic).mul(invPi);
 
           // Shared GGX + Lambert direct light evaluation for a given light direction L, irradiance E, and diffuse wrap.
           const evalDirect = (L: TslNode, irradiance: TslNode, wrap: TslNode) => {
-            const H = normalize(L.add(V));
+            const hv = vec3(L).add(V);
+            const H = hv.div(sqrt(max(dot(hv, hv), float(1e-12))));
             const ndlRaw = dot(N, L);
             const ndl = max(ndlRaw, float(0));
             const ndlWrap = max(ndlRaw.add(wrap).div(wrap.add(1)), float(0));
@@ -363,7 +417,8 @@ export class SceneLighting {
             };
 
             // Reflection direction blended toward N by roughness^4 (matching Three's createRadianceContext).
-            const R = normalize(mix(reflect(V.negate(), N), N, a2));
+            const rRaw = vec3(mix(reflect(V.negate(), N), N, a2));
+            const R = rRaw.div(sqrt(max(dot(rRaw, rRaw), float(1e-12))));
             const envSpec = samplePmrem(R, rough);
             // roughness = 1.0 maps directly to mip = -2 (mipF = 0): single texture fetch.
             const envDiff = sampleCubeUvMip(vec3(N.x, N.y.negate(), N.z), float(-2));
@@ -393,10 +448,14 @@ export class SceneLighting {
             });
           }
 
-          // Encode linear HDR radiance with unclamped sRGB OETF so Radix's draw-pass sRGB EOTF
-          // recovers exact linear HDR into Three's framebuffer, where renderer.toneMapping runs
-          // identically across meshes and material splats.
-          outRgb.assign(sRGBTransferOETF(max(lit, vec3(0))) as unknown as ReturnType<typeof vec3>);
+          // Encode linear HDR radiance with unclamped NaN-safe sRGB OETF so Radix's draw-pass
+          // sRGB EOTF recovers exact linear HDR into Three's framebuffer, where renderer.toneMapping
+          // runs identically across meshes and material splats. Clamping the pow() base >= 0.0031308
+          // avoids pow(0, 0.41666) -> NaN on WGSL/SPIR-V/NVIDIA when ambient == 0 and lit == 0.
+          const c = max(lit, vec3(0));
+          const srgbHi = max(c, vec3(0.0031308)).pow(0.41666).mul(1.055).sub(0.055);
+          const srgbLo = c.mul(12.92);
+          outRgb.assign(mix(srgbLo, srgbHi, step(0.0031308, c)));
         });
       });
       return outRgb;

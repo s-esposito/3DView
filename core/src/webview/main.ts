@@ -14,7 +14,7 @@ import { Viewer, GlobalToggle } from "./viewer";
 import type { TemporalFrame } from "./viewer";
 import { compareNatural, sharedFolderName } from "../shared/naming";
 import { ControlPanel } from "./ui/controlPanel";
-import { InfoPopup, showColmapChooser, askTemporalGrouping, showShortcuts, showViewPieMenu } from "./ui/overlays";
+import { InfoPopup, dismissViewPieMenu, showColmapChooser, askTemporalGrouping, showShortcuts, showViewPieMenu } from "./ui/overlays";
 import { ensureStyles } from "./ui/styles";
 import { isTouchOnly } from "./ui/components";
 import { loadColmapFromUrls } from "./colmapLoader";
@@ -53,18 +53,21 @@ viewer.onSelect = (cam) => {
 // Content changes re-render the panel, refresh the status line, and sync lights to hosts
 // that replay them across panel recreates (VS Code).
 let lastSyncedLights = "";
+function syncLightsToHost() {
+  if (!host.syncsLights) return;
+  const lights = viewer.savedLights();
+  const key = JSON.stringify(lights);
+  if (key !== lastSyncedLights) {
+    lastSyncedLights = key;
+    host.postMessage({ type: "syncLights", lights });
+  }
+}
 viewer.onChange = () => {
   panel.render();
   updateStatus();
-  if (host.syncsLights) {
-    const lights = viewer.savedLights();
-    const key = JSON.stringify(lights);
-    if (key !== lastSyncedLights) {
-      lastSyncedLights = key;
-      host.postMessage({ type: "syncLights", lights });
-    }
-  }
+  syncLightsToHost();
 };
+viewer.onLightsChange = syncLightsToHost;
 viewer.onError = (message) => showError(message);
 // Async loaders report structured progress (phase + optional 0..1 fraction + byte detail).
 viewer.onProgress = (id, label, update) => {
@@ -148,9 +151,10 @@ window.addEventListener("keydown", (e) => {
     e.target instanceof HTMLTextAreaElement ||
     e.target instanceof HTMLSelectElement ||
     !viewer.settings.ui.keyboard ||
-    viewer.isWalking
+    viewer.isWalking ||
+    document.getElementById("viewer-modal")
   ) {
-    return; // don't hijack keys while a control is focused, walking, or when the host turned them off
+    return; // don't hijack keys while a control/modal is up, walking, or when the host turned them off
   }
   const key = e.key.toLowerCase();
   if (viewer.isRenderingVideo) {
@@ -161,6 +165,7 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   if (e.key === "Home") {
+    dismissViewPieMenu();
     viewer.resetView();
     return;
   }
@@ -170,6 +175,7 @@ window.addEventListener("keydown", (e) => {
     case "Backquote":
       e.preventDefault();
       if (e.shiftKey) {
+        dismissViewPieMenu();
         viewer.enterWalkMode();
       } else {
         const { x, y } = viewer.pointerScreen;
@@ -184,6 +190,7 @@ window.addEventListener("keydown", (e) => {
     case "Digit1":
       if (!e.altKey) {
         e.preventDefault();
+        dismissViewPieMenu();
         viewer.setStandardView(ctrl ? "back" : "front");
         return;
       }
@@ -192,6 +199,7 @@ window.addEventListener("keydown", (e) => {
     case "Digit3":
       if (!e.altKey) {
         e.preventDefault();
+        dismissViewPieMenu();
         viewer.setStandardView(ctrl ? "left" : "right");
         return;
       }
@@ -200,6 +208,7 @@ window.addEventListener("keydown", (e) => {
     case "Digit7":
       if (!e.altKey) {
         e.preventDefault();
+        dismissViewPieMenu();
         viewer.setStandardView(ctrl ? "bottom" : "top");
         return;
       }
@@ -208,6 +217,7 @@ window.addEventListener("keydown", (e) => {
     case "Digit9":
       if (!ctrl && !e.altKey) {
         e.preventDefault();
+        dismissViewPieMenu();
         viewer.flipView();
         return;
       }
@@ -216,6 +226,7 @@ window.addEventListener("keydown", (e) => {
     case "Digit5":
       if (!ctrl && !e.altKey) {
         e.preventDefault();
+        dismissViewPieMenu();
         viewer.toggleProjection();
         return;
       }
@@ -224,6 +235,7 @@ window.addEventListener("keydown", (e) => {
     case "Digit2":
       if (!ctrl && !e.altKey) {
         e.preventDefault();
+        dismissViewPieMenu();
         viewer.stepOrbit(0, 1);
         return;
       }
@@ -232,6 +244,7 @@ window.addEventListener("keydown", (e) => {
     case "Digit8":
       if (!ctrl && !e.altKey) {
         e.preventDefault();
+        dismissViewPieMenu();
         viewer.stepOrbit(0, -1);
         return;
       }
@@ -240,6 +253,7 @@ window.addEventListener("keydown", (e) => {
     case "Digit4":
       if (!ctrl && !e.altKey) {
         e.preventDefault();
+        dismissViewPieMenu();
         if (e.shiftKey) viewer.stepRoll(-15);
         else viewer.stepOrbit(-1, 0);
         return;
@@ -249,6 +263,7 @@ window.addEventListener("keydown", (e) => {
     case "Digit6":
       if (!ctrl && !e.altKey) {
         e.preventDefault();
+        dismissViewPieMenu();
         if (e.shiftKey) viewer.stepRoll(15);
         else viewer.stepOrbit(1, 0);
         return;
@@ -258,6 +273,7 @@ window.addEventListener("keydown", (e) => {
     case "Period":
       if (!ctrl && !e.altKey) {
         e.preventDefault();
+        dismissViewPieMenu();
         viewer.frameSelected();
         return;
       }
@@ -266,6 +282,7 @@ window.addEventListener("keydown", (e) => {
     case "Equal":
       if (!ctrl && !e.altKey) {
         e.preventDefault();
+        dismissViewPieMenu();
         viewer.stepZoom(1);
         return;
       }
@@ -274,6 +291,7 @@ window.addEventListener("keydown", (e) => {
     case "Minus":
       if (!ctrl && !e.altKey) {
         e.preventDefault();
+        dismissViewPieMenu();
         viewer.stepZoom(-1);
         return;
       }
@@ -505,11 +523,13 @@ function handleHostMessage(msg: HostToWebview) {
     case "setLight": {
       const { type: _type, id, ...params } = msg;
       viewer.setLight(id, params);
+      panel.render();
       break;
     }
     case "setMaterial": {
       const { type: _type, id, ...params } = msg;
       viewer.setMaterial(id, params);
+      panel.render();
       break;
     }
     case "selectItem":

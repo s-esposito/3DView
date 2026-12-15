@@ -16,6 +16,8 @@ interface Uploaded {
   record: AnySplatObject;
   arrays: GpuArrays;
   version: number;
+  relight: boolean;
+  refs: number;
 }
 
 export class SplatDrawer {
@@ -119,6 +121,11 @@ export class SplatDrawer {
           known.version = object.version;
         }
         this.mesh.requestSort();
+      } else if (!object.lit && known.relight !== object.relight) {
+        // Rebind plain 3DGS between unlit arrays and packedGenerator without re-uploading GPU buffers.
+        known.record = this.makeRecord(object, known);
+        known.relight = object.relight;
+        replaced = true;
       }
     }
     if (replaced || visible.length !== this.drawn.length || visible.some((o, i) => o !== this.drawn[i])) {
@@ -137,16 +144,45 @@ export class SplatDrawer {
 
   private upload(object: SplatObject): Uploaded {
     const arrays = GpuArrays.fromData(this.renderer, object.data);
-    const placement = { matrixWorld: () => object.matrixWorld, release: () => arrays.dispose() };
-    const record = object.lit
-      ? SplatCollection.object({
-          count: arrays.count,
-          generator: this.lighting.generator,
-          data: { splats: arrays, wrap: () => object.wrap },
-          ...placement,
-        })
-      : SplatCollection.arrays(arrays, placement);
-    return { record, arrays, version: object.version };
+    const uploaded: Uploaded = {
+      record: undefined as unknown as AnySplatObject,
+      arrays,
+      version: object.version,
+      relight: object.relight,
+      refs: 0,
+    };
+    uploaded.record = this.makeRecord(object, uploaded);
+    return uploaded;
+  }
+
+  private makeRecord(object: SplatObject, uploaded: Uploaded): AnySplatObject {
+    uploaded.refs += 1;
+    const arrays = uploaded.arrays;
+    const placement = {
+      matrixWorld: () => object.matrixWorld,
+      release: () => {
+        if (--uploaded.refs === 0) {
+          arrays.dispose();
+        }
+      },
+    };
+    if (object.lit) {
+      return SplatCollection.object({
+        count: arrays.count,
+        generator: this.lighting.generator,
+        data: { splats: arrays, wrap: () => object.wrap },
+        ...placement,
+      });
+    }
+    if (object.relight) {
+      return SplatCollection.object({
+        count: arrays.count,
+        generator: this.lighting.packedGenerator,
+        data: { splats: arrays, wrap: () => object.wrap },
+        ...placement,
+      });
+    }
+    return SplatCollection.arrays(arrays, placement);
   }
 
   dispose(): void {

@@ -1,0 +1,153 @@
+// Pure serializer turning a ViewerSnapshot (+ per-item source hints) into a
+// replayable `scene.json` manifest (parseManifest-compatible, embed.html?manifest=...).
+import type { HostToWebview, ViewerSnapshot } from "./messages";
+
+const basename = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? "";
+
+export interface ManifestItemSource {
+  id: string;
+  /** Original URI or filename (an https:// URL is preserved; a blob: or local path becomes a relative filename). */
+  source?: string;
+  /** For temporal sequences: each frame's label and source URI/filename. */
+  frames?: Array<{ id: string; label: string; source?: string }>;
+}
+
+export interface SceneManifest {
+  version: 2;
+  sources: HostToWebview[];
+}
+
+const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+const round = (n: number) => Math.round(n * 1e5) / 1e5;
+const roundVec3 = (v: [number, number, number]): [number, number, number] => [round(v[0]), round(v[1]), round(v[2])];
+
+function isIdentity(m: readonly number[]): boolean {
+  for (let i = 0; i < 16; i++) {
+    if (Math.abs((m[i] ?? 0) - IDENTITY[i]) > 1e-5) return false;
+  }
+  return true;
+}
+
+/** Turn a runtime source URI into a portable manifest URI: preserve http(s) URLs,
+ *  replace ephemeral blob:/vscode-webview:/local paths with a clean relative filename. */
+function portableUri(source: string | undefined, fallbackName: string): { uri: string; name: string } {
+  if (source && /^https?:\/\//i.test(source)) {
+    const clean = source.split("?")[0];
+    return { uri: source, name: basename(clean) || fallbackName };
+  }
+  const name = source && !source.startsWith("blob:") ? basename(source) || fallbackName : fallbackName;
+  return { uri: name, name };
+}
+
+/** Build a clean, human-readable `scene.json` manifest reproducing the current scene. */
+export function buildSceneManifest(
+  snapshot: ViewerSnapshot,
+  sourcesById: ReadonlyMap<string, ManifestItemSource> = new Map()
+): SceneManifest {
+  const out: HostToWebview[] = [];
+  const cfg = snapshot.config;
+  const hasSequence = snapshot.items.some((i) => i.frameCount > 0);
+
+  out.push({
+    type: "configure",
+    theme: cfg.theme,
+    ...(cfg.background !== null ? { background: cfg.background } : {}),
+    show: { ...cfg.show },
+    ambient: round(cfg.ambient ?? 0.6),
+    toneMapping: cfg.toneMapping,
+    upright: cfg.upright,
+    splatMode: cfg.splatMode,
+    ...(hasSequence && cfg.playbackFps !== undefined ? { playbackFps: cfg.playbackFps } : {}),
+  });
+
+  out.push({
+    type: "setView",
+    position: roundVec3(snapshot.camera.position),
+    target: roundVec3(snapshot.camera.target),
+  });
+
+  for (const item of snapshot.items) {
+    const meta = sourcesById.get(item.id);
+    if (item.type === "light" && item.light) {
+      out.push({
+        type: "addLight",
+        id: item.id,
+        label: item.label,
+        position: roundVec3([item.matrix[3], item.matrix[7], item.matrix[11]]),
+        color: item.light.color,
+        intensity: round(item.light.intensity),
+      });
+      if (!item.visible) {
+        out.push({ type: "setItemVisible", id: item.id, visible: false });
+      }
+      continue;
+    }
+
+    if (item.type === "reconstruction") {
+      const base = meta?.source && /^https?:\/\//i.test(meta.source)
+        ? (meta.source.endsWith("/") ? meta.source : `${meta.source}/`)
+        : "sparse/0/";
+      out.push({
+        type: "loadColmap",
+        id: item.id,
+        label: item.label,
+        format: "bin",
+        urls: {
+          cameras: `${base}cameras.bin`,
+          images: `${base}images.bin`,
+          points3d: `${base}points3D.bin`,
+        },
+        imageBaseUrl: "images/",
+      });
+    } else if (item.type === "sequence") {
+      const frames = meta?.frames ?? [];
+      out.push({
+        type: "addGroup",
+        id: item.id,
+        label: item.label,
+        grouping: "temporal",
+        members: frames.map((f, idx) => {
+          const { uri, name } = portableUri(f.source, f.label || `frame_${idx}.ply`);
+          return { type: "addAsset", id: f.id, label: f.label, asset: { uri, name } };
+        }),
+      });
+      if (item.frame > 0) {
+        out.push({ type: "setFrame", id: item.id, frame: item.frame });
+      }
+      if (item.playing) {
+        out.push({ type: "setPlaying", id: item.id, playing: true });
+      }
+    } else {
+      const { uri, name } = portableUri(meta?.source, item.label);
+      out.push({
+        type: "addAsset",
+        id: item.id,
+        label: item.label,
+        asset: { uri, name },
+      });
+    }
+
+    if (!isIdentity(item.matrix)) {
+      out.push({ type: "setTransform", id: item.id, matrix: item.matrix.map(round) });
+    }
+    if (!item.visible) {
+      out.push({ type: "setItemVisible", id: item.id, visible: false });
+    }
+    if (item.material && (item.material.wrap > 0 || item.material.relight)) {
+      out.push({
+        type: "setMaterial",
+        id: item.id,
+        ...(item.material.relight ? { relight: true } : {}),
+        ...(item.material.wrap > 0 ? { wrap: round(item.material.wrap) } : {}),
+      });
+    }
+    if (item.physics) {
+      const defaultMode = item.type === "physics" ? "dynamic" : "off";
+      if (item.physics.mode !== defaultMode) {
+        out.push({ type: "setPhysicsMode", id: item.id, mode: item.physics.mode });
+      }
+    }
+  }
+
+  return { version: 2, sources: out };
+}

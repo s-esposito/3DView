@@ -403,7 +403,9 @@ export class SplatObject extends THREE.Object3D {
   readonly data: ArrayData;
   /** Its splats carry a material (a decoded cloud's `material`), so the drawer lights them. */
   readonly lit: boolean;
-  /** Diffuse wrap (translucency) for this lit splat object (0 = none). Read per-object in bind(). */
+  /** Opt-in relighting for plain packed 3DGS (`!lit`), using each Gaussian's thinnest axis as its normal. */
+  relight = false;
+  /** Diffuse wrap (translucency) for this lit/relit splat object (0 = none). Read per-object in bind(). */
   wrap = 0;
 
   constructor(packed: Uint32Array, count: number, encoding: SplatEncoding);
@@ -456,23 +458,25 @@ export function swapSplatCloud(object: THREE.Object3D | undefined, cloud: SplatC
     return false;
   }
   const packed = object.packed;
-  if (packed.length !== cloud.packed.length || object.data.count !== cloud.packedCount) {
+  const usedWords = Math.min(cloud.packed.length, cloud.packedCount * 4);
+  if (usedWords > packed.length || cloud.packedCount > object.data.count) {
     return false;
   }
-  packed.set(cloud.packed);
+  packed.set(cloud.packed.subarray(0, usedWords));
+  if (usedWords < packed.length) {
+    // Zero-fill trailing slots so variable-count frames hide extra splats (alpha = 0).
+    packed.fill(0, usedWords);
+  }
   object.data.bundles.splats.meta.encoding = radixEncoding(cloud.encoding);
   object.version++;
   return true;
 }
 
 /** Whether two decoded frames can be swapped for one another on the same mesh:
- *  same splat count, and the same bytes per splat (a differing spherical-harmonic
- *  degree changes the packed layout, and with it Spark's program). */
+ *  both are plain packed 3DGS clouds (variable Gaussian counts are supported by
+ *  sizing the shared buffer to the sequence's maximum and zero-filling tails). */
 export function sameSplatLayout(a: SplatCloud, b: SplatCloud): boolean {
-  if (!a.packed || !b.packed) {
-    return false;
-  }
-  return a.packedCount === b.packedCount && a.packed.length === b.packed.length;
+  return Boolean(a.packed && b.packed && !a.material && !b.material);
 }
 
 /** The cloud's centers as a colored `PointCloud` — base color only, no covariance.

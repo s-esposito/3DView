@@ -9,6 +9,12 @@ and a **browser demo**, over one shared core.
 
 **🌐 [Try the web demo](https://s-esposito.github.io/3DView/)** — load your own COLMAP models, meshes, and 3DGS splats in the browser (no install required). It works on phones too, and can be installed to the home screen as an app.
 
+### Interactive Demos
+
+| [![Relit Marble Bust](docs/teasers/bust.jpg)](https://s-esposito.github.io/3DView/?example=bust)<br>**[Relit Marble Bust](https://s-esposito.github.io/3DView/?example=bust)** — Material 3DGS (`roughness` + `sss`), ACES, movable warm/cool lights | [![Garden (COLMAP)](docs/teasers/garden.jpg)](https://s-esposito.github.io/3DView/?example=garden)<br>**[Garden (COLMAP)](https://s-esposito.github.io/3DView/?example=garden)** — 185 SfM camera frustums, sparse cloud, click-frustum POV |
+| :---: | :---: |
+| [![Breakable Sloth](docs/teasers/sloth.jpg)](https://s-esposito.github.io/3DView/?example=sloth)<br>**[Breakable Sloth](https://s-esposito.github.io/3DView/?example=sloth)** — Interactive 3DGS physics (Drop, Shoot, Blast) | [![4D Basketball](docs/teasers/basketball.jpg)](https://s-esposito.github.io/3DView/?example=basketball)<br>**[4D Basketball](https://s-esposito.github.io/3DView/?example=basketball)** — Dynamic 4DGS sequence with timeline playback & opt-in relighting |
+
 ![3DView](imgs/teaser.png)
 
 ## Features
@@ -31,7 +37,7 @@ and a **browser demo**, over one shared core.
   alike (with **Ambient** and **Tone mapping** in Display → **Lighting**), its colours taken as
   albedo. A light is a scene item like any other (moved with its gizmo,
   hidden, renamed, removed) and illuminates meshes, ellipsoids, and material splats; "+" → **Light** adds one, its Inspector sets its colour and
-  intensity, a lit splat's Inspector sets **Translucency** (`wrap`), and holding **L** moves the selected light to the pointer. Per Gaussian, no shadows yet.
+  intensity, a lit splat's Inspector sets **Translucency** (`wrap`), and holding **L** moves the selected light to the pointer. Any **plain 3DGS** asset (or 4DGS sequence) can also enable **Relight** in its Inspector to shade against the same lights and environment IBL using each Gaussian's thinnest axis as its surface normal. Per Gaussian, no shadows yet.
   A point cloud that carries no colors of its own is drawn in a color from a shared
   palette — a different one per scene item, so several clouds stay tellable apart —
   and the **Point size** slider sizes every cloud in the scene, COLMAP's included.
@@ -83,7 +89,9 @@ and a **browser demo**, over one shared core.
   start and a field-of-view override (**Camera fly-through**, for a reconstruction with two cameras
   or more; MP4, or WebM where the host has no
   H.264 encoder). Renders size points by each cloud's own spacing, so surfaces stay
-  filled at high resolution (**Fill point gaps**).
+  filled at high resolution (**Fill point gaps**). **Scene manifest** exports the
+  current assets, transforms, lights, camera, and lighting settings as a replayable
+  `scene.json` for `embed.html?manifest=...`.
 - **Themes** — a light / dark / dim scheme for both the UI and the 3D viewport.
 - **Built for large clouds** — on-demand rendering and lazy, downscaled frustum
   textures keep big reconstructions responsive.
@@ -93,7 +101,7 @@ and a **browser demo**, over one shared core.
 **VS Code — from a release** ([Releases](https://github.com/s-esposito/3DView/releases)):
 
 ```bash
-curl -fsSL https://github.com/s-esposito/3DView/releases/download/v2.1.1/3dview-2.1.1.vsix -o /tmp/3dview.vsix && code --install-extension /tmp/3dview.vsix --force && rm /tmp/3dview.vsix
+curl -fsSL https://github.com/s-esposito/3DView/releases/download/v2.2.0/3dview-2.2.0.vsix -o /tmp/3dview.vsix && code --install-extension /tmp/3dview.vsix --force && rm /tmp/3dview.vsix
 ```
 
 **From source:**

@@ -114,7 +114,7 @@ export class ControlPanel {
    *  on every render, so a running simulation updates the lines instead of rebuilding the panel. */
   private readonly physicsLines = new Map<string, (status: string) => void>();
   /** Which Capture sub-menus are open, kept across panel re-renders. */
-  private readonly captureOpen = { image: true, video: true };
+  private readonly captureOpen = { image: true, video: true, manifest: false };
   /** How to move each temporal item's playhead, by item id — repopulated on every
    *  render, so playback updates the live slider instead of rebuilding the panel. */
   private readonly playheads = new Map<string, (frame: number) => void>();
@@ -426,9 +426,10 @@ export class ControlPanel {
       projLabel,
       choiceRow(projOptions, s.projection, (m) => this.viewer.setProjection(m))
     );
+    const isOrtho = s.projection === "orthographic";
     const fovSlider = slider("Field of view", 20, 90, 1, s.fov, (v) => this.viewer.setFov(v),
-      { format: (v) => `${v}°`, reset: DEFAULT_FOV });
-    if (s.projection === "orthographic") {
+      { format: (v) => `${v}°`, reset: DEFAULT_FOV, disabled: isOrtho });
+    if (isOrtho) {
       fovSlider.title = "Applies in Perspective mode (press 5 to switch)";
     }
     body.append(
@@ -635,6 +636,16 @@ export class ControlPanel {
       ? [...fill(), ...this.buildVideoRows(withPath)]
       : [hint("Needs a reconstruction with two cameras or more: the video flies through them.")];
     body.append(subsection("Camera fly-through", open.video, (o) => (open.video = o), rows));
+
+    // Scene manifest — export current composition (assets, lights, transforms, camera, config) as scene.json.
+    const exportBtn = button("Save scene.json", () => this.viewer.saveManifest(), true);
+    exportBtn.title = "Export current assets, lights, camera, and lighting settings for embed.html?manifest=...";
+    body.append(
+      subsection("Scene manifest", open.manifest, (o) => (open.manifest = o), [
+        hint("Exports current items, lights, camera, and lighting settings as a replayable manifest."),
+        exportBtn,
+      ])
+    );
     return body;
   }
 
@@ -891,17 +902,29 @@ export class ControlPanel {
       wrap.append(this.buildLightSection(item.id, item.light));
     }
     if (item.material && s.interaction.edit) {
-      const wrapSlider = slider(
-        "Translucency",
-        0,
-        1,
-        0.01,
-        item.material.wrap,
-        (v) => this.viewer.setMaterial(item.id, { wrap: v }),
-        { reset: 0 }
-      );
-      wrapSlider.title = "Wraps diffuse light around the surface (0 = opaque, 1 = soft translucent wrap)";
-      wrap.append(section("Material", [wrapSlider]));
+      const matRows: HTMLElement[] = [];
+      if (!item.material.native) {
+        const relightCb = checkbox("Relight", item.material.relight, (on) =>
+          this.viewer.setMaterial(item.id, { relight: on })
+        );
+        relightCb.title =
+          "Relight plain 3DGS with Studio lights, Ambient IBL, and point lights using each Gaussian's thinnest axis as its normal";
+        matRows.push(relightCb);
+      }
+      if (item.material.native || item.material.relight) {
+        const wrapSlider = slider(
+          "Translucency",
+          0,
+          1,
+          0.01,
+          item.material.wrap,
+          (v) => this.viewer.setMaterial(item.id, { wrap: v }),
+          { reset: 0 }
+        );
+        wrapSlider.title = "Wraps diffuse light around the surface (0 = opaque, 1 = soft translucent wrap)";
+        matRows.push(wrapSlider);
+      }
+      wrap.append(section("Material", matRows));
     }
     if (item.physics && s.interaction.physics) {
       wrap.append(this.buildPhysicsSection(item, s.physics?.objects.find((o) => o.id === item.id)));
@@ -1188,7 +1211,11 @@ const ITEM_TYPE_LABELS: Record<ItemType, string> = {
 
 /** What a Scene item is, for the Inspector: its type and, where known, its size. */
 function itemDescription(item: SceneItem): string {
-  const type = item.material ? "3D Gaussian splats · PBR" : ITEM_TYPE_LABELS[item.type];
+  const type = item.material?.native
+    ? "3D Gaussian splats · PBR"
+    : item.material?.relight
+      ? `${ITEM_TYPE_LABELS[item.type]} · Relit`
+      : ITEM_TYPE_LABELS[item.type];
   if (item.cameraCount > 0) return `${type} · ${item.cameraCount} cameras`;
   if (item.frameCount > 0) return `${type} · ${item.frameCount} frames`;
   return type;

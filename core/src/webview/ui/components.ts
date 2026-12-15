@@ -103,6 +103,7 @@ export interface SliderOptions {
   format?: (v: number) => string;
   parse?: (text: string) => number;
   reset?: number;
+  disabled?: boolean;
 }
 
 /**
@@ -117,25 +118,26 @@ export function slider(
   step: number,
   value: number,
   onInput: (v: number) => void,
-  { format, parse = parseFloat, reset }: SliderOptions = {}
+  { format, parse = parseFloat, reset, disabled = false }: SliderOptions = {}
 ): HTMLElement {
   const fmt = format ?? (Number.isInteger(step) ? (v: number) => String(Math.round(v)) : fmtNum);
   const wrap = document.createElement("div");
-  wrap.className = "viewer-slider";
+  wrap.className = disabled ? "viewer-slider disabled" : "viewer-slider";
   const caption = document.createElement("span");
   caption.className = "viewer-slider-label";
   caption.textContent = label;
-  caption.title = reset === undefined ? label : `${label} — double-click for ${fmt(reset)}`;
+  caption.title = disabled || reset === undefined ? label : `${label} — double-click for ${fmt(reset)}`;
   const val = document.createElement("span");
   val.className = "viewer-slider-val";
   val.textContent = fmt(value);
-  val.title = "Double-click to type a value";
+  if (!disabled) val.title = "Double-click to type a value";
   const input = document.createElement("input");
   input.type = "range";
   input.min = String(min);
   input.max = String(max);
   input.step = String(step);
   input.value = String(value);
+  input.disabled = disabled;
   input.setAttribute("aria-label", label);
   /** Move to ``v`` (the range input clamps and snaps it) and report it. */
   const set = (v: number) => {
@@ -150,6 +152,7 @@ export function slider(
     onInput(v);
   });
   val.addEventListener("dblclick", () => {
+    if (disabled) return;
     const edit = document.createElement("input");
     edit.type = "text";
     edit.className = "viewer-slider-edit";
@@ -178,7 +181,7 @@ export function slider(
     edit.focus();
     edit.select();
   });
-  if (reset !== undefined) {
+  if (reset !== undefined && !disabled) {
     caption.addEventListener("dblclick", () => set(reset));
   }
   wrap.append(caption, input, val);

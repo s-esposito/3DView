@@ -9,6 +9,7 @@ import type {
 import { basename, extOf, groupColmapModels, isImagePath, ASSET_EXTS, ASSET_KIND_EXTS } from "@3dview/core";
 import { readZip } from "./archive";
 import type { PickedFile } from "./archive";
+import { createExamplesController } from "./examples";
 
 // Web host bridge for the GitHub Pages demo: installs window.__viewerHost, opens
 // the OS picker for the Scene "+" menu, and hands the webview blob: URLs to fetch.
@@ -53,17 +54,31 @@ const touchOnly = () => matchMedia("(hover: none) and (pointer: coarse)").matche
 
 /** Install the host bridge on the global object before the webview bundle loads. */
 export function installHostBridge() {
+  const send = (msg: HostToWebview) => window.postMessage(msg, "*");
+  const examples = createExamplesController(send);
+
   (globalThis as { __viewerHost?: HostBridge }).__viewerHost = {
     // The "+" menu offers "COLMAP (zip)": a phone browser can't pick a folder.
     opensArchives: true,
     postMessage(msg: WebviewToHost) {
-      // Only requestAdd (the Scene "+" menu) needs host action; `ready`/`removed`
-      // need none — the demo tracks no scene state — and captures download in-page.
+      if (msg.type === "ready") {
+        examples.onReady();
+        return;
+      }
+      if (msg.type === "itemAdded") {
+        examples.onItemAdded(msg.id);
+        return;
+      }
+      if (msg.type === "removed") {
+        examples.onItemRemoved(msg.id);
+        return;
+      }
       if (msg.type === "requestAdd") {
+        examples.collapse();
         handleAdd(msg.kind).catch((err) => {
           console.error("[demo host]", err);
           const message = err instanceof Error ? err.message : String(err);
-          window.postMessage({ type: "error", message } satisfies HostToWebview, "*");
+          send({ type: "error", message });
         });
       }
     },

@@ -13,6 +13,7 @@ import type {
   PanelName, ShowName, LightParams, MaterialParams, ToneMappingMode, SavedLight,
 } from "../shared/messages";
 import { API_VERSION } from "../shared/messages";
+import { buildSceneManifest, type ManifestItemSource } from "../shared/manifest";
 import { expand, FULL_INTERACTION, FULL_UI, type InteractionConfig, type UiConfig } from "./config";
 import { themeColor } from "./theme";
 import {
@@ -128,8 +129,8 @@ export interface SceneItem {
   light?: LightSettings;
   /** True for a visible light beyond MAX_LIGHTS that does not currently shine. */
   lightDimmed?: boolean;
-  /** A lit splat item's material controls (translucency wrap); undefined for anything else. */
-  material?: { wrap: number };
+  /** A splat item's material controls (`wrap`, `relight`, `native`); undefined for non-splats. */
+  material?: { wrap: number; relight: boolean; native: boolean };
   /** Its physics mode and the modes it can take; null when it cannot take part (tracks, a
    *  sequence). Off by default, but for a breakable object. */
   physics: { mode: PhysicsMode; modes: PhysicsMode[]; shape: boolean } | null;
@@ -283,6 +284,8 @@ export class Viewer {
   onSelect?: (camera: CameraView | null) => void;
   /** Fired after the scene's content or layout changes. */
   onChange?: () => void;
+  /** Fired when a light's parameters change (for hosts persisting lights without rebuilding UI). */
+  onLightsChange?: () => void;
   /** Fired when async content (e.g. an asset) fails to load. */
   onError?: (message: string) => void;
   /** Fired with structured loading progress (`update` null clears task `id`). */
@@ -320,6 +323,8 @@ export class Viewer {
   private readonly interaction: CameraInteraction;
   private altSnappedDuringOrbit = false;
   private orbitButtonDown = false;
+  private orbitMoved = false;
+  private readonly orbitStart = new THREE.Vector2();
   private lastAnimTime = 0;
 
   private layers: SceneLayer[] = [];
@@ -400,6 +405,8 @@ export class Viewer {
   /** Items on their way (expectItem), and those of them removed meanwhile (landed), by id. */
   private readonly pending = new Set<string>();
   private readonly cancelled = new Set<string>();
+  /** Deferred setPlaying intents for temporal items that arrived while still loading (e.g. manifests). */
+  private readonly pendingPlaying = new Map<string, boolean>();
   /** The scene unit asked for (setPhysicsUnit), applied to the physics once the slider settles. */
   private unitWanted = 1;
   private unitTimer?: ReturnType<typeof setTimeout>;
@@ -477,9 +484,15 @@ export class Viewer {
             e.ctrlKey || e.metaKey ? THREE.MOUSE.DOLLY : THREE.MOUSE.ROTATE;
         }
         const isOrbitBtn =
-          (e.button === 0 || e.button === 1) && !e.shiftKey && !e.ctrlKey && !e.metaKey;
+          !this.gizmoPressed &&
+          (e.button === 0 || e.button === 1) &&
+          !e.shiftKey &&
+          !e.ctrlKey &&
+          !e.metaKey;
         this.orbitButtonDown = isOrbitBtn;
-        this.altSnappedDuringOrbit = isOrbitBtn && e.altKey;
+        this.orbitMoved = false;
+        this.orbitStart.set(e.clientX, e.clientY);
+        this.altSnappedDuringOrbit = false;
       },
       true
     );
@@ -496,10 +509,11 @@ export class Viewer {
         this.snapToNearestCardinal();
       }
       this.orbitButtonDown = false;
+      this.orbitMoved = false;
       this.refreshTextures();
     });
     window.addEventListener("keydown", (e) => {
-      if (e.key === "Alt" && this.orbitButtonDown) {
+      if (e.key === "Alt" && this.orbitButtonDown && this.orbitMoved) {
         this.altSnappedDuringOrbit = true;
       }
     });
@@ -513,6 +527,7 @@ export class Viewer {
         this.controls.update();
         this.gizmo.enabled = true;
         this.refreshTextures();
+        this.onChange?.();
         this.requestRender();
       },
       onCancel: (saved) => {
@@ -552,8 +567,13 @@ export class Viewer {
     this.scene.add(this.gizmo.getHelper());
     canvas.addEventListener("pointermove", (e) => {
       this.pointer.set(e.clientX, e.clientY);
-      if (this.orbitButtonDown && e.altKey) {
-        this.altSnappedDuringOrbit = true;
+      if (this.orbitButtonDown && !this.gizmoPressed) {
+        if (!this.orbitMoved && Math.hypot(e.clientX - this.orbitStart.x, e.clientY - this.orbitStart.y) > 5) {
+          this.orbitMoved = true;
+        }
+        if (this.orbitMoved && e.altKey) {
+          this.altSnappedDuringOrbit = true;
+        }
       }
       if (this.placingLight) this.placeLight();
     });
@@ -712,7 +732,7 @@ export class Viewer {
           cameraCount: l instanceof ReconstructionLayer ? l.cameraCount : 0,
           light: l instanceof LightLayer ? { ...l.settings } : undefined,
           lightDimmed: l instanceof LightLayer && l.visible && !shiningLights.has(l) ? true : undefined,
-          material: l instanceof AssetLayer && l.isLit ? { wrap: l.wrap } : undefined,
+          material: this.itemMaterialState(l),
         }));
       })(),
     };
@@ -1026,10 +1046,13 @@ export class Viewer {
     this.requestRender();
   }
 
-  /** Start / stop playback of a temporal item; it wraps at the end. */
+  /** Start / stop playback of a temporal item; it wraps at the end. Works while loading too. */
   setItemPlaying(id: string, playing: boolean): void {
     const layer = this.byId.get(id);
     if (!(layer instanceof TemporalLayer)) {
+      if (this.pending.has(id)) {
+        this.pendingPlaying.set(id, playing);
+      }
       return;
     }
     if (playing && layer.frameCount > 1) {
@@ -1216,10 +1239,16 @@ export class Viewer {
     this.followRun = run;
     this.recentre(run); // a preset starts from rest
     void run.preset(name, (middle) => {
-      const across = this.camera.getWorldDirection(new THREE.Vector3()).cross(this.camera.up).normalize();
+      const cam = this.activeCamera;
+      const forward = cam.getWorldDirection(new THREE.Vector3());
+      const across = forward.clone().cross(cam.up).normalize();
       return [-2, -1, 0, 1, 2].map((i) => {
         const target = middle.clone().addScaledVector(across, (0.1 * i) / this.physics.unit); // 10 cm, in units
-        return new THREE.Ray(this.camera.position.clone(), target.sub(this.camera.position).normalize());
+        if (cam instanceof THREE.OrthographicCamera) {
+          const dist = Math.max(cam.position.distanceTo(middle), 1);
+          return new THREE.Ray(target.clone().addScaledVector(forward, -dist), forward.clone());
+        }
+        return new THREE.Ray(cam.position.clone(), target.sub(cam.position).normalize());
       });
     });
     this.onChange?.(); // the panel's sliders show the preset's glue and shatter
@@ -1427,7 +1456,7 @@ export class Viewer {
 
   /** How fast temporal items play back, in frames per second (shared by all of them). */
   setPlaybackFps(fps: number): void {
-    this.playbackFps = fps;
+    this.playbackFps = Math.max(1, Math.min(60, fps));
   }
 
   setItemVisible(id: string, visible: boolean): void {
@@ -1437,6 +1466,10 @@ export class Viewer {
       this.runOf(layer)?.setEnabled(visible); // a hidden object leaves the World: nothing hits it
     }
     this.attachGizmo();
+    if (layer instanceof LightLayer) {
+      // Refresh "off" badges when >MAX_LIGHTS exist and persist visibility to hosts (VS Code).
+      this.onChange?.();
+    }
     this.requestRender();
   }
 
@@ -1465,6 +1498,9 @@ export class Viewer {
       layer.object.scale.fromArray(patch.scale!.map((v) => Math.max(1e-3, v)));
     }
     this.placed(id, rescaled, false); // no onChange: the field being typed in keeps its focus
+    if (layer instanceof LightLayer) {
+      this.onLightsChange?.(); // persist typed light coordinates to hosts without rebuilding Inspector
+    }
   }
 
   /**
@@ -1518,6 +1554,7 @@ export class Viewer {
     this.onProgress?.(id, "", null);
     const layer = this.byId.get(id);
     if (!layer) {
+      this.pendingPlaying.delete(id);
       if (this.pending.delete(id)) {
         this.cancelled.add(id); // still on its way: it will not enter the scene
         this.onEvent?.({ type: "removed", id });
@@ -1599,7 +1636,12 @@ export class Viewer {
 
   /** Switch how 3DGS assets are drawn; each splat layer rebuilds from its decoded cloud. */
   setSplatMode(mode: SplatRenderMode): void {
+    const changed = mode !== this.assetOpts.splatMode;
     this.setAssetOptions({ splatMode: mode });
+    if (changed) {
+      // Ellipsoids count as meshes (Wireframe toggle visibility in Display -> Show).
+      this.onChange?.();
+    }
   }
 
   /** Step through the 3DGS render modes (the E key), in decreasing fidelity. */
@@ -1718,8 +1760,9 @@ export class Viewer {
     this.adaptivePointSize = on;
   }
 
-  /** Reset the camera controls (field of view + roll) to their defaults. */
+  /** Reset the camera controls (projection, field of view, and roll) to their defaults. */
   resetCamera(): void {
+    this.setProjection("perspective");
     this.setRoll(0);
     this.setFov(DEFAULT_FOV);
   }
@@ -1760,6 +1803,7 @@ export class Viewer {
     if (c.toneMapping !== undefined) this.setToneMapping(c.toneMapping);
     if (c.upright !== undefined) this.setOrientation(c.upright ? "upright" : "raw");
     if (c.splatMode) this.setSplatMode(c.splatMode);
+    if (c.playbackFps !== undefined) this.setPlaybackFps(c.playbackFps);
     const { panels, open, ...rest } = c.ui!;
     this.ui = { ...this.ui, ...rest, ...(panels !== undefined && { panels: panels || [] }) };
     if (open !== undefined) this.onOpenPanel?.(open);
@@ -1801,12 +1845,12 @@ export class Viewer {
     this.requestRender();
   }
 
-  /** Scene-wide ambient lighting strength (mesh environment intensity & material splat ambient). */
+  /** Scene-wide ambient lighting strength (mesh environment intensity & material splat ambient).
+   *  Deliberately skips onChange so dragging the Ambient slider never destroys it mid-drag. */
   setAmbient(value: number): void {
     this.lighting.setAmbient(value);
     this.scene.environmentIntensity = this.lighting.ambient;
     this.requestRender();
-    this.onChange?.();
   }
 
   /** Scene-wide tone mapping applied identically to meshes and material splats. */
@@ -1816,24 +1860,48 @@ export class Viewer {
     this.onChange?.();
   }
 
-  /** Change a light's parameters: the fields given merge in. Not a light: nothing. */
+  /** Change a light's parameters: the fields given merge in. Not a light: nothing.
+   *  Skips onChange (slider/color picker stays live); notifies onLightsChange for host persistence. */
   setLight(id: string, params: LightParams): void {
     const layer = this.byId.get(id);
     if (!(layer instanceof LightLayer)) return;
     layer.set(params);
     this.requestRender();
-    this.onChange?.();
+    this.onLightsChange?.();
   }
 
-  /** Change a lit splat item's material parameters (translucency wrap). Works while loading too. */
+  /** Change a splat item's material parameters (`wrap`, opt-in `relight`). Works on lone assets
+   *  (including while loading) and splat sequences. Only fires onChange when `relight` toggles so
+   *  dragging the Translucency slider never rebuilds the Inspector mid-drag. */
   setMaterial(id: string, params: MaterialParams): void {
     const layer = this.byId.get(id);
-    if (!(layer instanceof AssetLayer)) return;
-    if (params.wrap !== undefined) {
-      layer.setWrap(params.wrap);
+    const targets: AssetLayer[] =
+      layer instanceof AssetLayer
+        ? [layer]
+        : layer instanceof TemporalLayer
+          ? layer.frames.filter((f): f is AssetLayer => f instanceof AssetLayer)
+          : [];
+    if (targets.length === 0) return;
+    for (const t of targets) {
+      if (params.wrap !== undefined) t.setWrap(params.wrap);
+      if (params.relight !== undefined) t.setRelight(params.relight);
     }
     this.requestRender();
-    this.onChange?.();
+    if (params.relight !== undefined) {
+      this.onChange?.();
+    }
+  }
+
+  /** Material inspector state for a splat layer (or splat sequence); undefined for non-splats. */
+  private itemMaterialState(l: SceneLayer): SceneItem["material"] {
+    const asset =
+      l instanceof AssetLayer
+        ? l
+        : l instanceof TemporalLayer && l.drawnFrame instanceof AssetLayer
+          ? l.drawnFrame
+          : undefined;
+    if (!asset || !asset.isSplat) return undefined;
+    return { wrap: asset.wrap, relight: asset.relight, native: asset.isLit };
   }
 
   /** While on (the L key held), the pointer moves a light: the selected one, else the first.
@@ -1929,7 +1997,11 @@ export class Viewer {
           ...(l instanceof LightLayer && {
             light: { color: `#${l.settings.color.toString(16).padStart(6, "0")}`, intensity: l.settings.intensity },
           }),
-          ...(l instanceof AssetLayer && l.isLit && { material: { wrap: l.wrap } }),
+          ...(() => {
+            const mat = this.itemMaterialState(l);
+            if (!mat || (!mat.native && !mat.relight)) return {};
+            return { material: mat.native ? { wrap: mat.wrap } : { wrap: mat.wrap, relight: true } };
+          })(),
         };
       }),
       selected: this.selectedId,
@@ -1950,6 +2022,7 @@ export class Viewer {
         toneMapping: this.lighting.toneMapping,
         upright: this.orientation === "upright",
         splatMode: this.assetOpts.splatMode,
+        playbackFps: this.playbackFps,
         ui: { ...this.ui, panels: [...this.ui.panels] },
         interaction: { ...this.allowed },
       },
@@ -2018,29 +2091,36 @@ export class Viewer {
     this.setProjection(this.projection === "perspective" ? "orthographic" : "perspective");
   }
 
-  /** Update OrbitControls immediately with zero residual damping glide. */
-  private snapControls(): void {
+  /** Flush any pending OrbitControls damping inertia, run `apply` to place the camera,
+   *  then orient OrbitControls cleanly at the new pose with zero residual glide. */
+  private snapControls(apply?: () => void): void {
     const prev = this.controls.enableDamping;
     this.controls.enableDamping = false;
-    this.controls.update();
+    this.controls.update(); // consume & zero any residual _sphericalDelta / _panOffset
+    apply?.();
+    this.controls.update(); // orient camera cleanly at the new pose
     this.controls.enableDamping = prev;
   }
 
   /** Jump to one of Blender's 6 cardinal views (Numpad 1/3/7 and Ctrl+1/3/7). */
   setStandardView(view: StandardView): void {
     const cam = this.activeCamera;
-    const dist = Math.max(cam.position.distanceTo(this.controls.target), 1e-4);
     const dir = standardViewDirection(view);
-    cam.up.set(0, 1, 0);
-    cam.position.copy(this.controls.target).addScaledVector(dir, dist);
+    const wasRolled = this.rollDeg !== 0;
     this.rollDeg = 0;
-    this.snapControls();
+    this.snapControls(() => {
+      const dist = Math.max(cam.position.distanceTo(this.controls.target), 1e-4);
+      cam.up.set(0, 1, 0);
+      cam.position.copy(this.controls.target).addScaledVector(dir, dist);
+    });
     this.refreshTextures();
+    if (wasRolled) this.onChange?.();
     this.requestRender();
   }
 
   /** Snap the current orbit view to the nearest cardinal axis (Alt+orbit). */
   private snapToNearestCardinal(): void {
+    this.snapControls();
     const offset = this.activeCamera.position.clone().sub(this.controls.target);
     if (offset.lengthSq() < 1e-12) return;
     this.setStandardView(nearestCardinalView(offset));
@@ -2049,9 +2129,10 @@ export class Viewer {
   /** Flip 180° to the opposite side of the pivot (Numpad 9). */
   flipView(): void {
     const cam = this.activeCamera;
-    const offset = cam.position.clone().sub(this.controls.target);
-    cam.position.copy(this.controls.target).sub(offset);
-    this.snapControls();
+    this.snapControls(() => {
+      const offset = cam.position.clone().sub(this.controls.target);
+      cam.position.copy(this.controls.target).sub(offset);
+    });
     this.refreshTextures();
     this.requestRender();
   }
@@ -2059,10 +2140,11 @@ export class Viewer {
   /** Step-orbit by 15° increments around the pivot (Numpad 4/6/2/8). */
   stepOrbit(yawSteps: number, pitchSteps: number): void {
     const cam = this.activeCamera;
-    const offset = cam.position.clone().sub(this.controls.target);
-    const next = stepOrbitOffset(offset, yawSteps * STEP_ANGLE_RAD, pitchSteps * STEP_ANGLE_RAD);
-    cam.position.copy(this.controls.target).add(next);
-    this.snapControls();
+    this.snapControls(() => {
+      const offset = cam.position.clone().sub(this.controls.target);
+      const next = stepOrbitOffset(offset, yawSteps * STEP_ANGLE_RAD, pitchSteps * STEP_ANGLE_RAD);
+      cam.position.copy(this.controls.target).add(next);
+    });
     this.refreshTextures();
     this.requestRender();
   }
@@ -2077,16 +2159,17 @@ export class Viewer {
 
   /** Discrete zoom in (+1) or out (-1) (Numpad + / -). */
   stepZoom(dir: 1 | -1): void {
-    if (this.projection === "orthographic") {
-      const factor = dir > 0 ? ZOOM_STEP_FACTOR : 1 / ZOOM_STEP_FACTOR;
-      this.orthoCamera.zoom = Math.max(1e-3, Math.min(1e4, this.orthoCamera.zoom * factor));
-      this.orthoCamera.updateProjectionMatrix();
-    } else {
-      const factor = dir > 0 ? 1 / ZOOM_STEP_FACTOR : ZOOM_STEP_FACTOR;
-      const offset = this.camera.position.clone().sub(this.controls.target).multiplyScalar(factor);
-      this.camera.position.copy(this.controls.target).add(offset);
-    }
-    this.snapControls();
+    this.snapControls(() => {
+      if (this.projection === "orthographic") {
+        const factor = dir > 0 ? ZOOM_STEP_FACTOR : 1 / ZOOM_STEP_FACTOR;
+        this.orthoCamera.zoom = Math.max(1e-3, Math.min(1e4, this.orthoCamera.zoom * factor));
+        this.orthoCamera.updateProjectionMatrix();
+      } else {
+        const factor = dir > 0 ? 1 / ZOOM_STEP_FACTOR : ZOOM_STEP_FACTOR;
+        const offset = this.camera.position.clone().sub(this.controls.target).multiplyScalar(factor);
+        this.camera.position.copy(this.controls.target).add(offset);
+      }
+    });
     this.refreshTextures();
     this.requestRender();
   }
@@ -2106,18 +2189,19 @@ export class Viewer {
     const wMax = new THREE.Vector3().fromArray(world.max);
     const center = wMin.clone().add(wMax).multiplyScalar(0.5);
     const diag = Math.max(wMin.distanceTo(wMax), 1e-3);
-    const cam = this.activeCamera;
-    const dir = cam.position.clone().sub(this.controls.target);
-    if (dir.lengthSq() < 1e-12) dir.set(1, 1, 1);
-    dir.normalize();
-    const dist = (diag * 0.9) / Math.min(1, this.camera.aspect);
-    this.controls.target.copy(center);
-    this.camera.position.copy(center).addScaledVector(dir, dist);
-    this.camera.updateProjectionMatrix();
-    if (this.projection === "orthographic") {
-      syncOrthoFromPerspective(this.orthoCamera, this.camera, center, Math.max(diagonalOf(this.bounds), diag));
-    }
-    this.snapControls();
+    this.snapControls(() => {
+      const cam = this.activeCamera;
+      const dir = cam.position.clone().sub(this.controls.target);
+      if (dir.lengthSq() < 1e-12) dir.set(1, 1, 1);
+      dir.normalize();
+      const dist = (diag * 0.9) / Math.min(1, this.camera.aspect);
+      this.controls.target.copy(center);
+      this.camera.position.copy(center).addScaledVector(dir, dist);
+      this.camera.updateProjectionMatrix();
+      if (this.projection === "orthographic") {
+        syncOrthoFromPerspective(this.orthoCamera, this.camera, center, Math.max(diagonalOf(this.bounds), diag));
+      }
+    });
     this.refreshTextures();
     this.requestRender();
   }
@@ -2165,6 +2249,13 @@ export class Viewer {
     this.layers.push(layer);
     this.byId.set(layer.id, layer);
     this.root.add(layer.object);
+    const wantPlay = this.pendingPlaying.get(layer.id);
+    if (wantPlay !== undefined) {
+      this.pendingPlaying.delete(layer.id);
+      if (wantPlay && layer instanceof TemporalLayer && layer.frameCount > 1) {
+        this.playingLayers.add(layer);
+      }
+    }
     this.onEvent?.({ type: "itemAdded", id: layer.id, label: layer.label });
     this.refreshScene(first);
   }
@@ -2282,23 +2373,46 @@ export class Viewer {
     const diag = wMin.distanceTo(wMax) || 1;
     this.camera.near = diag / 1000;
     this.camera.far = diag * 100;
-    if (this.homeView) {
-      // The home view is in the scene's frame; the root carries the Upright flip.
-      this.camera.position.fromArray(this.homeView.position).applyMatrix4(this.root.matrixWorld);
-      this.controls.target.fromArray(this.homeView.target).applyMatrix4(this.root.matrixWorld);
-    } else {
-      // The FOV is vertical, so a portrait screen (a phone) sees a narrower slice
-      // across: back off by 1/aspect there to keep the scene's width in view too.
-      const off = (diag * 0.6) / Math.min(1, this.camera.aspect);
-      this.camera.position.set(center.x + off, center.y + off, center.z + off);
-      this.controls.target.copy(center);
-    }
-    this.camera.updateProjectionMatrix();
-    if (this.projection === "orthographic") {
-      syncOrthoFromPerspective(this.orthoCamera, this.camera, this.controls.target, diag);
-    }
-    this.controls.update();
+    this.snapControls(() => {
+      if (this.homeView) {
+        // The home view is in the scene's frame; the root carries the Upright flip.
+        this.camera.position.fromArray(this.homeView.position).applyMatrix4(this.root.matrixWorld);
+        this.controls.target.fromArray(this.homeView.target).applyMatrix4(this.root.matrixWorld);
+      } else {
+        // The FOV is vertical, so a portrait screen (a phone) sees a narrower slice
+        // across: back off by 1/aspect there to keep the scene's width in view too.
+        const off = (diag * 0.6) / Math.min(1, this.camera.aspect);
+        this.camera.position.set(center.x + off, center.y + off, center.z + off);
+        this.controls.target.copy(center);
+      }
+      this.camera.updateProjectionMatrix();
+      if (this.projection === "orthographic") {
+        syncOrthoFromPerspective(this.orthoCamera, this.camera, this.controls.target, diag);
+      }
+    });
     this.requestRender();
+  }
+
+  /** Serialize the current scene (assets, lights, transforms, camera, lighting config) as a
+   *  `scene.json` manifest and hand it to `onSaveFile`. */
+  saveManifest(): void {
+    const meta = new Map<string, ManifestItemSource>();
+    for (const l of this.layers) {
+      if (l instanceof TemporalLayer) {
+        meta.set(l.id, {
+          id: l.id,
+          source: l.source,
+          frames: l.frames.map((f) => ({ id: f.id, label: f.label, source: f.source })),
+        });
+      } else {
+        meta.set(l.id, { id: l.id, source: l.source });
+      }
+    }
+    const json = JSON.stringify(buildSceneManifest(this.snapshot(), meta), null, 2) + "\n";
+    const bytes = new TextEncoder().encode(json);
+    let bin = "";
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    this.onSaveFile?.(`data:application/json;base64,${btoa(bin)}`, "scene.json");
   }
 
   /**
