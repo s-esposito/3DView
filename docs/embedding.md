@@ -252,9 +252,11 @@ field left out keeps its value; at startup that is the preset's, else the full U
 | `preset` | `"full"` \| `"presentation"` | `"full"` | applied first, then the other fields. `full`: every panel and control, as in VS Code. `presentation`: a showcase: only the Scene panel, no footer; selecting, editing and physics off; grid, axes and box hidden |
 | `theme` | `"light"` \| `"dark"` \| `"dim"` | `"dark"` | the UI's and viewport's colours |
 | `background` | CSS colour \| `null` | `null` | the viewport's background; `null` = the theme's |
-| `show` | `{ grid, axes, box, points, frustums, images, shaded, wireframe, studio, lightMarkers }`, each boolean | all on but `wireframe` | helpers and display switches |
+| `show` | `{ grid, axes, box, points, frustums, images, shaded, wireframe, studio, lightMarkers, skybox }`, each boolean | all on but `wireframe` and `skybox` | helpers and display switches |
 | `ambient` | number | `0.6` | scene-wide ambient lighting strength (mesh environment intensity & material splat ambient) |
 | `toneMapping` | `"none"` \| `"aces"` | `"none"` | scene-wide tone mapping applied identically to meshes and material splats |
+| `environment` | `"room"` \| `"studio"` \| `"outdoor"` \| `"sunset"` \| `.hdr`/`.exr` URL | `"room"` | procedural IBL preset or equirectangular HDR/EXR environment map (relative URLs in manifests resolve against the manifest URL) |
+| `envRotation` | number (`0`–`360` degrees) | `0` | yaw rotation of the environment map and skybox around the vertical axis |
 | `upright` | boolean | `true` | show +y up (the scene turned 180° about x) or the raw COLMAP frame |
 | `splatMode` | `"splatting"` \| `"ellipsoids"` \| `"points"` | `"splatting"` | how Gaussian splats are drawn |
 | `playbackFps` | number (`1`–`60`) | `10` | playback frame rate for temporal sequences |

@@ -35,6 +35,36 @@ const box3dWasm = {
   },
 };
 
+// Off-main-thread material PLY decoder worker, compiled into a self-contained IIFE string
+// and imported as "material-worker-source" (launched via a `blob:` Worker URL so VS Code
+// CSP `worker-src blob:` allows it and the single-file bundle stays host-agnostic).
+const materialWorkerSource = {
+  name: "material-worker-source",
+  setup(build) {
+    const entry = path.join(__dirname, "src/webview/materialWorker.ts");
+    build.onResolve({ filter: /^material-worker-source$/ }, () => ({
+      path: entry,
+      namespace: "material-worker-source",
+    }));
+    build.onLoad({ filter: /.*/, namespace: "material-worker-source" }, async () => {
+      const result = await esbuild.build({
+        entryPoints: [entry],
+        bundle: true,
+        write: false,
+        platform: "browser",
+        format: "iife",
+        target: "es2020",
+        minify: prod,
+      });
+      return {
+        contents: result.outputFiles[0].text,
+        loader: "text",
+        watchFiles: [entry, path.join(__dirname, "src/webview/materialDecode.ts")],
+      };
+    });
+  },
+};
+
 /** @type {import('esbuild').BuildOptions} */
 const webviewConfig = {
   entryPoints: ["src/webview/main.ts"],
@@ -46,7 +76,7 @@ const webviewConfig = {
   minify: true,
   sourcemap: !prod,
   define,
-  plugins: [box3dWasm],
+  plugins: [box3dWasm, materialWorkerSource],
   // box3d's loader imports node's "module" only when it runs under Node, never here.
   external: ["node:module"],
 };
@@ -85,7 +115,7 @@ function testConfig() {
     // box3d's loader, which a CJS bundle does not have, from the banner below.
     define: { ...define, "import.meta.url": "__importMetaUrl" },
     banner: { js: 'const __importMetaUrl = require("url").pathToFileURL(__filename).href;' },
-    plugins: [box3dWasm],
+    plugins: [box3dWasm, materialWorkerSource],
   };
 }
 

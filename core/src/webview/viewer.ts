@@ -3,19 +3,19 @@
 // rotation implements the raw<->upright-Y-up toggle. The UI drives this via a
 // small imperative API; the Viewer owns all state.
 import * as THREE from "three";
-import { PMREMGenerator, type WebGPURenderer } from "three/webgpu";
+import type { WebGPURenderer } from "three/webgpu";
 import { createRenderer, getGpuCaps } from "@sparkjsdev/radix";
 import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import type {
   CameraView, Bounds, ModelData, AddKind, ViewerConfig, ViewerEvent, ItemType, PhysicsMode, ViewerSnapshot,
-  PanelName, ShowName, LightParams, MaterialParams, ToneMappingMode, PlaybackMode, SavedLight,
+  PanelName, ShowName, LightParams, MaterialParams, ToneMappingMode, PlaybackMode, SavedLight, EnvironmentPreset,
 } from "../shared/messages";
 import { API_VERSION } from "../shared/messages";
 import { buildSceneManifest, type ManifestItemSource } from "../shared/manifest";
 import { expand, FULL_INTERACTION, FULL_UI, type InteractionConfig, type UiConfig } from "./config";
 import { themeColor } from "./theme";
+import { bakeEnvironment, isEnvironmentPreset, type BakedEnvironment } from "./environments";
 import {
   buildGrid,
   cloudColor,
@@ -40,7 +40,7 @@ import {
 import { AssetLayer, loadSplatCloud } from "./assetLayer";
 import { TemporalLayer } from "./temporalLayer";
 import { SplatDrawer } from "./splatDrawer";
-import type { ProgressUpdate } from "./loadingTracker";
+import { fetchBytesWithProgress, type ProgressUpdate } from "./loadingTracker";
 import { MAX_LIGHTS, SceneLighting, threeToneMapping } from "./lighting";
 import { DEFAULT_LIGHT, LightLayer, mergeLight, type LightSettings } from "./lightLayer";
 import { HistoryStack } from "./history";
@@ -177,8 +177,12 @@ export interface ViewerState {
   shaded: boolean;
   studio: boolean;
   lightMarkers: boolean;
+  skybox: boolean;
   ambient: number;
   toneMapping: ToneMappingMode;
+  environment: string;
+  environmentLabel: string;
+  envRotation: number;
   splatMode: SplatRenderMode;
   orientation: Orientation;
   theme: ThemeName;
@@ -376,6 +380,13 @@ export class Viewer {
   // unlit albedo (base color + texture only).
   private shaded = true;
   private lightMarkers = true;
+  private showSkybox = false;
+  private environment: string = "room";
+  private environmentLabel = "Room";
+  private envRotation = 0;
+  private bakedEnv: BakedEnvironment | null = null;
+  private envLoadGen = 0;
+  private pendingEnvBytes: { bytes: Uint8Array; name: string } | null = null;
   // What assets draw: 3DGS render mode + point-track trail/opacity/density.
   private assetOpts: AssetOptions = { ...DEFAULT_ASSET_OPTIONS };
   private orientation: Orientation = "upright";
@@ -656,18 +667,22 @@ export class Viewer {
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.toneMapping = threeToneMapping(this.lighting.toneMapping);
-    // Lighting for lit mesh materials (glTF PBR, PLY/OBJ). The image-based light
-    // is load-bearing, not decoration: without it metalness/roughness maps render
-    // black (metals reflect the environment, not analytic lights). Intensities are
-    // hand-balanced; see CLAUDE.md "PBR meshes need the environment".
-    const pmrem = new PMREMGenerator(renderer);
-    const room = new RoomEnvironment();
-    this.scene.environment = pmrem.fromScene(room, 0.04).texture;
-    this.scene.environmentIntensity = this.lighting.ambient;
-    this.lighting.setEnvironment(this.scene.environment);
-    room.dispose(); // free the room's geometry/materials; PMREM keeps only the cubemap
-    pmrem.dispose();
     this.renderer = renderer;
+    // Lighting for lit mesh materials (glTF PBR, PLY/OBJ) and material splats. The IBL
+    // is load-bearing, not decoration: without it metalness/roughness maps render black.
+    this.scene.environmentIntensity = this.lighting.ambient;
+    this.applyEnvRotation();
+    if (this.pendingEnvBytes) {
+      const { bytes, name } = this.pendingEnvBytes;
+      this.pendingEnvBytes = null;
+      this.applyEnvironmentBytes(bytes, name);
+    } else if (isEnvironmentPreset(this.environment)) {
+      this.applyBakedEnvironment(bakeEnvironment(renderer, this.environment));
+    } else {
+      // Fall back to Room immediately while the custom HDR/EXR URL downloads.
+      this.applyBakedEnvironment(bakeEnvironment(renderer, "room"));
+      void this.loadEnvironmentUrl(this.environment);
+    }
     this.syncSplats(); // a splat may have arrived before the renderer did
     this.animate();
     this.onChange?.(); // the panel shows which backend came up
@@ -688,8 +703,12 @@ export class Viewer {
       shaded: this.shaded,
       studio: this.lighting.studio,
       lightMarkers: this.lightMarkers,
+      skybox: this.showSkybox,
       ambient: this.lighting.ambient,
       toneMapping: this.lighting.toneMapping,
+      environment: this.environment,
+      environmentLabel: this.environmentLabel,
+      envRotation: this.envRotation,
       splatMode: this.assetOpts.splatMode,
       orientation: this.orientation,
       theme: this.themeName,
@@ -1762,6 +1781,10 @@ export class Viewer {
       case "lightMarkers":
         this.lightMarkers = on;
         break;
+      case "skybox":
+        this.showSkybox = on;
+        this.applyBackground();
+        break;
       default:
         this.opts[toggle] = on; // points | frustums
         this.reconstructionLayers().forEach((l) => l.applyOptions(this.opts));
@@ -1921,7 +1944,109 @@ export class Viewer {
     document.body.dataset.viewerTheme = theme;
     // The CSS palette retones via the [data-viewer-theme] vars; re-read the now
     // themed editor background for the 3D viewport (it was read once at init).
-    this.scene.background = this.background ?? themeColor("--vscode-editor-background", 0x1e1e1e);
+    this.applyBackground();
+    this.requestRender();
+  }
+
+  private applyBackground(): void {
+    if (this.showSkybox && this.bakedEnv) {
+      this.scene.background = this.bakedEnv.background;
+      this.scene.backgroundBlurriness = this.bakedEnv.isPmremBackground ? 0.08 : 0;
+    } else {
+      this.scene.background = this.background ?? themeColor("--vscode-editor-background", 0x1e1e1e);
+      this.scene.backgroundBlurriness = 0;
+    }
+  }
+
+  private applyEnvRotation(): void {
+    const rad = THREE.MathUtils.degToRad(this.envRotation);
+    this.scene.environmentRotation.set(0, rad, 0);
+    this.scene.backgroundRotation.set(0, rad, 0);
+    this.lighting.setEnvironmentRotation(rad);
+  }
+
+  private applyBakedEnvironment(next: BakedEnvironment): void {
+    const prev = this.bakedEnv;
+    this.bakedEnv = next;
+    this.scene.environment = next.envMap;
+    this.lighting.setEnvironment(next.envMap);
+    this.applyBackground();
+    prev?.dispose();
+    this.requestRender();
+  }
+
+  private applyEnvironmentBytes(bytes: Uint8Array, name: string): void {
+    if (!this.renderer) {
+      this.pendingEnvBytes = { bytes, name };
+      return;
+    }
+    try {
+      this.applyBakedEnvironment(bakeEnvironment(this.renderer, { bytes, name }));
+      this.onChange?.();
+    } catch (err) {
+      this.onError?.(`Environment "${name}": ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  private async loadEnvironmentUrl(url: string): Promise<void> {
+    const gen = ++this.envLoadGen;
+    const cleanName = url.startsWith("blob:")
+      ? "Custom HDRI"
+      : decodeURIComponent(url.split("?")[0].split("/").filter(Boolean).pop() || "HDRI");
+    this.onProgress?.("env", cleanName, { phase: "Downloading", fraction: null });
+    try {
+      const bytes = await fetchBytesWithProgress(url, (u) => {
+        if (gen === this.envLoadGen) this.onProgress?.("env", cleanName, u);
+      });
+      if (gen !== this.envLoadGen) return;
+      this.onProgress?.("env", cleanName, { phase: "Filtering IBL", fraction: null });
+      this.applyEnvironmentBytes(bytes, cleanName);
+    } catch (err) {
+      if (gen === this.envLoadGen) {
+        this.onError?.(`Environment "${cleanName}": ${err instanceof Error ? err.message : String(err)}`);
+      }
+    } finally {
+      if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+      if (gen === this.envLoadGen) this.onProgress?.("env", "", null);
+    }
+  }
+
+  /** Switch the scene environment map: a built-in procedural preset ("room" | "studio" |
+   *  "outdoor" | "sunset") or an equirectangular `.hdr`/`.exr` URL. */
+  setEnvironment(env: EnvironmentPreset | string): void {
+    this.pendingEnvBytes = null;
+    this.envLoadGen++;
+    this.environment = env;
+    if (isEnvironmentPreset(env)) {
+      this.environmentLabel = env[0].toUpperCase() + env.slice(1);
+      if (this.renderer) {
+        this.applyBakedEnvironment(bakeEnvironment(this.renderer, env));
+      }
+      this.onChange?.();
+      return;
+    }
+    this.environmentLabel = env.startsWith("blob:")
+      ? "Custom HDRI"
+      : decodeURIComponent(env.split("?")[0].split("/").filter(Boolean).pop() || "Custom HDRI");
+    this.onChange?.();
+    if (this.renderer) {
+      void this.loadEnvironmentUrl(env);
+    }
+  }
+
+  /** Load an environment map directly from local `.hdr`/`.exr` bytes (Display file picker). */
+  setEnvironmentBytes(bytes: Uint8Array, name: string): void {
+    this.envLoadGen++;
+    this.environment = name;
+    this.environmentLabel = name;
+    this.applyEnvironmentBytes(bytes, name);
+  }
+
+  /** Rotate the environment map and skybox around Y, in degrees (0–360).
+   *  Skips onChange so dragging the slider never rebuilds the Display panel mid-drag. */
+  setEnvRotation(deg: number): void {
+    this.envRotation = ((deg % 360) + 360) % 360;
+    this.applyEnvRotation();
     this.requestRender();
   }
 
@@ -1940,6 +2065,8 @@ export class Viewer {
     }
     if (c.ambient !== undefined) this.setAmbient(c.ambient);
     if (c.toneMapping !== undefined) this.setToneMapping(c.toneMapping);
+    if (c.environment !== undefined) this.setEnvironment(c.environment);
+    if (c.envRotation !== undefined) this.setEnvRotation(c.envRotation);
     if (c.upright !== undefined) this.setOrientation(c.upright ? "upright" : "raw");
     if (c.splatMode) this.setSplatMode(c.splatMode);
     if (c.playbackFps !== undefined) this.setPlaybackFps(c.playbackFps);
@@ -2246,10 +2373,12 @@ export class Viewer {
         show: {
           grid: this.showGrid, axes: this.showAxes, box: this.opts.box, points: this.opts.points,
           frustums: this.opts.frustums, images: this.opts.images, shaded: this.shaded, wireframe: this.wireframe,
-          studio: this.lighting.studio, lightMarkers: this.lightMarkers,
+          studio: this.lighting.studio, lightMarkers: this.lightMarkers, skybox: this.showSkybox,
         },
         ambient: this.lighting.ambient,
         toneMapping: this.lighting.toneMapping,
+        environment: this.environment,
+        envRotation: this.envRotation,
         upright: this.orientation === "upright",
         splatMode: this.assetOpts.splatMode,
         playbackFps: this.playbackFps,
