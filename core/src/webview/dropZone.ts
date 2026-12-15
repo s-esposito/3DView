@@ -96,6 +96,19 @@ export function installDropZone(
   });
 }
 
+const ENV_EXTS = ["hdr", "exr"];
+
+function handleDroppedFiles(files: DroppedFile[], onContent: (msg: HostToWebview) => void): void {
+  const envFiles = files.filter((f) => ENV_EXTS.includes(extOf(f.path)));
+  const rest = files.filter((f) => !ENV_EXTS.includes(extOf(f.path)));
+  if (envFiles.length > 0) {
+    const env = envFiles[0].file;
+    onContent({ type: "configure", environment: URL.createObjectURL(env) });
+    if (rest.length === 0) return;
+  }
+  onContent(buildContent(rest));
+}
+
 /** A drag we might be able to open: it carries file bytes ("Files"), or — where the
  *  host opens paths — the URIs of files it could open for us. Neither payload is
  *  readable mid-drag, the types list is all a dragover gets, so this is what the
@@ -123,7 +136,7 @@ async function handleDrop(
       if (manifestMsgs) {
         manifestMsgs.forEach(onContent);
       } else {
-        onContent(buildContent(files));
+        handleDroppedFiles(files, onContent);
       }
     } else if (onUris && uris.length > 0) {
       // No bytes, but the host owns paths. It reports its own progress and its own
@@ -267,7 +280,7 @@ function buildContent(files: DroppedFile[]): HostToWebview {
     };
   }
   throw new Error(
-    `Unrecognized drop — expected a COLMAP folder (cameras/images/points3D) or an asset file (${ASSET_EXTS.map((e) => `.${e}`).join(" / ")}).`
+    `Unrecognized drop — expected a COLMAP folder (cameras/images/points3D), an HDRI (.hdr / .exr), or an asset file (${ASSET_EXTS.map((e) => `.${e}`).join(" / ")}).`
   );
 }
 
@@ -320,7 +333,7 @@ function buildOverlay(): HTMLElement {
   overlay.className = "viewer-drop";
   const inner = document.createElement("div");
   inner.className = "viewer-drop-inner";
-  inner.textContent = "Drop a reconstruction, asset, or scene.json to add it to the scene";
+  inner.textContent = "Drop a reconstruction, asset, .hdr/.exr, or scene.json";
   overlay.append(inner);
   return overlay;
 }

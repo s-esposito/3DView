@@ -144,13 +144,24 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          icosphere per Gaussian, opacity- and budget-culled), or "points"
                          (centers only). Plain 3DGS decodes via Spark WASM into packed
                          (Radix's packed layout is Spark's byte for byte); material PLYs
-                         (hasMaterial(): roughness or metallic) decode in a single pass
-                         via readMaterial() through Radix's PLY reader ("ext" layout) plus
-                         a local SUBSURFACE bundle (unorm8 weight from optional float
-                         `sss`, skipping Spark). Only finite count & AABB are scanned
+                         (hasMaterial(): roughness or metallic) decode off the main thread
+                         in a `blob:` Web Worker (`materialWorker.ts` + `materialDecode.ts`,
+                         inlined via `core/esbuild.js` `material-worker-source`, zero-copy
+                         `ArrayData.toTransferable()` transfer; in-process fallback under
+                         Node tests) in a single pass through Radix's PLY reader ("ext"
+                         layout) plus a local SUBSURFACE bundle (unorm8 weight from optional
+                         float `sss`, skipping Spark). Only finite count & AABB are scanned
                          eagerly; CPU arrays materialize lazily via unpackSplatCloud()
                          only for ellipsoids, points, or physics collision geometry.
                          SplatObject.lit flags material splats for SceneLighting
+    materialDecode.ts    Pure material PLY decoder (`hasMaterial`, `readMaterial`, `SUBSURFACE`,
+                         `scanExtBounds`, `decodeMaterialSync`), zero Three.js/DOM imports
+    materialWorker.ts    Self-contained `blob:` Web Worker wrapping `decodeMaterialSync` with
+                         zero-copy `ArrayData.toTransferable()` round-trip
+    environments.ts      Procedural environment presets (`room`, `studio`, `outdoor`, `sunset`)
+                         + magic-byte `.hdr` (HDRLoader) / `.exr` (EXRLoader) equirectangular
+                         loader baked via PMREMGenerator for shared mesh + splat IBL and
+                         optional `show.skybox` backdrop
     tracks.ts            3D point tracks: decodeTracks() picks (steps, tracks, 3)
                          arrays + their visibility masks out of a NumPy archive,
                          buildTrackLines() draws one polyline per track in a single

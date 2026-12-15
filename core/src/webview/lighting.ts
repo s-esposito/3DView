@@ -113,6 +113,9 @@ export class SceneLighting {
   private readonly envTexelHeight = uniform(1);
   private readonly envMaxMip = uniform(4);
   private readonly envMaxSize = uniform(16);
+  /** cos/sin of environment yaw rotation (matching Three's materialEnvRotation = R_y(-yaw)). */
+  private readonly envYawCos = uniform(1);
+  private readonly envYawSin = uniform(0);
 
   /** Lit splats' source (material PLYs): one program for every native material object. */
   readonly generator: SplatGenerator<LitSplatData>;
@@ -236,6 +239,12 @@ export class SceneLighting {
     if (renderer) {
       renderer.toneMapping = threeToneMapping(mode);
     }
+  }
+
+  /** Set the environment yaw rotation in radians (matches Three's `scene.environmentRotation.y`). */
+  setEnvironmentRotation(radians: number): void {
+    this.envYawCos.value = Math.cos(radians);
+    this.envYawSin.value = Math.sin(radians);
   }
 
   /** Bind the scene's PMREM environment texture (the same one meshes reflect) to material splats. */
@@ -415,9 +424,14 @@ export class SceneLighting {
             };
 
             const samplePmrem = (dirWorld: TslNode, rIn: TslNode) => {
-              // PMREMGenerator renders into a render target with inverted Y.
+              // PMREMGenerator renders into a render target with inverted Y; rotate by R_y(-yaw)
+              // to match Three's `materialEnvRotation.mul(vec3(x, -y, z))` in PMREMNode.js.
               const dw = vec3(dirWorld);
-              const d = vec3(dw.x, dw.y.negate(), dw.z);
+              const d = vec3(
+                dw.x.mul(this.envYawCos).sub(dw.z.mul(this.envYawSin)),
+                dw.y.negate(),
+                dw.x.mul(this.envYawSin).add(dw.z.mul(this.envYawCos))
+              );
               // Three.js roughnessToMip piecewise curve.
               const mip0 = float(1.0).sub(rIn).mul(5.0).add(-2.0); // [0.8, 1.0] -> [-1, -2]
               const mip1 = float(0.8).sub(rIn).mul(7.5).add(-1.0); // [0.4, 0.8] -> [2, -1]
@@ -443,7 +457,12 @@ export class SceneLighting {
             const R = rRaw.div(sqrt(max(dot(rRaw, rRaw), float(1e-12))));
             const envSpec = samplePmrem(R, rough);
             // roughness = 1.0 maps directly to mip = -2 (mipF = 0): single texture fetch.
-            const envDiff = sampleCubeUvMip(vec3(N.x, N.y.negate(), N.z), float(-2));
+            const envDiffDir = vec3(
+              N.x.mul(this.envYawCos).sub(N.z.mul(this.envYawSin)),
+              N.y.negate(),
+              N.x.mul(this.envYawSin).add(N.z.mul(this.envYawCos))
+            );
+            const envDiff = sampleCubeUvMip(envDiffDir, float(-2));
             // Karis analytic DFG + multiscattering energy conservation (matching Three's PhysicalLightingModel).
             const dfgR = rough.mul(vec4(-1, -0.0275, -0.572, 0.022)).add(vec4(1, 0.0425, 1.04, -0.04));
             const a004 = min(dfgR.x.mul(dfgR.x), exp2(ndv.mul(-9.28))).mul(dfgR.x).add(dfgR.y);

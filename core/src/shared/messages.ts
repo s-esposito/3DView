@@ -211,8 +211,12 @@ export interface SetTransformMsg {
 /** The panels the icon rail can open. */
 export type PanelName = "scene" | "display" | "physics" | "capture";
 
+/** Built-in procedural environment presets (0 KB bundle overhead, works offline). */
+export const ENVIRONMENT_PRESETS = ["room", "studio", "outdoor", "sunset"] as const;
+export type EnvironmentPreset = (typeof ENVIRONMENT_PRESETS)[number];
+
 /** A helper or display switch (the Display panel's Show / Lighting / Meshes toggles). */
-export type ShowName = "grid" | "axes" | "box" | "points" | "frustums" | "images" | "shaded" | "wireframe" | "studio" | "lightMarkers";
+export type ShowName = "grid" | "axes" | "box" | "points" | "frustums" | "images" | "shaded" | "wireframe" | "studio" | "lightMarkers" | "skybox";
 
 /** Scene-wide tone mapping applied identically to meshes and material splats. */
 export type ToneMappingMode = "none" | "aces";
@@ -241,6 +245,11 @@ export interface ViewerConfig {
   ambient?: number;
   /** Scene-wide tone mapping ("none" default for v2.0.2 parity, or "aces"). */
   toneMapping?: ToneMappingMode;
+  /** Environment map lighting meshes and material splats: a built-in preset ("room" default,
+   *  "studio", "outdoor", "sunset") or a URL to an equirectangular `.hdr` / `.exr` file. */
+  environment?: EnvironmentPreset | string;
+  /** Yaw rotation of the environment map and skybox, in degrees (0–360, default 0). */
+  envRotation?: number;
   /** Show the scene Y-up (true, the default) or in its raw COLMAP frame (+y down). */
   upright?: boolean;
   /** How 3D Gaussian splats are drawn. */

@@ -1,6 +1,7 @@
 // Pure serializer turning a ViewerSnapshot (+ per-item source hints) into a
 // replayable `scene.json` manifest (parseManifest-compatible, embed.html?manifest=...).
 import type { AddAssetMsg, AddGroupMsg, HostToWebview, LoadColmapMsg, ViewerSnapshot } from "./messages";
+import { ENVIRONMENT_PRESETS } from "./messages";
 import { parseManifest } from "../embed/items";
 
 const basename = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? "";
@@ -60,6 +61,12 @@ export function resolveDroppedManifest(
         members: m.members.map((member) => rewrite(member) as AddGroupMsg["members"][number]),
       };
     }
+    if (m.type === "configure" && typeof m.environment === "string") {
+      if (!(ENVIRONMENT_PRESETS as readonly string[]).includes(m.environment)) {
+        return { ...m, environment: mapUri(m.environment) };
+      }
+      return m;
+    }
     return m;
   };
 
@@ -117,6 +124,14 @@ export function buildSceneManifest(
     show: { ...cfg.show },
     ambient: round(cfg.ambient ?? 0.6),
     toneMapping: cfg.toneMapping,
+    ...(cfg.environment && cfg.environment !== "room"
+      ? {
+          environment: (ENVIRONMENT_PRESETS as readonly string[]).includes(cfg.environment)
+            ? cfg.environment
+            : portableUri(cfg.environment, "environment.hdr").uri,
+        }
+      : {}),
+    ...(cfg.envRotation ? { envRotation: round(cfg.envRotation) } : {}),
     upright: cfg.upright,
     splatMode: cfg.splatMode,
     ...(hasSequence && cfg.playbackFps !== undefined ? { playbackFps: cfg.playbackFps } : {}),

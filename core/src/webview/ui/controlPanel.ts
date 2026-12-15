@@ -6,7 +6,9 @@
 // the Viewer: they read `getState()` to render and call Viewer setters on interaction; the
 // Viewer owns all state.
 import type { Viewer, ViewerState, SceneItem, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
-import type { LightKind, LightParams, PanelName, PlaybackMode, ToneMappingMode } from "../../shared/messages";
+import type { EnvironmentPreset, LightKind, LightParams, PanelName, PlaybackMode, ToneMappingMode } from "../../shared/messages";
+import { ENVIRONMENT_PRESETS } from "../../shared/messages";
+import { isEnvironmentPreset } from "../environments";
 import { DEFAULT_LIGHT, type LightSettings } from "../lightLayer";
 import { DEFAULT_AMBIENT, TONE_MAPPING_MODES } from "../lighting";
 import type { PhysicsPreset } from "../physics/run";
@@ -334,6 +336,57 @@ export class ControlPanel {
       );
       lighting.append(markersCb);
     }
+    const skyboxCb = checkbox(
+      "Show skybox",
+      s.skybox,
+      (v) => this.viewer.setGlobal("skybox", v),
+      "Display the active environment map as the viewport background instead of a solid color."
+    );
+    lighting.append(skyboxCb);
+
+    const envCopy: Record<EnvironmentPreset, { label: string; title: string }> = {
+      room: { label: "Room", title: "Balanced neutral room (default)" },
+      studio: { label: "Studio", title: "Photographic softbox rig on dark cyclorama" },
+      outdoor: { label: "Day", title: "Clear blue sky with overhead sun" },
+      sunset: { label: "Sunset", title: "Warm golden-hour horizon with cool twilight fill" },
+    };
+    const activePreset = isEnvironmentPreset(s.environment) ? s.environment : ("" as EnvironmentPreset);
+    const envRow = choiceRow(
+      ENVIRONMENT_PRESETS.map((value) => ({ value, ...envCopy[value] })),
+      activePreset,
+      (p) => this.viewer.setEnvironment(p)
+    );
+    const envTitle = document.createElement("div");
+    envTitle.className = "viewer-action-label";
+    const envTitleText = document.createElement("span");
+    envTitleText.className = "viewer-slider-label-text";
+    envTitleText.textContent = isEnvironmentPreset(s.environment)
+      ? "Environment"
+      : `Environment · ${s.environmentLabel}`;
+    envTitle.append(
+      envTitleText,
+      infoTip("Image-based lighting (IBL) reflected by meshes and material splats. Pick a preset or load any .hdr / .exr map.")
+    );
+    const hdriInput = document.createElement("input");
+    hdriInput.type = "file";
+    hdriInput.accept = ".hdr,.exr";
+    hdriInput.style.display = "none";
+    hdriInput.addEventListener("change", () => {
+      const file = hdriInput.files?.[0];
+      if (!file) return;
+      void file.arrayBuffer().then((buf) => this.viewer.setEnvironmentBytes(new Uint8Array(buf), file.name));
+    });
+    const hdriBtn = button(
+      isEnvironmentPreset(s.environment) ? "Load .hdr / .exr…" : `Replace HDRI (${s.environmentLabel})…`,
+      () => hdriInput.click(),
+      true
+    );
+    hdriBtn.style.marginTop = "0";
+    const envRotSlider = slider("Env rotation", 0, 360, 1, s.envRotation, (v) => this.viewer.setEnvRotation(v), {
+      format: (v) => `${Math.round(v)}°`,
+      reset: 0,
+      info: "Rotates the environment IBL and skybox around the vertical axis.",
+    });
     const ambientSlider = slider("Ambient", 0, 2, 0.05, s.ambient, (v) => this.viewer.setAmbient(v), {
       reset: DEFAULT_AMBIENT,
       info: "Environment IBL strength for reflections and fill light across meshes and material splats.",
@@ -349,7 +402,7 @@ export class ControlPanel {
       ),
       "Maps bright HDR lighting into screen colors. None clips directly at 1.0; ACES rolls off highlights smoothly."
     );
-    body.append(section("Lighting", [lighting, ambientSlider, tmRow]));
+    body.append(section("Lighting", [lighting, ambientSlider, envTitle, envRow, hdriBtn, hdriInput, envRotSlider, tmRow]));
 
     // Gaussians — how 3DGS assets are drawn; only when the scene holds one.
     if (s.hasSplat) {

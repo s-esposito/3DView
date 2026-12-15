@@ -18,10 +18,12 @@ function baseSnapshot(overrides: Partial<ViewerSnapshot> = {}): ViewerSnapshot {
       background: null,
       show: {
         grid: false, axes: false, box: false, points: true, frustums: true,
-        images: true, shaded: true, wireframe: false, studio: false, lightMarkers: true,
+        images: true, shaded: true, wireframe: false, studio: false, lightMarkers: true, skybox: false,
       },
       ambient: 0.25,
       toneMapping: "aces",
+      environment: "sunset",
+      envRotation: 120,
       upright: true,
       splatMode: "splatting",
       playbackFps: 24,
@@ -119,7 +121,7 @@ test("buildSceneManifest emits valid scene.json that round-trips through parseMa
 
   // Round-trip through parseManifest to prove every emitted message is allowlisted and valid.
   const parsed = parseManifest(manifest, "https://example.org/demo/scene.json");
-  assert.ok(parsed.some((m) => m.type === "configure" && m.toneMapping === "aces" && m.playbackFps === 24));
+  assert.ok(parsed.some((m) => m.type === "configure" && m.toneMapping === "aces" && m.playbackFps === 24 && m.environment === "sunset" && m.envRotation === 120));
   assert.ok(parsed.some((m) => m.type === "setView" && m.position[0] === 1.23457));
   assert.ok(parsed.some((m) => m.type === "addAsset" && m.id === "bust" && m.asset.uri === "https://example.org/demo/bust.ply"));
   assert.ok(parsed.some((m) => m.type === "addAsset" && m.id === "splat-relit" && m.asset.uri === "https://cdn.example.com/plain.ply"));
