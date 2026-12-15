@@ -18,7 +18,7 @@ function baseSnapshot(overrides: Partial<ViewerSnapshot> = {}): ViewerSnapshot {
       background: null,
       show: {
         grid: false, axes: false, box: false, points: true, frustums: true,
-        images: true, shaded: true, wireframe: false, studio: false,
+        images: true, shaded: true, wireframe: false, studio: false, lightMarkers: true,
       },
       ambient: 0.25,
       toneMapping: "aces",

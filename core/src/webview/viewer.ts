@@ -175,6 +175,7 @@ export interface ViewerState {
   wireframe: boolean;
   shaded: boolean;
   studio: boolean;
+  lightMarkers: boolean;
   ambient: number;
   toneMapping: ToneMappingMode;
   splatMode: SplatRenderMode;
@@ -202,6 +203,7 @@ export interface ViewerState {
   /** Whether the scene currently draws any triangle meshes (mesh assets or splats in ellipsoids mode). */
   hasMeshes: boolean;
   hasSplat: boolean;
+  hasLights: boolean;
   /** Whether any asset is a bare point cloud, so the "Point size" slider applies
    *  even in a scene with no reconstruction. */
   hasPointCloud: boolean;
@@ -368,6 +370,7 @@ export class Viewer {
   // Meshes are lit/shaded by default (GLB PBR, etc.); turning "Shaded" off shows
   // unlit albedo (base color + texture only).
   private shaded = true;
+  private lightMarkers = true;
   // What assets draw: 3DGS render mode + point-track trail/opacity/density.
   private assetOpts: AssetOptions = { ...DEFAULT_ASSET_OPTIONS };
   private orientation: Orientation = "upright";
@@ -664,6 +667,7 @@ export class Viewer {
       wireframe: this.wireframe,
       shaded: this.shaded,
       studio: this.lighting.studio,
+      lightMarkers: this.lightMarkers,
       ambient: this.lighting.ambient,
       toneMapping: this.lighting.toneMapping,
       splatMode: this.assetOpts.splatMode,
@@ -685,6 +689,7 @@ export class Viewer {
         (l) => l.type === "mesh" || (l.isSplat && this.assetOpts.splatMode === "ellipsoids")
       ),
       hasSplat: this.assetLayers().some((l) => l.isSplat),
+      hasLights: this.lightLayers().length > 0,
       hasPointCloud: this.assetLayers().some((l) => l.isPointCloud),
       trackSteps,
       trackTrail: Math.min(this.assetOpts.trackTrail, trackSteps),
@@ -1436,6 +1441,7 @@ export class Viewer {
       const chunked = l instanceof AssetLayer && l.physics ? l.physics : undefined;
       const local = chunked ? chunked.extent() : l.bounds();
       if (!l.visible || !local) return [];
+      if (l instanceof LightLayer && !this.lightMarkers) return [];
       // A dynamic rigid item is drawn through its body's holder; its bounds move with it.
       const frame = this.rigid.get(l.id)?.holder ?? l.object;
       frame.updateWorldMatrix(true, false);
@@ -1656,6 +1662,9 @@ export class Viewer {
         break;
       case "studio":
         this.lighting.setStudio(on);
+        break;
+      case "lightMarkers":
+        this.lightMarkers = on;
         break;
       default:
         this.opts[toggle] = on; // points | frustums
@@ -1991,7 +2000,7 @@ export class Viewer {
       if (l instanceof LightLayer) lights.push(l);
     }
     const { center } = this.sceneSphere();
-    this.lighting.update(lights, center, live);
+    this.lighting.update(lights, center, live && this.lightMarkers);
   }
 
   /** Current scene lights in replayable form (for hosts with syncsLights, e.g. VS Code). */
@@ -2051,7 +2060,7 @@ export class Viewer {
         show: {
           grid: this.showGrid, axes: this.showAxes, box: this.opts.box, points: this.opts.points,
           frustums: this.opts.frustums, images: this.opts.images, shaded: this.shaded, wireframe: this.wireframe,
-          studio: this.lighting.studio,
+          studio: this.lighting.studio, lightMarkers: this.lightMarkers,
         },
         ambient: this.lighting.ambient,
         toneMapping: this.lighting.toneMapping,

@@ -252,7 +252,7 @@ field left out keeps its value; at startup that is the preset's, else the full U
 | `preset` | `"full"` \| `"presentation"` | `"full"` | applied first, then the other fields. `full`: every panel and control, as in VS Code. `presentation`: a showcase: only the Scene panel, no footer; selecting, editing and physics off; grid, axes and box hidden |
 | `theme` | `"light"` \| `"dark"` \| `"dim"` | `"dark"` | the UI's and viewport's colours |
 | `background` | CSS colour \| `null` | `null` | the viewport's background; `null` = the theme's |
-| `show` | `{ grid, axes, box, points, frustums, images, shaded, wireframe, studio }`, each boolean | all on but `wireframe` | helpers and display switches |
+| `show` | `{ grid, axes, box, points, frustums, images, shaded, wireframe, studio, lightMarkers }`, each boolean | all on but `wireframe` | helpers and display switches |
 | `ambient` | number | `0.6` | scene-wide ambient lighting strength (mesh environment intensity & material splat ambient) |
 | `toneMapping` | `"none"` \| `"aces"` | `"none"` | scene-wide tone mapping applied identically to meshes and material splats |
 | `upright` | boolean | `true` | show +y up (the scene turned 180° about x) or the raw COLMAP frame |

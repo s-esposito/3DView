@@ -1,195 +1,118 @@
 # 3DView
 
-A viewer for **COLMAP reconstructions**, **3D meshes**, **point clouds**, **3D
-Gaussian splats** and **3D point tracks** — a colored point cloud, camera frustums
-with the source images, glTF/OBJ/PLY meshes, 3DGS splats
-(`.ply`/`.splat`/`.spz`/`.ksplat`) and tracked trajectories, all in one interactive
-Three.js scene. It runs as a **VS Code extension**, a **PyCharm / JetBrains plugin**
-and a **browser demo**, over one shared core.
+An interactive **WebGPU / WebGL2** 3D viewer for **COLMAP reconstructions**, **3D Gaussian splats (3DGS & 4DGS)**, **meshes**, **point clouds**, **3D point tracks**, and **breakable 3DGS physics** — all composable in one scene. Runs as a **web app**, a **VS Code extension**, a **PyCharm / JetBrains plugin**, and an **embeddable iframe / JS SDK**, powered by one shared Three.js core.
 
-**🌐 [Try the web demo](https://s-esposito.github.io/3DView/)** — load your own COLMAP models, meshes, and 3DGS splats in the browser (no install required). It works on phones too, and can be installed to the home screen as an app.
+**[Live Web Demo](https://s-esposito.github.io/3DView/)** · **[VS Code Releases](https://github.com/s-esposito/3DView/releases)** · **[Embedding Reference](https://s-esposito.github.io/3DView/v2/embedding.md)**
 
-### Interactive Demos
+---
+
+## Interactive Demos
+
+Click any scene below to open it live in the browser (no install required):
 
 | [![Relit Marble Bust](docs/teasers/bust.jpg)](https://s-esposito.github.io/3DView/?example=bust)<br>**[Relit Marble Bust](https://s-esposito.github.io/3DView/?example=bust)** — Material 3DGS (`roughness` + `sss`), ACES, movable warm/cool lights | [![Garden (COLMAP)](docs/teasers/garden.jpg)](https://s-esposito.github.io/3DView/?example=garden)<br>**[Garden (COLMAP)](https://s-esposito.github.io/3DView/?example=garden)** — 185 SfM camera frustums, sparse cloud, click-frustum POV |
 | :---: | :---: |
-| [![Breakable Sloth](docs/teasers/sloth.jpg)](https://s-esposito.github.io/3DView/?example=sloth)<br>**[Breakable Sloth](https://s-esposito.github.io/3DView/?example=sloth)** — Interactive 3DGS physics (Drop, Shoot, Blast) | [![4D Basketball](docs/teasers/basketball.jpg)](https://s-esposito.github.io/3DView/?example=basketball)<br>**[4D Basketball](https://s-esposito.github.io/3DView/?example=basketball)** — Dynamic 4DGS sequence with timeline playback & opt-in relighting |
+| [![Breakable Sloth](docs/teasers/sloth.jpg)](https://s-esposito.github.io/3DView/?example=sloth)<br>**[Breakable Sloth](https://s-esposito.github.io/3DView/?example=sloth)** — Interactive 3DGS physics (Shoot, Blast, Drop) | [![4D Basketball](docs/teasers/basketball.jpg)](https://s-esposito.github.io/3DView/?example=basketball)<br>**[4D Basketball](https://s-esposito.github.io/3DView/?example=basketball)** — Dynamic 4DGS `.spz` sequence with bounce playback & opt-in relighting |
 
-![3DView](imgs/teaser.png)
+---
 
-## Features
+## Quick Start & Install
 
-- **COLMAP point clouds + camera poses** (`.bin` / `.txt`), with each image
-  textured onto its frustum. Click a frustum to fly to that camera's viewpoint.
-- **Assets** — meshes (`.glb` / `.gltf` / `.obj` / `.ply`, **shaded** with their
-  glTF/GLB materials and textures by default, with optional unlit-albedo and
-  wireframe modes), **point clouds** (`.ply`), and **3D Gaussian Splatting** files
-  (`.ply` / `.splat` / `.spz` / `.ksplat`, loaded via [Spark](https://sparkjs.dev)).
-  A `.ply` is auto-detected as a mesh, a point cloud or a splat, including the
-  PlayCanvas / SuperSplat **compressed** flavour. Three render modes in the **Gaussians** section
-  of the **Display** panel: **Splats** (default) — true Gaussian splatting through Spark's
-  renderer, sorted per viewpoint with spherical harmonics; **Ellipsoids** — each
-  Gaussian as a solid oriented ellipsoid, to see the primitives as data; and
-  **Points** — bare centers, the cheap fallback for huge scenes.
-  **Relighting**: a splat `.ply` that carries a material per Gaussian (`roughness` and/or
-  `metallic` beside its normal `nx ny nz`, and optionally a subsurface weight `sss`) is
-  shaded by the scene's **Studio lights**, **environment reflections**, and **point lights**
-  alike (with **Ambient** and **Tone mapping** in Display → **Lighting**), its colours taken as
-  albedo. A light is a scene item like any other (moved with its gizmo,
-  hidden, renamed, removed) and illuminates meshes, ellipsoids, and material splats; "+" → **Light** adds one, its Inspector sets its colour and
-  intensity, a lit splat's Inspector sets **Translucency** (`wrap`), and holding **L** moves the selected light to the pointer. Any **plain 3DGS** asset (or 4DGS sequence) can also enable **Relight** in its Inspector to shade against the same lights and environment IBL using each Gaussian's thinnest axis as its surface normal. Per Gaussian, no shadows yet.
-  A point cloud that carries no colors of its own is drawn in a color from a shared
-  palette — a different one per scene item, so several clouds stay tellable apart —
-  and the **Point size** slider sizes every cloud in the scene, COLMAP's included.
-- **3D point tracks** (`.npz` / `.npy`) — trajectories a tracker followed over time,
-  drawn as one colored polyline per point, with the trail breaking wherever a point
-  is occluded. Sliders control the **trail** (how many time steps are drawn),
-  **opacity**, and **density** (a stable random subset of the tracks) — the last two
-  are what keep a few thousand overlapping trails readable — plus **line width**
-  (in screen pixels, so a sparse set stops being a hairline) and **smoothing**
-  (a Gaussian along time, which takes the jitter out of a noisy tracker without
-  moving where a trail breaks — lightly on by default; slide it to 0 for the raw
-  trajectories).
-  Reads NumPy archives holding `(steps, tracks, 3)` positions plus an optional
-  `(steps, tracks)` visibility mask.
-- **Physics (experimental)** — any mesh, point cloud or splat item can take part, from its
-  **Inspector**: **Off** (the default), **Static** (a fixed body others land on) or **Dynamic**
-  (it falls, collides and can be hit; a reconstruction can be Static), its collision shape built
-  from its own geometry as boxes
-  (**Show collision shape** draws them). **Breakable objects**: a `.npz` holding
-  `physics_scene` (a 3DGS object cut into voxel chunks: each chunk a rigid body of boxes, welded
-  to the chunks it touches) and `physics_splats` (each chunk's Gaussians) opens as an object that
-  can be **dropped, shattered, blown up, shot or dissolved**, its splats moving with their chunks
-  ([Box3D](https://github.com/erincatto/box3d) in WebAssembly); these take part by default.
-  Every object shares one world, so they collide. The **playback bar** at the bottom runs the clock (play / pause,
-  restore all, speed down to 0.1×) and sets what a click does (**Select** / **Shoot** /
-  **Blast**); the **Physics** panel holds gravity, the **floor** (at the scene's bottom, or
-  none) and the **scene unit** (metres per unit: COLMAP's are arbitrary); an object's own controls (drop height,
-  glue, shatter on impact, presets) are in its **Inspector**. The first action calibrates
-  each breakable object's welds against its own weight (~1-2 s an object).
-- **Temporal items (4D)** — load several reconstructions, meshes, clouds or splats as the
-  **timesteps of one capture** instead of that many scene items: when a folder holds
-  more than one model, or you pick / drop several asset files at once, 3DView asks
-  which you meant. A temporal item is one Scene row marked **⏱ N**, with its own
-  **timeline** — scrub through the frames or play them back (shared **Playback FPS**).
-- **Multi-source scenes** — open many reconstructions and assets together; add,
-  show/hide, and remove them from the **Scene** panel. Each item has its own
-  **position / rotation / scale** (click its row — or it, in the view — for the **Inspector** under the
-  list, and a Blender-style **gizmo** on it: **G** / **R** / **S**), so sources that don't
-  share a coordinate frame can be lined up by hand, Blender-style.
-- **Helpers** — world-origin metric grid, bounding boxes, axes, and a raw‑COLMAP ↔
-  upright (Y‑up) toggle.
-- **Adjust** — the icon rail on the right opens one panel at a time (**Scene**,
-  **Display**, **Physics**, **Capture**). From **Display**: point size, frustum size /
-  line width / color, and camera field of view and roll. Rename, hide and remove scene
-  items from the **Scene** panel. The theme (light / dark / dim) is in the footer.
-- **Export** — from the **Capture** panel: a transparent PNG of the current view at
-  **1× / 2× / 4×** (**Image**), and a video flying through a reconstruction's
-  cameras in image-name order, with optional in-between frames, a loop back to the
-  start and a field-of-view override (**Camera fly-through**, for a reconstruction with two cameras
-  or more; MP4, or WebM where the host has no
-  H.264 encoder). Renders size points by each cloud's own spacing, so surfaces stay
-  filled at high resolution (**Fill point gaps**). **Scene manifest** exports the
-  current assets, transforms, lights, camera, and lighting settings as a replayable
-  `scene.json` for `embed.html?manifest=...`.
-- **Themes** — a light / dark / dim scheme for both the UI and the 3D viewport.
-- **Built for large clouds** — on-demand rendering and lazy, downscaled frustum
-  textures keep big reconstructions responsive.
+### Web App (No Install)
+Open **[s-esposito.github.io/3DView](https://s-esposito.github.io/3DView/)** and drag-and-drop any supported file, COLMAP folder/zip, or `scene.json` directly onto the viewport. Works on desktop and mobile (installable as a PWA).
 
-## Install
-
-**VS Code — from a release** ([Releases](https://github.com/s-esposito/3DView/releases)):
+### VS Code Extension
+Install the latest release in one command:
 
 ```bash
-curl -fsSL https://github.com/s-esposito/3DView/releases/download/v2.2.1/3dview-2.2.1.vsix -o /tmp/3dview.vsix && code --install-extension /tmp/3dview.vsix --force && rm /tmp/3dview.vsix
+curl -fsSL https://github.com/s-esposito/3DView/releases/download/v2.2.2/3dview-2.2.2.vsix -o /tmp/3dview.vsix && code --install-extension /tmp/3dview.vsix --force && rm /tmp/3dview.vsix
 ```
 
-**From source:**
+Open files via the **3DView** Activity Bar icon, Command Palette (*Open Reconstruction* / *Open Asset* / *Open Asset Folder* / *Open Empty Viewer*), right-click in the Explorer (**Open in 3DView**), or drag-and-drop (**hold Shift** when dragging from VS Code's own Explorer). **Open Asset Folder** opens every asset inside a directory at once — useful for 4D sequences and Remote-SSH windows where multi-file dialogs aren't available.
 
-```bash
-git clone git@github.com:s-esposito/3DView.git && cd 3DView && npm install
-```
+### PyCharm / JetBrains Plugin
+Build and install from source via `./jetbrains_build.sh` — see [jetbrains/README.md](jetbrains/README.md).
 
-- **Develop:** open the folder in VS Code and press **F5**.
-- **Build the VS Code extension:** run `./vscode_build.sh` (builds the monorepo +
-  packages a `.vsix`), install it with `code --install-extension vscode/*.vsix --force`,
-  then *Developer: Reload Window*.
-- **Build the PyCharm / JetBrains plugin:** run `./jetbrains_build.sh` (see
-  [jetbrains/README.md](jetbrains/README.md)).
-
-## Usage
-
-Use the **3DView** icon in the Activity Bar (or the Command Palette) to *Open
-Reconstruction* / *Open Asset* / *Open Asset Folder* / *Open Empty Viewer*, then the Scene
-panel's **+** — or
-**drag & drop** a file or a COLMAP folder onto the viewer — to add more. A COLMAP
-model is a folder of `cameras`/`images`/`points3D` (e.g. `sparse/0/`); an asset is a
-single mesh, point cloud, splat, or point-track file. When a project holds several models under `sparse/`
-(`0`, `1`, …) you're prompted to load one specific model or all of them — and anything
-you open several of at once can be loaded as one temporal item you scrub through
-instead of as separate items. **Open Asset Folder** loads every mesh / cloud / splat / track
-file directly inside a folder (not recursive) in one go — the way to load a per-frame
-capture, and the way to load several files at once over a remote connection, where VS
-Code's file dialog can only select one.
-
-Dragging out of **VS Code's own Explorer** works too, with two things worth knowing:
-hold **Shift** as you drop, or VS Code routes the drop to the editor area instead of
-the viewer — or skip the drag entirely and right-click the file(s) or folder in the
-Explorer → **Open in 3DView**. Either way the extension opens them by path, so a
-reconstruction's images stream on demand and a single pick is recorded in Recents (a
-multi-file selection opens as one group and is deliberately not recorded, so it can't
-flush the ten-entry list).
-
-| Action | Input |
-|--------|-------|
-| Orbit / pan / zoom | **MMB** or **LMB** drag / **Shift+MMB** or **RMB** drag / **Ctrl+MMB** or scroll |
-| Snap orbit to nearest cardinal axis | hold **Alt** while orbiting |
-| Front · Right · Top (Ctrl: Back · Left · Bottom) / Flip | **1** · **3** · **7** (**Ctrl+** opposite) / **9** (Numpad or top row) |
-| Step-orbit 15° / Roll ±15° / Zoom step | **2** · **4** · **6** · **8** / **Shift+4** · **6** / **+** · **−** |
-| Perspective ↔ Orthographic / Frame selected / Fit all | **5** / **.** / **Home** |
-| View pie menu / Walk & Fly mode (WASD + Q/E) | **`** / **Shift+`** |
-| Fly to a camera's view | click its frustum (**Esc** to exit) |
-| Cancel a video render | **Esc** |
-| Fit view | **Home** |
-| Move / rotate / scale the selected item (its gizmo) | **G** / **R** / **S**, then drag the gizmo |
-| Select an item / shoot / blast | click it (the playback bar's **Select** / **Shoot** / **Blast**; **Esc** back to Select) |
-| Type a slider's value / restore its default | double-click its value / its label |
-| All of these | **?** (or the footer's **?**) |
-| Toggle points / frustums / images | **P** / **F** / **I** |
-| Toggle shaded / wireframe / box | **Shift+S** / **W** / **B** |
-| Toggle grid / axes / upright | **Shift+G** / **A** / **U** |
-| Cycle Gaussians: splats → ellipsoids → points | **E** |
-| Move a point light to the pointer | hold **L** |
-
-## Embedding in a web page
-
-Put a model on any page with an iframe, no JavaScript:
+### Embed in a Web Page
+Drop a model into any page with a single `<iframe>` (zero JavaScript):
 
 ```html
 <iframe src="https://s-esposito.github.io/3DView/v2/embed.html?asset=https://example.org/mug.glb&preset=presentation"
         style="width: 640px; height: 480px; border: 0"></iframe>
 ```
 
-or drive it from the page with the SDK (`/v2/dist/embed.js`: `ThreeDView.mount(el, {config,
-items, manifest})` → `add`, `setTransform`, `getState`, `capture`, events, …) or a scene manifest
-(`embed.html?manifest=https://example.org/scene.json`). The configuration sets how it
-looks, which panels and controls show, and what a person may do; messages add, place, select and
-animate items; events report what loaded, failed or was selected. The full reference, for people
-and AI agents alike, is [docs/embedding.md](docs/embedding.md), also served at
-`https://s-esposito.github.io/3DView/v2/embedding.md`.
+Or drive the viewer programmatically with the JS SDK (`/v2/dist/embed.js`: `ThreeDView.mount(el, { config, items, manifest })`) or a replayable `scene.json` manifest (`embed.html?manifest=https://example.org/scene.json`). See the full API & manifest reference in [docs/embedding.md](docs/embedding.md) (also live at [s-esposito.github.io/3DView/v2/embedding.md](https://s-esposito.github.io/3DView/v2/embedding.md)).
+
+---
+
+## Supported Formats
+
+| Type | Formats | Notes |
+|---|---|---|
+| **COLMAP reconstructions** | `.bin`, `.txt`, `.zip` (web) | Colored sparse cloud + textured camera frustums; click any frustum to fly to its POV. Multi-model folders (`sparse/0`, `sparse/1`, …) offer a picker or 4D grouping. |
+| **3D Gaussian Splats** | `.ply`, `.splat`, `.spz`, `.ksplat` | Decoded via [Spark](https://sparkjs.dev), rendered via [Radix](https://sparkjs.dev/radix/) (incl. SuperSplat compressed `.ply`). Switch between **Splats**, **Ellipsoids**, and **Points** (`E`). |
+| **Material 3DGS (Relightable)** | `.ply` (`roughness` / `metallic` + `nx ny nz`, optional `sss`) | Full PBR shading (GGX specular, wrapped diffuse, subsurface scattering, PMREM IBL) synced with scene lights and tone mapping. |
+| **3D Meshes** | `.glb`, `.gltf`, `.obj`, `.ply` | Lit PBR by default (incl. embedded textures), with unlit-albedo (`Shift+S`) and wireframe (`W`) modes. |
+| **Point Clouds** | `.ply` (without faces/SH) | Auto-detected; uncolored clouds get distinct palette colors per scene item and share the global **Point size** slider. |
+| **3D Point Tracks** | `.npz`, `.npy` | `(steps, tracks, 3)` positions + optional `(steps, tracks)` visibility mask; sliders for trail length, opacity, density, pixel width, and temporal smoothing. |
+| **Breakable 3DGS Physics** | `.npz` (`physics_scene` + `physics_splats`) | Voxel-chunked rigid-body splats simulated in [Box3D](https://github.com/erincatto/box3d) WASM (Drop, Shoot, Blast, Shatter, Crumble). |
+| **Scene Manifests** | `scene.json` | Exported from **Capture → Scene manifest**; drag-and-drop back onto the viewport (alone for remote URLs, or alongside sibling files) to reload the full setup. |
+
+---
+
+## Capabilities
+
+- **Unified Relighting & Tone Mapping** — Meshes, ellipsoids, material 3DGS, and opt-in **Relight** plain 3DGS/4DGS share one lighting pipeline: built-in **Studio lights** (hemisphere + key), up to 4 movable **Point lights** (**+** → *Light*, hold **L** to place at pointer, optional **Light markers** visibility toggle), scene-wide **Ambient** IBL, per-asset **Translucency** (`wrap`), and **None / ACES** tone mapping.
+- **4D Temporal Sequences** — Load a multi-file selection or folder as a single timeline item (`⏱ N`) to scrub or play back reconstructions, meshes, clouds, or fast-swapping 3DGS frames with shared **Playback FPS** and **Loop / Bounce** modes.
+- **Multi-Source Scene Composition** — Combine reconstructions, splats, meshes, tracks, and lights in one scene. Each item has visibility, rename, remove, Inspector controls, and a Blender-style transform gizmo (**G** / **R** / **S**) to align sources across coordinate frames.
+- **Interactive Physics (Experimental)** — Any mesh, point cloud, splat, or reconstruction can join the shared Box3D physics world as **Static** or **Dynamic** (voxelized into boxes automatically), alongside breakable `.npz` 3DGS objects with **Select / Shoot / Blast** click tools, gravity, floor, and scene-unit controls.
+- **Capture & Export** — Save transparent **1× / 2× / 4× PNGs** (with adaptive **Fill point gaps**), render **Camera fly-through videos** (MP4 / WebM) along COLMAP poses, or export a replayable **`scene.json` manifest**.
+- **Built for Large Scenes** — WebGPU compute sorting (with WebGL2 worker fallback), on-demand rendering, streaming download progress bars, lazy downscaled frustum textures (256 resident), and Light / Dark / Dim glassmorphic themes.
+
+---
+
+## Controls & Shortcuts
+
+Press **`?`** anywhere in the viewer (or click **`?`** in the footer) for the live in-app cheat sheet.
+
+### Camera & Navigation (Blender-Parity)
+
+| Action | Input |
+|---|---|
+| Orbit / Pan / Zoom | **MMB** (or **LMB**) drag / **Shift+MMB** (or **RMB**) drag / **Ctrl+MMB** or scroll |
+| Axis-snap orbit to nearest cardinal | hold **Alt** while orbiting |
+| Front · Right · Top (opposite with **Ctrl**) / Flip 180° | **1** · **3** · **7** (**Ctrl+** opposite) / **9** (Numpad or top row) |
+| Step-orbit 15° / Roll ±15° / Zoom step | **2** · **4** · **6** · **8** / **Shift+4** · **6** / **+** · **−** |
+| Perspective ↔ Orthographic / Frame selected / Fit all | **5** / **.** / **Home** |
+| View pie menu / Walk & Fly mode (WASD + Q/E) | **`** / **Shift+`** |
+| Fly to COLMAP camera POV / Exit POV or cancel render | click frustum / **Esc** |
+
+### Scene, Editing & Display
+
+| Action | Input |
+|---|---|
+| Select item / Shoot / Blast (physics bar) | click in viewport (**Esc** returns to Select) |
+| Move / Rotate / Scale gizmo on selected item | **G** / **R** / **S** |
+| Move selected point light to pointer | hold **L** |
+| Cycle Gaussians (Splats → Ellipsoids → Points) | **E** |
+| Toggle Shaded / Wireframe / Bounding Box | **Shift+S** / **W** / **B** |
+| Toggle Points / Frustums / Images | **P** / **F** / **I** |
+| Toggle Grid / Axes / Upright (Y-up) | **Shift+G** / **A** / **U** |
+| Type exact slider value / Reset slider to default | double-click value / double-click label |
+
+---
 
 ## Development
 
 ```bash
-npm run lint && npm run build && npm test
+git clone git@github.com:s-esposito/3DView.git && cd 3DView && npm install
+npm run lint && npm run check && npm run build && npm test
 ```
 
-Also: `npm run watch` (rebuild the extension on change), `npm run check` (the
-host-agnostic-core boundary guard) and `npm run clean` (drop every workspace's build
-output).
+- **VS Code extension:** open the repo in VS Code and press **F5** to debug, `npm run watch` to rebuild on save, or `./vscode_build.sh` to package `vscode/*.vsix`.
+- **PyCharm / JetBrains plugin:** `./jetbrains_build.sh` (requires Gradle 8.10+ and JDK 21).
+- **Clean build outputs:** `npm run clean`.
 
-See [CLAUDE.md](CLAUDE.md) for the architecture. License: MIT.
+## License & Acknowledgments
 
----
-
-[^1]: The glassmorphism UI style is adapted from [this CodePen by fooontic](https://codepen.io/fooontic/pen/KwpRaGr). Thanks!
+MIT License. Glassmorphism UI styling adapted from [fooontic's CodePen](https://codepen.io/fooontic/pen/KwpRaGr).
