@@ -171,6 +171,13 @@ window.addEventListener("keydown", (e) => {
   }
   // Blender camera views: Numpad AND top-row digits, plus `~` View Pie Menu and `Shift+~` Walk mode.
   const ctrl = e.ctrlKey || e.metaKey;
+  if (ctrl && !e.altKey && (key === "z" || key === "y")) {
+    if (!viewer.settings.interaction.edit) return;
+    e.preventDefault();
+    if (key === "y" || e.shiftKey) viewer.redo();
+    else viewer.undo();
+    return;
+  }
   switch (e.code) {
     case "Backquote":
       e.preventDefault();
@@ -522,13 +529,13 @@ function handleHostMessage(msg: HostToWebview) {
     }
     case "setLight": {
       const { type: _type, id, ...params } = msg;
-      viewer.setLight(id, params);
+      viewer.setLight(id, params, false);
       panel.render();
       break;
     }
     case "setMaterial": {
       const { type: _type, id, ...params } = msg;
-      viewer.setMaterial(id, params);
+      viewer.setMaterial(id, params, false);
       panel.render();
       break;
     }

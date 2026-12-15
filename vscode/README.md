@@ -20,7 +20,7 @@ Try it without installing anything at the **[live web demo](https://s-esposito.g
 ## Usage
 
 - Use the **3DView** icon in the Activity Bar or the Command Palette: *Open Reconstruction*, *Open Asset*, *Open Asset Folder*, or *Open Empty Viewer*.
-- Use the Scene panel's **+** button (including **+ → Light** for movable point lights) or right-click files/folders in the VS Code Explorer → **Open in 3DView**.
+- Use the Scene panel's **+** button (including **Point light** and **Sun light**) or right-click files/folders in the VS Code Explorer → **Open in 3DView**.
 - **Drag & drop** works from your OS file manager or from VS Code's Explorer (**hold Shift** while dropping from Explorer so VS Code routes the drop to the viewer).
 - **Open Asset Folder** opens every asset directly inside a directory in one go — ideal for 4D sequences and Remote-SSH windows.
 - **Capture** saves transparent **1× / 2× / 4× PNGs**, **Camera fly-through videos** (MP4 / WebM), and replayable **`scene.json`** manifests.
@@ -39,7 +39,8 @@ Press **`?`** in the viewer for the live shortcut sheet.
 | View pie menu / Walk & Fly mode (WASD + Q/E) | **`** / **Shift+`** |
 | Fly to camera POV / Exit POV or cancel render | click frustum / **Esc** |
 | Move / Rotate / Scale selected item (gizmo) | **G** / **R** / **S** |
-| Move selected point light to pointer | hold **L** |
+| Undo / Redo scene edits | **Ctrl+Z** / **Ctrl+Shift+Z** |
+| Move point light (or aim sun light) to pointer | hold **L** |
 | Cycle Gaussians (Splats → Ellipsoids → Points) | **E** |
 | Toggle Shaded / Wireframe / Bounding Box | **Shift+S** / **W** / **B** |
 | Toggle Points / Frustums / Images | **P** / **F** / **I** |

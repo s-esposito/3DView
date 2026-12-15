@@ -300,8 +300,8 @@ export interface ItemState {
   playing: boolean;
   /** Its physics mode, and the modes it can take; null when it cannot take part. */
   physics: { mode: PhysicsMode; modes: PhysicsMode[] } | null;
-  /** A light item's parameters (`color` as "#rrggbb", `intensity`); undefined for anything else. */
-  light?: { color: string; intensity: number };
+  /** A light item's parameters (`kind`, `color` as "#rrggbb", `intensity`); undefined for anything else. */
+  light?: { kind?: LightKind; color: string; intensity: number };
   /** A lit or relit splat item's material parameters (`wrap`, optional `relight`); undefined for anything else. */
   material?: { wrap: number; relight?: boolean };
 }
@@ -336,12 +336,17 @@ export interface SetItemVisibleMsg {
   visible: boolean;
 }
 
+/** Point (omnidirectional, inverse-square) or directional (sun, parallel rays steered by rotation). */
+export type LightKind = "point" | "directional";
+
 /**
- * A point light's parameters. Lights shade meshes, splat ellipsoids, and splats whose file
+ * A scene light's parameters. Lights shade meshes, splat ellipsoids, and splats whose file
  * carries a material (a PLY with `roughness` or `metallic` per Gaussian, beside its normal
  * `nx ny nz`), their colours taken as albedo. Per Gaussian, without shadows.
  */
 export interface LightParams {
+  /** "point" (default) or "directional" (sun light whose rotation steers parallel rays). */
+  kind?: LightKind;
   /** Its colour, any CSS colour. */
   color?: string;
   /** How much light it casts on the scene's centre (whatever the scene's units): at 1, a white
@@ -359,13 +364,15 @@ export interface MaterialParams {
   relight?: boolean;
 }
 
-/** Add a point light: a scene item (moved by `setTransform`, hidden, renamed and removed like
- *  any other). `position` is in the scene's frame; left out, above the scene, toward the camera. */
+/** Add a scene light (point or directional sun): a scene item (placed by `setTransform`, hidden,
+ *  renamed and removed like any other). `position` / `rotation` (Euler XYZ degrees) are in the
+ *  scene's frame; omitted, placed above the scene toward the camera (sun aimed at scene center). */
 export type AddLightMsg = {
   type: "addLight";
   id: string;
   label?: string;
   position?: [number, number, number];
+  rotation?: [number, number, number];
 } & LightParams;
 
 /** Change a light's parameters: the fields given merge in. An unknown id is ignored. */
@@ -499,7 +506,9 @@ export type ViewerReply =
 export interface SavedLight {
   id: string;
   label: string;
+  kind?: LightKind;
   position: [number, number, number];
+  rotation?: [number, number, number];
   color: string;
   intensity: number;
   visible: boolean;
@@ -513,7 +522,9 @@ export function replayLightMessages(lights: readonly SavedLight[]): HostToWebvie
       type: "addLight",
       id: l.id,
       label: l.label,
+      ...(l.kind && l.kind !== "point" ? { kind: l.kind } : {}),
       position: l.position,
+      ...(l.rotation ? { rotation: l.rotation } : {}),
       color: l.color,
       intensity: l.intensity,
     });

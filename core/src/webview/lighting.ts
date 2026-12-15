@@ -70,14 +70,24 @@ export function pointLightIntensity(intensity: number, reach: number): number {
   return intensity * Math.PI * reach;
 }
 
-/** One point light as the splat shader reads it: in the three.js world. */
+/**
+ * Three.js DirectionalLight intensity that matches the splat shader's irradiance: both deliver
+ * E = π · intensity, so a white Lambert surface facing the sun reflects its albedo (E / π = intensity)
+ * and toggling a light between Point and Directional keeps identical brightness at the scene centre.
+ */
+export function directionalLightIntensity(intensity: number): number {
+  return intensity * Math.PI;
+}
+
+/** One scene light (point or directional) as the splat shader reads it: in the three.js world. */
 class LightUniforms {
   readonly on = uniform(0);
+  /** 0 = point light (`position` is world pos), 1 = directional sun (`position` is unit L toward light). */
+  readonly directional = uniform(0);
   readonly position = uniform(new THREE.Vector3());
   /** Colour x intensity, linear RGB. */
   readonly radiance = uniform(new THREE.Vector3());
-  /** Its squared distance to the scene's centre: the intensity is what falls there, whatever
-   *  the scene's units. */
+  /** Point light's squared distance to the scene's centre: intensity is what falls there. */
   readonly reach = uniform(1);
 }
 
@@ -245,30 +255,42 @@ export class SceneLighting {
     this.envOn.value = 1;
   }
 
-  /** Sync every LightLayer's marker, PointLight, and the splat shader's light uniforms. */
+  /** Sync every LightLayer's marker, three.js Point/DirectionalLight, and the splat shader's uniforms. */
   update(layers: readonly LightLayer[], center: THREE.Vector3, live: boolean): void {
     let active = 0;
     for (const light of layers) {
       light.showMarker(live);
       if (!light.visible || active >= MAX_LIGHTS) {
         light.pointLight.visible = false;
+        light.directionalLight.visible = false;
         continue;
       }
       const u = this.lights[active++];
       u.on.value = 1;
-      const { color, intensity } = light.settings;
-      light.object.updateWorldMatrix(true, false);
-      this.tmpPos.setFromMatrixPosition(light.object.matrixWorld);
-      const reach = Math.max(this.tmpPos.distanceToSquared(center), 1e-12);
-      // Sync three.js PointLight (meshes + ellipsoids) to match the splat irradiance.
-      light.pointLight.visible = true;
-      light.pointLight.color.setHex(color);
-      light.pointLight.intensity = pointLightIntensity(intensity, reach);
-      // Sync splat shader uniforms.
-      u.position.value.copy(this.tmpPos);
+      const { kind, color, intensity } = light.settings;
       this.tmpColor.setHex(color);
       u.radiance.value.set(this.tmpColor.r, this.tmpColor.g, this.tmpColor.b).multiplyScalar(intensity);
-      u.reach.value = reach;
+
+      if (kind === "directional") {
+        light.pointLight.visible = false;
+        light.directionalLight.visible = true;
+        light.directionalLight.color.setHex(color);
+        light.directionalLight.intensity = directionalLightIntensity(intensity);
+        u.directional.value = 1;
+        light.worldDirectionToward(u.position.value);
+        u.reach.value = 1;
+      } else {
+        light.object.updateWorldMatrix(true, false);
+        this.tmpPos.setFromMatrixPosition(light.object.matrixWorld);
+        const reach = Math.max(this.tmpPos.distanceToSquared(center), 1e-12);
+        light.directionalLight.visible = false;
+        light.pointLight.visible = true;
+        light.pointLight.color.setHex(color);
+        light.pointLight.intensity = pointLightIntensity(intensity, reach);
+        u.directional.value = 0;
+        u.position.value.copy(this.tmpPos);
+        u.reach.value = reach;
+      }
     }
     for (let i = active; i < MAX_LIGHTS; i++) {
       this.lights[i].on.value = 0;
@@ -291,31 +313,31 @@ export class SceneLighting {
         const normal = toWorld.mul(vec4(surf.normal, 0)).xyz;
         // Degenerate zero-normal splats keep their raw file colours.
         If(dot(normal, normal).greaterThan(1e-12), () => {
-          const P = toWorld.mul(vec4(splat.get("center"), 1)).xyz;
+          const P = toWorld.mul(vec4(splat.get("center"), 1)).xyz.toVar();
           const eye = toWorld.mul(vec4(context.viewOrigin, 1)).xyz;
           const nRaw = normalize(vec3(normal));
           const toEye = vec3(eye.sub(P));
-          const V = toEye.div(sqrt(max(dot(toEye, toEye), float(1e-12))));
+          const V = toEye.div(sqrt(max(dot(toEye, toEye), float(1e-12)))).toVar();
           // Plain 3DGS thinnest-axis normals have a ± sign ambiguity: orient toward the viewer.
-          const N = faceViewer ? select(dot(nRaw, V).lessThan(0), nRaw.negate(), nRaw) : nRaw;
-          const ndv = max(dot(N, V), float(1e-3));
-          const albedo = sRGBTransferEOTF(max(splat.get("rgb"), vec3(0))) as unknown as ReturnType<typeof vec3>;
-          const metallic = surf.metallic;
-          const oneMinusMetallic = float(1).sub(metallic);
-          const rough = max(surf.roughness, float(0.04));
+          const N = (faceViewer ? select(dot(nRaw, V).lessThan(0), nRaw.negate(), nRaw) : nRaw).toVar();
+          const ndv = max(dot(N, V), float(1e-3)).toVar();
+          const albedo = (sRGBTransferEOTF(max(splat.get("rgb"), vec3(0))) as unknown as ReturnType<typeof vec3>).toVar();
+          const metallic = surf.metallic.toVar();
+          const oneMinusMetallic = float(1).sub(metallic).toVar();
+          const rough = max(surf.roughness, float(0.04)).toVar();
           const rough2 = rough.mul(rough);
-          const a2 = rough2.mul(rough2);
+          const a2 = rough2.mul(rough2).toVar();
           const rPlus1 = rough.add(1);
-          const k = rPlus1.mul(rPlus1).div(8);
-          const oneMinusK = float(1).sub(k);
-          const gV = ndv.div(ndv.mul(oneMinusK).add(k));
+          const k = rPlus1.mul(rPlus1).div(8).toVar();
+          const oneMinusK = float(1).sub(k).toVar();
+          const gV = ndv.div(ndv.mul(oneMinusK).add(k)).toVar();
           const invPi = float(1 / Math.PI);
-          const F0 = mix(vec3(0.04), albedo, metallic);
-          const oneMinusF0 = vec3(1).sub(F0);
-          const diffuseBase = oneMinusMetallic.mul(albedo).mul(invPi);
+          const F0 = mix(vec3(0.04), albedo, metallic).toVar();
+          const oneMinusF0 = vec3(1).sub(F0).toVar();
+          const diffuseBase = oneMinusMetallic.mul(albedo).mul(invPi).toVar();
           // a metal lets no light in
           const sss = surf.sss;
-          const scattered = albedo.mul(vec3(...SUBSURFACE_TINT)).mul(SUBSURFACE_STRENGTH).mul(sss).mul(oneMinusMetallic).mul(invPi);
+          const scattered = albedo.mul(vec3(...SUBSURFACE_TINT)).mul(SUBSURFACE_STRENGTH).mul(sss).mul(oneMinusMetallic).mul(invPi).toVar();
 
           // Shared GGX + Lambert direct light evaluation for a given light direction L, irradiance E, and diffuse wrap.
           const evalDirect = (L: TslNode, irradiance: TslNode, wrap: TslNode) => {
@@ -436,14 +458,19 @@ export class SceneLighting {
             lit.addAssign(totalSpec.add(kD.mul(envDiff)).mul(this.ambientUniform));
           });
 
-          // Point light items: irradiance E = π · radiance · (reach / d²).
-          // Each slot is guarded by a warp-uniform branch so unused slots execute zero ALU.
+          // Scene light items: point lights (E = π · radiance · reach / d²) and directional sun lights
+          // (E = π · radiance along unit vector L stored in light.position). Each slot uses warp-uniform
+          // branches so unused slots and inactive light kinds execute zero ALU.
           for (const light of this.lights) {
             If(light.on.greaterThan(0.5), () => {
-              const toLight = light.position.sub(P);
+              // Branch-free point/directional select: a directional light stores unit L in
+              // `position` and has no falloff; a point light derives L and reach / d² from P.
+              const isDir = light.directional.greaterThan(0.5);
+              const toLight = vec3(light.position.sub(P));
               const d2 = max(dot(toLight, toLight), float(1e-12));
-              const L = toLight.div(sqrt(d2));
-              const irradiance = light.radiance.mul(light.reach.div(d2)).mul(Math.PI);
+              const L = select(isDir, vec3(light.position), toLight.div(sqrt(d2)));
+              const falloff = select(isDir, float(1), light.reach.div(d2));
+              const irradiance = light.radiance.mul(falloff).mul(Math.PI);
               lit.addAssign(evalDirect(L, irradiance, this.objectWrap));
             });
           }

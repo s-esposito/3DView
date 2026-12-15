@@ -25,12 +25,133 @@ export function withKey<T extends HTMLElement>(el: T, key: string): T {
   return el;
 }
 
-export function section(title: string, children: HTMLElement[]): HTMLElement {
+const ICON_INFO = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.2v3.6"/><circle cx="8" cy="4.8" r=".65" fill="currentColor" stroke="none"/></svg>`;
+
+let tooltipEl: HTMLDivElement | null = null;
+let tooltipAnchor: HTMLElement | null = null;
+let tooltipTimer: number | null = null;
+let tooltipPinned = false;
+
+function ensureTooltip(): HTMLDivElement {
+  if (!tooltipEl || !tooltipEl.isConnected) {
+    tooltipEl = document.createElement("div");
+    tooltipEl.className = "viewer-tooltip";
+    tooltipEl.setAttribute("role", "tooltip");
+    document.body.appendChild(tooltipEl);
+  }
+  return tooltipEl;
+}
+
+function positionTooltip(anchor: HTMLElement, tip: HTMLDivElement): void {
+  const pad = 8;
+  const gap = 8;
+  const ar = anchor.getBoundingClientRect();
+  const tw = tip.offsetWidth;
+  const th = tip.offsetHeight;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  // Prefer opening to the left of the right-docked sidebar (or panel edge) so it never
+  // covers adjacent controls; fall back above/below on narrow viewports.
+  const panel = anchor.closest<HTMLElement>(".viewer-panel");
+  const leftAnchor = panel ? panel.getBoundingClientRect().left : ar.left;
+  let left = leftAnchor - tw - gap;
+  let top = ar.top + ar.height / 2 - th / 2;
+  if (left < pad) {
+    left = Math.max(pad, Math.min(vw - tw - pad, ar.left + ar.width / 2 - tw / 2));
+    top = ar.top - th - gap;
+    if (top < pad) {
+      top = Math.min(vh - th - pad, ar.bottom + gap);
+    }
+  } else {
+    top = Math.max(pad, Math.min(vh - th - pad, top));
+  }
+  tip.style.left = `${Math.round(left)}px`;
+  tip.style.top = `${Math.round(top)}px`;
+}
+
+const onOutsideTip = (e: Event) => {
+  if (tooltipAnchor && !tooltipAnchor.contains(e.target as Node)) {
+    hideTooltip();
+  }
+};
+const onKeyTip = (e: KeyboardEvent) => {
+  if (e.key === "Escape") hideTooltip();
+};
+
+/** Hide any open info tooltip (called on panel re-render, scroll, or dismissal). */
+export function hideTooltip(): void {
+  if (tooltipTimer !== null) {
+    clearTimeout(tooltipTimer);
+    tooltipTimer = null;
+  }
+  tooltipAnchor = null;
+  tooltipPinned = false;
+  if (tooltipEl) {
+    tooltipEl.classList.remove("open");
+  }
+  document.removeEventListener("pointerdown", onOutsideTip, true);
+  window.removeEventListener("keydown", onKeyTip, true);
+}
+
+function showTooltip(anchor: HTMLElement, text: string, pinned = false): void {
+  if (tooltipTimer !== null) {
+    clearTimeout(tooltipTimer);
+    tooltipTimer = null;
+  }
+  const tip = ensureTooltip();
+  tip.textContent = text;
+  tooltipAnchor = anchor;
+  tooltipPinned = pinned;
+  positionTooltip(anchor, tip);
+  tip.classList.add("open");
+  if (pinned) {
+    document.addEventListener("pointerdown", onOutsideTip, true);
+    window.addEventListener("keydown", onKeyTip, true);
+  }
+}
+
+/** A subtle ⓘ icon that opens a floating glassmorphic tooltip on hover, focus, or tap. */
+export function infoTip(text: string): HTMLButtonElement {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "viewer-info";
+  btn.innerHTML = ICON_INFO;
+  btn.setAttribute("aria-label", text);
+  btn.addEventListener("pointerenter", (e) => {
+    if (e.pointerType === "touch") return;
+    if (tooltipTimer !== null) clearTimeout(tooltipTimer);
+    tooltipTimer = window.setTimeout(() => showTooltip(btn, text, false), 90);
+  });
+  btn.addEventListener("pointerleave", () => {
+    if (tooltipTimer !== null) {
+      clearTimeout(tooltipTimer);
+      tooltipTimer = null;
+    }
+    if (!tooltipPinned && tooltipAnchor === btn) hideTooltip();
+  });
+  btn.addEventListener("focus", () => showTooltip(btn, text, false));
+  btn.addEventListener("blur", () => {
+    if (!tooltipPinned && tooltipAnchor === btn) hideTooltip();
+  });
+  btn.addEventListener("click", (e) => {
+    // Stop propagation so clicking ⓘ inside a checkbox <label> never toggles it.
+    e.preventDefault();
+    e.stopPropagation();
+    if (tooltipPinned && tooltipAnchor === btn) hideTooltip();
+    else showTooltip(btn, text, true);
+  });
+  return btn;
+}
+
+export function section(title: string, children: HTMLElement[], info?: string): HTMLElement {
   const sec = document.createElement("div");
   sec.className = "viewer-section";
   const heading = document.createElement("div");
   heading.className = "viewer-section-title";
-  heading.textContent = title;
+  const titleText = document.createElement("span");
+  titleText.textContent = title;
+  heading.append(titleText);
+  if (info) heading.append(infoTip(info));
   sec.append(heading, ...children);
   return sec;
 }
@@ -81,7 +202,8 @@ export function hint(text: string): HTMLElement {
 export function checkbox(
   label: string,
   checked: boolean,
-  onChange: (checked: boolean) => void
+  onChange: (checked: boolean) => void,
+  info?: string
 ): HTMLElement {
   const wrap = document.createElement("label");
   wrap.className = "viewer-row";
@@ -90,8 +212,10 @@ export function checkbox(
   input.checked = checked;
   input.addEventListener("change", () => onChange(input.checked));
   const span = document.createElement("span");
+  span.className = "viewer-row-label";
   span.textContent = label;
   wrap.append(input, span);
+  if (info) wrap.append(infoTip(info));
   return wrap;
 }
 
@@ -104,6 +228,7 @@ export interface SliderOptions {
   parse?: (text: string) => number;
   reset?: number;
   disabled?: boolean;
+  info?: string;
 }
 
 /**
@@ -118,15 +243,19 @@ export function slider(
   step: number,
   value: number,
   onInput: (v: number) => void,
-  { format, parse = parseFloat, reset, disabled = false }: SliderOptions = {}
+  { format, parse = parseFloat, reset, disabled = false, info }: SliderOptions = {}
 ): HTMLElement {
   const fmt = format ?? (Number.isInteger(step) ? (v: number) => String(Math.round(v)) : fmtNum);
   const wrap = document.createElement("div");
   wrap.className = disabled ? "viewer-slider disabled" : "viewer-slider";
   const caption = document.createElement("span");
   caption.className = "viewer-slider-label";
-  caption.textContent = label;
-  caption.title = disabled || reset === undefined ? label : `${label} — double-click for ${fmt(reset)}`;
+  const captionText = document.createElement("span");
+  captionText.className = "viewer-slider-label-text";
+  captionText.textContent = label;
+  captionText.title = disabled || reset === undefined ? label : `${label} — double-click for ${fmt(reset)}`;
+  caption.append(captionText);
+  if (info) caption.append(infoTip(info));
   const val = document.createElement("span");
   val.className = "viewer-slider-val";
   val.textContent = fmt(value);

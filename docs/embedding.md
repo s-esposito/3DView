@@ -355,14 +355,15 @@ A hidden physics item also leaves the simulation.
 
 #### `addLight`
 
-API 2. A point light, as a scene item: moved by `setTransform` (or its gizmo), hidden, renamed
-and removed like any other. Lights shade meshes, splat ellipsoids, and splats whose file carries a
-material: a PLY that declares `roughness` or `metallic` per Gaussian, beside its normal `nx ny nz`
-(in `"splatting"` mode), and optionally a subsurface weight `sss` (0 to 1: a warm glow that wraps
-past the shadow line, as in marble, wax or skin; none on metals). Material splats take their file
-colours as albedo, shaded by their normal, roughness and metallic (GGX), per Gaussian and without
-shadows; the built-in Studio lights (`show.studio`, on by default) illuminate meshes and material
-splats alike, and point light items add on top. Up to four lights shine at once.
+API 2. A scene light (`"point"` or `"directional"` sun), as a scene item: placed by `setTransform`
+(or its gizmo), hidden, renamed and removed like any other. Lights shade meshes, splat ellipsoids,
+and splats whose file carries a material: a PLY that declares `roughness` or `metallic` per
+Gaussian, beside its normal `nx ny nz` (in `"splatting"` mode), and optionally a subsurface weight
+`sss` (0 to 1: a warm glow that wraps past the shadow line, as in marble, wax or skin; none on
+metals). Material splats take their file colours as albedo, shaded by their normal, roughness and
+metallic (GGX), per Gaussian and without shadows; the built-in Studio lights (`show.studio`, on by
+default) illuminate meshes and material splats alike, and scene light items add on top. Up to four
+lights shine at once.
 
 ```json
 { "type": "addLight", "id": "key", "label": "Key", "position": [-0.2, -0.1, -0.5],
@@ -371,12 +372,15 @@ splats alike, and point light items add on top. Up to four lights shine at once.
 
 | Field | Default | |
 |-------|---------|-|
+| `kind` | `"point"` | `"point"` (omnidirectional bulb) or `"directional"` (sun light with parallel rays steered by rotation) |
 | `position` | above the scene, toward the camera | in the scene's frame |
+| `rotation` | aimed at scene center (sun) / `[0,0,0]` | Euler XYZ degrees in the scene's frame (for `"directional"` sun lights) |
 | `color` | `"#ffffff"` | any CSS colour |
 | `intensity` | `3` | how much light it casts on the scene's centre, whatever the scene's units |
 
-A person adds one from the Scene panel's "+" menu, edits it in its Inspector, and holding L
-moves the selected light (else the first) to the pointer.
+A person adds one from the Scene panel's "+" menu (**Point light** or **Sun light**), edits it in
+its Inspector, rotates a sun light with **R**, and holds **L** to move a point light (or aim a sun
+light toward the scene center) with the pointer.
 
 #### `setLight`
 

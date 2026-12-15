@@ -43,7 +43,7 @@ body[data-viewer-theme="dim"]{--vscode-editor-background:#152433;--vscode-editor
    elsewhere (the modals). The first section sits close under the header. */
 .viewer-section{margin-top:18px;display:flex;flex-direction:column;gap:10px}
 .viewer-section:first-child{margin-top:6px}
-.viewer-section-title{text-transform:uppercase;font-size:10px;letter-spacing:.7px;color:var(--vscode-descriptionForeground,#999);margin-bottom:-2px}
+.viewer-section-title{display:flex;align-items:center;gap:4px;text-transform:uppercase;font-size:10px;letter-spacing:.7px;color:var(--vscode-descriptionForeground,#999);margin-bottom:-2px}
 /* A sub-menu: a section whose title folds its rows away (see components.subsection). */
 .viewer-subsection-title{display:flex;align-items:center;gap:6px;width:100%;padding:0;background:none;border:none;border-radius:4px;cursor:pointer;font-family:inherit;text-align:left;transition:color .15s ease}
 .viewer-subsection-title:hover{color:var(--vscode-foreground,#ddd)}
@@ -119,7 +119,9 @@ body[data-viewer-theme="dim"]{--vscode-editor-background:#152433;--vscode-editor
 .viewer-xform-reset{align-self:flex-end;margin-top:2px;padding:3px 9px;cursor:pointer;color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-button-secondaryBackground,#3a3d41) 70%,transparent);border:none;border-radius:6px;font:inherit;font-size:11px;transition:background .15s ease}
 .viewer-xform-reset:hover{background:var(--vscode-button-secondaryHoverBackground,rgba(255,255,255,.16))}
 .viewer-toggles{display:grid;grid-template-columns:1fr 1fr;gap:9px 10px}
-.viewer-row{display:flex;align-items:center;gap:8px;cursor:pointer}
+.viewer-toggles-stack{display:flex;flex-direction:column;gap:9px}
+.viewer-row{display:flex;align-items:center;gap:6px;min-width:0;cursor:pointer}
+.viewer-row-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .viewer-row input[type=checkbox]{appearance:none;-webkit-appearance:none;margin:0;position:relative;flex:none;width:26px;height:15px;border-radius:8px;background:var(--vscode-input-background,rgba(255,255,255,0.14));box-shadow:var(--glass-shadow-sm);cursor:pointer;transition:background .18s ease}
 .viewer-row input[type=checkbox]::before{content:"";position:absolute;top:1px;left:1px;width:11px;height:11px;border-radius:50%;background:var(--vscode-foreground,#ddd);box-shadow:0 1px 2px color-mix(in srgb,var(--glass-rim-dark) 40%,transparent),inset 0 1px 0 color-mix(in srgb,var(--glass-rim-light) 55%,transparent);translate:0;transition:translate .2s cubic-bezier(.5,0,0,1)}
 .viewer-row input[type=checkbox]:checked{background:var(--vscode-focusBorder,#0e639c)}
@@ -139,9 +141,9 @@ body[data-viewer-theme="dim"]{--vscode-editor-background:#152433;--vscode-editor
 /* One row per slider: caption · track · readout. The caption column is shared with
    .viewer-action, so labels and their controls line up down a section. */
 .viewer-slider{display:grid;grid-template-columns:var(--viewer-label-w) minmax(0,1fr) minmax(30px,max-content);align-items:center;gap:8px}
-.viewer-slider-label{cursor:default}
+.viewer-slider-label{display:inline-flex;align-items:center;gap:2px;min-width:0;cursor:default}
+.viewer-slider-label-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .viewer-slider-edit{width:5.5em;box-sizing:border-box;font:inherit;font-variant-numeric:tabular-nums;text-align:right;color:var(--vscode-input-foreground,inherit);background:var(--vscode-input-background,rgba(255,255,255,.08));border:1px solid var(--vscode-focusBorder,#0e639c);border-radius:4px;padding:1px 4px;outline:none}
-.viewer-slider-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .viewer-slider-val{text-align:right;color:var(--vscode-descriptionForeground,#999);font-variant-numeric:tabular-nums;cursor:text}
 .viewer-slider input{width:100%;min-width:0;margin:0;accent-color:var(--vscode-focusBorder,#0e639c);cursor:pointer}
 .viewer-slider.disabled{opacity:.45}
@@ -164,7 +166,14 @@ body[data-viewer-theme="dim"]{--vscode-editor-background:#152433;--vscode-editor
 .viewer-scale-btn.selected{background:var(--vscode-button-background,#0e639c);color:var(--vscode-button-foreground,#fff)}
 /* A caption + the buttons it names ("Save PNG  1× 2× 4×"). */
 .viewer-action{display:grid;grid-template-columns:var(--viewer-label-w) minmax(0,1fr);align-items:center;gap:8px}
+.viewer-action-label{display:inline-flex;align-items:center;gap:2px;min-width:0}
 .viewer-action .viewer-scale-btn{padding:4px}
+/* Subtle inline ⓘ trigger and its shared viewport-clamped glassmorphic tooltip. */
+.viewer-info{display:inline-flex;align-items:center;justify-content:center;flex:none;width:14px;height:14px;padding:0;margin-left:2px;border:none;border-radius:50%;background:transparent;color:var(--vscode-descriptionForeground,#999);opacity:.5;cursor:help;transition:opacity .15s ease,color .15s ease}
+.viewer-info:hover,.viewer-info:focus-visible{opacity:1;color:var(--vscode-focusBorder,#0e639c);outline:none}
+.viewer-info svg{display:block;width:12px;height:12px}
+.viewer-tooltip{position:fixed;z-index:60;max-width:248px;padding:7px 10px;border-radius:8px;pointer-events:none;font:11.5px/1.45 var(--vscode-font-family,sans-serif);color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 92%,transparent);backdrop-filter:var(--viewer-blur);-webkit-backdrop-filter:var(--viewer-blur);border:1px solid color-mix(in srgb,var(--vscode-widget-border,#ffffff) 55%,transparent);box-shadow:0 8px 24px rgba(0,0,0,0.45);opacity:0;transition:opacity .12s ease}
+.viewer-tooltip.open{opacity:1}
 .viewer-hint{margin-top:12px;color:var(--vscode-descriptionForeground,#999);font-style:italic;line-height:1.45}
 .viewer-popup{position:fixed;left:12px;bottom:12px;width:300px;font:12px var(--vscode-font-family,sans-serif);color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 82%,transparent);backdrop-filter:var(--viewer-blur);-webkit-backdrop-filter:var(--viewer-blur);border:1px solid color-mix(in srgb,var(--vscode-widget-border,#ffffff) 55%,transparent);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,0.45);overflow:hidden;z-index:10}
 .viewer-popup-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;background:color-mix(in srgb,var(--vscode-list-hoverBackground,#ffffff) 40%,transparent)}

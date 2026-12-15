@@ -1,0 +1,112 @@
+// Unit tests for the bounded Undo / Redo command stack (webview/history.ts).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import { HistoryStack } from "../src/webview/history";
+
+test("HistoryStack pushes, undoes, redoes, and truncates redo on a new branch", () => {
+  let value = 0;
+  const h = new HistoryStack();
+  assert.equal(h.canUndo, false);
+  assert.equal(h.canRedo, false);
+
+  const set = (next: number, label: string) => {
+    const prev = value;
+    value = next;
+    h.push({
+      label,
+      undo: () => { value = prev; },
+      redo: () => { value = next; },
+    });
+  };
+
+  set(1, "Step 1");
+  set(2, "Step 2");
+  assert.equal(value, 2);
+  assert.equal(h.undoLabel, "Step 2");
+
+  assert.equal(h.undo(), "Step 2");
+  assert.equal(value, 1);
+  assert.equal(h.redoLabel, "Step 2");
+
+  assert.equal(h.undo(), "Step 1");
+  assert.equal(value, 0);
+  assert.equal(h.undo(), null);
+
+  assert.equal(h.redo(), "Step 1");
+  assert.equal(value, 1);
+
+  // A new edit after undo clears the redo branch.
+  set(9, "Branch");
+  assert.equal(h.canRedo, false);
+  assert.equal(h.redo(), null);
+  assert.equal(h.undo(), "Branch");
+  assert.equal(value, 1);
+});
+
+test("HistoryStack coalesces matching keys within the window and splits after it", () => {
+  let t = 1000;
+  let intensity = 1;
+  const h = new HistoryStack({ coalesceMs: 500, now: () => t });
+
+  const drag = (next: number) => {
+    const prev = intensity;
+    intensity = next;
+    h.push({
+      key: "light:l1",
+      label: "Edit Light 1",
+      undo: () => { intensity = prev; },
+      redo: () => { intensity = next; },
+    });
+  };
+
+  drag(2);
+  t += 100;
+  drag(3);
+  t += 200;
+  drag(4);
+  // All three coalesced into one undo step (1 -> 4).
+  assert.equal(h.undo(), "Edit Light 1");
+  assert.equal(intensity, 1);
+  assert.equal(h.canUndo, false);
+  assert.equal(h.redo(), "Edit Light 1");
+  assert.equal(intensity, 4);
+
+  // After the coalesce window expires, a new drag creates a separate step.
+  t += 1000;
+  drag(7);
+  assert.equal(h.undo(), "Edit Light 1");
+  assert.equal(intensity, 4);
+  assert.equal(h.undo(), "Edit Light 1");
+  assert.equal(intensity, 1);
+});
+
+test("HistoryStack ignores re-entrant pushes during replay and enforces maxEntries", () => {
+  let state = 0;
+  const h = new HistoryStack({ maxEntries: 2 });
+
+  const mutate = (next: number) => {
+    const prev = state;
+    state = next;
+    // Replay invokes mutate() again; HistoryStack must ignore pushes while replaying.
+    h.push({
+      label: `Set ${next}`,
+      undo: () => mutate(prev),
+      redo: () => mutate(next),
+    });
+  };
+
+  mutate(1);
+  mutate(2);
+  mutate(3); // evicts "Set 1"
+
+  assert.equal(h.undo(), "Set 3");
+  assert.equal(state, 2);
+  assert.equal(h.undo(), "Set 2");
+  assert.equal(state, 1);
+  assert.equal(h.undo(), null); // "Set 1" was evicted by maxEntries: 2
+
+  assert.equal(h.redo(), "Set 2");
+  assert.equal(h.redo(), "Set 3");
+  assert.equal(state, 3);
+});

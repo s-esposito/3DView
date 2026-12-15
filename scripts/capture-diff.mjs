@@ -287,6 +287,18 @@ function buildScenes(baseUrl) {
         { type: "addAsset", id: "mat-1", label: "material.ply", asset: { uri: `${baseUrl}/fixtures/material.ply`, name: "material.ply" } },
       ],
     },
+    "sun-splat": {
+      waitIds: ["mesh-1", "mat-1", "sun-1"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG, show: { ...BASE_CONFIG.show, studio: false }, ambient: 0 },
+        { type: "setView", position: [0, -0.4, -4.8], target: [0, 0, 0] },
+        { type: "addLight", id: "sun-1", label: "Sun", kind: "directional", position: [0, -3, -3], rotation: [-45, 0, 0], color: "#fff2d6", intensity: 1.6 },
+        { type: "addAsset", id: "mesh-1", label: "sphere.gltf", asset: { uri: `${baseUrl}/fixtures/sphere.gltf`, name: "sphere.gltf" } },
+        { type: "addAsset", id: "mat-1", label: "material.ply", asset: { uri: `${baseUrl}/fixtures/material.ply`, name: "material.ply" } },
+        { type: "setTransform", id: "mesh-1", matrix: [1,0,0,-1.3, 0,1,0,0, 0,0,1,0, 0,0,0,1] },
+        { type: "setTransform", id: "mat-1", matrix: [1,0,0,1.3, 0,1,0,0, 0,0,1,0, 0,0,0,1] },
+      ],
+    },
     "pair-studio-off": {
       waitIds: ["mesh-1", "mat-1", "key-1"],
       messages: [

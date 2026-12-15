@@ -190,11 +190,15 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          so Radix's sRGBTransferEOTF round-trips linear HDR into Three's
                          framebuffer for unified tone mapping). show.shaded (Shift+S)
                          toggles lit ↔ unlit albedo on lit/relit splats too
-    lightLayer.ts        LightLayer (SceneLayer): a point light as a scene item (gizmo,
-                         setTransform, hide, rename, remove, Inspector, hold L to place
-                         at pointer). Holds a three.js PointLight (synced by
-                         SceneLighting) and a colour-tinted marker sphere (hidden in
-                         captures via showMarker(false)); excluded from scene bounds
+    lightLayer.ts        LightLayer (SceneLayer): a point or directional (sun) light as a scene
+                         item (gizmo, setTransform, hide, rename, remove, Inspector, hold L to
+                         place/aim at pointer). Holds both a three.js PointLight and
+                         DirectionalLight (with local +Z target so `lookAt` aims rays) synced by
+                         SceneLighting, plus a colour-tinted marker (sphere + sun arrow, hidden
+                         in captures or when `show.lightMarkers` is off); excluded from scene bounds
+    history.ts           HistoryStack: bounded undo/redo stack (Ctrl+Z / Ctrl+Shift+Z) for
+                         reversible scene edits (transforms, lights, materials, visibility,
+                         renames) with time-windowed key coalescing; stores value snapshots only
     physics/             (exp/physics) a chunked object breaking apart:
       box3d.ts             loadBox3d(): the vendored box3d-wasm, compiled on first use
       sim.ts               World: one box3d world + the ground, stepped as one, holding any
@@ -298,7 +302,8 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
     textures.ts          ThumbnailLoader: concurrency-limited, downscaling
     theme.ts             theme CSS var → THREE.Color (fallback when the var is unset)
     globals.d.ts         ambient types the bundle needs (__APP_VERSION__)
-    ui/                  styles.ts, components.ts, controlPanel.ts (the icon rail +
+    ui/                  styles.ts, components.ts (includes `infoTip()` + shared viewport-clamped
+                         glassmorphic `.viewer-tooltip`), controlPanel.ts (the icon rail +
                          the ONE panel it has open — Scene list + per-item timeline + the
                          Inspector of the selected item (what it is, Placement, Physics),
                          Display, Physics, Capture — the footer with the theme, and
