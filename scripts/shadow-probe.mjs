@@ -48,14 +48,14 @@ function makeBoxesGltf(boxes) {
   }));
 }
 
-/** `count` splats: half a sphere's surface (radius 0.6, at the origin), half a ground slab at y = 1. */
-function makeScenePly(count, material) {
+/** `count` splats: a sphere's surface (radius 0.6, at the origin), and half of them a ground slab at y = 1. */
+function makeScenePly(count, material, ground = true, shift = 0) {
   const props = ["x", "y", "z", "nx", "ny", "nz", "f_dc_0", "f_dc_1", "f_dc_2", "opacity", "scale_0", "scale_1", "scale_2",
     "rot_0", "rot_1", "rot_2", "rot_3", ...(material ? ["roughness", "metallic", "sss"] : [])];
   const header = Buffer.from(["ply", "format binary_little_endian 1.0", `element vertex ${count}`,
     ...props.map((p) => `property float ${p}`), "end_header\n"].join("\n"), "ascii");
   const rows = new Float32Array(count * props.length);
-  const ball = count >> 1;
+  const ball = ground ? count >> 1 : count;
   const slab = count - ball;
   const side = Math.ceil(Math.sqrt(slab));
   const R = 0.6, HALF = 2, golden = Math.PI * (3 - Math.sqrt(5));
@@ -67,6 +67,7 @@ function makeScenePly(count, material) {
       const y = 1 - (2 * (i + 0.5)) / ball, r = Math.sqrt(1 - y * y), t = golden * i;
       n = [Math.cos(t) * r, y, Math.sin(t) * r];
       p = n.map((x) => x * R);
+      p[0] += shift;
       c = [0.85, 0.45, 0.3];
       s = [ballScale, ballScale, ballScale];
     } else {
@@ -92,7 +93,27 @@ function scenes(baseUrl) {
   const of = (...files) => ({ ids: files, messages: [...setup, ...files.map(asset)] });
   const ellipsoids = of("plain-small.ply", "box.gltf");
   ellipsoids.messages.unshift({ type: "configure", splatMode: "ellipsoids" });
-  return { ellipsoids, mesh: of("room.gltf"), material: of("material-big.ply", "box.gltf"), plain: of("plain-big.ply", "box.gltf") };
+  // The same ball, squashed and turned, as splats and as ellipsoids: their shadows must agree.
+  const placed = (splatMode) => {
+    const scene = of("ball-small.ply", "floor.gltf");
+    scene.messages.unshift({ type: "configure", splatMode });
+    scene.messages.push({ type: "setTransform", id: "ball-small.ply", matrix: [1.06, -0.5, 0, 0.3, 0.75, 0.35, 0, 0.1, 0, 0, 0.8, -0.4, 0, 0, 0, 1] });
+    return scene;
+  };
+  // Content that changes after it loaded: `steps` are played with live shadows, each captured.
+  const dynamic = of("floor.gltf");
+  dynamic.ids.push("seq");
+  dynamic.messages.push({ type: "addGroup", id: "seq", label: "seq", grouping: "temporal",
+    members: [0, 1, 2].map((i) => ({ ...asset(`frame${i}.ply`) })) });
+  dynamic.steps = {
+    frame0: { type: "setFrame", id: "seq", frame: 0 },
+    frame2: { type: "setFrame", id: "seq", frame: 2 },
+    hidden: { type: "setItemVisible", id: "seq", visible: false },
+    shown: { type: "setItemVisible", id: "seq", visible: true },
+    removed: { type: "removeItem", id: "seq" },
+  };
+  return { dynamic, ellipsoids, "cast-plain": of("ball-plain.ply", "floor.gltf"), "cast-material": of("ball-material.ply", "floor.gltf"),
+    "placed-splats": placed("splatting"), "placed-ellipsoids": placed("ellipsoids"), mesh: of("room.gltf"), material: of("material-big.ply", "box.gltf"), plain: of("plain-big.ply", "box.gltf") };
 }
 
 /** Runs in the page: the scene in an iframe, resolved once its items are loaded. */
@@ -138,11 +159,16 @@ fs.mkdirSync(opts.out, { recursive: true });
 const FLOOR = [[0, 1.05, 0], [2, 0.05, 2], [0.75, 0.75, 0.75]];
 const only = opts.only.split(",");
 const gltf = (boxes) => ({ body: makeBoxesGltf(boxes), type: "model/gltf+json" });
-const ply = (material, count = Number(opts.count)) => ({ body: makeScenePly(count, material), type: "application/octet-stream" });
+const ply = (material, count = Number(opts.count), ground = true, shift = 0) => ({ body: makeScenePly(count, material, ground, shift), type: "application/octet-stream" });
 const fixtures = [
   ["/fixtures/room.gltf", gltf([FLOOR, [[0, 0.6, 0], [0.4, 0.4, 0.4], [0.85, 0.45, 0.3]], [[0, -0.3, 0], [0.15, 0.15, 0.8], [0.3, 0.5, 0.85]]])],
   ["/fixtures/box.gltf", gltf([[[1.1, 0.6, 0], [0.25, 0.4, 0.25], [0.3, 0.5, 0.85]]])],
   ["/fixtures/plain-small.ply", ply(false, 20000)],
+  ["/fixtures/ball-small.ply", ply(false, 20000, false)],
+  ...[0, -0.5, -1].map((shift, i) => [`/fixtures/frame${i}.ply`, ply(false, 20000, false, shift)]),
+  ["/fixtures/floor.gltf", gltf([FLOOR])],
+  ...(only.includes("cast-plain") ? [["/fixtures/ball-plain.ply", ply(false, Number(opts.count), false)]] : []),
+  ...(only.includes("cast-material") ? [["/fixtures/ball-material.ply", ply(true, Number(opts.count), false)]] : []),
   ...(only.includes("material") ? [["/fixtures/material-big.ply", ply(true)]] : []),
   ...(only.includes("plain") ? [["/fixtures/plain-big.ply", ply(false)]] : []),
 ];
@@ -162,8 +188,18 @@ try {
       await chrome.send("Page.navigate", { url: `${baseUrl}/harness.html` });
       await new Promise((r) => setTimeout(r, 300));
       for (const name of only) {
-        const { ids, messages } = scenes(baseUrl)[name];
+        const { ids, messages, steps } = scenes(baseUrl)[name];
         await evaluate(`(${LOAD})(${JSON.stringify(`${baseUrl}/embed.html?gpu=${gpu}&shadows=0`)}, ${JSON.stringify(messages)}, ${JSON.stringify(ids)})`);
+        if (steps) {
+          await evaluate(`document.querySelector("iframe").contentWindow.__shadowProbe("live", 2048, 1)`);
+          for (const [step, message] of Object.entries(steps)) {
+            await evaluate(`document.querySelector("iframe").contentWindow.postMessage(${JSON.stringify(message)}, "*")`);
+            await new Promise((r) => setTimeout(r, 500));
+            const png = await evaluate(CAPTURE);
+            fs.writeFileSync(path.join(opts.out, `${name}-${step}-${gpu}.png`), Buffer.from(png.split(",")[1], "base64"));
+          }
+          continue;
+        }
         const runs = [["off", 2048], ...opts.sizes.split(",").flatMap((s) => [["live", Number(s)], ["cached", Number(s)]])];
         // Round-robin: the GPU's clocks drift by more than a shadow costs, so modes timed one
         // after another are not comparable. The spread of the rounds' medians is the noise.
