@@ -57,6 +57,8 @@ const ICON_LINK = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" s
 
 const CSS = `
 #demo-examples{--demo-ex-bg:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 80%,transparent);position:fixed;top:calc(12px + env(safe-area-inset-top,0px));left:calc(12px + env(safe-area-inset-left,0px));z-index:40;font:12px/1.4 var(--vscode-font-family,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif);color:var(--vscode-foreground,#e0e0e0);user-select:none}
+/* No room beside the viewer's panels: they go below the button. */
+@media (max-width:720px){body:has(#demo-examples) .viewer-ui{top:calc(52px + env(safe-area-inset-top,0px))}}
 .demo-ex-bar{display:flex;align-items:center;gap:6px}
 .demo-ex-pill,.demo-ex-share{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 12px;border:none;border-radius:99em;cursor:pointer;color:inherit;font:inherit;font-weight:500;background:var(--demo-ex-bg);backdrop-filter:var(--glass-blur,blur(14px) saturate(1.4));-webkit-backdrop-filter:var(--glass-blur,blur(14px) saturate(1.4));box-shadow:var(--glass-shadow,0 8px 28px rgba(0,0,0,.45),inset 0 0 0 1px rgba(255,255,255,.12));transition:background .15s ease,transform .1s ease}
 .demo-ex-share{padding:0 10px;font-weight:400;font-size:11px;color:var(--vscode-descriptionForeground,#aaa)}
