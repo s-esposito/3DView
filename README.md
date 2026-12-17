@@ -10,10 +10,19 @@ An interactive **WebGPU / WebGL2** 3D viewer for **COLMAP reconstructions**, **3
 
 Click any scene below to open it live in the browser (no install required):
 
-| [![Relit Marble Bust](docs/teasers/bust.jpg)](https://s-esposito.github.io/3DView/?example=bust)<br>**[Relit Marble Bust](https://s-esposito.github.io/3DView/?example=bust)** — Material 3DGS (`roughness` + `sss`), ACES, movable warm/cool lights, sun shadows | [![Damaged Helmet (HDRI)](docs/teasers/helmet.jpg)](https://s-esposito.github.io/3DView/?example=helmet)<br>**[Damaged Helmet (HDRI)](https://s-esposito.github.io/3DView/?example=helmet)** — PBR `.glb` mesh, `.hdr` skybox + IBL, shadow-casting Sun light, ACES |
-| :---: | :---: |
-| [![Garden (COLMAP)](docs/teasers/garden.jpg)](https://s-esposito.github.io/3DView/?example=garden)<br>**[Garden (COLMAP)](https://s-esposito.github.io/3DView/?example=garden)** — 185 SfM camera frustums, sparse cloud, click-frustum POV | [![Breakable Sloth](docs/teasers/sloth.jpg)](https://s-esposito.github.io/3DView/?example=sloth)<br>**[Breakable Sloth](https://s-esposito.github.io/3DView/?example=sloth)** — Interactive 3DGS physics (Shoot, Blast, Drop) with live shadows |
-| [![4D Basketball](docs/teasers/basketball.jpg)](https://s-esposito.github.io/3DView/?example=basketball)<br>**[4D Basketball](https://s-esposito.github.io/3DView/?example=basketball)** — Dynamic 4DGS `.spz` sequence with bounce playback & moving shadows | |
+<table>
+  <tr>
+    <td width="50%" align="center"><a href="https://s-esposito.github.io/3DView/?example=bust"><img src="docs/teasers/bust.jpg" alt="Relit Marble Bust"></a><br><a href="https://s-esposito.github.io/3DView/?example=bust">Relit Marble Bust</a> — Material 3DGS (<code>roughness</code> + <code>sss</code>), ACES, movable warm/cool lights, sun shadows</td>
+    <td width="50%" align="center"><a href="https://s-esposito.github.io/3DView/?example=helmet"><img src="docs/teasers/helmet.jpg" alt="Damaged Helmet (HDRI)"></a><br><a href="https://s-esposito.github.io/3DView/?example=helmet">Damaged Helmet (HDRI)</a> — PBR <code>.glb</code> mesh, <code>.hdr</code> skybox + IBL, shadow-casting Sun light, ACES</td>
+  </tr>
+  <tr>
+    <td width="50%" align="center"><a href="https://s-esposito.github.io/3DView/?example=garden"><img src="docs/teasers/garden.jpg" alt="Garden (COLMAP)"></a><br><a href="https://s-esposito.github.io/3DView/?example=garden">Garden (COLMAP)</a> — 185 SfM camera frustums, sparse cloud, click-frustum POV</td>
+    <td width="50%" align="center"><a href="https://s-esposito.github.io/3DView/?example=sloth"><img src="docs/teasers/sloth.jpg" alt="Breakable Sloth"></a><br><a href="https://s-esposito.github.io/3DView/?example=sloth">Breakable Sloth</a> — Interactive 3DGS physics (Shoot, Blast, Drop) with live shadows</td>
+  </tr>
+  <tr>
+    <td width="50%" align="center"><a href="https://s-esposito.github.io/3DView/?example=basketball"><img src="docs/teasers/basketball.jpg" alt="4D Basketball"></a><br><a href="https://s-esposito.github.io/3DView/?example=basketball">4D Basketball</a> — Dynamic 4DGS <code>.spz</code> sequence with bounce playback &amp; moving shadows</td>
+  </tr>
+</table>
 
 ---
 
