@@ -103,9 +103,12 @@ body[data-viewer-theme="dim"]{--vscode-editor-background:#152433;--vscode-editor
 .viewer-panes .viewer-iconbtn{width:20px;height:20px;padding:0;justify-content:center;font-size:10px;opacity:.55}
 .viewer-panes .viewer-iconbtn:hover,.viewer-panes .viewer-iconbtn:focus-visible{opacity:1}
 /* Above the playback bar, which would cover the number of a pane in the middle. */
+@media (max-width:1000px){body:has(.viewer-foot) .viewer-panes span{bottom:46px}} /* nor the footer */
 body:has(.viewer-transport) .viewer-panes span{bottom:calc(58px + env(safe-area-inset-bottom,0px))}
 .viewer-scene-empty{color:var(--vscode-descriptionForeground,#999);font-style:italic;margin-top:6px}
-.viewer-foot{flex:none;align-self:flex-end;display:flex;align-items:center;gap:6px;min-height:22px;padding:4px 5px 4px 10px;background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 80%,transparent);backdrop-filter:var(--viewer-blur);-webkit-backdrop-filter:var(--viewer-blur);border-radius:99em}
+/* In the corner, straight on the view: a halo in the theme's background keeps it readable on any scene. */
+.viewer-foot{flex:none;align-self:flex-end;margin-top:auto;display:flex;align-items:center;gap:6px;color:var(--vscode-foreground,#ddd);filter:drop-shadow(0 0 .8px var(--vscode-editor-background,#1e1e1e)) drop-shadow(0 0 .8px var(--vscode-editor-background,#1e1e1e)) drop-shadow(0 0 .8px var(--vscode-editor-background,#1e1e1e))}
+.viewer-foot :is(.viewer-fps,.viewer-backend,.viewer-version,.viewer-help){color:inherit}
 .viewer-fps{font:11px var(--vscode-font-family,sans-serif);color:var(--vscode-descriptionForeground,#999);font-variant-numeric:tabular-nums;min-width:3.6em;text-align:right;cursor:default}
 .viewer-help{width:22px;height:22px;padding:0;border:none;border-radius:50%;cursor:pointer;font:600 12px var(--vscode-font-family,sans-serif);color:var(--vscode-descriptionForeground,#999);background:color-mix(in srgb,var(--vscode-input-background,rgba(255,255,255,0.14)) 55%,transparent)}
 .viewer-help:hover{color:var(--vscode-foreground,#ddd)}
@@ -251,6 +254,7 @@ body:has(.viewer-transport) .viewer-panes span{bottom:calc(58px + env(safe-area-
 .viewer-status:not(.busy) .viewer-status-text{white-space:normal}
 .viewer-status-row{display:flex;align-items:center;gap:9px;min-width:0}
 .viewer-status-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
+.viewer-status .viewer-iconbtn{pointer-events:auto;flex:none;margin-right:-6px}
 .viewer-spinner{flex:none;width:14px;height:14px;border-radius:50%;border:2px solid color-mix(in srgb,currentColor 25%,transparent);border-top-color:currentColor;animation:viewer-spin .8s linear infinite}
 .viewer-progress{position:relative;height:4px;border-radius:99em;overflow:hidden;background:color-mix(in srgb,currentColor 18%,transparent)}
 .viewer-progress-fill{display:block;height:100%;width:0%;border-radius:99em;background:var(--vscode-progressBar-background,var(--vscode-focusBorder,#3794ff));transition:width 80ms linear}
@@ -285,7 +289,7 @@ body:has(.viewer-transport) .viewer-panes span{bottom:calc(58px + env(safe-area-
    web app, viewport-fit=cover); env() is 0 everywhere else, so desktop is unchanged. */
 .viewer-ui{top:calc(12px + env(safe-area-inset-top,0px));right:calc(12px + env(safe-area-inset-right,0px));bottom:calc(12px + env(safe-area-inset-bottom,0px))}
 /* While the playback bar is up, the column ends above it (on a narrow window they would meet). */
-body:has(#viewer-transport) .viewer-ui{bottom:calc(64px + env(safe-area-inset-bottom,0px))}
+@media (max-width:1160px){body:has(#viewer-transport) .viewer-ui{bottom:calc(64px + env(safe-area-inset-bottom,0px))}} /* wider, the bar is beside the column */
 .viewer-popup{left:calc(12px + env(safe-area-inset-left,0px));bottom:calc(12px + env(safe-area-inset-bottom,0px))}
 .viewer-status-cancel{pointer-events:auto;flex:none;padding:5px 12px;cursor:pointer;color:inherit;background:color-mix(in srgb,currentColor 14%,transparent);border:1px solid color-mix(in srgb,currentColor 20%,transparent);border-radius:99em;font:inherit}
 /* Touch browsers keep :hover on the last element tapped, which would leave a header

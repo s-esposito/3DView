@@ -724,11 +724,11 @@ routinely carries `dense/fused.ply` and friends.
   and geometryShape scales the geometry first. A breakable object's scale is locked while its
   physics is on (its welds are calibrated to its size).
 - **The status message** (empty-scene hint, loading, errors) is styled by `.viewer-status` in `styles.ts`, as a
-  panel; a host's page only places its `#status`.
+  panel; a host's page only places its `#status`. Hint and errors have a ✕; a closed hint does not come back.
 - **One panel at a time, scrolling in its body and nowhere else.** Every host sets
   `html,body{overflow:hidden}`, so anything a panel pushes past the viewport is
   unreachable. The rail opens one panel (`ControlPanel.open`); the column runs from top
-  to bottom of the window (above the playback bar while it is up) and the open panel's
+  to bottom of the window (above the playback bar while it is up and the window is narrow), the footer in its lower corner and the open panel's
   `.viewer-body` is its only scroller (a flex child with `min-height:0`). Don't bring
   back stacked panels with a shared height budget: four of them pushed Capture
   off-screen at 1100x800. `ControlPanel.render()` rebuilds the whole UI, so it carries
