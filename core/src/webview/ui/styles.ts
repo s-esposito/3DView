@@ -114,8 +114,15 @@ body[data-viewer-theme="dim"]{--vscode-editor-background:#152433;--vscode-editor
 .viewer-timeline-at{color:var(--vscode-descriptionForeground,#999);font-size:10px;font-variant-numeric:tabular-nums}
 .viewer-xform-row{display:grid;grid-template-columns:64px repeat(3,1fr);align-items:center;gap:4px}
 .viewer-xform-label{color:var(--vscode-descriptionForeground,#999);font-size:10px;text-transform:uppercase;letter-spacing:.4px}
-.viewer-xform-num{min-width:0;font:inherit;font-variant-numeric:tabular-nums;color:var(--vscode-input-foreground,inherit);background:var(--vscode-input-background,rgba(255,255,255,.08));border:1px solid transparent;border-radius:4px;padding:2px 4px}
+.viewer-xform-field{position:relative;display:block;min-width:0}
+.viewer-xform-num{box-sizing:border-box;width:100%;min-width:0;appearance:textfield;-moz-appearance:textfield;font:inherit;font-variant-numeric:tabular-nums;color:var(--vscode-input-foreground,inherit);background:var(--vscode-input-background,rgba(255,255,255,.08));border:1px solid transparent;border-radius:4px;padding:2px 15px 2px 4px}
+.viewer-xform-num::-webkit-inner-spin-button,.viewer-xform-num::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
 .viewer-xform-num:focus{outline:none;border-color:var(--vscode-focusBorder,#0e639c)}
+.viewer-xform-step{position:absolute;top:1px;right:1px;bottom:1px;width:14px;display:flex;flex-direction:column}
+.viewer-xform-step button{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:0;border:none;border-radius:3px;background:none;color:var(--vscode-descriptionForeground,#999);cursor:pointer;touch-action:none;transition:color .15s ease,background .15s ease}
+.viewer-xform-step button:hover{color:var(--vscode-focusBorder,#0e639c);background:var(--vscode-toolbar-hoverBackground,rgba(255,255,255,.13))}
+.viewer-xform-step button:active{color:var(--vscode-button-foreground,#fff);background:var(--vscode-button-background,#0e639c)}
+.viewer-xform-step svg{width:8px;height:5px}
 .viewer-xform-reset{align-self:flex-end;margin-top:2px;padding:3px 9px;cursor:pointer;color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-button-secondaryBackground,#3a3d41) 70%,transparent);border:none;border-radius:6px;font:inherit;font-size:11px;transition:background .15s ease}
 .viewer-xform-reset:hover{background:var(--vscode-button-secondaryHoverBackground,rgba(255,255,255,.16))}
 .viewer-toggles{display:grid;grid-template-columns:1fr 1fr;gap:9px 10px}
@@ -260,6 +267,7 @@ body:has(#viewer-transport) .viewer-ui{bottom:calc(64px + env(safe-area-inset-bo
 .viewer-iconbtn{min-width:32px;min-height:32px}
 .viewer-menu-item{padding:12px 14px}
 .viewer-rename,.viewer-xform-num{font-size:16px;padding:4px 5px}
+.viewer-xform-step{display:none}
 .viewer-slider input{height:28px}
 .viewer-seg-opt{height:34px}
 .viewer-scale-btn,.viewer-action .viewer-scale-btn{padding:9px 4px}
