@@ -56,14 +56,14 @@ const ICON_CHEVRON = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none
 const ICON_LINK = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>`;
 
 const CSS = `
-#demo-examples{position:fixed;top:calc(12px + env(safe-area-inset-top,0px));left:calc(12px + env(safe-area-inset-left,0px));z-index:40;font:12px/1.4 var(--vscode-font-family,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif);color:var(--vscode-foreground,#e0e0e0);user-select:none}
+#demo-examples{--demo-ex-bg:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 80%,transparent);position:fixed;top:calc(12px + env(safe-area-inset-top,0px));left:calc(12px + env(safe-area-inset-left,0px));z-index:40;font:12px/1.4 var(--vscode-font-family,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif);color:var(--vscode-foreground,#e0e0e0);user-select:none}
 .demo-ex-bar{display:flex;align-items:center;gap:6px}
-.demo-ex-pill,.demo-ex-share{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 12px;border:none;border-radius:99em;cursor:pointer;color:inherit;font:inherit;font-weight:500;background:var(--glass-bg,rgba(30,30,32,.66));backdrop-filter:var(--glass-blur,blur(14px) saturate(1.4));-webkit-backdrop-filter:var(--glass-blur,blur(14px) saturate(1.4));box-shadow:var(--glass-shadow,0 8px 28px rgba(0,0,0,.45),inset 0 0 0 1px rgba(255,255,255,.12));transition:background .15s ease,transform .1s ease}
+.demo-ex-pill,.demo-ex-share{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 12px;border:none;border-radius:99em;cursor:pointer;color:inherit;font:inherit;font-weight:500;background:var(--demo-ex-bg);backdrop-filter:var(--glass-blur,blur(14px) saturate(1.4));-webkit-backdrop-filter:var(--glass-blur,blur(14px) saturate(1.4));box-shadow:var(--glass-shadow,0 8px 28px rgba(0,0,0,.45),inset 0 0 0 1px rgba(255,255,255,.12));transition:background .15s ease,transform .1s ease}
 .demo-ex-share{padding:0 10px;font-weight:400;font-size:11px;color:var(--vscode-descriptionForeground,#aaa)}
-.demo-ex-pill:hover,.demo-ex-share:hover{background:color-mix(in srgb,var(--glass-bg,rgba(30,30,32,.72)) 78%,var(--vscode-foreground,#fff) 10%);color:var(--vscode-foreground,#fff)}
+.demo-ex-pill:hover,.demo-ex-share:hover{background:color-mix(in srgb,var(--demo-ex-bg) 78%,var(--vscode-foreground,#fff) 10%);color:var(--vscode-foreground,#fff)}
 .demo-ex-chev{display:inline-flex;opacity:.7;transition:transform .18s ease}
 #demo-examples.open .demo-ex-chev{transform:rotate(180deg)}
-.demo-ex-menu{margin-top:8px;width:258px;max-width:calc(100vw - 24px);padding:6px;border-radius:12px;background:var(--glass-bg,rgba(30,30,32,.72));backdrop-filter:var(--glass-blur,blur(14px) saturate(1.4));-webkit-backdrop-filter:var(--glass-blur,blur(14px) saturate(1.4));box-shadow:var(--glass-shadow,0 12px 32px rgba(0,0,0,.48),inset 0 0 0 1px rgba(255,255,255,.12));display:none;flex-direction:column;gap:2px}
+.demo-ex-menu{margin-top:8px;width:258px;max-width:calc(100vw - 24px);padding:6px;border-radius:12px;background:var(--demo-ex-bg);backdrop-filter:var(--glass-blur,blur(14px) saturate(1.4));-webkit-backdrop-filter:var(--glass-blur,blur(14px) saturate(1.4));box-shadow:var(--glass-shadow,0 12px 32px rgba(0,0,0,.48),inset 0 0 0 1px rgba(255,255,255,.12));display:none;flex-direction:column;gap:2px}
 #demo-examples.open .demo-ex-menu{display:flex}
 .demo-ex-head{padding:4px 8px 5px;font-size:10px;font-weight:600;letter-spacing:.6px;text-transform:uppercase;color:var(--vscode-descriptionForeground,#999)}
 .demo-ex-item{display:flex;align-items:center;gap:8px;width:100%;padding:7px 9px;border:none;border-radius:8px;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;transition:background .12s ease}
@@ -263,6 +263,7 @@ export function createExamplesController(send: (msg: HostToWebview) => void): Ex
       const msgs = parseManifest(json, res.url || url);
       send(RESET_CONFIG);
       for (const m of msgs) {
+        if (m.type === "configure") delete m.theme; // the visitor's choice stays
         if (
           m.type === "addAsset" ||
           m.type === "loadColmap" ||
