@@ -1,14 +1,19 @@
 // SPIKE (exp/shadows, TODO.md v2.5.0): three's shadow maps for the scene's suns, off unless
 // the page URL has `?shadows=1`. Also the probe scripts/shadow-probe.mjs times frames through.
 import * as THREE from "three";
-import { MeshBasicNodeMaterial, type WebGPURenderer } from "three/webgpu";
+import { MeshBasicNodeMaterial, MeshLambertNodeMaterial, type WebGPURenderer } from "three/webgpu";
 import {
   Fn, clamp, cross, dot, float, instanceIndex, log, max, normalize, select, sqrt, uint, uniform, varyingProperty,
-  vec2, vec3, vec4, vertexIndex,
+  vec2, vec3, vec4, vertexIndex, fract, floor, ivec2, mix, step, If, texture as sampleTexture,
 } from "three/tsl";
 import { GpuSplatReader } from "@sparkjsdev/radix";
 import type { AnyGpuSplatReader, GpuArrays, TslNode } from "@sparkjsdev/radix";
 import type { LightLayer } from "./lightLayer";
+
+/** The layer splat casters are on: only a sun's shadow camera sees it. */
+const CASTER_LAYER = 1;
+/** The layer of the suns and the primer (see SunShadows.render). */
+const PRIMER_LAYER = 2;
 
 const param = new URLSearchParams(globalThis.location?.search ?? "").get("shadows");
 /** `?shadows=0` keeps shadows off but installs the probe, for a baseline. */
@@ -21,6 +26,37 @@ export class SunShadows {
   mode: ShadowMode = param === "1" ? "live" : "off";
   mapSize = 2048;
   private readonly center = new THREE.Vector3();
+  private readonly primer = new THREE.Mesh(new THREE.BufferGeometry(), new MeshLambertNodeMaterial());
+  private readonly primerCamera = new THREE.OrthographicCamera();
+  private readonly primerTarget = new THREE.RenderTarget(1, 1);
+
+  constructor(private readonly scene: THREE.Scene) {
+    this.primer.geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(9), 3)); // no area
+    this.primer.geometry.setAttribute("normal", new THREE.BufferAttribute(new Float32Array(9), 3));
+    this.primer.receiveShadow = true;
+    this.primer.frustumCulled = false;
+    this.primer.layers.set(PRIMER_LAYER);
+    this.primerCamera.layers.set(PRIMER_LAYER);
+    scene.add(this.primer);
+  }
+
+  /**
+   * Draw the maps that are due, before the main render. three draws a light's map only when a
+   * mesh it lights comes up: in a scene of splats alone never, and else possibly after Radix has
+   * shaded the splats that read it. So render one invisible receiving mesh first, under the suns
+   * alone; the main render then finds the maps up to date (needsUpdate cleared).
+   */
+  render(renderer: WebGPURenderer, lights: readonly LightLayer[]): void {
+    if (!lights.some(({ directionalLight: sun }) => sun.visible && sun.shadow.intensity > 0 && sun.shadow.needsUpdate)) {
+      return;
+    }
+    const target = renderer.getRenderTarget();
+    renderer.setRenderTarget(this.primerTarget);
+    // A camera of its own each time: three updates a map once per camera and browser frame, which
+    // would leave a capture taken right after an edit with the shadows from before it.
+    renderer.render(this.scene, this.primerCamera.clone());
+    renderer.setRenderTarget(target);
+  }
 
   /** Before each render: who casts and receives, and the suns' maps fitted to the content. */
   update(
@@ -30,30 +66,37 @@ export class SunShadows {
     sphere: { center: THREE.Vector3; radius: number }
   ): void {
     const on = this.mode !== "off";
-    renderer.shadowMap.enabled = on;
+    // One way, like each light's castShadow below. Turned off again, three disposes the light's
+    // shadow node, and a mesh not drawn meanwhile (a hidden item, the primer) keeps a shader
+    // compiled around it, which throws when next drawn. So off is an intensity of 0.
+    renderer.shadowMap.enabled ||= on;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     root.traverse((o) => {
       // Lit surfaces only (Lambert: splat ellipsoids): helpers, light markers, frustums and
       // unlit twins are neither.
       const material = (o as THREE.Mesh).material as Partial<THREE.MeshStandardMaterial & THREE.MeshLambertMaterial> | undefined;
       if ((o as THREE.Mesh).isMesh && (material?.isMeshStandardMaterial || material?.isMeshLambertMaterial)) {
-        o.castShadow = on;
-        o.receiveShadow = on;
+        o.castShadow = true;
+        o.receiveShadow = true;
       }
     });
-    for (const { directionalLight } of lights) {
-      directionalLight.castShadow = on && directionalLight.visible;
-      if (directionalLight.castShadow) {
-        this.fit(directionalLight, sphere);
+    for (const { directionalLight: sun } of lights) {
+      sun.castShadow ||= on;
+      sun.shadow.intensity = on ? 1 : 0;
+      sun.shadow.autoUpdate = false;
+      if (on && sun.visible) {
+        sun.layers.enable(PRIMER_LAYER);
+        this.fit(renderer, sun, sphere);
       }
     }
   }
 
   /** The sun's box around the content sphere, wherever its marker stands: near may be negative. */
-  private fit(light: THREE.DirectionalLight, { center, radius }: { center: THREE.Vector3; radius: number }): void {
+  private fit(renderer: WebGPURenderer, light: THREE.DirectionalLight, { center, radius }: { center: THREE.Vector3; radius: number }): void {
     const { shadow } = light;
     shadow.mapSize.set(this.mapSize, this.mapSize);
-    shadow.autoUpdate = this.mode === "live";
+    shadow.needsUpdate ||= this.mode === "live" || !shadow.map;
+    shadow.camera.coordinateSystem = renderer.coordinateSystem; // else only known after its first render
     light.updateWorldMatrix(true, false);
     light.target.updateWorldMatrix(true, false);
     shadow.updateMatrices(light); // places the camera
@@ -78,7 +121,7 @@ export class SunShadows {
 export interface ProbeResult {
   backend: string;
   adapter: string;
-  /** Each frame's time, in ms. */
+  /** Frame times in ms, each the mean of a few frames. */
   times: number[];
 }
 
@@ -107,11 +150,12 @@ export async function probeFrames(renderer: WebGPURenderer, draw: () => void, fr
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   const times: number[] = [];
-  for (let i = 0; i < frames; i++) {
+  const PER_WAIT = 8; // so that the wait's own latency is shared
+  for (let i = 0; i < frames; i += PER_WAIT) {
     const start = performance.now();
-    draw();
+    for (let k = 0; k < PER_WAIT; k++) draw();
     await finish();
-    times.push(performance.now() - start);
+    times.push((performance.now() - start) / PER_WAIT);
   }
   const debug = gl?.getExtension("WEBGL_debug_renderer_info");
   return {
@@ -123,8 +167,6 @@ export async function probeFrames(renderer: WebGPURenderer, draw: () => void, fr
   };
 }
 
-/** The layer splat casters are on: only a sun's shadow camera sees it. */
-const CASTER_LAYER = 1;
 /** Opacity a ray must meet in one Gaussian for it to stop the light (S4 tunes it). */
 const CASTER_OPACITY = 0.3;
 /** Quads per instance: instancing a lone quad is slow on many GPUs. */
@@ -218,5 +260,65 @@ export class SplatCaster {
     this.mesh.removeFromParent();
     this.mesh.geometry.dispose();
     this.mesh.material.dispose();
+  }
+}
+
+/** How far a Gaussian's centre is lifted along its normal before it is looked up, in units of its
+ *  largest scale: its neighbours' discs stand off the surface by about that much. */
+const RECEIVER_LIFT = 1;
+
+/** One light slot's shadow map as the splat shading reads it, at each Gaussian's centre. */
+export class SplatReceiver {
+  private readonly on = uniform(0);
+  private readonly matrix = uniform(new THREE.Matrix4());
+  private readonly size = uniform(1);
+  private readonly texel = uniform(0);
+  private readonly none = new THREE.DepthTexture(1, 1);
+  private readonly map;
+
+  constructor() {
+    this.none.compareFunction = THREE.LessEqualCompare;
+    // In a target of its own: three takes a loose depth texture for a multisampled one.
+    new THREE.RenderTarget(1, 1, { depthTexture: this.none });
+    this.map = sampleTexture(this.none);
+  }
+
+  /** After the maps are drawn, before the splats are shaded. */
+  bind(light: THREE.DirectionalLight | undefined): void {
+    const depth = light?.visible && light.shadow.intensity > 0 ? light.shadow.map?.depthTexture : undefined;
+    this.on.value = depth ? 1 : 0;
+    this.map.value = depth ?? this.none;
+    if (light && depth) {
+      this.matrix.value.copy(light.shadow.matrix);
+      this.size.value = light.shadow.mapSize.width;
+      this.texel.value = light.shadow.camera.userData.texel as number;
+    }
+  }
+
+  /** The light that reaches world point `P` (normal `N`, a splat `scale` big): 0 to 1. */
+  visibility(P: TslNode, N: TslNode, scale: TslNode, webgpu: boolean): TslNode {
+    return Fn(() => {
+      const lit = float(1).toVar();
+      If(this.on.greaterThan(0.5), () => {
+        const lifted = vec3(P).add(vec3(N).mul(this.texel.mul(1.5).add(float(scale).mul(RECEIVER_LIFT))));
+        const c = this.matrix.mul(vec4(lifted, 1)).xyz.toVar();
+        const uv = vec2(c.x, c.y.oneMinus());
+        const ref = c.z.sub(0.0005).toVar();
+        if (!webgpu) {
+          lit.assign(this.map.sample(uv).compare(ref) as TslNode); // fragment stage: filtered 2x2 by the GPU
+          return;
+        }
+        // Compute has no comparison sampling in three: the same 2x2 filter by hand.
+        const at = uv.mul(this.size).sub(0.5).toVar();
+        const base = floor(at).toVar();
+        const f = fract(at).toVar();
+        const tap = (x: number, y: number) => {
+          const p = clamp(base.add(vec2(x, y)), vec2(0), vec2(this.size.sub(1)));
+          return step(ref, (this.map.load(ivec2(p)) as TslNode).x);
+        };
+        lit.assign(mix(mix(tap(0, 0), tap(1, 0), f.x), mix(tap(0, 1), tap(1, 1), f.x), f.y) as TslNode);
+      });
+      return lit;
+    })();
   }
 }

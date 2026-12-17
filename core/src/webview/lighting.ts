@@ -16,6 +16,7 @@ import type { SplatGenerator, SplatGeneratorContext, SplatNode, StoredSplats, Ts
 import type { ToneMappingMode } from "../shared/messages";
 import type { LightLayer } from "./lightLayer";
 import { SUBSURFACE } from "./splats";
+import { SHADOW_SPIKE, SplatReceiver } from "./shadows";
 
 /** The subsurface term: its tint (what is left of white light scattered back out), strength
  *  and wrap, as BananaGauss's reference shading (tools/preview.py there) has them. */
@@ -89,6 +90,8 @@ class LightUniforms {
   readonly radiance = uniform(new THREE.Vector3());
   /** Point light's squared distance to the scene's centre: intensity is what falls there. */
   readonly reach = uniform(1);
+  /** SPIKE (shadows.ts). */
+  readonly shadow = SHADOW_SPIKE ? new SplatReceiver() : undefined;
 }
 
 export type LitSplatData = StoredSplats & { wrap?: () => number };
@@ -122,6 +125,8 @@ export class SceneLighting {
   /** Opt-in relit source for plain packed 3DGS: derives normal from each Gaussian's thinnest axis. */
   readonly packedGenerator: SplatGenerator<LitSplatData>;
 
+  /** SPIKE: the backend, set before any splat is shaded. */
+  webgpu = false;
   private _studio = true;
   private _shaded = true;
   private _ambient = DEFAULT_AMBIENT;
@@ -304,6 +309,12 @@ export class SceneLighting {
     for (let i = active; i < MAX_LIGHTS; i++) {
       this.lights[i].on.value = 0;
     }
+  }
+
+  /** SPIKE: point each slot at its light's shadow map. `layers` as given to `update`, after the maps are drawn. */
+  bindShadows(layers: readonly LightLayer[]): void {
+    const shining = layers.filter((l) => l.visible);
+    this.lights.forEach((u, i) => u.shadow?.bind(shining[i]?.directionalLight));
   }
 
   /** The splat's colour under the Studio rig and point lights, shaded in world space. */
@@ -489,7 +500,12 @@ export class SceneLighting {
               const d2 = max(dot(toLight, toLight), float(1e-12));
               const L = select(isDir, vec3(light.position), toLight.div(sqrt(d2)));
               const falloff = select(isDir, float(1), light.reach.div(d2));
-              const irradiance = light.radiance.mul(falloff).mul(Math.PI);
+              let irradiance: TslNode = light.radiance.mul(falloff).mul(Math.PI);
+              if (light.shadow) {
+                const scales = vec3(splat.get("scales"));
+                const size = max(scales.x, max(scales.y, scales.z)).mul(toWorld.mul(vec4(1, 0, 0, 0)).xyz.length());
+                irradiance = irradiance.mul(light.shadow.visibility(P, N, size, this.webgpu));
+              }
               lit.addAssign(evalDirect(L, irradiance, this.objectWrap));
             });
           }

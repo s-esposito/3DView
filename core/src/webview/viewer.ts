@@ -347,7 +347,7 @@ export class Viewer {
   /** Unified scene lighting: built-in Studio rig + point light items for meshes and material splats. */
   private readonly lighting = new SceneLighting();
   /** SPIKE (shadows.ts): set only with `?shadows` in the page URL. */
-  private readonly shadows = SHADOW_SPIKE ? new SunShadows() : undefined;
+  private readonly shadows?: SunShadows;
   /** Bounded undo/redo stack for reversible scene edits (transforms, lights, materials, visibility, rename). */
   private readonly history = new HistoryStack();
   private dragBefore: ItemTransform | null = null;
@@ -481,6 +481,7 @@ export class Viewer {
     this.canvas = canvas;
 
     this.scene = new THREE.Scene();
+    this.shadows = SHADOW_SPIKE ? new SunShadows(this.scene) : undefined;
     this.scene.background = themeColor("--vscode-editor-background", 0x1e1e1e);
     this.root = new THREE.Group();
     this.scene.add(this.root);
@@ -671,6 +672,7 @@ export class Viewer {
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.toneMapping = threeToneMapping(this.lighting.toneMapping);
     this.renderer = renderer;
+    this.lighting.webgpu = (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend === true;
     // Lighting for lit mesh materials (glTF PBR, PLY/OBJ) and material splats. The IBL
     // is load-bearing, not decoration: without it metalness/roughness maps render black.
     this.scene.environmentIntensity = this.lighting.ambient;
@@ -2982,6 +2984,10 @@ export class Viewer {
     this.gizmo.getHelper().visible = live && this.gizmo.object !== undefined; // never in a capture
     this.updateLights(live);
     this.splats?.gather(this.root);
+    if (this.shadows) {
+      this.shadows.render(this.renderer!, this.scratchLights);
+      this.lighting.bindShadows(this.scratchLights);
+    }
     this.renderer!.render(this.scene, camera);
   }
 

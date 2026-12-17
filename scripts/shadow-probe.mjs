@@ -112,8 +112,38 @@ function scenes(baseUrl) {
     shown: { type: "setItemVisible", id: "seq", visible: true },
     removed: { type: "removeItem", id: "seq" },
   };
-  return { dynamic, ellipsoids, "cast-plain": of("ball-plain.ply", "floor.gltf"), "cast-material": of("ball-material.ply", "floor.gltf"),
+  const relit = of("plain-big.ply", "box.gltf");
+  relit.messages.push({ type: "setMaterial", id: "plain-big.ply", relight: true });
+  return { dynamic, ellipsoids, relit, "splats-only": of("material-big.ply"), "cast-plain": of("ball-plain.ply", "floor.gltf"), "cast-material": of("ball-material.ply", "floor.gltf"),
     "placed-splats": placed("splatting"), "placed-ellipsoids": placed("ellipsoids"), mesh: of("room.gltf"), material: of("material-big.ply", "box.gltf"), plain: of("plain-big.ply", "box.gltf") };
+}
+
+/** The public demos (demo/src/examples.ts), their own lights replaced by one sun. */
+const BUCKET = "https://storage.googleapis.com/3dview-examples-public";
+const DEMOS = {
+  bust: { sun: [35, -147, 0] },
+  helmet: { sun: [35, 215, 0] },
+  sloth: { sun: [-50, 35, 0], floor: 0 },
+  basketball: { sun: [-50, 35, 0], relight: true },
+};
+async function demoScene(name, baseUrl) {
+  const { sun, floor, relight } = DEMOS[name];
+  const manifest = `${BUCKET}/${name}/scene.json`;
+  const at = (uri) => new URL(uri, manifest).href;
+  const messages = (await (await fetch(manifest)).json()).sources
+    .filter((m) => m.type !== "addLight" && m.type !== "physics" && m.type !== "setPlaying")
+    .map((m) => JSON.parse(JSON.stringify(m), (key, value) => (key === "uri" || (key === "environment" && /\./.test(value)) ? at(value) : value)));
+  const ids = messages.filter((m) => /^add/.test(m.type)).map((m) => m.id);
+  messages.unshift({ type: "configure", preset: "presentation", ui: { panels: false, footer: false } });
+  messages.push({ type: "configure", show: { studio: false, grid: false, lightMarkers: false }, ambient: 0.4 });
+  messages.push({ type: "addLight", id: "sun", label: "Sun", kind: "directional", position: [0, 0, 0], rotation: sun, intensity: 2 });
+  if (relight) messages.push({ type: "setMaterial", id: ids[0], relight: true });
+  if (floor !== undefined) {
+    ids.push("floor");
+    messages.push({ type: "addAsset", id: "floor", label: "floor", asset: { uri: `${baseUrl}/fixtures/floor.gltf`, name: "floor.gltf" } });
+    messages.push({ type: "setTransform", id: "floor", matrix: [1, 0, 0, 0, 0, 1, 0, floor - 1, 0, 0, 1, 0, 0, 0, 0, 1] });
+  }
+  return { ids, messages };
 }
 
 /** Runs in the page: the scene in an iframe, resolved once its items are loaded. */
@@ -169,8 +199,8 @@ const fixtures = [
   ["/fixtures/floor.gltf", gltf([FLOOR])],
   ...(only.includes("cast-plain") ? [["/fixtures/ball-plain.ply", ply(false, Number(opts.count), false)]] : []),
   ...(only.includes("cast-material") ? [["/fixtures/ball-material.ply", ply(true, Number(opts.count), false)]] : []),
-  ...(only.includes("material") ? [["/fixtures/material-big.ply", ply(true)]] : []),
-  ...(only.includes("plain") ? [["/fixtures/plain-big.ply", ply(false)]] : []),
+  ...(only.includes("material") || only.includes("splats-only") ? [["/fixtures/material-big.ply", ply(true)]] : []),
+  ...(only.includes("plain") || only.includes("relit") ? [["/fixtures/plain-big.ply", ply(false)]] : []),
 ];
 
 const { server, baseUrl } = await startServer(path.join(ROOT, "demo"), fixtures);
@@ -188,7 +218,7 @@ try {
       await chrome.send("Page.navigate", { url: `${baseUrl}/harness.html` });
       await new Promise((r) => setTimeout(r, 300));
       for (const name of only) {
-        const { ids, messages, steps } = scenes(baseUrl)[name];
+        const { ids, messages, steps } = name in DEMOS ? await demoScene(name, baseUrl) : scenes(baseUrl)[name];
         await evaluate(`(${LOAD})(${JSON.stringify(`${baseUrl}/embed.html?gpu=${gpu}&shadows=0`)}, ${JSON.stringify(messages)}, ${JSON.stringify(ids)})`);
         if (steps) {
           await evaluate(`document.querySelector("iframe").contentWindow.__shadowProbe("live", 2048, 1)`);
