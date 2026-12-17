@@ -428,6 +428,8 @@ export class Viewer {
   /** Whether the camera follows ``followRun`` (the object last acted on) while its pieces move. */
   private followPhysics = true;
   private followRun?: PhysicsRun;
+  /** The pane it is followed in: where it was last acted on. */
+  private followPane = 0;
   /** Whether the physics has a floor (at the scene's bottom: placeFloor). */
   private floorOn = true;
   /** The Scene item the Inspector shows. */
@@ -664,6 +666,10 @@ export class Viewer {
       ignoreClick: () => this.gizmoPressed || this.walk.active,
     });
     this.physics.onChange = () => this.physicsChanged();
+    this.physics.shows = (run, pane) => {
+      const layer = this.layers.find((l) => this.runOf(l) === run);
+      return !layer || this.inPane(layer, pane);
+    };
 
     window.addEventListener("resize", () => this.onResize());
 
@@ -1195,6 +1201,7 @@ export class Viewer {
       return;
     }
     this.followRun = run;
+    this.followPane = 0;
     this.recentre(run); // the pieces go back to rest
     if (action === "reset") run.reset();
     else void run.drop(height);
@@ -1374,6 +1381,7 @@ export class Viewer {
       return;
     }
     this.followRun = run;
+    this.followPane = 0;
     this.recentre(run); // a preset starts from rest
     void run.preset(name, (middle) => {
       const cam = this.activeCamera;
@@ -1568,6 +1576,7 @@ export class Viewer {
    * crosses a physics object's box — a click on empty space does nothing.
    */
   private viewClick(ray: THREE.Ray, pane: number): void {
+    if (this.physics.apart) this.physics.place(pane);
     const hits = this.layers.flatMap((l) => {
       const chunked = l instanceof AssetLayer && l.physics ? l.physics : undefined;
       const local = chunked ? chunked.extent() : l.bounds();
@@ -1587,10 +1596,10 @@ export class Viewer {
       return;
     }
     const run = hits.map((h) => this.runOf(h.layer)).find((r) => r !== undefined);
-    const here = this.layers.flatMap((l) => (this.inPane(l, pane) ? this.runOf(l) ?? [] : []));
     if (run) {
       this.followRun = run;
-      void (this.clickMode === "blast" ? run.blast(ray, here) : run.shoot(ray, here));
+      this.followPane = pane;
+      void (this.clickMode === "blast" ? run.blast(ray, pane) : run.shoot(ray, pane));
     }
   }
 
@@ -1598,14 +1607,10 @@ export class Viewer {
    *  place; the panel itself is rebuilt only when what it is built from changes (the clock
    *  starting or stopping, a calibration starting or ending). */
   private physicsChanged(): void {
+    this.boxPhysics();
     for (const layer of this.layers) {
       const run = this.runOf(layer);
-      if (run) {
-        if (layer instanceof AssetLayer && layer.physics === run) {
-          layer.setBoxBounds(run.extent()); // a rigid item's box rides on its body instead
-        }
-        this.onPhysics?.(layer.id, run.status);
-      }
+      if (run) this.onPhysics?.(layer.id, run.status);
     }
     this.onPhysics?.(null, this.physics.status);
     const shown = `${this.physics.running} ${this.physics.runs.map((r) => r.calibrating).join()}`;
@@ -1614,6 +1619,19 @@ export class Viewer {
       this.onChange?.();
     }
     this.requestRender();
+  }
+
+  /** Put every physics object where it is in a pane. */
+  private placePhysics(pane: number): void {
+    this.physics.place(pane);
+    this.boxPhysics();
+  }
+
+  /** Each breakable object's box around its pieces (a rigid item's rides on its body). */
+  private boxPhysics(): void {
+    for (const layer of this.layers) {
+      if (layer instanceof AssetLayer && layer.physics && this.runOf(layer)) layer.setBoxBounds(layer.physics.extent());
+    }
   }
 
   /** How fast temporal items play back, in frames per second (shared by all of them). */
@@ -1648,6 +1666,7 @@ export class Viewer {
     const count = this.split;
     if (count === 1 || !Number.isInteger(number) || number < 1 || number > count || this.videoRender) return;
     const undo = this.keepPanes();
+    this.physics.closePane(number - 1);
     for (const [id, set] of this.panes) {
       const left = withoutPane(set, number - 1);
       const layer = this.byId.get(id);
@@ -1689,6 +1708,7 @@ export class Viewer {
   }
 
   private splitChanged(): void {
+    this.physics.setPanes(this.split);
     this.fitAspect();
     this.applyEnvironment(); // the first pane's may be another
     this.onChange?.();
@@ -1707,6 +1727,7 @@ export class Viewer {
     }
     if (panes === before) return;
     this.panes.set(id, panes);
+    this.physics.refresh();
     if (record) {
       this.history.push({
         label: `Panes of ${layer.label}`,
@@ -3347,7 +3368,9 @@ export class Viewer {
     const renderer = this.renderer!;
     const count = this.paneCount;
     const panes = [...Array(count).keys()];
+    const apart = this.physics.apart;
     const enter = (pane: number) => {
+      if (apart) this.placePhysics(pane);
       // But a light: in another pane, it is there at no strength (SceneLighting.update).
       for (const l of this.layers) if (l.kind !== "light") l.object.visible = l.visible && this.inPane(l, pane);
     };
@@ -3360,7 +3383,7 @@ export class Viewer {
     const mixed = this.mixEnvironments(environments);
     const maps = mixed ? environments.map((e) => this.bakedOf(e)) : [];
     const splats = this.splats; // what every pane shows first: they share the GPU arrays
-    splats?.gather(panes.map((pane) => (enter(pane), splatsIn(this.root))), casting);
+    splats?.gather(panes.map((pane) => (enter(pane), splatsIn(this.root))), casting, apart);
     if (casting) this.shadows ??= new SunShadows(this.scene);
     const { center } = this.sceneSphere();
     const { x: width, y: height } = renderer.getSize(new THREE.Vector2());
@@ -3398,6 +3421,7 @@ export class Viewer {
     }
     if (count > 1) {
       for (const l of this.layers) l.object.visible = l.visible;
+      if (apart) this.placePhysics(0);
       renderer.setScissorTest(false);
       renderer.setViewport(0, 0, width, height);
     }
@@ -3426,7 +3450,12 @@ export class Viewer {
   private async renderSettled(camera: THREE.PerspectiveCamera): Promise<void> {
     this.draw(camera);
     if (this.splats?.sortsLater) {
-      await this.splats.sortFor(camera);
+      await this.splats.sortFor(camera, (pane) => {
+        if (!this.physics.apart) return;
+        this.placePhysics(pane);
+        this.root.updateMatrixWorld();
+      });
+      if (this.physics.apart) this.placePhysics(0);
       this.draw(camera);
     }
   }
@@ -3549,6 +3578,7 @@ export class Viewer {
       this.physicsMoving = true;
       this.physicsChanged();
       if (this.followPhysics && this.followRun) {
+        if (this.physics.apart) this.physics.place(this.followPane);
         // Ease the view toward its median piece, keeping the camera's offset (the prototype's).
         this.shiftView(this.followRun.middleWorld().sub(this.controls.target).multiplyScalar(0.05));
       }

@@ -182,3 +182,46 @@ test("an object removed while it calibrates never joins the World; the next one 
   assert.ok(!b.run.calibrating && /^whole/.test(b.run.status), b.run.status);
   runtime.dispose();
 });
+
+test("each pane has its own World: what happens in one changes nothing in another", async () => {
+  const runtime = new PhysicsRuntime();
+  const near = blobAt(runtime, 0), far = blobAt(runtime, 3);
+  runtime.setPanes(2);
+  await runtime.prepared();
+  const at = (o: typeof near, pane: number) => {
+    runtime.place(pane);
+    return o.chunks.map((c) => c.position.toArray());
+  };
+  assert.ok(!runtime.apart, "alike at first");
+  const rest = at(near, 1);
+  near.chunks[0].parent!.updateWorldMatrix(true, false);
+  const ray = new THREE.Ray(new THREE.Vector3(-5, -0.5, 0), new THREE.Vector3(1, 0, 0));
+  assert.ok(await near.run.shoot(ray, 0));
+  settle(runtime);
+  assert.ok(runtime.apart);
+  assert.match(near.run.status, /1: \d+ pieces.*; 2: whole/);
+  const broken = at(near, 0);
+  assert.notDeepEqual(broken, rest);
+  // It may settle by a hair as it stands on the ground.
+  at(near, 1).forEach((p, i) => p.forEach((v, k) => assert.ok(Math.abs(v - rest[i][k]) < 0.01, "the other pane's stands")));
+
+  // A pane added goes on from the first; one closed takes its World along.
+  runtime.setPanes(3);
+  await runtime.prepared();
+  at(near, 2).forEach((p, i) => p.forEach((v, k) => assert.ok(Math.abs(v - broken[i][k]) < 1e-5, "as in the first")));
+  const before = near.run.status.match(/1: (\d+) pieces/)![1];
+  assert.match(near.run.status, new RegExp(`3: ${before} pieces`));
+  runtime.closePane(0);
+  runtime.setPanes(2);
+  assert.match(near.run.status, /1: whole; 2: \d+ pieces/);
+
+  // Shown in one pane only, it is in no one's way in the other: the shot goes on to the far one.
+  runtime.shows = (run, pane) => run !== near.run || pane === 1;
+  runtime.refresh();
+  assert.ok(await far.run.shoot(ray, 0));
+  settle(runtime);
+  assert.match(far.run.status, /1: \d+ pieces.*; 2: whole/);
+  runtime.setPanes(1);
+  assert.ok(!runtime.apart);
+  runtime.dispose();
+});

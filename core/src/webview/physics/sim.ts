@@ -187,31 +187,18 @@ export class World {
     return null;
   }
 
-  /** The first chunk along ``dir`` (unit) from ``origin``, within ``range`` m, of the objects
-   *  ``among`` accepts (the ray passes the others: box3d's has no filter, so it starts again a
-   *  little past each hit on one). */
-  cast(origin: V3, dir: V3, range = 100, among: (sim: Sim) => boolean = () => true): ChunkHit | null {
-    const along = (from: V3, d: number) => from.map((x, i) => x + dir[i] * d) as V3;
-    const step = 0.02 / this.unit;
-    for (let gone = 0, end = range / this.unit; gone < end; ) {
-      const from = along(origin, gone);
-      const hit = this.box3d.castRayClosest(v3(from), v3(dir.map((d) => d * (end - gone))));
-      const owner = hit.hit ? this.owner(hit.bodyUserData) : null;
-      if (!owner) return null;
-      const point: V3 = [hit.point.x, hit.point.y, hit.point.z];
-      if (among(owner.sim)) return { ...owner, point };
-      gone += Math.hypot(...point.map((x, i) => x - from[i])) + step;
-    }
-    return null;
+  /** The first chunk along ``dir`` (unit) from ``origin``, within ``range`` m. */
+  cast(origin: V3, dir: V3, range = 100): ChunkHit | null {
+    const hit = this.box3d.castRayClosest(v3(origin), v3(dir.map((d) => (d * range) / this.unit)));
+    const owner = hit.hit ? this.owner(hit.bodyUserData) : null;
+    return owner && { ...owner, point: [hit.point.x, hit.point.y, hit.point.z] };
   }
 
   /** A shot along ``dir`` (unit) from ``origin``: the chunk it meets first, of whichever object,
    *  is knocked out and kicked (Sim.knockOut) to ``speed`` m/s, the welds within ``radius`` m
-   *  broken. What it hit. ``range``, ``among``: cast's. */
-  shoot(origin: V3, dir: V3, { speed = 6, radius = 0.1, range = 100, among }: {
-    speed?: number; radius?: number; range?: number; among?: (sim: Sim) => boolean;
-  } = {}): ChunkHit | null {
-    const hit = this.cast(origin, dir, range, among);
+   *  broken. What it hit. */
+  shoot(origin: V3, dir: V3, { speed = 6, radius = 0.1, range = 100 } = {}): ChunkHit | null {
+    const hit = this.cast(origin, dir, range);
     hit?.sim.knockOut(hit.chunk, hit.point, dir, speed / this.unit, radius / this.unit);
     return hit;
   }
@@ -264,7 +251,7 @@ export class Sim {
   /** Each chunk's welds, for brittle breaks and shots. */
   private readonly weldsOf: number[][];
   private readonly ownsWorld: boolean;
-  private enabled = true;
+  enabled = true;
 
   /** ``b3``: the engine (loadBox3d()); ``scene``: the chunked object; ``world``: the World it
    *  joins (none: a World of its own, made with ``options``' dt and substeps). */
@@ -289,18 +276,39 @@ export class Sim {
   /** Rebuild the object, whole, at its pose: lifted by ``lift`` metres, turned ``tilt`` rad about
    *  its own z axis through its footprint's centre (its rest frame's origin). */
   reset({ lift = 0, tilt = 0 } = {}): void {
-    for (const body of this.bodies) body.destroy(); // its welds with it
-    this.lost.clear();
-    const { scene, o } = this, [px, py, pz] = this.pose.position, [qx, qy, qz, qw] = this.pose.rotation;
+    const { scene } = this, [px, py, pz] = this.pose.position, [qx, qy, qz, qw] = this.pose.rotation;
     const turn = qmul({ x: qx, y: qy, z: qz, w: qw }, { x: 0, y: 0, z: Math.sin(tilt / 2), w: Math.cos(tilt / 2) });
     const place = (p: V3): V3 => {
       const [x, y, z] = rotate(turn, p);
       return [x + px, y + py + lift / this.world.unit, z + pz];
     };
     const rot = qmul(turn, this.restRotation);
+    this.build((i) => ({ position: v3(place(scene.chunks[i].position)), rotation: rot }));
+  }
+
+  /** Go on from where ``other``, a Sim of the same scene in another World, is now: its pose, its
+   *  pieces, their speeds. */
+  follow(other: Sim): void {
+    this.pose = other.pose;
+    this.build((i) => ({ position: other.bodies[i].getPosition(), rotation: other.bodies[i].getRotation() }));
+    other.welds.forEach((w, i) => { if (!w.alive) this.breakWeld(i); });
+    this.lost = new Set(other.lost);
+    this.bodies.forEach((body, i) => {
+      const from = other.bodies[i];
+      body.setLinearVelocity(from.getLinearVelocity());
+      body.setAngularVelocity(from.getAngularVelocity());
+    });
+    this.bodies.forEach((body, i) => body.setAwake(other.bodies[i].isAwake()));
+  }
+
+  /** Its bodies, each where ``at`` says, and every weld between them. */
+  private build(at: (chunk: number) => { position: Box3dVec3; rotation: Box3dQuat }): void {
+    for (const body of this.bodies) body.destroy(); // its welds with it
+    this.lost.clear();
+    const { scene, o } = this;
     const shrink = 0.5 * scene.voxelSize * o.gap;
     this.bodies = scene.chunks.map((chunk, i) => {
-      const body = this.world.box3d.createBody({ type: o.body, position: v3(place(chunk.position)), rotation: rot });
+      const body = this.world.box3d.createBody({ type: o.body, ...at(i) });
       for (const [cx, cy, cz, hx, hy, hz] of chunk.boxes)
         body.createBox({
           halfExtents: { x: hx - shrink, y: hy - shrink, z: hz - shrink }, offset: { x: cx, y: cy, z: cz },
@@ -488,6 +496,7 @@ export class Sim {
   /** Take it out of the World (``false``: nothing collides with it, rays and blasts pass it, its
    *  bodies keep where they are) or back in; reset() keeps the setting. */
   setEnabled(on: boolean): void {
+    if (on === this.enabled) return;
     this.enabled = on;
     for (const body of this.bodies) body.setEnabled(on);
   }

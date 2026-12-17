@@ -30,6 +30,8 @@ interface Box3dBody {
   getRotation(): Box3dQuat;
   getLinearVelocity(): Box3dVec3;
   setLinearVelocity(v: Box3dVec3): void;
+  getAngularVelocity(): Box3dVec3;
+  setAngularVelocity(v: Box3dVec3): void;
   applyLinearImpulse(impulse: Box3dVec3, point: Box3dVec3, wake: boolean): void;
   getWorldPoint(local: Box3dVec3): Box3dVec3;
   getMass(): number;
