@@ -49,6 +49,8 @@ export class EnvironmentLayer implements SceneLayer {
   visible = true;
   /** Its maps on the GPU, once loaded: a preset's when first used, a file's when fetched. */
   baked: BakedEnvironment | null = null;
+  /** The settings whose source is what it has: where a file that cannot be loaded goes back to. */
+  loaded?: EnvironmentSettings;
   /** Loads begun: one that is no longer the last is dropped. */
   loads = 0;
 

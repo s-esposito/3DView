@@ -9,8 +9,8 @@ import { TransformControls } from "three/examples/jsm/controls/TransformControls
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type {
   CameraView, Bounds, ModelData, AddKind, ViewerConfig, ViewerEvent, ItemType, PhysicsMode, ViewerSnapshot,
-  PanelName, ShowName, LightParams, MaterialParams, ToneMappingMode, PlaybackMode, SavedLight, EnvironmentParams, AddEnvironmentMsg,
-  PhysicsParams, SceneManifest, ColmapModelRef,
+  PanelName, ShowName, LightParams, MaterialParams, ToneMappingMode, PlaybackMode, SavedLight,
+  EnvironmentParams, AddEnvironmentMsg, PhysicsParams, SceneManifest, ColmapModelRef,
 } from "../shared/messages";
 import { API_VERSION, isEnvironmentPreset } from "../shared/messages";
 import { buildSceneManifest, type ManifestItemSource } from "../shared/manifest";
@@ -1294,6 +1294,7 @@ export class Viewer {
 
   /** Every chunked object back to rest, whole; the clock stops. */
   resetPhysics(): void {
+    this.playAfterLoad = false;
     if (this.followRun) this.recentre(this.followRun);
     this.physics.resetAll();
   }
@@ -2089,7 +2090,7 @@ export class Viewer {
       });
     }
     if (newSource) {
-      void this.loadEnvironment(layer, before);
+      void this.loadEnvironment(layer);
       this.onChange?.();
     } else {
       this.applyEnvironment();
@@ -2123,15 +2124,16 @@ export class Viewer {
     this.onChange?.();
   }
 
-  /** Load what an environment's source names. What it had stays until then; one that cannot be
-   *  loaded goes back to ``before``, or, just added, fails as an item. */
-  private async loadEnvironment(layer: EnvironmentLayer, before?: EnvironmentSettings): Promise<void> {
+  /** Load what an environment's source names. What it had stays until then, and for good if this
+   *  one cannot be loaded; with nothing loaded yet, it fails as an item. */
+  private async loadEnvironment(layer: EnvironmentLayer): Promise<void> {
     const { id, settings } = layer;
     const load = ++layer.loads;
     const current = () => load === layer.loads;
     const take = (baked: BakedEnvironment | null) => {
       const old = layer.baked;
       layer.baked = baked;
+      layer.loaded = settings;
       this.applyEnvironment();
       old?.dispose(); // once nothing is lit by it
       if (this.loading.has(id)) this.loaded(id);
@@ -2153,9 +2155,8 @@ export class Viewer {
     } catch (err) {
       if (!current()) return;
       const message = `Environment "${environmentName(settings)}": ${err instanceof Error ? err.message : String(err)}`;
-      if (before && !this.loading.has(id)) {
-        layer.set(before);
-        this.applyEnvironment();
+      if (layer.loaded) {
+        layer.set({ ...layer.loaded, rotation: layer.settings.rotation });
         this.onChange?.();
       } else {
         this.onEvent?.({ type: "itemFailed", id, message });

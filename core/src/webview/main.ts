@@ -456,8 +456,8 @@ const ITEM_MESSAGES = new Set<HostToWebview["type"]>([
 /** Those of them that need the item's content: a listed asset may still be loading its own. */
 const CONTENT_MESSAGES = new Set<HostToWebview["type"]>(["setPhysicsMode", "setPhysics", "physics", "resetView"]);
 
-/** The physics modes asked for so far, applied: building a large item's body takes a moment, and what acts on
- *  the body comes after it. */
+/** The physics modes asked for so far, applied: building a large item's body takes a moment, and
+ *  what acts on the body comes after it. */
 let physicsSettled: Promise<void> = Promise.resolve();
 
 function waitsForItem(msg: HostToWebview): boolean {

@@ -686,6 +686,10 @@ const api3 = async (base, gpu, at) => {
   expect("a file that is no environment", (await bad).id, "gone");
   expect("after it failed", await envs(), [["sky", false, 90], ["day", false, 0], "room", 0]);
   viewer.setItemVisible("sky", true);
+  viewer.setEnvironment("sky", { source: base + "/fixtures/scene.json" });
+  expect("a bad file asked for", (await envs())[2], "scene.json");
+  await new Promise((r) => setTimeout(r, 1000));
+  expect("what it had is back", (await envs())[2], "env.hdr");
   viewer.configure((await viewer.getState()).config);
   expect("the state's own config", await envs(), [["sky", true, 90], ["day", false, 0], "env.hdr", 90]);
 
