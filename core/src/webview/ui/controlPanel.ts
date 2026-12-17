@@ -6,10 +6,10 @@
 // the Viewer: they read `getState()` to render and call Viewer setters on interaction; the
 // Viewer owns all state.
 import type { Viewer, ViewerState, SceneItem, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
-import type { EnvironmentPreset, LightKind, LightParams, PanelName, PlaybackMode, ToneMappingMode } from "../../shared/messages";
-import { ENVIRONMENT_PRESETS } from "../../shared/messages";
+import type { EnvironmentParams, EnvironmentPreset, LightKind, LightParams, PanelName, PlaybackMode, ToneMappingMode } from "../../shared/messages";
+import { ENVIRONMENT_PRESETS, isEnvironmentPreset } from "../../shared/messages";
 import { VIDEO_DEFAULTS } from "../../shared/configDefaults";
-import { isEnvironmentPreset } from "../environments";
+import { PRESET_NAMES, type EnvironmentSettings } from "../environmentLayer";
 import { DEFAULT_LIGHT, type LightSettings } from "../lightLayer";
 import { DEFAULT_AMBIENT, TONE_MAPPING_MODES } from "../lighting";
 import type { PhysicsPreset } from "../physics/run";
@@ -66,6 +66,7 @@ const TYPE_ICONS: Record<ItemType, string> = {
   tracks: `<svg ${TYPE_SVG}><path d="M4 18c4-10 8 2 15-10"/><circle cx="19.5" cy="7.5" r="1.5"/></svg>`,
   physics: `<svg ${TYPE_SVG}><circle cx="12" cy="8" r="4"/><path d="M4 20h16M9 14.5l-1 2.5M15 14.5l1 2.5M12 15v2.5"/></svg>`,
   light: `<svg ${TYPE_SVG}><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/></svg>`,
+  environment: `<svg ${TYPE_SVG}><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg>`,
 };
 
 // Play / pause, for a temporal item's timeline and the playback bar.
@@ -344,53 +345,10 @@ export class ControlPanel {
       "Show skybox",
       s.skybox,
       (v) => this.viewer.setGlobal("skybox", v),
-      "Display the active environment map as the viewport background instead of a solid color."
+      "Show the environment map behind the scene, instead of a solid color. Add one with + in the Scene panel; with none, it is a plain room."
     );
     lighting.append(skyboxCb);
 
-    const envCopy: Record<EnvironmentPreset, { label: string; title: string }> = {
-      room: { label: "Room", title: "Balanced neutral room (default)" },
-      studio: { label: "Studio", title: "Photographic softbox rig on dark cyclorama" },
-      outdoor: { label: "Day", title: "Clear blue sky with overhead sun" },
-      sunset: { label: "Sunset", title: "Warm golden-hour horizon with cool twilight fill" },
-    };
-    const activePreset = isEnvironmentPreset(s.environment) ? s.environment : ("" as EnvironmentPreset);
-    const envRow = choiceRow(
-      ENVIRONMENT_PRESETS.map((value) => ({ value, ...envCopy[value] })),
-      activePreset,
-      (p) => this.viewer.setEnvironment(p)
-    );
-    const envTitle = document.createElement("div");
-    envTitle.className = "viewer-action-label";
-    const envTitleText = document.createElement("span");
-    envTitleText.className = "viewer-slider-label-text";
-    envTitleText.textContent = isEnvironmentPreset(s.environment)
-      ? "Environment"
-      : `Environment · ${s.environmentLabel}`;
-    envTitle.append(
-      envTitleText,
-      infoTip("Image-based lighting (IBL) reflected by meshes and material splats. Pick a preset or load any .hdr / .exr map.")
-    );
-    const hdriInput = document.createElement("input");
-    hdriInput.type = "file";
-    hdriInput.accept = ".hdr,.exr";
-    hdriInput.style.display = "none";
-    hdriInput.addEventListener("change", () => {
-      const file = hdriInput.files?.[0];
-      if (!file) return;
-      void file.arrayBuffer().then((buf) => this.viewer.setEnvironmentBytes(new Uint8Array(buf), file.name));
-    });
-    const hdriBtn = button(
-      isEnvironmentPreset(s.environment) ? "Load .hdr / .exr…" : `Replace HDRI (${s.environmentLabel})…`,
-      () => hdriInput.click(),
-      true
-    );
-    hdriBtn.style.marginTop = "0";
-    const envRotSlider = slider("Env rotation", 0, 360, 1, s.envRotation, (v) => this.viewer.setEnvRotation(v), {
-      format: (v) => `${Math.round(v)}°`,
-      reset: 0,
-      info: "Rotates the environment IBL and skybox around the vertical axis.",
-    });
     const ambientSlider = slider("Ambient", 0, 2, 0.05, s.ambient, (v) => this.viewer.setAmbient(v), {
       reset: DEFAULT_AMBIENT,
       info: "Environment IBL strength for reflections and fill light across meshes and material splats.",
@@ -406,7 +364,7 @@ export class ControlPanel {
       ),
       "Maps bright HDR lighting into screen colors. None clips directly at 1.0; ACES rolls off highlights smoothly."
     );
-    body.append(section("Lighting", [lighting, ambientSlider, envTitle, envRow, hdriBtn, hdriInput, envRotSlider, tmRow]));
+    body.append(section("Lighting", [lighting, ambientSlider, tmRow]));
 
     // Gaussians — how 3DGS assets are drawn; only when the scene holds one.
     if (s.hasSplat) {
@@ -887,6 +845,8 @@ export class ControlPanel {
       // Needs no file: scene lights for meshes, ellipsoids, and relit/material splats.
       { label: "Point light", onClick: () => this.viewer.addLight({ kind: "point", select: true }) },
       { label: "Sun light", onClick: () => this.viewer.addLight({ kind: "directional", select: true }) },
+      // A preset to begin with; its Inspector has the others, and loads a file.
+      { label: "Environment", onClick: () => this.viewer.addEnvironment({ select: true }) },
     ]);
   }
 
@@ -1011,11 +971,14 @@ export class ControlPanel {
         : "A breakable object's welds are calibrated to its size: turn its physics Off to scale it";
     }
     wrap.append(head);
-    if (s.interaction.edit) {
+    if (s.interaction.edit && !item.environment) {
       wrap.append(section("Placement", [gizmo, this.buildTransformEditor(item, s.positionStep, s.rotateLocked, s.scaleLocked)]));
     }
     if (item.light && s.interaction.edit) {
       wrap.append(this.buildLightSection(item.id, item.light, s.shaded));
+    }
+    if (item.environment && s.interaction.edit) {
+      wrap.append(this.buildEnvironmentSection(item, item.environment, s));
     }
     if (item.material && s.interaction.edit) {
       const matRows: HTMLElement[] = [];
@@ -1052,6 +1015,41 @@ export class ControlPanel {
       wrap.append(this.buildPhysicsSection(item, s.physics?.objects.find((o) => o.id === item.id)));
     }
     return wrap;
+  }
+
+  /** An environment map's source and turn (environmentLayer.ts). */
+  private buildEnvironmentSection(item: SceneItem, env: EnvironmentSettings, s: ViewerState): HTMLElement {
+    const set = (params: EnvironmentParams) => this.viewer.setEnvironment(item.id, params);
+    const titles: Record<EnvironmentPreset, string> = {
+      room: "Balanced neutral room (what a scene without an environment has)",
+      studio: "Photographic softbox rig on dark cyclorama",
+      outdoor: "Clear blue sky with overhead sun",
+      sunset: "Warm golden-hour horizon with cool twilight fill",
+    };
+    const preset = isEnvironmentPreset(env.source);
+    const presets = choiceRow<string>(
+      ENVIRONMENT_PRESETS.map((value) => ({ value, label: PRESET_NAMES[value], title: titles[value] })),
+      env.source,
+      (source) => set({ source })
+    );
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = ".hdr,.exr";
+    input.style.display = "none";
+    input.addEventListener("change", () => {
+      const file = input.files?.[0];
+      if (file) set({ source: URL.createObjectURL(file), name: file.name });
+    });
+    const load = button(preset ? "Load .hdr / .exr…" : `Replace ${item.source}…`, () => input.click(), true);
+    const rotation = slider("Rotation", 0, 360, 1, env.rotation, (v) => set({ rotation: v }), {
+      format: (v) => `${Math.round(v)}°`,
+      reset: 0,
+      info: "Turns the reflections and the skybox about the vertical axis.",
+    });
+    const rows: HTMLElement[] = [presets, load, input, rotation];
+    if (!item.visible) rows.push(hint("Not in use: show it (the eye in the list) to light the scene with it."));
+    else if (!s.shaded && !s.skybox) rows.push(hint("It shows with Shaded or Show skybox on (Display, Lighting)."));
+    return section("Environment", rows);
   }
 
   /** A light's own parameters (lightLayer.ts); hold L to place/aim it with the pointer. */
@@ -1366,6 +1364,7 @@ const ITEM_TYPE_LABELS: Record<ItemType, string> = {
   tracks: "Point tracks",
   physics: "Breakable object (physics)",
   light: "Point light",
+  environment: "Environment map",
 };
 
 /** What a Scene item is, for the Inspector: its type and, where known, its size. */
@@ -1385,18 +1384,9 @@ function itemDescription(item: SceneItem): string {
 
 /** Human-readable scene summary, e.g. "1 reconstruction · 2 assets". */
 function sceneSummary(s: ViewerState): string {
-  const recon = s.items.filter((i) => i.kind === "reconstruction").length;
-  const assets = s.items.filter((i) => i.kind === "asset").length;
-  const parts: string[] = [];
-  if (recon) {
-    parts.push(`${recon} reconstruction${recon > 1 ? "s" : ""}`);
-  }
-  if (assets) {
-    parts.push(`${assets} asset${assets > 1 ? "s" : ""}`);
-  }
-  const lights = s.items.filter((i) => i.kind === "light").length;
-  if (lights) {
-    parts.push(`${lights} light${lights > 1 ? "s" : ""}`);
-  }
+  const parts = (["reconstruction", "asset", "light", "environment"] as const).flatMap((kind) => {
+    const n = s.items.filter((i) => i.kind === kind).length;
+    return n > 0 ? [`${n} ${kind}${n > 1 ? "s" : ""}`] : [];
+  });
   return parts.join(" · ") || "Empty scene";
 }

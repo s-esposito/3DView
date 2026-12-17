@@ -72,8 +72,8 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          downloads them in-page, so an embedding page needs nothing;
                          opensArchives: whether the "+" menu offers "COLMAP (zip)" —
                          the "archive" AddKind — only the demo sets it;
-                         syncsLights: whether the host persists lights across panel
-                         recreates via `syncLights` messages — VS Code sets it)
+                         syncsLights: whether the host persists lights (and a preset
+                         environment) across panel recreates via `syncLights` messages — VS Code sets it)
     naming.ts            compareNatural + sharedFolderName: how items opened together
                          are ordered and named, shared by the hosts and the webview
     uriList.ts           text/uri-list: the payload a drag that names files (rather
@@ -216,6 +216,10 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          strays). Anything new that changes a silhouette without changing a
                          matrix, geometry or SplatObject.version must be `note`d there. Never
                          set light.castShadow back to false: off is shadow.intensity 0
+    environmentLayer.ts  EnvironmentLayer (SceneLayer): an environment map as a scene item
+                         ("environment"): source (preset or .hdr/.exr URL; a dropped or picked
+                         file is a blob: URL + `name`, never revoked so undo can load it again),
+                         rotation, its baked maps. `visible` = in use
     lightLayer.ts        LightLayer (SceneLayer): a point or directional (sun) light as a scene
                          item (gizmo, setTransform, hide, rename, remove, Inspector, hold L to
                          place/aim at pointer). Holds both a three.js PointLight and
@@ -606,6 +610,13 @@ routinely carries `dense/fused.ply` and friends.
 - **Every lighting switch is off by default** (Shaded, Studio, Light markers, Skybox, Relight, Cast
   shadows): a scene opens unlit. Set in `Viewer` / `SceneLighting` / `AssetLayer`, mirrored by the
   demo's `RESET_CONFIG`; a lit demo example sets `show.shaded` in its `scene.json`.
+- **At most one environment is in use** (`Viewer.useEnvironment`, the one place `visible` changes on
+  an `EnvironmentLayer`; `applyEnvironment` binds its maps to the scene and `SceneLighting`). With none,
+  or while its file loads, the scene has the built-in Room, which is no item. Environments have no
+  bounds, gizmo or placement, and do not count as the scene's first item, or one added before the
+  content would take its fit-to-view (`contentCount`). `configure.environment` / `envRotation` are the
+  short form (`configureEnvironment`): they change the one in use, or add / remove the item called
+  `environment`.
 - **Lights stay out of scene bounds.** `LightLayer` items (`kind === "light"`) may
   sit well outside the geometry they illuminate, so `Viewer.recomputeBounds` skips
   them — scene extent, grid, fit-to-view, and physics floor follow content only.
@@ -871,7 +882,7 @@ Step-by-step playbook for cutting a release `vX.Y.Z` from `dev` to `main`.
 1. **Pre-flight on `dev`** — ensure working tree is clean and all checks pass:
    ```bash
    npm run lint && npm run check && npm run build && npm test
-   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows --max-diff 1
+   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,environment,environment-hdr --max-diff 1
    node scripts/capture-diff.mjs verify-embed
    ```
    (For a **major** bump, also freeze the outgoing major in `.github/workflows/deploy-demo.yml`'s `MAJORS` table and bump `API_VERSION` in `core/src/shared/messages.ts` if breaking.)

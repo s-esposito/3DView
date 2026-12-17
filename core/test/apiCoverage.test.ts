@@ -18,9 +18,6 @@ const API: Record<string, string> = {
   toggleGlobal: "configure.show",
   setAmbient: "configure.ambient",
   setToneMapping: "configure.toneMapping",
-  setEnvironment: "configure.environment",
-  setEnvironmentBytes: "configure.environment", // a dropped file's bytes; a page gives its URL
-  setEnvRotation: "configure.envRotation",
   setOrientation: "configure.upright",
   toggleOrientation: "configure.upright",
   setSplatMode: "configure.splatMode",
@@ -61,6 +58,9 @@ const API: Record<string, string> = {
   setItemTransform: "setTransform",
   resetItemTransform: "setTransform",
   setLight: "setLight",
+  addEnvironment: "addEnvironment",
+  setEnvironment: "setEnvironment",
+  placeEnvironment: "setEnvironment", // a dropped file; a page gives its URL
   setMaterial: "setMaterial",
   selectItem: "selectItem",
   clearSelection: "selectItem",
@@ -111,7 +111,7 @@ const PANEL_ONLY: Record<string, string> = {
 /** Plumbing between the modules: nothing a person does. */
 const INTERNAL = new Set([
   "getState", "settings", "isRenderingVideo", "isWalking", "projectionMode", "pointerScreen", "rendererUp",
-  "expectItem", "whenLoaded", "rememberModel", "fail", "savedLights",
+  "expectItem", "whenLoaded", "rememberModel", "fail", "savedLights", "savedEnvironment",
 ]);
 
 const used = new Set(

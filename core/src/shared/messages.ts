@@ -215,6 +215,10 @@ export type PanelName = "scene" | "display" | "physics" | "capture";
 export const ENVIRONMENT_PRESETS = ["room", "studio", "outdoor", "sunset"] as const;
 export type EnvironmentPreset = (typeof ENVIRONMENT_PRESETS)[number];
 
+export function isEnvironmentPreset(value: string): value is EnvironmentPreset {
+  return (ENVIRONMENT_PRESETS as readonly string[]).includes(value);
+}
+
 /** A helper or display switch (the Display panel's Show / Lighting / Meshes toggles). */
 export type ShowName = "grid" | "axes" | "box" | "points" | "frustums" | "images" | "shaded" | "wireframe" | "studio" | "lightMarkers" | "skybox";
 
@@ -245,10 +249,11 @@ export interface ViewerConfig {
   ambient?: number;
   /** Scene-wide tone mapping ("none" default for v2.0.2 parity, or "aces"). */
   toneMapping?: ToneMappingMode;
-  /** Environment map lighting meshes and material splats: a built-in preset ("room" default,
-   *  "studio", "outdoor", "sunset") or a URL to an equirectangular `.hdr` / `.exr` file. */
+  /** The environment in use: a built-in preset ("room" by default) or a `.hdr` / `.exr` URL. The
+   *  short form of an environment item: it changes the one in use, or adds one called
+   *  "environment" (and takes it away again at "room", unrotated). */
   environment?: EnvironmentPreset | string;
-  /** Yaw rotation of the environment map and skybox, in degrees (0–360, default 0). */
+  /** Its turn about the vertical axis, in degrees (0–360, default 0). */
   envRotation?: number;
   /** Show the scene Y-up (true, the default) or in its raw COLMAP frame (+y down). */
   upright?: boolean;
@@ -331,7 +336,7 @@ export interface ViewerConfig {
 export type ConfigureMsg = { type: "configure" } & ViewerConfig;
 
 /** What a scene item holds: a COLMAP reconstruction, a sequence of frames, or one asset. */
-export type ItemType = "reconstruction" | "sequence" | "mesh" | "splats" | "points" | "tracks" | "physics" | "light";
+export type ItemType = "reconstruction" | "sequence" | "mesh" | "splats" | "points" | "tracks" | "physics" | "light" | "environment";
 
 /** Whether an item takes part in the physics: not at all, as a static body (an environment that
  *  only stops others), or as a dynamic one that moves (a breakable object is always the last). */
@@ -356,6 +361,8 @@ export interface ItemState {
   physics: ({ mode: PhysicsMode; modes: PhysicsMode[] } & PhysicsParams) | null;
   /** A light item's parameters (`kind`, `color` as "#rrggbb", `intensity`, `castShadow`); undefined for anything else. */
   light?: { kind?: LightKind; color: string; intensity: number; castShadow?: boolean };
+  /** An environment item's parameters; undefined for anything else. `visible` says whether it is the one in use. */
+  environment?: { source: string; name?: string; rotation: number };
   /** A lit or relit splat item's material parameters (`wrap`, optional `relight`); undefined for anything else. */
   material?: { wrap: number; relight?: boolean };
 }
@@ -409,6 +416,23 @@ export interface LightParams {
   /** Whether it casts shadows (default false; a directional light only), on meshes and splats alike. */
   castShadow?: boolean;
 }
+
+/** An environment map: what meshes and material splats reflect, and the skybox. */
+export interface EnvironmentParams {
+  /** A built-in preset (default "studio"), or the URL of an equirectangular `.hdr` / `.exr` file. */
+  source?: EnvironmentPreset | string;
+  /** The file's name, where the URL does not tell it (a `blob:` URL). */
+  name?: string;
+  /** Turn about the vertical axis, in degrees (0–360, default 0). */
+  rotation?: number;
+}
+
+/** Add an environment map, as an item. The scene has one in use at a time: the one added last, or
+ *  shown last (`setItemVisible`); with none, the built-in "room". */
+export type AddEnvironmentMsg = { type: "addEnvironment"; id: string; label?: string } & EnvironmentParams;
+
+/** Change an environment item: the fields given merge in. */
+export type SetEnvironmentMsg = { type: "setEnvironment"; id: string } & EnvironmentParams;
 
 /** Per-asset material controls for a material splat or a plain 3DGS item. */
 export interface MaterialParams {
@@ -592,6 +616,8 @@ export type HostToWebview =
   | SetItemLabelMsg
   | AddLightMsg
   | SetLightMsg
+  | AddEnvironmentMsg
+  | SetEnvironmentMsg
   | SetMaterialMsg
   | SelectItemMsg
   | SetFrameMsg
@@ -693,6 +719,7 @@ export type WebviewToHost =
   // that `suggestedName`'s extension names. Only a host that advertises
   // `HostBridge.savesFiles` is sent this; elsewhere the webview downloads it itself.
   | { type: "saveFile"; suggestedName: string; data: string }
-  // Current scene lights, sent only when the bridge advertises `HostBridge.syncsLights`
-  // (VS Code) so lights survive a webview panel recreate.
-  | { type: "syncLights"; lights: SavedLight[] };
+  // Current scene lights, and the environment in use when it is a preset (a dropped file is gone
+  // with the panel), sent only when the bridge advertises `HostBridge.syncsLights` (VS Code) so
+  // they survive a webview panel recreate.
+  | { type: "syncLights"; lights: SavedLight[]; environment?: AddEnvironmentMsg };

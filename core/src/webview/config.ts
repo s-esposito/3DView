@@ -55,6 +55,12 @@ export function inRange(name: keyof typeof RANGES, value: unknown): number | und
   return Math.min(Math.max(value, min), max);
 }
 
+/** Give ``apply`` the number ``value``, held to ``name``'s range; nothing when it is no number. */
+export function whenNumber(name: keyof typeof RANGES, value: unknown, apply: (value: number) => void): void {
+  const held = inRange(name, value);
+  if (held !== undefined) apply(held);
+}
+
 export const PRESETS: Record<NonNullable<ViewerConfig["preset"]>, ViewerConfig> = {
   full: { ui: FULL_UI, interaction: FULL_INTERACTION },
   /** A showcase: the Scene panel (the items, a sequence's timeline) and nothing to change. */

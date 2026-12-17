@@ -1,7 +1,7 @@
 // What an embedding page asks to show, as the viewer's own add messages: one conversion shared by
 // embed.html's URL parameters (frame.ts) and the embed.js SDK (sdk.ts). Pure, so node tests run it.
 import type { AddAssetMsg, AddGroupMsg, HostToWebview, LoadColmapMsg, ViewerConfig } from "../shared/messages";
-import { ENVIRONMENT_PRESETS } from "../shared/messages";
+import { isEnvironmentPreset } from "../shared/messages";
 
 /**
  * One item to show. URLs may be relative to `base` (the embedding page, for the SDK); the files
@@ -80,6 +80,8 @@ export const MANIFEST_MESSAGE_TYPES = new Set([
   "addGroup",
   "addLight",
   "setLight",
+  "addEnvironment",
+  "setEnvironment",
   "setMaterial",
   "setTransform",
   "setItemVisible",
@@ -146,10 +148,12 @@ function resolveManifestMessage(raw: unknown, manifestUrl: string, index: number
     });
     return { ...obj, members } as unknown as HostToWebview;
   }
-  if (obj.type === "configure" && typeof obj.environment === "string") {
-    if (!(ENVIRONMENT_PRESETS as readonly string[]).includes(obj.environment)) {
-      return { ...obj, environment: abs(obj.environment) } as HostToWebview;
-    }
+  if (obj.type === "configure" && typeof obj.environment === "string" && !isEnvironmentPreset(obj.environment)) {
+    return { ...obj, environment: abs(obj.environment) } as HostToWebview;
+  }
+  if ((obj.type === "addEnvironment" || obj.type === "setEnvironment") &&
+      typeof obj.source === "string" && !isEnvironmentPreset(obj.source)) {
+    return { ...obj, source: abs(obj.source) } as unknown as HostToWebview;
   }
   return obj as unknown as HostToWebview;
 }

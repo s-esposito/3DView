@@ -3,9 +3,10 @@
 // over the same messages and events the IDE hosts use (messages.ts), nothing of its own. Each
 // method is named after the message it sends. A plain script that defines the global `ThreeDView`.
 import type {
-  CaptureMsg, HostToWebview, LightParams, MaterialParams, PhysicsMode, PhysicsMsg, PhysicsParams, SceneManifest,
+  CaptureMsg, EnvironmentParams, HostToWebview, LightParams, MaterialParams, PhysicsMode, PhysicsMsg, PhysicsParams, SceneManifest,
   SetViewMsg, StandardView, VideoOptions, ViewerConfig, ViewerSnapshot, WebviewToHost,
 } from "../shared/messages";
+import { isEnvironmentPreset } from "../shared/messages";
 import { itemMessage, type EmbedItem } from "./items";
 
 /** Where this script was loaded from (<major>/dist/embed.js): embed.html is one folder up. */
@@ -125,6 +126,18 @@ export class EmbeddedViewer {
   /** Change a light's parameters (the fields given). */
   setLight(id: string, params: LightParams): void {
     this.send({ type: "setLight", id, ...params });
+  }
+  /** Add an environment map (an item), and put it in use; a relative URL resolves against the page. */
+  addEnvironment(id: string, environment: EnvironmentParams & { label?: string } = {}): void {
+    this.send({ type: "addEnvironment", id, ...this.resolved(environment) });
+  }
+  /** Change an environment map (the fields given). */
+  setEnvironment(id: string, params: EnvironmentParams): void {
+    this.send({ type: "setEnvironment", id, ...this.resolved(params) });
+  }
+  private resolved<T extends EnvironmentParams>(params: T): T {
+    const { source } = params;
+    return source && !isEnvironmentPreset(source) ? { ...params, source: new URL(source, this.base).href } : params;
   }
   /** Change a lit splat item's material parameters (translucency wrap). */
   setMaterial(id: string, params: MaterialParams): void {

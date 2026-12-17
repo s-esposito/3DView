@@ -4,7 +4,7 @@ import type {
   AddAssetMsg, AddGroupMsg, AddItem, ColmapModelRef, HostToWebview, LoadColmapMsg, SceneManifest, ViewerConfig, ViewerSnapshot,
 } from "./messages";
 import { CONFIG_DEFAULTS, PHYSICS_DEFAULTS } from "./configDefaults";
-import { ENVIRONMENT_PRESETS } from "./messages";
+import { isEnvironmentPreset } from "./messages";
 import { parseManifest } from "../embed/items";
 
 const basename = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? "";
@@ -64,11 +64,11 @@ export function resolveDroppedManifest(
         members: m.members.map((member) => rewrite(member) as AddGroupMsg["members"][number]),
       };
     }
-    if (m.type === "configure" && typeof m.environment === "string") {
-      if (!(ENVIRONMENT_PRESETS as readonly string[]).includes(m.environment)) {
-        return { ...m, environment: mapUri(m.environment) };
-      }
-      return m;
+    if (m.type === "configure" && m.environment && !isEnvironmentPreset(m.environment)) {
+      return { ...m, environment: mapUri(m.environment) };
+    }
+    if ((m.type === "addEnvironment" || m.type === "setEnvironment") && m.source && !isEnvironmentPreset(m.source)) {
+      return { ...m, source: mapUri(m.source), name: m.name ?? basename(m.source) };
     }
     return m;
   };
@@ -152,14 +152,6 @@ export function buildSceneManifest(
     show: { ...cfg.show },
     ambient: round(cfg.ambient ?? 0.6),
     toneMapping: cfg.toneMapping,
-    ...(cfg.environment && cfg.environment !== "room"
-      ? {
-          environment: (ENVIRONMENT_PRESETS as readonly string[]).includes(cfg.environment)
-            ? cfg.environment
-            : portableUri(cfg.environment, "environment.hdr").uri,
-        }
-      : {}),
-    ...(cfg.envRotation ? { envRotation: round(cfg.envRotation) } : {}),
     upright: cfg.upright,
     splatMode: cfg.splatMode,
     ...(hasSequence && cfg.playbackFps !== undefined ? { playbackFps: cfg.playbackFps } : {}),
@@ -193,6 +185,18 @@ export function buildSceneManifest(
       if (!item.visible) {
         out.push({ type: "setItemVisible", id: item.id, visible: false });
       }
+      continue;
+    }
+
+    if (item.type === "environment" && item.environment) {
+      const { source, name, rotation } = item.environment;
+      out.push({
+        type: "addEnvironment",
+        id: item.id,
+        label: item.label,
+        source: isEnvironmentPreset(source) ? source : portableUri(source, name ?? "environment.hdr").uri,
+        ...(rotation ? { rotation: round(rotation) } : {}),
+      });
       continue;
     }
 
@@ -270,6 +274,14 @@ export function buildSceneManifest(
       };
       if (Object.keys(params).length > 0) out.push({ type: "setPhysics", id: item.id, ...params });
     }
+  }
+
+  // Each one added was put in use in its turn: say which one is, or that none is.
+  const environments = snapshot.items.filter((i) => i.type === "environment");
+  const inUse = environments.find((i) => i.visible);
+  const last = environments[environments.length - 1];
+  if (last && inUse !== last) {
+    out.push({ type: "setItemVisible", id: (inUse ?? last).id, visible: inUse !== undefined });
   }
 
   if (snapshot.physics?.running) {

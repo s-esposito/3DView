@@ -2,7 +2,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { buildPresetScene, ENVIRONMENT_PRESETS, isEnvironmentPreset, sniffEnvironmentFormat } from "../src/webview/environments";
+import { ENVIRONMENT_PRESETS, isEnvironmentPreset } from "../src/shared/messages";
+import { EnvironmentLayer, environmentName, mergeEnvironment } from "../src/webview/environmentLayer";
+import { buildPresetScene, sniffEnvironmentFormat } from "../src/webview/environments";
 import { parseManifest } from "../src/embed/items";
 import { resolveDroppedManifest } from "../src/shared/manifest";
 
@@ -34,6 +36,8 @@ test("parseManifest and resolveDroppedManifest resolve HDR/EXR URLs while keepin
     sources: [
       { type: "configure", environment: "hdri/sunset.hdr", envRotation: 90, show: { skybox: true } },
       { type: "configure", environment: "studio" },
+      { type: "addEnvironment", id: "a", source: "hdri/sunset.hdr" },
+      { type: "addEnvironment", id: "b", source: "outdoor" },
     ],
   };
   const parsed = parseManifest(manifest, "https://example.org/scenes/demo/scene.json");
@@ -41,6 +45,8 @@ test("parseManifest and resolveDroppedManifest resolve HDR/EXR URLs while keepin
   assert.equal(parsed[0].environment, "https://example.org/scenes/demo/hdri/sunset.hdr");
   assert.equal(parsed[1].type, "configure");
   assert.equal(parsed[1].environment, "studio");
+  assert.equal(parsed[2].type === "addEnvironment" && parsed[2].source, "https://example.org/scenes/demo/hdri/sunset.hdr");
+  assert.equal(parsed[3].type === "addEnvironment" && parsed[3].source, "outdoor");
 
   const dropped = resolveDroppedManifest(
     manifest,
@@ -51,4 +57,24 @@ test("parseManifest and resolveDroppedManifest resolve HDR/EXR URLs while keepin
   assert.equal(dropped[0].environment, "blob:hdri-1");
   assert.equal(dropped[1].type, "configure");
   assert.equal(dropped[1].environment, "studio");
+  assert.deepEqual(dropped[2], { type: "addEnvironment", id: "a", source: "blob:hdri-1", name: "sunset.hdr" });
+});
+
+test("an environment's settings merge, and a new source drops the old file's name", () => {
+  const file = { source: "blob:1", name: "sky.hdr", rotation: 30 };
+  assert.deepEqual(mergeEnvironment(file, { rotation: -90 }), { source: "blob:1", name: "sky.hdr", rotation: 270 });
+  assert.deepEqual(mergeEnvironment(file, { source: "sunset" }), { source: "sunset", rotation: 30 });
+  assert.deepEqual(mergeEnvironment(file, { rotation: NaN }), file);
+});
+
+test("an environment is named after its source until a person names it", () => {
+  assert.equal(environmentName({ source: "https://x.org/a/old%20hall.hdr?v=2", rotation: 0 }), "old hall.hdr");
+  assert.equal(environmentName({ source: "blob:1", rotation: 0 }), "Custom HDRI");
+  const layer = new EnvironmentLayer("e", undefined, { source: "outdoor", rotation: 0 });
+  assert.equal(layer.label, "Day");
+  layer.set({ source: "blob:1", name: "sky.hdr", rotation: 0 });
+  assert.equal(layer.label, "sky.hdr");
+  layer.label = "Mine";
+  layer.set({ source: "room", rotation: 0 });
+  assert.equal(layer.label, "Mine");
 });

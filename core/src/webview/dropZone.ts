@@ -48,11 +48,13 @@ const nextId = (kind: string) => `dnd-${kind}-${++counter}`;
  * handler the host message channel uses), or — for a drag that carried only URIs —
  * passes those to `onUris` for the host to open by path. Failures (nothing
  * recognised, a read error) are reported as an `error` message through `onContent`.
+ * An environment map (.hdr / .exr) among the files goes to `onEnvironment`.
  * While `enabled()` is false (the embedder turned `interaction.edit` off) a drop is still caught,
  * so the browser does not open the file in place of the viewer, and nothing is added.
  */
 export function installDropZone(
   onContent: (msg: HostToWebview) => void,
+  onEnvironment: (file: File) => void,
   onUris?: (uris: string[]) => void,
   enabled: () => boolean = () => true
 ): void {
@@ -92,18 +94,21 @@ export function installDropZone(
     if (!e.dataTransfer) return;
     e.preventDefault(); // stop the browser from opening the dropped file
     hide();
-    if (enabled()) void handleDrop(e.dataTransfer, onContent, onUris);
+    if (enabled()) void handleDrop(e.dataTransfer, onContent, onEnvironment, onUris);
   });
 }
 
 const ENV_EXTS = ["hdr", "exr"];
 
-function handleDroppedFiles(files: DroppedFile[], onContent: (msg: HostToWebview) => void): void {
+function handleDroppedFiles(
+  files: DroppedFile[],
+  onContent: (msg: HostToWebview) => void,
+  onEnvironment: (file: File) => void
+): void {
   const envFiles = files.filter((f) => ENV_EXTS.includes(extOf(f.path)));
   const rest = files.filter((f) => !ENV_EXTS.includes(extOf(f.path)));
   if (envFiles.length > 0) {
-    const env = envFiles[0].file;
-    onContent({ type: "configure", environment: URL.createObjectURL(env) });
+    onEnvironment(envFiles[0].file);
     if (rest.length === 0) return;
   }
   onContent(buildContent(rest));
@@ -120,6 +125,7 @@ function hasDroppable(dt: DataTransfer | null, acceptsUris: boolean): boolean {
 async function handleDrop(
   dt: DataTransfer,
   onContent: (msg: HostToWebview) => void,
+  onEnvironment: (file: File) => void,
   onUris?: (uris: string[]) => void
 ): Promise<void> {
   try {
@@ -136,7 +142,7 @@ async function handleDrop(
       if (manifestMsgs) {
         manifestMsgs.forEach(onContent);
       } else {
-        handleDroppedFiles(files, onContent);
+        handleDroppedFiles(files, onContent, onEnvironment);
       }
     } else if (onUris && uris.length > 0) {
       // No bytes, but the host owns paths. It reports its own progress and its own

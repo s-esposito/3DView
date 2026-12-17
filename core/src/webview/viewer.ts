@@ -9,14 +9,17 @@ import { TransformControls } from "three/examples/jsm/controls/TransformControls
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type {
   CameraView, Bounds, ModelData, AddKind, ViewerConfig, ViewerEvent, ItemType, PhysicsMode, ViewerSnapshot,
-  PanelName, ShowName, LightParams, MaterialParams, ToneMappingMode, PlaybackMode, SavedLight, EnvironmentPreset,
+  PanelName, ShowName, LightParams, MaterialParams, ToneMappingMode, PlaybackMode, SavedLight, EnvironmentParams, AddEnvironmentMsg,
   PhysicsParams, SceneManifest, ColmapModelRef,
 } from "../shared/messages";
-import { API_VERSION } from "../shared/messages";
+import { API_VERSION, isEnvironmentPreset } from "../shared/messages";
 import { buildSceneManifest, type ManifestItemSource } from "../shared/manifest";
-import { expand, inRange, FULL_INTERACTION, FULL_UI, type InteractionConfig, type UiConfig } from "./config";
+import { expand, inRange, whenNumber, FULL_INTERACTION, FULL_UI, type InteractionConfig, type UiConfig } from "./config";
 import { themeColor } from "./theme";
-import { bakeEnvironment, isEnvironmentPreset, type BakedEnvironment } from "./environments";
+import { bakeEnvironment, type BakedEnvironment } from "./environments";
+import {
+  DEFAULT_ENVIRONMENT, EnvironmentLayer, environmentName, mergeEnvironment, type EnvironmentSettings,
+} from "./environmentLayer";
 import {
   buildGrid,
   cloudColor,
@@ -114,6 +117,7 @@ export type { ItemType, PhysicsMode } from "../shared/messages";
 function itemType(l: SceneLayer): ItemType {
   if (l instanceof ReconstructionLayer) return "reconstruction";
   if (l instanceof LightLayer) return "light";
+  if (l instanceof EnvironmentLayer) return "environment";
   return l instanceof AssetLayer && l.frameCount === 0 ? l.type : "sequence";
 }
 
@@ -128,10 +132,12 @@ function itemBounds(l: SceneLayer): Bounds | null {
 export interface SceneItem {
   id: string;
   label: string;
-  kind: "reconstruction" | "asset" | "light";
+  kind: SceneLayer["kind"];
   type: ItemType;
   /** A light's parameters; undefined for anything else. */
   light?: LightSettings;
+  /** An environment map's parameters; undefined for anything else. `visible`: it is the one in use. */
+  environment?: EnvironmentSettings;
   /** True for a visible light beyond MAX_LIGHTS that does not currently shine. */
   lightDimmed?: boolean;
   /** A splat item's material controls (`wrap`, `relight`, `native`); undefined for non-splats. */
@@ -183,9 +189,6 @@ export interface ViewerState {
   skybox: boolean;
   ambient: number;
   toneMapping: ToneMappingMode;
-  environment: string;
-  environmentLabel: string;
-  envRotation: number;
   splatMode: SplatRenderMode;
   orientation: Orientation;
   theme: ThemeName;
@@ -386,12 +389,9 @@ export class Viewer {
   private shaded = false;
   private lightMarkers = false;
   private showSkybox = false;
-  private environment: string = "room";
-  private environmentLabel = "Room";
-  private envRotation = 0;
+  /** The environment lighting the scene, and the built-in one it has with none in use. */
   private bakedEnv: BakedEnvironment | null = null;
-  private envLoadGen = 0;
-  private pendingEnvBytes: { bytes: Uint8Array; name: string } | null = null;
+  private room?: BakedEnvironment;
   // What assets draw: 3DGS render mode + point-track trail/opacity/density.
   private assetOpts: AssetOptions = { ...DEFAULT_ASSET_OPTIONS };
   private orientation: Orientation = "upright";
@@ -438,9 +438,12 @@ export class Viewer {
   private readonly cancelled = new Set<string>();
   /** Items whose content is not all there yet, and what waits for it (whenLoaded), by id. */
   private readonly loading = new Set<string>();
+  private readonly afterLoad = new Map<string, (() => void)[]>();
+  /** Play was asked for while items were loading: ask again once they are in, as a World with
+   *  nothing moving in it yet puts itself to sleep. */
+  private playAfterLoad = false;
   /** COLMAP models fetched from http(s), by item or frame id (rememberModel). */
   private readonly models = new Map<string, ColmapModelRef>();
-  private readonly afterLoad = new Map<string, (() => void)[]>();
   /** Deferred setPlaying intents for temporal items that arrived while still loading (e.g. manifests). */
   private readonly pendingPlaying = new Map<string, boolean>();
   /** The scene unit asked for (setPhysicsUnit), applied to the physics once the slider settles. */
@@ -686,18 +689,7 @@ export class Viewer {
     // Lighting for lit mesh materials (glTF PBR, PLY/OBJ) and material splats. The IBL
     // is load-bearing, not decoration: without it metalness/roughness maps render black.
     this.scene.environmentIntensity = this.lighting.ambient;
-    this.applyEnvRotation();
-    if (this.pendingEnvBytes) {
-      const { bytes, name } = this.pendingEnvBytes;
-      this.pendingEnvBytes = null;
-      this.applyEnvironmentBytes(bytes, name);
-    } else if (isEnvironmentPreset(this.environment)) {
-      this.applyBakedEnvironment(bakeEnvironment(renderer, this.environment));
-    } else {
-      // Fall back to Room immediately while the custom HDR/EXR URL downloads.
-      this.applyBakedEnvironment(bakeEnvironment(renderer, "room"));
-      void this.loadEnvironmentUrl(this.environment);
-    }
+    this.applyEnvironment();
     this.syncSplats(); // a splat may have arrived before the renderer did
     this.animate();
     this.onChange?.(); // the panel shows which backend came up
@@ -721,9 +713,6 @@ export class Viewer {
       skybox: this.showSkybox,
       ambient: this.lighting.ambient,
       toneMapping: this.lighting.toneMapping,
-      environment: this.environment,
-      environmentLabel: this.environmentLabel,
-      envRotation: this.envRotation,
       splatMode: this.assetOpts.splatMode,
       orientation: this.orientation,
       theme: this.themeName,
@@ -797,6 +786,7 @@ export class Viewer {
           playing: l instanceof TemporalLayer && this.playingLayers.has(l),
           cameraCount: l instanceof ReconstructionLayer ? l.cameraCount : 0,
           light: l instanceof LightLayer ? { ...l.settings } : undefined,
+          environment: l instanceof EnvironmentLayer ? l.settings : undefined,
           lightDimmed: l instanceof LightLayer && l.visible && !shiningLights.has(l) ? true : undefined,
           material: this.itemMaterialState(l),
         }));
@@ -831,12 +821,13 @@ export class Viewer {
     else this.models.delete(ref.id);
   }
 
-  /** ``id`` is no longer loading; what waited for it (nothing, if it failed or was removed). */
-  private settleLoad(id: string): (() => void)[] {
+  /** ``id`` is no longer loading: what waited for it runs if it ``arrived``, else is dropped. */
+  private settleLoad(id: string, arrived: boolean): void {
     this.loading.delete(id);
     const waiting = this.afterLoad.get(id) ?? [];
     this.afterLoad.delete(id);
-    return waiting;
+    if (arrived) waiting.forEach((run) => run());
+    if (this.playAfterLoad && this.loading.size === 0) this.playPhysics(true);
   }
 
   /** The item ``id`` arrived, or failed: no longer on its way. False when it was removed meanwhile
@@ -849,7 +840,7 @@ export class Viewer {
   /** ``id`` could not be loaded: the host hears itemFailed (unless it was removed meanwhile), the
    *  person sees ``message``. */
   fail(id: string, message: string): void {
-    this.settleLoad(id);
+    this.settleLoad(id, false);
     if (this.landed(id)) this.onEvent?.({ type: "itemFailed", id, message });
     this.onError?.(message);
   }
@@ -875,10 +866,10 @@ export class Viewer {
     return new ReconstructionLayer(id, label, data, this.opts, this.requestRender, source);
   }
 
+  /** The frustum size what the cameras see asks for, falling back to one slider step of the scene
+   *  extent for a model that gives nothing to measure, and capped at the slider's own maximum so
+   *  the initial value is always one it can express. */
   private measureFrustums(data: ModelData): number {
-    // What the cameras see, falling back to one slider step of the scene extent
-    // for a model that gives nothing to measure, and capped at the slider's own
-    // maximum so the initial value is always one it can express.
     const measured = frustumScaleFromDepth(data);
     const spacingCap = frustumScaleFromSpacing(data.cameras);
     const initial = measured || this.frustumScaleMax / 80;
@@ -914,7 +905,7 @@ export class Viewer {
         // The scene state may have changed while this was loading; a no-op otherwise.
         this.syncLayerState(layer);
         this.syncSplats(); // this asset may be the scene's first splat
-        this.refreshScene(this.layers.length === 1); // fit only if it's the first item
+        this.refreshScene(this.contentCount() === 1); // fit only if it's the first item
         this.loaded(id);
       })
       .catch((err: Error) => {
@@ -951,7 +942,7 @@ export class Viewer {
     // Attaching frame 1 fits the view if the scene was empty — on that one frame.
     // Re-fit once the rest have landed, so the first thing opened is framed by all
     // of its content and not by a prefix of it.
-    const fitWhenLoaded = this.layers.length === 0;
+    const fitWhenLoaded = this.contentCount() === 0;
     // ONE color for the whole sequence: its frames are timesteps of one capture, so
     // uncolored ones must not change color as the item is scrubbed or played.
     const color = cloudColor(this.colorTurn++);
@@ -1263,7 +1254,7 @@ export class Viewer {
    *  scale is locked. */
   private attachGizmo(): void {
     const layer = this.selectedId ? this.byId.get(this.selectedId) : undefined;
-    if (layer?.visible && this.allowed.edit) this.gizmo.attach(layer.object);
+    if (layer?.visible && layer.kind !== "environment" && this.allowed.edit) this.gizmo.attach(layer.object);
     else this.gizmo.detach();
     if ((this.gizmoMode === "rotate" && this.rotateLocked()) || (this.gizmoMode === "scale" && this.scaleLocked())) {
       this.gizmoMode = "translate";
@@ -1296,6 +1287,7 @@ export class Viewer {
 
   /** Start or stop the simulation's clock (every object's). */
   playPhysics(on: boolean): void {
+    this.playAfterLoad = on && this.loading.size > 0;
     if (on) void this.physics.play();
     else this.physics.pause();
   }
@@ -1436,8 +1428,7 @@ export class Viewer {
 
   /** Change an item's physics parameters: the fields given. Not in the physics: nothing. */
   setPhysicsParams(id: string, params: PhysicsParams): void {
-    const strength = inRange("strength", params.strength);
-    if (strength !== undefined) this.setPhysicsStrength(id, strength);
+    whenNumber("strength", params.strength, (v) => this.setPhysicsStrength(id, v));
     const shatter = params.shatterSpeed === null ? Number.POSITIVE_INFINITY : inRange("shatterSpeed", params.shatterSpeed);
     if (shatter !== undefined) this.setPhysicsShatterSpeed(id, shatter);
     if (params.shape !== undefined) this.setPhysicsShape(id, params.shape);
@@ -1608,6 +1599,10 @@ export class Viewer {
   setItemVisible(id: string, visible: boolean, record = true): void {
     const layer = this.byId.get(id);
     if (!layer) return;
+    if (layer instanceof EnvironmentLayer) {
+      if (visible !== layer.visible) this.useEnvironment(visible ? id : null, record);
+      return;
+    }
     const prev = layer.visible;
     layer.setVisible(visible);
     this.runOf(layer)?.setEnabled(visible); // a hidden object leaves the World: nothing hits it
@@ -1694,7 +1689,7 @@ export class Viewer {
     const layer = this.byId.get(id);
     const target = node ? layer?.object.getObjectByName(node) : layer?.object;
     const key = rowMajor.join();
-    if (!layer || !target || rowMajor.length !== 16 || target.userData.hostMatrix === key) {
+    if (!layer || !target || layer.kind === "environment" || rowMajor.length !== 16 || target.userData.hostMatrix === key) {
       return;
     }
     target.userData.hostMatrix = key;
@@ -1775,7 +1770,7 @@ export class Viewer {
   removeItem(id: string): void {
     this.onProgress?.(id, "", null);
     const layer = this.byId.get(id);
-    this.settleLoad(id);
+    this.settleLoad(id, false);
     this.models.delete(id);
     if (!layer) {
       this.pendingPlaying.delete(id);
@@ -1809,6 +1804,7 @@ export class Viewer {
     layer.dispose();
     this.layers = this.layers.filter((l) => l !== layer);
     this.byId.delete(id);
+    if (layer instanceof EnvironmentLayer) this.applyEnvironment();
     if (this.reconstructionLayers().length === 0) {
       this.frustumInitialized = false; // next reconstruction re-measures its own frustum scale
     }
@@ -2004,6 +2000,7 @@ export class Viewer {
   }
 
   setOrientation(orientation: Orientation): void {
+    if (orientation === this.orientation) return; // turning it re-fits the view
     this.orientation = orientation;
     this.applyOrientation();
   }
@@ -2032,96 +2029,150 @@ export class Viewer {
     }
   }
 
-  private applyEnvRotation(): void {
-    const rad = THREE.MathUtils.degToRad(this.envRotation);
-    this.scene.environmentRotation.set(0, rad, 0);
-    this.scene.backgroundRotation.set(0, rad, 0);
-    this.lighting.setEnvironmentRotation(rad);
+  private environmentLayers(): EnvironmentLayer[] {
+    return this.layers.filter((l): l is EnvironmentLayer => l instanceof EnvironmentLayer);
   }
 
-  private applyBakedEnvironment(next: BakedEnvironment): void {
-    const prev = this.bakedEnv;
-    this.bakedEnv = next;
-    this.scene.environment = next.envMap;
-    this.lighting.setEnvironment(next.envMap);
+  private environmentInUse(): EnvironmentLayer | undefined {
+    return this.environmentLayers().find((l) => l.visible);
+  }
+
+  /** Light the scene with the environment in use: the built-in Room with none, or until its file
+   *  is there. */
+  private applyEnvironment(): void {
+    if (!this.renderer) return; // initRenderer does it
+    const layer = this.environmentInUse();
+    if (layer && !layer.baked && isEnvironmentPreset(layer.settings.source)) {
+      layer.baked = bakeEnvironment(this.renderer, layer.settings.source);
+    }
+    this.bakedEnv = layer?.baked ?? (this.room ??= bakeEnvironment(this.renderer, "room"));
+    this.scene.environment = this.bakedEnv.envMap;
+    this.lighting.setEnvironment(this.bakedEnv.envMap);
+    const turn = THREE.MathUtils.degToRad(layer?.settings.rotation ?? 0);
+    this.scene.environmentRotation.set(0, turn, 0);
+    this.scene.backgroundRotation.set(0, turn, 0);
+    this.lighting.setEnvironmentRotation(turn);
     this.applyBackground();
-    prev?.dispose();
     this.requestRender();
   }
 
-  private applyEnvironmentBytes(bytes: Uint8Array, name: string): void {
-    if (!this.renderer) {
-      this.pendingEnvBytes = { bytes, name };
-      return;
-    }
-    try {
-      this.applyBakedEnvironment(bakeEnvironment(this.renderer, { bytes, name }));
-      this.onChange?.();
-    } catch (err) {
-      this.onError?.(`Environment "${name}": ${err instanceof Error ? err.message : String(err)}`);
-    }
+  /** Add an environment map as a scene item (environmentLayer.ts) and put it in use. */
+  addEnvironment({ id, label, select = false, ...params }: EnvironmentParams & {
+    id?: string; label?: string; select?: boolean;
+  } = {}): void {
+    for (let n = 1; id === undefined; n++) if (!this.byId.has(`environment-${n}`)) id = `environment-${n}`;
+    if (this.byId.has(id)) return;
+    const layer = new EnvironmentLayer(id, label, mergeEnvironment(DEFAULT_ENVIRONMENT, params));
+    this.environmentLayers().forEach((l) => l.setVisible(false));
+    this.loading.add(id);
+    this.attach(layer);
+    void this.loadEnvironment(layer);
+    if (select && this.allowed.select) this.selectItem(id);
   }
 
-  private async loadEnvironmentUrl(url: string): Promise<void> {
-    const gen = ++this.envLoadGen;
-    const cleanName = url.startsWith("blob:")
-      ? "Custom HDRI"
-      : decodeURIComponent(url.split("?")[0].split("/").filter(Boolean).pop() || "HDRI");
-    this.onProgress?.("env", cleanName, { phase: "Downloading", fraction: null });
-    try {
-      const bytes = await fetchBytesWithProgress(url, (u) => {
-        if (gen === this.envLoadGen) this.onProgress?.("env", cleanName, u);
+  /** Change an environment item: the fields given merge in. No onChange for a turn alone, so that
+   *  its slider is not rebuilt mid-drag. */
+  setEnvironment(id: string, params: EnvironmentParams, record = true): void {
+    const layer = this.byId.get(id);
+    if (!(layer instanceof EnvironmentLayer)) return;
+    const before = layer.settings;
+    const after = mergeEnvironment(before, params);
+    const newSource = after.source !== before.source;
+    if (!newSource && after.rotation === before.rotation) return;
+    layer.set(after);
+    if (record) {
+      this.history.push({
+        key: newSource ? undefined : `environment:${id}`,
+        label: `Edit ${layer.label}`,
+        undo: () => this.setEnvironment(id, before, false),
+        redo: () => this.setEnvironment(id, after, false),
       });
-      if (gen !== this.envLoadGen) return;
-      this.onProgress?.("env", cleanName, { phase: "Filtering IBL", fraction: null });
-      this.applyEnvironmentBytes(bytes, cleanName);
-    } catch (err) {
-      if (gen === this.envLoadGen) {
-        this.onError?.(`Environment "${cleanName}": ${err instanceof Error ? err.message : String(err)}`);
-      }
-    } finally {
-      if (url.startsWith("blob:")) URL.revokeObjectURL(url);
-      if (gen === this.envLoadGen) this.onProgress?.("env", "", null);
+    }
+    if (newSource) {
+      void this.loadEnvironment(layer, before);
+      this.onChange?.();
+    } else {
+      this.applyEnvironment();
+      this.onLightsChange?.();
     }
   }
 
-  /** Switch the scene environment map: a built-in procedural preset ("room" | "studio" |
-   *  "outdoor" | "sunset") or an equirectangular `.hdr`/`.exr` URL. */
-  setEnvironment(env: EnvironmentPreset | string): void {
-    this.pendingEnvBytes = null;
-    this.envLoadGen++;
-    this.environment = env;
-    if (isEnvironmentPreset(env)) {
-      this.environmentLabel = env[0].toUpperCase() + env.slice(1);
-      if (this.renderer) {
-        this.applyBakedEnvironment(bakeEnvironment(this.renderer, env));
-      }
-      this.onChange?.();
+  /** A dropped .hdr / .exr: it replaces the selected environment, else the one in use, else it is
+   *  added. */
+  placeEnvironment(file: File): void {
+    const selected = this.environmentLayers().find((l) => l.id === this.selectedId);
+    const target = selected ?? this.environmentInUse();
+    const params = { source: URL.createObjectURL(file), name: file.name };
+    if (target) this.setEnvironment(target.id, params);
+    else this.addEnvironment(params);
+  }
+
+  /** Put an environment in use, in place of the one that is; null: none, so the built-in Room. */
+  private useEnvironment(id: string | null, record: boolean): void {
+    const before = this.environmentInUse()?.id ?? null;
+    if (id === before) return;
+    this.environmentLayers().forEach((l) => l.setVisible(l.id === id));
+    this.applyEnvironment();
+    if (record) {
+      this.history.push({
+        label: `${id ? "Show" : "Hide"} ${this.byId.get(id ?? before!)!.label}`,
+        undo: () => this.useEnvironment(before, false),
+        redo: () => this.useEnvironment(id, false),
+      });
+    }
+    this.onChange?.();
+  }
+
+  /** Load what an environment's source names. What it had stays until then; one that cannot be
+   *  loaded goes back to ``before``, or, just added, fails as an item. */
+  private async loadEnvironment(layer: EnvironmentLayer, before?: EnvironmentSettings): Promise<void> {
+    const { id, settings } = layer;
+    const load = ++layer.loads;
+    const current = () => load === layer.loads;
+    const take = (baked: BakedEnvironment | null) => {
+      const old = layer.baked;
+      layer.baked = baked;
+      this.applyEnvironment();
+      old?.dispose(); // once nothing is lit by it
+      if (this.loading.has(id)) this.loaded(id);
+      this.onLightsChange?.();
+    };
+    if (isEnvironmentPreset(settings.source)) {
+      this.onProgress?.(id, "", null); // of a file it was loading
+      take(null); // baked when used
       return;
     }
-    this.environmentLabel = env.startsWith("blob:")
-      ? "Custom HDRI"
-      : decodeURIComponent(env.split("?")[0].split("/").filter(Boolean).pop() || "Custom HDRI");
-    this.onChange?.();
-    if (this.renderer) {
-      void this.loadEnvironmentUrl(env);
+    const progress = (u: ProgressUpdate) => current() && this.onProgress?.(id, layer.label, u);
+    progress({ phase: "Downloading", fraction: null });
+    try {
+      const bytes = await fetchBytesWithProgress(settings.source, progress);
+      await this.rendererUp;
+      if (!current()) return;
+      progress({ phase: "Filtering IBL", fraction: null });
+      take(bakeEnvironment(this.renderer!, { bytes, name: settings.name ?? settings.source }));
+    } catch (err) {
+      if (!current()) return;
+      const message = `Environment "${environmentName(settings)}": ${err instanceof Error ? err.message : String(err)}`;
+      if (before && !this.loading.has(id)) {
+        layer.set(before);
+        this.applyEnvironment();
+        this.onChange?.();
+      } else {
+        this.onEvent?.({ type: "itemFailed", id, message });
+        this.removeItem(id);
+      }
+      this.onError?.(message);
+    } finally {
+      if (current()) this.onProgress?.(id, "", null);
     }
   }
 
-  /** Load an environment map directly from local `.hdr`/`.exr` bytes (Display file picker). */
-  setEnvironmentBytes(bytes: Uint8Array, name: string): void {
-    this.envLoadGen++;
-    this.environment = name;
-    this.environmentLabel = name;
-    this.applyEnvironmentBytes(bytes, name);
-  }
-
-  /** Rotate the environment map and skybox around Y, in degrees (0–360).
-   *  Skips onChange so dragging the slider never rebuilds the Display panel mid-drag. */
-  setEnvRotation(deg: number): void {
-    this.envRotation = ((deg % 360) + 360) % 360;
-    this.applyEnvRotation();
-    this.requestRender();
+  /** The environment in use in replayable form (beside savedLights): a preset's only, as a file's
+   *  bytes are gone with the panel. */
+  savedEnvironment(): AddEnvironmentMsg | undefined {
+    const layer = this.environmentInUse();
+    if (!layer || !isEnvironmentPreset(layer.settings.source)) return undefined;
+    return { type: "addEnvironment", id: layer.id, label: layer.label, ...layer.settings };
   }
 
   /**
@@ -2139,8 +2190,7 @@ export class Viewer {
     }
     if (c.ambient !== undefined) this.setAmbient(c.ambient);
     if (c.toneMapping !== undefined) this.setToneMapping(c.toneMapping);
-    if (c.environment !== undefined) this.setEnvironment(c.environment);
-    if (c.envRotation !== undefined) this.setEnvRotation(c.envRotation);
+    if (c.environment !== undefined || c.envRotation !== undefined) this.configureEnvironment(c.environment, c.envRotation);
     if (c.upright !== undefined) this.setOrientation(c.upright ? "upright" : "raw");
     if (c.splatMode) this.setSplatMode(c.splatMode);
     if (c.playbackFps !== undefined) this.setPlaybackFps(c.playbackFps);
@@ -2159,8 +2209,7 @@ export class Viewer {
 
   /** The point, frustum and track settings of a configuration. */
   private configureSizes(c: ViewerConfig): void {
-    const pointSize = inRange("pointSize", c.pointSize);
-    if (pointSize !== undefined) this.setPointSize(pointSize);
+    whenNumber("pointSize", c.pointSize, (v) => this.setPointSize(v));
     if (c.adaptivePointSize !== undefined) this.setAdaptivePointSize(c.adaptivePointSize);
     const scale = c.frustumScale === null ? null : inRange("frustumScale", c.frustumScale);
     if (scale !== undefined) {
@@ -2171,8 +2220,7 @@ export class Viewer {
         this.frustumScaleChosen = scale !== null;
       }
     }
-    const lineWidth = inRange("frustumLineWidth", c.frustumLineWidth);
-    if (lineWidth !== undefined) this.setFrustumLineWidth(lineWidth);
+    whenNumber("frustumLineWidth", c.frustumLineWidth, (v) => this.setFrustumLineWidth(v));
     if (c.frustumColor !== undefined) this.setFrustumColor(new THREE.Color(c.frustumColor).getHex());
     const t = c.tracks ?? {};
     const tracks: [keyof AssetOptions, number | undefined][] = [
@@ -2187,20 +2235,30 @@ export class Viewer {
   }
 
   /** The camera and physics settings of a configuration. */
-  private configureWorld(c: ViewerConfig): void {
-    if (c.camera?.projection) this.setProjection(c.camera.projection);
-    const fov = inRange("camera.fov", c.camera?.fov);
-    if (fov !== undefined) this.setFov(fov);
-    const roll = inRange("camera.roll", c.camera?.roll);
-    if (roll !== undefined) this.setRoll(roll);
-    const gravity = inRange("physics.gravity", c.physics?.gravity);
-    if (gravity !== undefined) this.setPhysicsGravity(gravity);
-    const unit = inRange("physics.unit", c.physics?.unit);
-    if (unit !== undefined) this.setPhysicsUnit(unit);
-    const speed = inRange("physics.speed", c.physics?.speed);
-    if (speed !== undefined) this.setPhysicsSpeed(speed);
-    if (c.physics?.floor !== undefined) this.setPhysicsFloor(c.physics.floor);
-    if (c.physics?.follow !== undefined) this.setPhysicsFollow(c.physics.follow);
+  private configureWorld({ camera, physics }: ViewerConfig): void {
+    if (camera?.projection) this.setProjection(camera.projection);
+    whenNumber("camera.fov", camera?.fov, (v) => this.setFov(v));
+    whenNumber("camera.roll", camera?.roll, (v) => this.setRoll(v));
+    whenNumber("physics.gravity", physics?.gravity, (v) => this.setPhysicsGravity(v));
+    whenNumber("physics.unit", physics?.unit, (v) => this.setPhysicsUnit(v));
+    whenNumber("physics.speed", physics?.speed, (v) => this.setPhysicsSpeed(v));
+    if (physics?.floor !== undefined) this.setPhysicsFloor(physics.floor);
+    if (physics?.follow !== undefined) this.setPhysicsFollow(physics.follow);
+  }
+
+  /** The short form of an environment item (ViewerConfig.environment / envRotation): it changes the
+   *  one in use, or adds one called "environment"; that one goes again at Room, unrotated, which is
+   *  what the scene has with none. */
+  private configureEnvironment(source?: string, rotation?: number): void {
+    const layer = this.environmentInUse();
+    const next = mergeEnvironment(layer?.settings ?? { source: "room", rotation: 0 }, { source, rotation });
+    const room = next.source === "room" && next.rotation === 0;
+    if (layer && room && layer.id === "environment") this.removeItem(layer.id);
+    else if (layer) this.setEnvironment(layer.id, next, false);
+    else if (!room && this.byId.has("environment")) {
+      this.useEnvironment("environment", false);
+      this.setEnvironment("environment", next, false);
+    } else if (!room) this.addEnvironment({ id: "environment", ...next });
   }
 
   /**
@@ -2450,6 +2508,7 @@ export class Viewer {
   snapshot(): ViewerSnapshot {
     this.root.updateMatrixWorld(true);
     const toScene = this.root.matrixWorld.clone().invert(); // undo the Upright turn
+    const environment = this.environmentInUse()?.settings;
     const inScene = (p: THREE.Vector3) => p.clone().applyMatrix4(toScene).toArray() as Vec3;
     return {
       version: __APP_VERSION__,
@@ -2469,6 +2528,7 @@ export class Viewer {
           frame: temporal ? l.frame : 0,
           playing: temporal && this.playingLayers.has(l),
           physics: physics && { mode: physics.mode, modes: physics.modes, ...this.physicsParams(l) },
+          ...(l instanceof EnvironmentLayer && { environment: { ...l.settings } }),
           ...(l instanceof LightLayer && {
             light: {
               ...(l.settings.kind !== "point" ? { kind: l.settings.kind } : {}),
@@ -2500,8 +2560,8 @@ export class Viewer {
         },
         ambient: this.lighting.ambient,
         toneMapping: this.lighting.toneMapping,
-        environment: this.environment,
-        envRotation: this.envRotation,
+        environment: environment?.source ?? "room",
+        envRotation: environment?.rotation ?? 0,
         upright: this.orientation === "upright",
         splatMode: this.assetOpts.splatMode,
         playbackFps: this.playbackFps,
@@ -2752,7 +2812,7 @@ export class Viewer {
 
   // --- Scene maintenance ----------------------------------------------------
   private attach(layer: SceneLayer): void {
-    const first = this.layers.length === 0;
+    const first = layer.kind !== "environment" && this.contentCount() === 0;
     this.layers.push(layer);
     this.byId.set(layer.id, layer);
     this.root.add(layer.object);
@@ -2770,10 +2830,8 @@ export class Viewer {
   /** Tell the host an item is all drawn, with its box; nothing when it was removed meanwhile. */
   private loaded(id: string): void {
     const layer = this.byId.get(id);
-    const waiting = this.settleLoad(id);
-    if (!layer) return;
-    waiting.forEach((run) => run()); // before itemLoaded, whose bounds include a placement held back
-    this.onEvent?.({ type: "itemLoaded", id, bounds: itemBounds(layer) });
+    this.settleLoad(id, layer !== undefined); // before itemLoaded, whose bounds include a placement held back
+    if (layer) this.onEvent?.({ type: "itemLoaded", id, bounds: itemBounds(layer) });
   }
 
   /**
@@ -2821,6 +2879,11 @@ export class Viewer {
     return this.drawnLayers().filter(
       (l): l is ReconstructionLayer => l.kind === "reconstruction"
     );
+  }
+
+  /** Items the view can be fitted to: an environment map is nowhere in the scene. */
+  private contentCount(): number {
+    return this.layers.filter((l) => l.kind !== "environment").length;
   }
 
   private lightLayers(): LightLayer[] {

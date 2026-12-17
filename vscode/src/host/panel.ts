@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { AddItem, HostToWebview, WebviewToHost, ModelData, SavedLight } from "@3dview/core";
+import type { AddItem, HostToWebview, WebviewToHost, ModelData } from "@3dview/core";
 import { replayLightMessages, sharedFolderName } from "@3dview/core";
 import { buildModelData } from "./modelData";
 
@@ -49,7 +49,8 @@ export class ViewerPanel {
   private readonly disposables: vscode.Disposable[] = [];
   private readonly allowedRoots: string[];
   private content: Item[];
-  private lights: SavedLight[];
+  /** The lights and the environment in use, as the messages that bring them back. */
+  private lighting: HostToWebview[];
   private webviewReady = false;
   private readonly pending: Array<() => void> = [];
 
@@ -85,9 +86,9 @@ export class ViewerPanel {
       return;
     }
 
-    const lights = current?.lights ?? [];
+    const lighting = current?.lighting ?? [];
     current?.dispose();
-    ViewerPanel.create(context, column, roots, content, lights).replay();
+    ViewerPanel.create(context, column, roots, content, lighting).replay();
   }
 
   private static create(
@@ -95,7 +96,7 @@ export class ViewerPanel {
     column: vscode.ViewColumn | undefined,
     roots: string[],
     content: Item[],
-    lights: SavedLight[]
+    lighting: HostToWebview[]
   ): ViewerPanel {
     const localResourceRoots = [
       vscode.Uri.joinPath(context.extensionUri, "out"),
@@ -107,7 +108,7 @@ export class ViewerPanel {
       column ?? vscode.ViewColumn.One,
       { enableScripts: true, retainContextWhenHidden: true, localResourceRoots }
     );
-    const panel = new ViewerPanel(webviewPanel, context, roots, content, lights);
+    const panel = new ViewerPanel(webviewPanel, context, roots, content, lighting);
     ViewerPanel.current = panel;
     return panel;
   }
@@ -117,12 +118,12 @@ export class ViewerPanel {
     context: vscode.ExtensionContext,
     roots: string[],
     content: Item[],
-    lights: SavedLight[]
+    lighting: HostToWebview[]
   ) {
     this.panel = panel;
     this.allowedRoots = roots;
     this.content = content;
-    this.lights = lights;
+    this.lighting = lighting;
     this.panel.webview.html = this.getHtml(context.extensionUri);
     this.panel.onDidDispose(() => this.dispose(), null, this.disposables);
     this.panel.webview.onDidReceiveMessage(
@@ -146,7 +147,7 @@ export class ViewerPanel {
       }
     }
     batches.forEach((batch) => this.applyItems(batch));
-    for (const msg of replayLightMessages(this.lights)) {
+    for (const msg of this.lighting) {
       if (this.webviewReady) this.post(msg);
       else this.pending.push(() => this.post(msg));
     }
@@ -186,7 +187,7 @@ export class ViewerPanel {
         void this.saveFile(msg.data, msg.suggestedName);
         break;
       case "syncLights":
-        this.lights = msg.lights;
+        this.lighting = [...replayLightMessages(msg.lights), ...(msg.environment ? [msg.environment] : [])];
         break;
     }
   }

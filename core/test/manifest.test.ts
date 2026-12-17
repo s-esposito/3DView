@@ -122,7 +122,7 @@ test("buildSceneManifest emits valid scene.json that round-trips through parseMa
 
   // Round-trip through parseManifest to prove every emitted message is allowlisted and valid.
   const parsed = parseManifest(manifest, "https://example.org/demo/scene.json");
-  assert.ok(parsed.some((m) => m.type === "configure" && m.toneMapping === "aces" && m.playbackFps === 24 && m.environment === "sunset" && m.envRotation === 120));
+  assert.ok(parsed.some((m) => m.type === "configure" && m.toneMapping === "aces" && m.playbackFps === 24));
   assert.ok(parsed.some((m) => m.type === "setView" && m.position[0] === 1.23457));
   assert.ok(parsed.some((m) => m.type === "addAsset" && m.id === "bust" && m.asset.uri === "https://example.org/demo/bust.ply"));
   assert.ok(parsed.some((m) => m.type === "addAsset" && m.id === "splat-relit" && m.asset.uri === "https://cdn.example.com/plain.ply"));
@@ -134,6 +134,21 @@ test("buildSceneManifest emits valid scene.json that round-trips through parseMa
   assert.ok(parsed.some((m) => m.type === "setTransform" && m.id === "sun" && m.matrix[6] === -1));
   assert.ok(parsed.some((m) => m.type === "addGroup" && m.id === "bb" && m.members.length === 2));
   assert.ok(parsed.some((m) => m.type === "setPlaying" && m.id === "bb" && m.playing === true));
+});
+
+test("environments are saved as items, the one in use last or said so", () => {
+  const env = (id: string, source: string, visible: boolean): ViewerSnapshot["items"][number] => ({
+    id, label: id, type: "environment", visible, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+    bounds: null, frameCount: 0, frame: 0, playing: false, physics: null, environment: { source, rotation: 120 },
+  });
+  const saved = (...items: ViewerSnapshot["items"]) =>
+    buildSceneManifest(baseSnapshot({ items })).sources.filter((m) => m.type !== "configure" && m.type !== "setView");
+  const a = { type: "addEnvironment", id: "a", label: "a", source: "sunset", rotation: 120 };
+  const b = { type: "addEnvironment", id: "b", label: "b", source: "https://x.org/b.hdr", rotation: 120 };
+  assert.deepEqual(saved(env("a", "sunset", false), env("b", "https://x.org/b.hdr", true)), [a, b]);
+  assert.deepEqual(saved(env("a", "sunset", true), env("b", "https://x.org/b.hdr", false)),
+    [a, b, { type: "setItemVisible", id: "a", visible: true }]);
+  assert.deepEqual(saved(env("a", "sunset", false)), [a, { type: "setItemVisible", id: "a", visible: false }]);
 });
 
 test("a COLMAP model fetched from URLs is asked for again as it was", () => {

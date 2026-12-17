@@ -57,11 +57,11 @@ viewer.onSelect = (cam) => {
 let lastSyncedLights = "";
 function syncLightsToHost() {
   if (!host.syncsLights) return;
-  const lights = viewer.savedLights();
-  const key = JSON.stringify(lights);
+  const saved = { lights: viewer.savedLights(), environment: viewer.savedEnvironment() };
+  const key = JSON.stringify(saved);
   if (key !== lastSyncedLights) {
     lastSyncedLights = key;
-    host.postMessage({ type: "syncLights", lights });
+    host.postMessage({ type: "syncLights", ...saved });
   }
 }
 viewer.onChange = () => {
@@ -456,7 +456,7 @@ const ITEM_MESSAGES = new Set<HostToWebview["type"]>([
 /** Those of them that need the item's content: a listed asset may still be loading its own. */
 const CONTENT_MESSAGES = new Set<HostToWebview["type"]>(["setPhysicsMode", "setPhysics", "physics", "resetView"]);
 
-/** The last physics mode asked for: building a large item's body takes a moment, and what acts on
+/** The physics modes asked for so far, applied: building a large item's body takes a moment, and what acts on
  *  the body comes after it. */
 let physicsSettled: Promise<void> = Promise.resolve();
 
@@ -554,6 +554,17 @@ function handleHostMessage(msg: HostToWebview) {
       panel.render();
       break;
     }
+    case "addEnvironment": {
+      const { type: _type, ...environment } = msg;
+      viewer.addEnvironment(environment);
+      break;
+    }
+    case "setEnvironment": {
+      const { type: _type, id, ...params } = msg;
+      viewer.setEnvironment(id, params, false);
+      panel.render();
+      break;
+    }
     case "setMaterial": {
       const { type: _type, id, ...params } = msg;
       viewer.setMaterial(id, params, false);
@@ -573,7 +584,8 @@ function handleHostMessage(msg: HostToWebview) {
       panel.render();
       break;
     case "setPhysicsMode":
-      physicsSettled = viewer.setPhysicsMode(msg.id, msg.mode).catch((err: unknown) => console.error(err));
+      physicsSettled = Promise.all([viewer.setPhysicsMode(msg.id, msg.mode), physicsSettled])
+        .then(() => undefined, (err: unknown) => console.error(err));
       break;
     case "getState":
       host.postMessage({ type: "state", requestId: msg.requestId, state: viewer.snapshot() });
@@ -792,6 +804,7 @@ window.addEventListener("message", (event: MessageEvent<HostToWebview>) =>
 // only where the host says it can open them (see dropZone.ts).
 installDropZone(
   handleHostMessage,
+  (file) => viewer.placeEnvironment(file),
   host.opensUris ? (uris) => host.postMessage({ type: "openUris", uris }) : undefined,
   () => viewer.settings.interaction.edit // a drop adds to the scene: an edit
 );

@@ -163,7 +163,7 @@ holds messages until then for you.
 | 2 | 2.3 | directional lights (`kind`, `rotation`) |
 | 2 | 2.4 | `environment`, `envRotation`, `show.skybox` |
 | 2 | 2.5 | `castShadow` |
-| 3 | 2.6 | [configuration](#configuration): `pointSize`, `adaptivePointSize`, `frustumScale`, `frustumLineWidth`, `frustumColor`, `tracks`, `camera`, `physics`; messages: [`setStandardView`](#setstandardview), [`resetView`](#resetview), [`setPhysics`](#setphysics), [`physics`](#physics) on one item, [`renderVideo`](#rendervideo), [`cancelVideo`](#cancelvideo), [`exportManifest`](#exportmanifest) |
+| 3 | 2.6 | environments as items ([`addEnvironment`](#addenvironment), [`setEnvironment`](#setenvironment)); [configuration](#configuration): `pointSize`, `adaptivePointSize`, `frustumScale`, `frustumLineWidth`, `frustumColor`, `tracks`, `camera`, `physics`; messages: [`setStandardView`](#setstandardview), [`resetView`](#resetview), [`setPhysics`](#setphysics), [`physics`](#physics) on one item, [`renderVideo`](#rendervideo), [`cancelVideo`](#cancelvideo), [`exportManifest`](#exportmanifest) |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -249,6 +249,7 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `setItemVisible(id, visible)` | shows / hides an item |
 | `setItemLabel(id, label)` | renames an item |
 | `addLight(id, light?)`, `setLight(id, params)` | add a point light, change its parameters (API 2) |
+| `addEnvironment(id, environment?)`, `setEnvironment(id, params)` | add an environment map, change it ([`addEnvironment`](#addenvironment), API 3) |
 | `setMaterial(id, params)` | change a lit splat item's material parameters (`wrap`, API 2) |
 | `selectItem(id \| null)` | selects an item, or nothing |
 | `setFrame(id, frame)` | shows a sequence's frame |
@@ -284,8 +285,8 @@ its range is brought to the nearest end of it.
 | `show` | `{ grid, axes, box, points, frustums, images, shaded, wireframe, studio, lightMarkers, skybox }`, each boolean | the helpers and contents on (`grid`, `axes`, `box`, `points`, `frustums`, `images`); `wireframe` and the lighting switches off (`shaded`, `studio`, `lightMarkers`, `skybox`) | helpers and display switches. Lights, the environment and shadows show only with `shaded` on |
 | `ambient` | number | `0.6` | scene-wide ambient lighting strength (mesh environment intensity & material splat ambient) |
 | `toneMapping` | `"none"` \| `"aces"` | `"none"` | scene-wide tone mapping applied identically to meshes and material splats |
-| `environment` | `"room"` \| `"studio"` \| `"outdoor"` \| `"sunset"` \| `.hdr`/`.exr` URL | `"room"` | procedural IBL preset or equirectangular HDR/EXR environment map (relative URLs in manifests resolve against the manifest URL) |
-| `envRotation` | number (`0`–`360` degrees) | `0` | yaw rotation of the environment map and skybox around the vertical axis |
+| `environment` | `"room"` \| `"studio"` \| `"outdoor"` \| `"sunset"` \| `.hdr`/`.exr` URL | `"room"` | the environment map in use: a built-in preset or an equirectangular file (relative URLs in manifests resolve against the manifest URL). The short form of an [environment item](#addenvironment): it changes the one in use, or adds one with the id `environment` |
+| `envRotation` | number (`0`–`360` degrees) | `0` | its turn about the vertical axis |
 | `upright` | boolean | `true` | show +y up (the scene turned 180° about x) or the raw COLMAP frame |
 | `splatMode` | `"splatting"` \| `"ellipsoids"` \| `"points"` | `"splatting"` | how Gaussian splats are drawn |
 | `playbackFps` | number (`1`–`60`) | `10` | playback frame rate for temporal sequences |
@@ -441,6 +442,37 @@ API 2. Change a light's parameters: the fields given merge in. Not a light: igno
 ```json
 { "type": "setLight", "id": "key", "intensity": 2 }
 ```
+
+#### `addEnvironment`
+
+```json
+{ "type": "addEnvironment", "id": "sky", "label": "Evening sky", "source": "https://x.org/evening.hdr", "rotation": 90 }
+```
+
+API 3. An environment map, as a scene item: what meshes and material splats reflect (with
+`show.shaded`), and the backdrop (with `show.skybox`). One is in use at a time: adding one puts it in
+use, and so does showing it (`setItemVisible`), which hides the others. With none in use, the scene has
+the built-in `room`. It has no place in the scene: `setTransform` does nothing to it.
+
+| Field | Default | |
+|-------|---------|-|
+| `source` | `"studio"` | `"room"`, `"studio"`, `"outdoor"`, `"sunset"`, or the URL of an equirectangular `.hdr` / `.exr` file |
+| `name` | from the URL | the file's name, where the URL does not tell it (a `blob:` URL) |
+| `rotation` | `0` | turn about the vertical axis, in degrees |
+
+`itemLoaded` comes once it lights the scene; until then, the scene has the `room`. `label` is optional.
+
+[`configure`](#configure)'s `environment` and `envRotation` are its short form. They change the one in
+use, or add one with the id `environment`, which `"room"` with no rotation removes again.
+
+#### `setEnvironment`
+
+```json
+{ "type": "setEnvironment", "id": "sky", "rotation": 180 }
+```
+
+API 3. Change an environment: the `source`, `name` and `rotation` given merge in. A new file replaces the
+old one once it is loaded; if it cannot be, the old one stays. Not an environment: ignored.
 
 #### `setMaterial`
 
@@ -713,8 +745,8 @@ The selection changed: by a click, by `selectItem`, or to `null` when the select
 ```
 
 The reply to `getState`.
-- `items[].type`: `reconstruction`, `sequence`, `mesh`, `splats`, `points`, `tracks`, `physics` or `light`
-  (a breakable object).
+- `items[].type`: `reconstruction`, `sequence`, `mesh`, `splats`, `points`, `tracks`, `physics` (a breakable
+  object), `light` or `environment`.
 - `items[].matrix`: row-major, as `setTransform` takes it.
 - `items[].physics`: `null` for an item that cannot take part.
 - `camera`: in the [scene's frame](#the-scenes-frame), as `setView` takes it.
@@ -724,7 +756,8 @@ While an item takes part, `items[].physics` also has its `shape` and, for a brea
 `strength` and `shatterSpeed`, as [`setPhysics`](#setphysics) takes them (API 3).
 
 `items[]` also carries `light: { color, intensity, kind?, castShadow? }` on `"light"` items and `material: { wrap }`
-on lit splat items (API 2). `config` includes `show.studio`, `ambient` and `toneMapping`.
+on lit splat items (API 2), and `environment: { source, name?, rotation }` on `"environment"` items, whose
+`visible` says which one is in use (API 3). `config` includes `show.studio`, `ambient` and `toneMapping`.
 
 #### `captured`
 
@@ -776,7 +809,7 @@ the 3DView web app. A page embedding the viewer does not need them.
 | `requestAdd` `{ kind }` | to host | the person chose "+" in the Scene panel; the host opens its file picker |
 | `openUris` `{ uris }` | to host | files dropped as paths; sent only when the bridge has `opensUris` |
 | `saveFile` `{ suggestedName, data }` | to host | a capture to save; sent only when the bridge has `savesFiles` |
-| `syncLights` `{ lights }` | to host | current scene lights to replay on panel recreate; sent only when the bridge has `syncsLights` |
+| `syncLights` `{ lights, environment? }` | to host | current scene lights, and the environment in use when it is a preset, to replay on panel recreate; sent only when the bridge has `syncsLights` |
 
 ## Recipes
 
