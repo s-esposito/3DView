@@ -98,6 +98,12 @@ body[data-viewer-theme="dim"]{--vscode-editor-background:#152433;--vscode-editor
 .viewer-panes[data-count="4"]{grid-template-columns:1fr 1fr}
 @media (min-aspect-ratio:1/1){.viewer-panes:not([data-count="4"]){grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}}
 .viewer-panes>div{position:relative;outline:1px solid color-mix(in srgb,var(--vscode-widget-border,#ffffff) 35%,var(--vscode-editor-background,#1e1e1e))}
+/* A line between two slices, to drag: a wide strip to grab, a grip to see. */
+.viewer-panes>i{position:absolute;display:grid;place-items:center;width:16px;height:100%;margin-left:-8px;cursor:col-resize;pointer-events:auto;touch-action:none}
+.viewer-panes>i.level{width:100%;height:16px;margin:-8px 0 0;cursor:row-resize}
+.viewer-panes>i::after{content:"";width:6px;height:38px;border-radius:99em;background:var(--vscode-editorWidget-background,#1e1e1e);border:1px solid var(--vscode-foreground,#ddd);opacity:.75;transition:opacity .15s ease}
+.viewer-panes>i.level::after{width:38px;height:6px}
+.viewer-panes>i:hover::after,.viewer-panes>i:active::after{opacity:1;border-color:var(--vscode-focusBorder,#0e639c)}
 .viewer-panes span{position:absolute;left:10px;bottom:10px;display:flex;align-items:center;gap:1px;height:20px;padding-left:7px;border-radius:5px;pointer-events:auto;font:600 11px/20px var(--vscode-font-family,sans-serif);color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 70%,transparent)}
 .viewer-panes span:not(:has(button)){padding-right:7px}
 .viewer-panes .viewer-iconbtn{width:20px;height:20px;padding:0;justify-content:center;font-size:10px;opacity:.55}

@@ -167,7 +167,7 @@ holds messages until then for you.
 | 2 | 2.5 | `castShadow` |
 | 3 | 2.6 | a split view ([configuration](#configuration): `split`, `ui.paneLabels`; [`setItemPanes`](#setitempanes), and `panes` on the messages that add items); [configuration](#configuration): `linkTimelines`; environments as items ([`addEnvironment`](#addenvironment), [`setEnvironment`](#setenvironment)); [configuration](#configuration): `adaptivePointSize`, `camera`, `physics`; messages: [`setAppearance`](#setappearance), [`setStandardView`](#setstandardview), [`resetView`](#resetview), [`setPhysics`](#setphysics), [`physics`](#physics) on one item, [`renderVideo`](#rendervideo), [`cancelVideo`](#cancelvideo), [`exportManifest`](#exportmanifest) |
 | 4 | 2.7 | [`closePane`](#closepane); in a split view, the physics is simulated per pane |
-| 5 | 2.8 | the `split` panel in [configuration](#configuration): `ui.panels` |
+| 5 | 2.8 | [configuration](#configuration): `splitMode` and `splitAt`, and the `split` panel in `ui.panels` |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -297,6 +297,8 @@ its range is brought to the nearest end of it.
 | `environment` | `"room"` \| `"studio"` \| `"outdoor"` \| `"sunset"` \| `.hdr`/`.exr` URL | `"room"` | the environment map in use: a built-in preset or an equirectangular file (relative URLs in manifests resolve against the manifest URL). The short form of an [environment item](#addenvironment): it changes the one in use, or adds one with the id `environment` |
 | `envRotation` | number (`0`–`360` degrees) | `0` | its turn about the vertical axis |
 | `split` | number (`1`–`4`) | `1` | splits the view into that many panes under one camera: columns for 2 and 3 (rows where the view is taller than wide), 2 x 2 for 4. Every item is in all of them until [`setItemPanes`](#setitempanes); everything else in this table holds for all of them (API 3) |
+| `splitMode` | `"panes"` \| `"slices"` | `"panes"` | what each pane of a split shows: the whole view, smaller, or its own part of one view over the window, so that an item runs on across the lines (API 5) |
+| `splitAt` | number[] | even | with `slices`, where the lines between them lie, as shares (0 to 1) of the view: one for 2, two for 3, and for 4 the upright one, then the level one. A person can drag them. Even again when `split` changes, or with `[]` (API 5) |
 | `upright` | boolean | `true` | show +y up (the scene turned 180° about x) or the raw COLMAP frame |
 | `splatMode` | `"splatting"` \| `"ellipsoids"` \| `"points"` | `"splatting"` | how Gaussian splats are drawn |
 | `playbackFps` | number (`1`–`60`) | `10` | playback frame rate for temporal sequences |

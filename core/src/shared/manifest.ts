@@ -156,6 +156,7 @@ export function buildSceneManifest(
     ...(hasSequence && cfg.playbackFps !== undefined ? { playbackFps: cfg.playbackFps } : {}),
     ...(hasSequence && cfg.playbackMode && cfg.playbackMode !== "loop" ? { playbackMode: cfg.playbackMode } : {}),
     ...changed(cfg, CONFIG_DEFAULTS),
+    ...(cfg.splitMode === "slices" && cfg.splitAt?.length && { splitAt: cfg.splitAt.map(round) }),
   });
 
   out.push({

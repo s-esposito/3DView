@@ -82,6 +82,8 @@ export class PhysicsRuntime {
   private preparing?: Promise<World>;
   /** The bullets in flight. */
   shots: Shot[] = [];
+  /** Counts Play / Pause / Reset all: a Play still preparing gives way to what came after it. */
+  private wish = 0;
   private carry = 0;
   private lastTick = 0;
   /** Sim time since the clock started, and the time of the last creep check. */
@@ -151,16 +153,19 @@ export class PhysicsRuntime {
   }
 
   async play(): Promise<void> {
+    const wish = ++this.wish;
     await this.prepared();
-    this.start();
+    if (wish === this.wish) this.start();
   }
 
   pause(): void {
+    this.wish++;
     this.setRunning(false);
   }
 
   /** Every object back to rest, whole; the clock stops. */
   resetAll(): void {
+    this.wish++;
     for (const run of this.runs) run.reset();
     this.shots = [];
     this.setRunning(false);

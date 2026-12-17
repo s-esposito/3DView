@@ -6,8 +6,9 @@
 // the Viewer: they read `getState()` to render and call Viewer setters on interaction; the
 // Viewer owns all state.
 import type { Viewer, ViewerState, SceneItem, ShownAppearance, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
-import type { AppearanceParams, EnvironmentParams, EnvironmentPreset, LightKind, LightParams, PanelName, PlaybackMode, ToneMappingMode } from "../../shared/messages";
+import type { AppearanceParams, EnvironmentParams, EnvironmentPreset, LightKind, LightParams, PanelName, PlaybackMode, SplitMode, ToneMappingMode } from "../../shared/messages";
 import { ENVIRONMENT_PRESETS, isEnvironmentPreset, MAX_PANES } from "../../shared/messages";
+import { linesByAxis } from "../split";
 import { VIDEO_DEFAULTS } from "../../shared/configDefaults";
 import { hexColor } from "../config";
 import { PRESET_NAMES, type EnvironmentSettings } from "../environmentLayer";
@@ -162,8 +163,13 @@ export class ControlPanel {
     this.physicsLines.clear(); // the lines built below re-register
     this.playheads.clear();
     const s = this.viewer.getState();
-    if (s.split > 1) document.body.appendChild(buildPanes(s.split, s.ui.paneLabels,
-      splittable(s) ? (n) => this.viewer.closePane(n) : null));
+    if (s.split > 1) {
+      const sliced = s.splitMode === "slices";
+      document.body.appendChild(buildPanes(s.split, s.ui.paneLabels,
+        splittable(s) ? (n) => this.viewer.closePane(n) : null,
+        sliced && splittable(s) ? (lines) => this.viewer.setSplitLines(lines) : null));
+      if (sliced) placeLines(s.splitAt);
+    }
 
     if (s.selected !== this.selected) {
       this.selected = s.selected;
@@ -321,6 +327,17 @@ export class ControlPanel {
     if (s.split === 1) {
       body.append(hint("Compare items side by side, in up to four panes under one camera."));
       return body;
+    }
+    body.lastElementChild!.append(actionRow(
+      "Each shows",
+      choiceRow<SplitMode>([
+        { value: "panes", label: "The view", title: "Every pane shows the whole view, smaller" },
+        { value: "slices", label: "A slice", title: "One view over the whole window; each pane shows its own part of it" },
+      ], s.splitMode, (mode) => this.viewer.setSplitMode(mode)),
+      "The view: the same picture in every pane, side by side. A slice: one picture over the whole window, cut at the lines, so an item runs on from one pane into the next. Drag the lines to move the cuts."
+    ));
+    if (s.splitMode === "slices") {
+      body.lastElementChild!.append(button("Reset slice sizes", () => placeLines(this.viewer.setSplitLines([])), true));
     }
     const rows = Array.from({ length: s.split }, (_, i) => i + 1).map((n) => {
       const row = document.createElement("div");
@@ -1337,8 +1354,10 @@ const splittable = (s: ViewerState): boolean => s.ui.panels.some((p) => p === "s
 
 /** The lines between the panes of a split view, and their numbers, each with a button to close it
  *  (``close`` null: none): over the canvas, so never in a capture. The stylesheet lays them out as
- *  split.ts does. */
-function buildPanes(count: number, labels: boolean, close: ((pane: number) => void) | null): HTMLElement {
+ *  split.ts does; where they are slices, at the lines placeLines sets, which ``move`` (null: they stay)
+ *  moves as they are dragged. */
+function buildPanes(count: number, labels: boolean, close: ((pane: number) => void) | null,
+  move: ((lines: number[]) => number[]) | null): HTMLElement {
   const panes = document.createElement("div");
   panes.id = "viewer-panes";
   panes.className = "viewer-panes";
@@ -1357,8 +1376,56 @@ function buildPanes(count: number, labels: boolean, close: ((pane: number) => vo
     }
     panes.append(pane);
   }
+  for (let i = 0; move && i < (count === MAX_PANES ? 2 : count - 1); i++) {
+    const line = document.createElement("i");
+    line.title = "Drag to move; double-click for even slices";
+    line.addEventListener("dblclick", () => placeLines(move([])));
+    line.addEventListener("pointerdown", (down) => {
+      down.preventDefault();
+      const level = line.classList.contains("level");
+      // On the window: the panel may be rebuilt under the drag, and this line with it.
+      const drag = (e: PointerEvent) => {
+        const lines = [...linesNow];
+        lines[i] = level ? e.clientY / window.innerHeight : e.clientX / window.innerWidth;
+        placeLines(move(lines));
+      };
+      const end = () => {
+        window.removeEventListener("pointermove", drag);
+        window.removeEventListener("pointerup", end);
+        window.removeEventListener("pointercancel", end);
+      };
+      window.addEventListener("pointermove", drag);
+      window.addEventListener("pointerup", end);
+      window.addEventListener("pointercancel", end);
+    });
+    panes.append(line);
+  }
   return panes;
 }
+
+/** The lines between the slices, as last placed. */
+let linesNow: readonly number[] = [];
+
+/** Lay the slices on screen out at these lines (split.ts splitLines), as split.ts slices draws them. */
+function placeLines(lines: readonly number[]): void {
+  linesNow = lines;
+  const panes = document.getElementById("viewer-panes");
+  if (!panes) return;
+  const [columns, rows] = linesByAxis(Number(panes.dataset.count), lines, window.innerWidth >= window.innerHeight);
+  const tracks = (cuts: number[]) =>
+    [...cuts, 1].map((end, i) => `minmax(0,${end - (cuts[i - 1] ?? 0)}fr)`).join(" ");
+  panes.style.gridTemplate = `${tracks(rows)} / ${tracks(columns)}`;
+  panes.querySelectorAll<HTMLElement>("i").forEach((line, i) => {
+    const level = i >= columns.length;
+    line.classList.toggle("level", level);
+    line.style.left = level ? "0" : `${100 * columns[i]}%`;
+    line.style.top = level ? `${100 * rows[i - columns.length]}%` : "0";
+  });
+}
+// A window turned on its side has its lines the other way.
+window.addEventListener("resize", () => {
+  if (document.querySelector("#viewer-panes")?.getAttribute("style")) placeLines(linesNow);
+});
 
 /** A glue multiple as the slider reads it: "0.5", "3", "30". */
 function fmtGlue(k: number): string {

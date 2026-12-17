@@ -264,6 +264,12 @@ export interface ViewerConfig {
   /** How many panes the view is split into, side by side under one camera: 1 (the default, no split)
    *  to 4. Every item is in all of them until `setItemPanes`. */
   split?: number;
+  /** What each pane of a split shows: "panes" (the default), the whole view, smaller; "slices", its own
+   *  part of one view over the window, so the picture runs on across the lines. API 5. */
+  splitMode?: SplitMode;
+  /** Where the lines between the slices lie, as shares (0 to 1) of the view: one for 2, two for 3, and for 4
+   *  the upright one, then the level one. Even when left out, or when `split` changes. API 5. */
+  splitAt?: number[];
   /** Show the scene Y-up (true, the default) or in its raw COLMAP frame (+y down). */
   upright?: boolean;
   /** How 3D Gaussian splats are drawn. */
@@ -393,6 +399,9 @@ export interface SetItemVisibleMsg {
   id: string;
   visible: boolean;
 }
+
+/** What each pane of a split shows (ViewerConfig.splitMode). */
+export type SplitMode = "panes" | "slices";
 
 /** The most panes a split view has. */
 export const MAX_PANES = 4;
