@@ -636,7 +636,8 @@ routinely carries `dense/fused.ply` and friends.
   demo's `RESET_CONFIG`; a lit demo example sets `show.shaded` in its `scene.json`.
 - **At most one environment is in use in a pane** (`Viewer.useEnvironment`, the one place `visible` changes on
   an `EnvironmentLayer`; `applyEnvironment` binds its maps to the scene and `SceneLighting`). With none,
-  or while its file loads, the scene has the built-in Room, which is no item. Environments have no
+  or while its file loads, the scene has the built-in Room, which is no item: it lights, but is a backdrop only in a scene
+  without environment items (`showsSky`). Environments have no
   bounds, gizmo or placement, and do not count as the scene's first item, or one added before the
   content would take its fit-to-view (`contentCount`). `configure.environment` / `envRotation` are the
   short form (`configureEnvironment`): they change the one in use, or add / remove the item called
@@ -654,7 +655,7 @@ routinely carries `dense/fused.ply` and friends.
   (`fitAspect`). The pointer acts in the pane under it: whatever turns a pointer position into a ray goes
   through `Viewer.locate` (pane + its NDC), never the window's size, and reads only that pane's items; the
   gizmo takes its `viewport` from there too (`aimGizmo`). Panes are added from the rail and closed by the ✕ at their number
-  (`closePane`: the later ones move up); both only where the Display panel is offered). The lines and numbers are DOM (`buildPanes`), laid
+  (`closePane`: the later ones move up; both only where the Display panel is offered). The lines and numbers are DOM (`buildPanes`), laid
   out by the stylesheet as `layout()` does: change both together. A video gives each pane the cameras' image size, keeps the
   window's layout (`rectsIn`) and the panes it began with; on WebGL2 each frame sorts every pane's splats for
   its own camera (`SplatDrawer.sortFor`).

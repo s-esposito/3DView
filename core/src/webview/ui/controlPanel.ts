@@ -363,7 +363,7 @@ export class ControlPanel {
       "Show skybox",
       s.skybox,
       (v) => this.viewer.setGlobal("skybox", v),
-      "Show the environment map behind the scene, instead of a solid color. Add one with + in the Scene panel; with none, it is a plain room."
+      "Show the environment map behind the scene, instead of a solid color. Add one with + in the Scene panel; with none in the scene, it is a plain room."
     );
     lighting.append(skyboxCb);
 

@@ -485,10 +485,11 @@ API 2. Change a light's parameters: the fields given merge in. Not a light: igno
 ```
 
 API 3. An environment map, as a scene item: what meshes and material splats reflect (with
-`show.shaded`), and the backdrop (with `show.skybox`). One is in use at a time
+`show.shaded`), and the backdrop (with `show.skybox`; a pane
+without one keeps the plain background). One is in use at a time
 (one in each pane of a [split view](#setitempanes)): adding one puts it in use, and so does showing it
-(`setItemVisible`), which hides the others. With none in use, the scene has
-the built-in `room`. It has no place in the scene: `setTransform` does nothing to it.
+(`setItemVisible`), which hides the others. With none in use, the
+built-in `room` lights the scene. It has no place in the scene: `setTransform` does nothing to it.
 
 | Field | Default | |
 |-------|---------|-|

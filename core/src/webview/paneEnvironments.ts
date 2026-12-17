@@ -31,9 +31,8 @@ export class PaneEnvironments {
     this.sky = this.isSoft.greaterThan(0.5).select(this.soft, this.sharp.rgb);
   }
 
-  /** Have what `root` shows reflect these maps, and with `sky` the scene's backdrop show them. */
-  bind(scene: THREE.Scene, root: THREE.Object3D, sky: boolean): void {
-    (scene as { backgroundNode?: Node | null }).backgroundNode = sky ? this.sky : null;
+  /** Have what `root` shows reflect these maps. */
+  bind(root: THREE.Object3D): void {
     root.traverseVisible((o) => {
       for (const m of [(o as THREE.Mesh).material].flat() as (MeshStandardNodeMaterial | undefined)[]) {
         if (m && "isMeshStandardMaterial" in m && m.envNode !== this.reflected) {
@@ -45,8 +44,9 @@ export class PaneEnvironments {
     });
   }
 
-  /** The environment of the pane rendered next. */
-  show({ envMap, background, isPmremBackground }: BakedEnvironment): void {
+  /** The environment of the pane rendered next; with `sky`, the scene's backdrop too. */
+  show(scene: THREE.Scene, { envMap, background, isPmremBackground }: BakedEnvironment, sky: boolean): void {
+    (scene as { backgroundNode?: Node | null }).backgroundNode = sky ? this.sky : null;
     this.reflected.value = envMap;
     this.soft.value = envMap;
     this.sharp.value = isPmremBackground ? this.none : background;

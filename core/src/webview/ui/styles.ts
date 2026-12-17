@@ -105,8 +105,8 @@ body[data-viewer-theme="dim"]{--vscode-editor-background:#152433;--vscode-editor
 /* Above the playback bar, which would cover the number of a pane in the middle. */
 body:has(.viewer-transport) .viewer-panes span{bottom:calc(58px + env(safe-area-inset-bottom,0px))}
 .viewer-scene-empty{color:var(--vscode-descriptionForeground,#999);font-style:italic;margin-top:6px}
-.viewer-foot{flex:none;align-self:flex-end;display:flex;align-items:center;gap:6px}
-.viewer-fps{font:11px var(--vscode-font-family,sans-serif);color:var(--vscode-descriptionForeground,#999);opacity:.7;font-variant-numeric:tabular-nums;min-width:3.6em;text-align:right;cursor:default}
+.viewer-foot{flex:none;align-self:flex-end;display:flex;align-items:center;gap:6px;min-height:22px;padding:4px 5px 4px 10px;background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 80%,transparent);backdrop-filter:var(--viewer-blur);-webkit-backdrop-filter:var(--viewer-blur);border-radius:99em}
+.viewer-fps{font:11px var(--vscode-font-family,sans-serif);color:var(--vscode-descriptionForeground,#999);font-variant-numeric:tabular-nums;min-width:3.6em;text-align:right;cursor:default}
 .viewer-help{width:22px;height:22px;padding:0;border:none;border-radius:50%;cursor:pointer;font:600 12px var(--vscode-font-family,sans-serif);color:var(--vscode-descriptionForeground,#999);background:color-mix(in srgb,var(--vscode-input-background,rgba(255,255,255,0.14)) 55%,transparent)}
 .viewer-help:hover{color:var(--vscode-foreground,#ddd)}
 .viewer-shortcuts{display:flex;flex-direction:column;gap:6px;padding:4px 14px 14px}
@@ -133,11 +133,11 @@ body:has(.viewer-transport) .viewer-panes span{bottom:calc(58px + env(safe-area-
 .viewer-transport .viewer-scale-row{flex:none;width:auto}
 .viewer-transport .viewer-scale-btn{flex:none;padding:4px 7px;border-radius:99em}
 .viewer-transport-speed{min-width:3.6em}
-.viewer-backend{display:inline-flex;align-items:center;gap:4px;font:11px var(--vscode-font-family,sans-serif);color:var(--vscode-descriptionForeground,#999);opacity:.7;cursor:default}
+.viewer-backend{display:inline-flex;align-items:center;gap:4px;font:11px var(--vscode-font-family,sans-serif);color:var(--vscode-descriptionForeground,#999);cursor:default}
 .viewer-backend::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--vscode-descriptionForeground,#999)}
 .viewer-backend[data-backend="WebGPU"]::before{background:var(--vscode-focusBorder,#03d5ff)}
-.viewer-version{padding:0 4px;font:11px var(--vscode-font-family,sans-serif);color:var(--vscode-descriptionForeground,#999);opacity:.7;font-variant-numeric:tabular-nums;user-select:text;text-decoration:none}
-.viewer-version:hover{opacity:1;text-decoration:underline}
+.viewer-version{padding:0 4px;font:11px var(--vscode-font-family,sans-serif);color:var(--vscode-descriptionForeground,#999);font-variant-numeric:tabular-nums;user-select:text;text-decoration:none}
+.viewer-version:hover{color:var(--vscode-foreground,#ddd);text-decoration:underline}
 .viewer-xform{display:flex;flex-direction:column;gap:4px;padding:6px 6px 7px;border-radius:7px;background:color-mix(in srgb,var(--vscode-input-background,rgba(255,255,255,.14)) 45%,transparent);box-shadow:var(--glass-shadow-sm)}
 .viewer-scene-item .kind.temporal{opacity:.7;letter-spacing:0}
 .viewer-timeline{display:flex;align-items:center;gap:6px;margin:2px 0 6px 22px}

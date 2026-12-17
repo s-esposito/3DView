@@ -2257,13 +2257,19 @@ export class Viewer {
   }
 
   private applyBackground(): void {
-    if (this.showSkybox && this.bakedEnv) {
+    if (this.bakedEnv && this.showsSky(this.environmentInUse())) {
       this.scene.background = this.bakedEnv.background;
       this.scene.backgroundBlurriness = this.bakedEnv.isPmremBackground ? SKY_BLUR : 0;
     } else {
       this.scene.background = this.backgroundColor();
       this.scene.backgroundBlurriness = 0;
     }
+  }
+
+  /** Whether the backdrop shows an environment where this one is in use. With none in use it is the plain
+   *  background (the room that then lights it is no item); the room, if the scene has no environment at all. */
+  private showsSky(layer: EnvironmentLayer | undefined): boolean {
+    return this.showSkybox && (layer !== undefined || this.environmentLayers().length === 0);
   }
 
   private backgroundColor(): THREE.Color {
@@ -3447,6 +3453,8 @@ export class Viewer {
       renderer.setClearColor(this.backgroundColor(), 1);
       renderer.clear();
     }
+    const background = this.scene.background;
+    if (mixed && background !== null) this.scene.background = this.backgroundColor(); // where no sky is shown
     for (const pane of panes) {
       if (count > 1) {
         const r = rects[pane];
@@ -3456,7 +3464,8 @@ export class Viewer {
         enter(pane);
       }
       if (mixed) {
-        this.paneEnvironments!.show(maps[pane]);
+        // A transparent capture has no backdrop.
+        this.paneEnvironments!.show(this.scene, maps[pane], background !== null && this.showsSky(environments[pane]));
         this.turnEnvironment(maps[pane], environments[pane]);
       }
       // Never in a capture.
@@ -3472,6 +3481,7 @@ export class Viewer {
       }
       renderer.render(this.scene, camera);
     }
+    this.scene.background = background;
     if (count > 1) {
       for (const l of this.layers) l.object.visible = l.visible;
       if (apart) this.placePhysics(0);
@@ -3485,8 +3495,7 @@ export class Viewer {
     const mixed = environments.some((e) => e !== environments[0]);
     if (mixed) {
       this.paneEnvironments ??= new PaneEnvironments(this.bakedEnv!);
-      // A transparent capture has no backdrop.
-      this.paneEnvironments.bind(this.scene, this.root, this.showSkybox && this.scene.background !== null);
+      this.paneEnvironments.bind(this.root);
     } else if (this.paneEnvironments) {
       this.paneEnvironments.release(this.scene);
       this.paneEnvironments = undefined;
