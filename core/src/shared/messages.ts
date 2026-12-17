@@ -675,7 +675,8 @@ export type ViewerEvent =
   | { type: "itemLoaded"; id: string; bounds: Bounds | null }
   | { type: "itemFailed"; id: string; message: string }
   | { type: "removed"; id: string } // an item left the scene: the host can forget it
-  | { type: "selected"; id: string | null }; // the selection changed (a click, or selectItem)
+  /** The selection changed: by selectItem or a click; by a click in a split view, in which pane (1 to 4). */
+  | { type: "selected"; id: string | null; pane?: number };
 
 /** The answers to `getState`, `capture`, `renderVideo` and `exportManifest`, carrying the request's `requestId`. */
 export type ViewerReply =

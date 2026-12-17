@@ -764,6 +764,7 @@ An item left the scene: removed by the page, by the person, or after failing to 
 ```
 
 The selection changed: by a click, by `selectItem`, or to `null` when the selected item was removed.
+By a click in a [split view](#setitempanes), it also has the `pane` clicked, from 1 to 4 (API 3).
 
 #### `state`
 

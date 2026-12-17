@@ -47,7 +47,7 @@ import {
 import { AssetLayer, loadSplatCloud } from "./assetLayer";
 import { TemporalLayer } from "./temporalLayer";
 import { SplatDrawer, splatsIn } from "./splatDrawer";
-import { ALL_PANES, layout, paneNumbers, paneSet, type PaneSet } from "./split";
+import { ALL_PANES, layout, paneAt, paneNumbers, paneSet, type PaneRect, type PaneSet } from "./split";
 import { PaneEnvironments, SKY_BLUR } from "./paneEnvironments";
 import { fetchBytesWithProgress, type ProgressUpdate } from "./loadingTracker";
 import { MAX_LIGHTS, SceneLighting, threeToneMapping } from "./lighting";
@@ -59,7 +59,7 @@ import type { SplatCloud, SplatRenderMode } from "./splats";
 import { PhysicsRun, PhysicsRuntime, type PhysicsPreset } from "./physics/run";
 import { geometryShape, mountRigid, unmountRigid } from "./physics/rigidObject";
 import { ASSET_KIND_EXTS, extOf } from "../shared/messages";
-import { CameraInteraction, DEFAULT_FOV } from "./cameraInteraction";
+import { CameraInteraction, DEFAULT_FOV, type PanePoint } from "./cameraInteraction";
 import {
   nearestCardinalView,
   resizeOrthoCamera,
@@ -589,6 +589,10 @@ export class Viewer {
 
     this.gizmo = new TransformControls(this.camera, canvas);
     this.gizmo.size = GIZMO_SIZE;
+    // Before the gizmo's own listeners: which pane the pointer is at it in.
+    for (const type of ["pointerdown", "pointermove"] as const) {
+      canvas.addEventListener(type, (e) => this.aimGizmo(e), true);
+    }
     this.gizmo.addEventListener("change", () => this.requestRender());
     this.gizmo.addEventListener("mouseDown", () => {
       this.gizmoPressed = true;
@@ -640,7 +644,8 @@ export class Viewer {
       perspCamera: this.camera,
       controls: this.controls,
       root: this.root,
-      reconstructions: () => this.reconstructionLayers(),
+      reconstructions: (pane) => this.reconstructionLayers(pane),
+      locate: (x, y) => this.locate(x, y),
       boundsDiagonal: () => diagonalOf(this.bounds),
       onEnterPov: () => {
         if (this.projection === "orthographic") {
@@ -649,7 +654,7 @@ export class Viewer {
       },
       onSelect: (cam) => this.onSelect?.(cam),
       requestRender: this.requestRender,
-      onMiss: (ray) => this.viewClick(ray),
+      onMiss: (ray, pane) => this.viewClick(ray, pane),
       ignoreClick: () => this.gizmoPressed || this.walk.active,
     });
     this.physics.onChange = () => this.physicsChanged();
@@ -1159,14 +1164,14 @@ export class Viewer {
 
   /** Select a Scene item for the Inspector (null: none). A physics object becomes the one the
    *  camera follows. */
-  selectItem(id: string | null): void {
+  selectItem(id: string | null, pane?: number): void {
     const next = id && this.byId.has(id) ? id : null;
     if (next === this.selectedId) {
       return; // e.g. a click on empty space with nothing selected: no panel rebuild
     }
     this.selectedId = next;
     this.attachGizmo();
-    this.onEvent?.({ type: "selected", id: next });
+    this.onEvent?.({ type: "selected", id: next, ...(pane !== undefined && { pane: pane + 1 }) });
     const run = this.physicsOf(this.selectedId ?? "");
     if (run) {
       this.followRun = run;
@@ -1523,11 +1528,11 @@ export class Viewer {
    * pieces' current extent), or none. Shoot / Blast: the first chunk on the ray, if the ray
    * crosses a physics object's box — a click on empty space does nothing.
    */
-  private viewClick(ray: THREE.Ray): void {
+  private viewClick(ray: THREE.Ray, pane: number): void {
     const hits = this.layers.flatMap((l) => {
       const chunked = l instanceof AssetLayer && l.physics ? l.physics : undefined;
       const local = chunked ? chunked.extent() : l.bounds();
-      if (!l.visible || !local) return [];
+      if (!l.visible || !local || !this.inPane(l, pane)) return [];
       if (l instanceof LightLayer && !this.lightMarkers) return [];
       // A dynamic rigid item is drawn through its body's holder; its bounds move with it.
       const frame = this.rigid.get(l.id)?.holder ?? l.object;
@@ -1539,7 +1544,7 @@ export class Viewer {
       return [{ layer: l, volume: size.x * size.y * size.z }];
     }).sort((a, b) => a.volume - b.volume);
     if (this.clickMode === "select") {
-      if (this.allowed.select) this.selectItem(hits[0]?.layer.id ?? null);
+      if (this.allowed.select) this.selectItem(hits[0]?.layer.id ?? null, this.split > 1 ? pane : undefined);
       return;
     }
     const run = hits.map((h) => this.runOf(h.layer)).find((r) => r !== undefined);
@@ -2508,12 +2513,10 @@ export class Viewer {
   private placeLight(): void {
     const light = this.placingLight!;
     const { center, radius } = this.sceneSphere();
-    const ndc = new THREE.Vector2(
-      (this.pointer.x / window.innerWidth) * 2 - 1,
-      -(this.pointer.y / window.innerHeight) * 2 + 1
-    );
+    const at = this.locate(this.pointer.x, this.pointer.y);
+    if (!at) return;
     const ray = new THREE.Raycaster();
-    ray.setFromCamera(ndc, this.activeCamera);
+    ray.setFromCamera(at.ndc, this.activeCamera);
     const facing = this.activeCamera.getWorldDirection(new THREE.Vector3());
     const hit = ray.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(facing, center), new THREE.Vector3());
     if (!hit) return;
@@ -2911,12 +2914,12 @@ export class Viewer {
    * test — are reachable, while the frames waiting off-screen stay out of the
    * texture budget, the derived state flags and camera picking.
    */
-  private drawnLayers(): SceneLayer[] {
-    return this.layers.flatMap((l) => drawnOf(l) ?? []);
+  private drawnLayers(pane?: number): SceneLayer[] {
+    return this.layers.flatMap((l) => (pane === undefined || this.inPane(l, pane) ? drawnOf(l) ?? [] : []));
   }
 
-  private reconstructionLayers(): ReconstructionLayer[] {
-    return this.drawnLayers().filter(
+  private reconstructionLayers(pane?: number): ReconstructionLayer[] {
+    return this.drawnLayers(pane).filter(
       (l): l is ReconstructionLayer => l.kind === "reconstruction"
     );
   }
@@ -3322,11 +3325,46 @@ export class Viewer {
 
   /** Give the cameras the shape of a pane: of the whole view, without a split. */
   private fitAspect(): void {
-    const [pane] = layout(this.split, window.innerWidth, Math.max(window.innerHeight, 1), PANE_GAP);
+    const [pane] = this.paneRects();
+    // Both go by the whole canvas' height.
+    const share = window.innerHeight / pane.height;
+    this.controls.panSpeed = share;
+    this.gizmo.size = GIZMO_SIZE * share;
     this.camera.aspect = pane.width / pane.height;
     this.camera.updateProjectionMatrix();
     resizeOrthoCamera(this.orthoCamera, this.camera.aspect);
     this.requestRender();
+  }
+
+  /** The panes as laid out in the window. */
+  private paneRects(): PaneRect[] {
+    return layout(this.split, window.innerWidth, Math.max(window.innerHeight, 1), PANE_GAP);
+  }
+
+  /** The pane at a point of the window, and where in it. */
+  private locate(clientX: number, clientY: number): PanePoint | null {
+    const box = this.canvas.getBoundingClientRect();
+    const [x, y] = [clientX - box.left, clientY - box.top];
+    const rects = this.paneRects();
+    const pane = paneAt(rects, x, y);
+    if (pane < 0) return null;
+    const r = rects[pane];
+    return { pane, ndc: new THREE.Vector2(((x - r.x) / r.width) * 2 - 1, 1 - ((y - r.y) / r.height) * 2) };
+  }
+
+  /** Have the gizmo take the pointer in the pane it is in, and stay with that one through a drag. */
+  private aimGizmo(e: PointerEvent): void {
+    if (this.gizmo.dragging) return;
+    this.gizmo.viewport = null;
+    if (this.split === 1) return;
+    const at = this.locate(e.clientX, e.clientY);
+    const item = this.byId.get(this.selectedId ?? "");
+    // Where the item is not, neither is the gizmo: a viewport out of reach.
+    if (!at || !item || !this.inPane(item, at.pane)) this.gizmo.viewport = new THREE.Vector4(1e6, 1e6, 1, 1);
+    else {
+      const r = this.paneRects()[at.pane];
+      this.gizmo.viewport = new THREE.Vector4(r.x, this.canvas.clientHeight - r.y - r.height, r.width, r.height); // y up
+    }
   }
 
   /** Request a redraw on the next frame (for changes that don't move the camera). */

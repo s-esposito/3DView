@@ -634,7 +634,9 @@ routinely carries `dense/fused.ply` and friends.
   the first one's, so `LightLayer` has its own per-render one; splats are gathered for all panes first
   (`SplatDrawer.gather`, then `show(pane)`), panes with the same splat objects share one sort, and the
   splat's pixel size comes from the pane (`PaneSplatRenderer`). The camera's aspect is a pane's
-  (`fitAspect`). A video is not split yet.
+  (`fitAspect`). The pointer acts in the pane under it: whatever turns a pointer position into a ray goes
+  through `Viewer.locate` (pane + its NDC), never the window's size, and reads only that pane's items; the
+  gizmo takes its `viewport` from there too (`aimGizmo`). A video is not split yet.
 - **Lights stay out of scene bounds.** `LightLayer` items (`kind === "light"`) may
   sit well outside the geometry they illuminate, so `Viewer.recomputeBounds` skips
   them — scene extent, grid, fit-to-view, and physics floor follow content only.
