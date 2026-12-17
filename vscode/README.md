@@ -15,7 +15,7 @@ Try it without installing anything at the **[live web demo](https://s-esposito.g
 | **3D Point Tracks** | `.npz`, `.npy` | Colored trajectories with trail length, opacity, density, pixel width, and smoothing sliders. |
 | **Temporal (4D) Sequences** | Multi-file / folder | Scrub or play back per-frame captures with shared FPS and **Loop / Bounce** modes. |
 | **Physics (Experimental)** | Any item + breakable `.npz` | Static/Dynamic rigid bodies and breakable 3DGS chunks via Box3D WASM (**Select / Shoot / Blast**). |
-| **Environment / HDRI** | `.hdr`, `.exr` | Procedural presets (*Room*, *Studio*, *Day*, *Sunset*) or custom HDRI maps with yaw rotation and **Show skybox**. |
+| **Environment / HDRI** | `.hdr`, `.exr` | Scene items (**+** → *Environment*, or drag-and-drop): procedural presets (*Room*, *Studio*, *Day*, *Sunset*) or custom HDRI maps, with rotation and **Show skybox**. |
 | **Scene Manifests** | `scene.json` | Export from **Capture → Scene manifest** or drag-and-drop back onto the viewer to reload. |
 
 ## Usage
@@ -24,6 +24,7 @@ Try it without installing anything at the **[live web demo](https://s-esposito.g
 - Use the Scene panel's **+** button (including **Point light** and **Sun light**) or right-click files/folders in the VS Code Explorer → **Open in 3DView**.
 - **Drag & drop** works from your OS file manager or from VS Code's Explorer (**hold Shift** while dropping from Explorer so VS Code routes the drop to the viewer).
 - **Open Asset Folder** opens every asset directly inside a directory in one go — ideal for 4D sequences and Remote-SSH windows.
+- **Split view** (**V**): up to four panes under one camera. The numbers beside each item in the Scene list say which panes show it.
 - **Capture** saves transparent **1× / 2× / 4× PNGs**, **Camera fly-through videos** (MP4 / WebM), and replayable **`scene.json`** manifests.
 
 ## Controls & Shortcuts
@@ -46,6 +47,7 @@ Press **`?`** in the viewer for the live shortcut sheet.
 | Toggle Shaded / Wireframe / Bounding Box | **Shift+S** / **W** / **B** |
 | Toggle Points / Frustums / Images | **P** / **F** / **I** |
 | Toggle Grid / Axes / Upright (Y-up) | **Shift+G** / **A** / **U** |
+| Split view (off → 2 → 3 → 4 panes) | **V** |
 
 ## Elsewhere
 

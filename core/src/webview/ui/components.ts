@@ -1,5 +1,6 @@
 // Small, stateless DOM builders shared by the control panel and popup. They only
 // produce elements with class names; all styling lives in styles.ts.
+import { hexColor } from "../config";
 
 /** Adaptive number formatting for slider readouts, without trailing zeros ("1.5", not "1.50"). */
 function fmtNum(v: number): string {
@@ -334,16 +335,11 @@ export function colorRow(
   const input = document.createElement("input");
   input.type = "color";
   input.className = "viewer-color";
-  input.value = numToHex(value);
+  input.value = hexColor(value);
   input.setAttribute("aria-label", label);
   input.addEventListener("input", () => onInput(hexToNum(input.value)));
   wrap.append(caption, input);
   return wrap;
-}
-
-/** 0xRRGGBB → "#rrggbb" for a color input. */
-function numToHex(n: number): string {
-  return "#" + (n & 0xffffff).toString(16).padStart(6, "0");
 }
 
 /** "#rrggbb" → 0xRRGGBB. */
@@ -501,9 +497,49 @@ export function vectorRow(
       current[i] = v;
       onInput([...current]);
     });
-    row.append(input);
+    row.append(withStepper(input));
   });
   return row;
+}
+
+const STEP_DELAY_MS = 400;
+const STEP_REPEAT_MS = 60;
+
+/** A number input with themed up/down arrows over its right end, in place of the browser's own
+ *  (hidden in styles.ts). A press steps once, held it repeats; the keyboard's arrows still work,
+ *  so these stay out of the tab order. */
+function withStepper(input: HTMLInputElement): HTMLElement {
+  const field = document.createElement("span");
+  field.className = "viewer-xform-field";
+  const arrows = document.createElement("span");
+  arrows.className = "viewer-xform-step";
+  arrows.setAttribute("aria-hidden", "true");
+  for (const up of [true, false]) {
+    const arrow = document.createElement("button");
+    arrow.type = "button";
+    arrow.tabIndex = -1;
+    arrow.innerHTML = `<svg viewBox="0 0 10 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="${up ? "M2 4.5l3-3 3 3" : "M2 1.5l3 3 3-3"}"/></svg>`;
+    let timer = 0;
+    const step = (wait: number): void => {
+      if (!input.isConnected) return; // the panel was rebuilt while held
+      if (up) input.stepUp();
+      else input.stepDown();
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      timer = window.setTimeout(() => step(STEP_REPEAT_MS), wait);
+    };
+    const stop = (): void => window.clearTimeout(timer);
+    arrow.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      input.focus();
+      stop();
+      step(STEP_DELAY_MS);
+    });
+    for (const type of ["pointerup", "pointerleave", "pointercancel"]) arrow.addEventListener(type, stop);
+    arrows.append(arrow);
+  }
+  field.append(input, arrows);
+  return field;
 }
 
 /** Editable-field formatting: enough precision to round-trip what the user typed

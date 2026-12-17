@@ -7,8 +7,10 @@ import type {
   HostToWebview,
   ColmapModelRef,
   GroupingChoice,
+  RenderVideoMsg,
 } from "../shared/messages";
-import { API_VERSION } from "../shared/messages";
+import { API_VERSION, MAX_PANES } from "../shared/messages";
+import { VIDEO_DEFAULTS } from "../shared/configDefaults";
 import { getHostBridge } from "../shared/hostBridge";
 import { Viewer, GlobalToggle } from "./viewer";
 import type { TemporalFrame } from "./viewer";
@@ -55,11 +57,11 @@ viewer.onSelect = (cam) => {
 let lastSyncedLights = "";
 function syncLightsToHost() {
   if (!host.syncsLights) return;
-  const lights = viewer.savedLights();
-  const key = JSON.stringify(lights);
+  const saved = { lights: viewer.savedLights(), environment: viewer.savedEnvironment() };
+  const key = JSON.stringify(saved);
   if (key !== lastSyncedLights) {
     lastSyncedLights = key;
-    host.postMessage({ type: "syncLights", lights });
+    host.postMessage({ type: "syncLights", ...saved });
   }
 }
 viewer.onChange = () => {
@@ -334,6 +336,10 @@ window.addEventListener("keydown", (e) => {
     panel.render();
     return;
   }
+  if (key === "v") {
+    viewer.setSplit((viewer.getState().split % MAX_PANES) + 1); // off -> 2 -> 3 -> 4 panes
+    return;
+  }
   // Held, L moves a light (the selected one, else the first) to the pointer.
   if (key === "l") {
     if (!e.repeat) viewer.setPlacingLight(true);
@@ -434,7 +440,7 @@ function updateStatus() {
     showStatus(active.text, true, active.fraction);
     return;
   }
-  const empty = viewer.getState().items.length === 0;
+  const empty = viewer.getState().items.every((item) => item.kind === "environment");
   if (empty && errorShown) {
     return;
   }
@@ -445,10 +451,41 @@ function updateStatus() {
   }
 }
 
+/** Messages about one item: sent while a model or a sequence is still being fetched (as a scene
+ *  manifest does), they are held until it is in the scene. */
+const ITEM_MESSAGES = new Set<HostToWebview["type"]>([
+  "setTransform", "setItemVisible", "setItemPanes", "setItemLabel", "setMaterial", "setAppearance", "selectItem", "setFrame",
+  "setPhysicsMode", "setPhysics", "physics", "resetView",
+]);
+/** Those of them that need the item's content: a listed asset may still be loading its own. */
+const CONTENT_MESSAGES = new Set<HostToWebview["type"]>(["setPhysicsMode", "setPhysics", "physics", "resetView"]);
+
+/** The physics modes asked for so far, applied: building a large item's body takes a moment, and
+ *  what acts on the body comes after it. */
+let physicsSettled: Promise<void> = Promise.resolve();
+
+/** Of those that set one thing of the whole scene, only the last one sent counts: a held one is
+ *  dropped when a newer one came. */
+const LAST_COUNTS: Partial<Record<HostToWebview["type"], "selection" | "view">> = {
+  selectItem: "selection", resetView: "view", setView: "view", setStandardView: "view",
+};
+const lastSent: { selection?: HostToWebview; view?: HostToWebview } = {};
+
+function waitsForItem(msg: HostToWebview): boolean {
+  const sets = LAST_COUNTS[msg.type];
+  if (sets) lastSent[sets] = msg;
+  if (!ITEM_MESSAGES.has(msg.type) || !("id" in msg) || !msg.id) return false;
+  return viewer.whenLoaded(msg.id, CONTENT_MESSAGES.has(msg.type), () => {
+    if (!sets || lastSent[sets] === msg) handleHostMessage(msg);
+  });
+}
+
 // Handle a content message, whether it arrives from the embedding host (the
 // message channel below) or from an in-webview drag-and-drop (dropZone produces
 // the same host-shaped messages from dropped files). Both converge here.
 function handleHostMessage(msg: HostToWebview) {
+  if (waitsForItem(msg)) return;
+  if ("panes" in msg && msg.panes && msg.type !== "setItemPanes") viewer.startInPanes(msg.id, msg.panes);
   switch (msg.type) {
     case "loading":
       loading.start("host", "", msg.message, null);
@@ -471,7 +508,7 @@ function handleHostMessage(msg: HostToWebview) {
     case "addGroup":
       loading.done("host");
       // Several items from one user action — ask once what they are.
-      void addItems(msg.id, msg.label, msg.members, msg.grouping);
+      void addItems(msg.id, msg.label, msg.members.map((m) => ({ panes: msg.panes, ...m })), msg.grouping);
       break;
     case "chooseColmap":
       loading.done("host");
@@ -519,11 +556,15 @@ function handleHostMessage(msg: HostToWebview) {
       viewer.setItemVisible(msg.id, msg.visible);
       panel.render();
       break;
+    case "setItemPanes":
+      viewer.setItemPanes(msg.id, msg.panes, false);
+      panel.render();
+      break;
     case "setItemLabel":
       viewer.renameItem(msg.id, msg.label);
       break;
     case "addLight": {
-      const { type: _type, ...light } = msg;
+      const { type: _type, panes: _panes, ...light } = msg;
       viewer.addLight(light);
       break;
     }
@@ -533,9 +574,26 @@ function handleHostMessage(msg: HostToWebview) {
       panel.render();
       break;
     }
+    case "addEnvironment": {
+      const { type: _type, panes: _panes, ...environment } = msg;
+      viewer.addEnvironment(environment);
+      break;
+    }
+    case "setEnvironment": {
+      const { type: _type, id, ...params } = msg;
+      viewer.setEnvironment(id, params, false);
+      panel.render();
+      break;
+    }
     case "setMaterial": {
       const { type: _type, id, ...params } = msg;
       viewer.setMaterial(id, params, false);
+      panel.render();
+      break;
+    }
+    case "setAppearance": {
+      const { type: _type, id, ...params } = msg;
+      viewer.setAppearance(id, params, false);
       panel.render();
       break;
     }
@@ -552,7 +610,8 @@ function handleHostMessage(msg: HostToWebview) {
       panel.render();
       break;
     case "setPhysicsMode":
-      void viewer.setPhysicsMode(msg.id, msg.mode);
+      physicsSettled = Promise.all([viewer.setPhysicsMode(msg.id, msg.mode), physicsSettled])
+        .then(() => undefined, (err: unknown) => console.error(err));
       break;
     case "getState":
       host.postMessage({ type: "state", requestId: msg.requestId, state: viewer.snapshot() });
@@ -568,14 +627,67 @@ function handleHostMessage(msg: HostToWebview) {
         }
       });
       break;
+    case "renderVideo":
+      void renderVideo(msg);
+      break;
+    case "cancelVideo":
+      viewer.cancelVideo();
+      break;
+    case "exportManifest":
+      host.postMessage({ type: "manifest", requestId: msg.requestId, manifest: viewer.manifest() });
+      break;
+    case "setStandardView":
+      viewer.setStandardView(msg.view);
+      break;
+    case "resetView":
+      if (msg.id) viewer.frameItem(msg.id);
+      else viewer.resetView();
+      break;
+    case "setPhysics": {
+      const { type: _type, id, ...params } = msg;
+      void physicsSettled.then(() => {
+        viewer.setPhysicsParams(id, params);
+        panel.render();
+      });
+      break;
+    }
     case "physics":
       if (msg.action === "restoreAll") viewer.resetPhysics();
-      else viewer.playPhysics(msg.action === "play");
+      else if (msg.action === "play" || msg.action === "pause") viewer.playPhysics(msg.action === "play");
+      else if (msg.action && msg.id) {
+        const { action, id, height } = msg;
+        void physicsSettled.then(() => {
+          if (action === "reset" || action === "drop") viewer.runPhysics(id, action, height);
+          else viewer.physicsPreset(id, action);
+        });
+      }
       if (msg.clickMode) viewer.setClickMode(msg.clickMode);
       break;
     case "error":
       showError(msg.message);
       break;
+  }
+}
+
+/** Render a camera-path video for the host, reporting as it goes. */
+async function renderVideo({ requestId, id, framesPerCamera, fps, loop, scale, fov }: RenderVideoMsg) {
+  await viewer.rendererUp;
+  try {
+    const video = await viewer.encodeCameraPath(
+      {
+        itemId: id,
+        framesPerCamera: Math.max(1, Math.round(framesPerCamera ?? VIDEO_DEFAULTS.framesPerCamera)),
+        fps: fps ?? VIDEO_DEFAULTS.fps,
+        loop: loop ?? VIDEO_DEFAULTS.loop,
+        scale: scale ?? VIDEO_DEFAULTS.scale,
+        fov,
+      },
+      (frame, frames) => host.postMessage({ type: "videoProgress", requestId, frame, frames })
+    );
+    if (!video) throw new Error("The video was cancelled.");
+    host.postMessage({ type: "videoRendered", requestId, data: video.dataUrl, extension: video.extension });
+  } catch (err) {
+    host.postMessage({ type: "videoRendered", requestId, error: (err as Error).message });
   }
 }
 
@@ -677,6 +789,7 @@ function nextGroupId(): string {
  * across a chooser's models).
  */
 function loadColmapData(m: ColmapModelRef, onProgress?: ProgressCallback) {
+  viewer.rememberModel(m);
   return loadColmapFromUrls(m.urls, m.format, m.imageBaseUrl, m.imageUrls, onProgress).finally(() =>
     revokeColmapTrio(m.urls)
   );
@@ -717,6 +830,7 @@ window.addEventListener("message", (event: MessageEvent<HostToWebview>) =>
 // only where the host says it can open them (see dropZone.ts).
 installDropZone(
   handleHostMessage,
+  (file) => viewer.placeEnvironment(file),
   host.opensUris ? (uris) => host.postMessage({ type: "openUris", uris }) : undefined,
   () => viewer.settings.interaction.edit // a drop adds to the scene: an edit
 );

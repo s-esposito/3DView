@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { buildSceneManifest, resolveDroppedManifest } from "../src/shared/manifest";
+import { CONFIG_DEFAULTS } from "../src/shared/configDefaults";
 import { parseManifest } from "../src/embed/items";
 import type { ViewerSnapshot } from "../src/shared/messages";
 
@@ -27,7 +28,7 @@ function baseSnapshot(overrides: Partial<ViewerSnapshot> = {}): ViewerSnapshot {
       upright: true,
       splatMode: "splatting",
       playbackFps: 24,
-      ui: { panels: ["scene", "display"], footer: true, fps: true, themeSwitcher: true, help: true, keyboard: true },
+      ui: { panels: ["scene", "display"], footer: true, fps: true, themeSwitcher: true, help: true, keyboard: true, paneLabels: true },
       interaction: { select: true, edit: true, physics: true },
     },
     physics: null,
@@ -121,7 +122,7 @@ test("buildSceneManifest emits valid scene.json that round-trips through parseMa
 
   // Round-trip through parseManifest to prove every emitted message is allowlisted and valid.
   const parsed = parseManifest(manifest, "https://example.org/demo/scene.json");
-  assert.ok(parsed.some((m) => m.type === "configure" && m.toneMapping === "aces" && m.playbackFps === 24 && m.environment === "sunset" && m.envRotation === 120));
+  assert.ok(parsed.some((m) => m.type === "configure" && m.toneMapping === "aces" && m.playbackFps === 24));
   assert.ok(parsed.some((m) => m.type === "setView" && m.position[0] === 1.23457));
   assert.ok(parsed.some((m) => m.type === "addAsset" && m.id === "bust" && m.asset.uri === "https://example.org/demo/bust.ply"));
   assert.ok(parsed.some((m) => m.type === "addAsset" && m.id === "splat-relit" && m.asset.uri === "https://cdn.example.com/plain.ply"));
@@ -133,6 +134,105 @@ test("buildSceneManifest emits valid scene.json that round-trips through parseMa
   assert.ok(parsed.some((m) => m.type === "setTransform" && m.id === "sun" && m.matrix[6] === -1));
   assert.ok(parsed.some((m) => m.type === "addGroup" && m.id === "bb" && m.members.length === 2));
   assert.ok(parsed.some((m) => m.type === "setPlaying" && m.id === "bb" && m.playing === true));
+});
+
+test("environments are saved as items, the one in use last or said so", () => {
+  const env = (id: string, source: string, visible: boolean): ViewerSnapshot["items"][number] => ({
+    id, label: id, type: "environment", visible, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+    bounds: null, frameCount: 0, frame: 0, playing: false, physics: null, environment: { source, rotation: 120 },
+  });
+  const saved = (...items: ViewerSnapshot["items"]) =>
+    buildSceneManifest(baseSnapshot({ items })).sources.filter((m) => m.type !== "configure" && m.type !== "setView");
+  const a = { type: "addEnvironment", id: "a", label: "a", source: "sunset", rotation: 120 };
+  const b = { type: "addEnvironment", id: "b", label: "b", source: "https://x.org/b.hdr", rotation: 120 };
+  assert.deepEqual(saved(env("a", "sunset", false), env("b", "https://x.org/b.hdr", true)), [a, b]);
+  assert.deepEqual(saved(env("a", "sunset", true), env("b", "https://x.org/b.hdr", false)),
+    [a, b, { type: "setItemVisible", id: "b", visible: false }, { type: "setItemPanes", id: "a", panes: [1, 2, 3, 4] }]);
+  assert.deepEqual(saved(env("a", "sunset", false)), [a, { type: "setItemVisible", id: "a", visible: false }]);
+});
+
+test("the panes of a split are saved, and the environment of each", () => {
+  const item = (id: string, over: Partial<ViewerSnapshot["items"][number]>): ViewerSnapshot["items"][number] => ({
+    id, label: id, type: "environment", visible: true, panes: [1, 2, 3, 4], matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+    bounds: null, frameCount: 0, frame: 0, playing: false, physics: null, environment: { source: "sunset", rotation: 0 }, ...over,
+  });
+  const saved = (...items: ViewerSnapshot["items"]) => {
+    const { sources } = buildSceneManifest(baseSnapshot({ config: { ...baseSnapshot().config, split: 2 }, items }));
+    assert.deepEqual(sources.find((m) => m.type === "configure" && m.split === 2) === undefined, false);
+    parseManifest({ version: 2, sources }, "https://example.org/scene.json"); // allowed
+    return sources.filter((m) => m.type === "setItemPanes" || m.type === "setItemVisible");
+  };
+  const panes = (id: string, list: number[]) => ({ type: "setItemPanes", id, panes: list });
+  const shown = (id: string, visible: boolean) => ({ type: "setItemVisible", id, visible });
+  assert.deepEqual(saved(item("mug", { type: "mesh", environment: undefined, panes: [2] })), [panes("mug", [2])]);
+  assert.deepEqual(saved(item("a", { panes: [1] }), item("b", { panes: [2, 3, 4] })), [panes("a", [1]), panes("b", [2, 3, 4])]);
+  // The last one added is in use until something says otherwise: pane 2 has the Room.
+  assert.deepEqual(saved(item("a", { panes: [1] }), item("b", { visible: false })), [shown("b", false), panes("a", [1])]);
+  assert.deepEqual(saved(item("a", {}), item("b", { visible: false, panes: [2] })), [panes("b", [2]), shown("b", false), panes("a", [1, 2, 3, 4])]);
+  assert.deepEqual(saved(item("a", { visible: false, panes: [2] }), item("b", {})), [panes("a", [2]), shown("a", false), panes("b", [1, 2, 3, 4])]);
+  // Both out of use: the last one first, or "a" would take its pane 2.
+  assert.deepEqual(saved(item("a", { visible: false, panes: [2] }), item("b", { visible: false })), [shown("b", false), panes("a", [2]), shown("a", false)]);
+});
+
+test("a COLMAP model fetched from URLs is asked for again as it was", () => {
+  const urls = { cameras: "https://x.org/c.txt", images: "https://x.org/i.txt", points3d: "https://x.org/p.txt" };
+  const model = { id: "m", label: "desk", format: "txt" as const, urls, imageBaseUrl: "https://x.org/photos/" };
+  const { sources } = buildSceneManifest(
+    baseSnapshot({ items: [{ id: "m", label: "Renamed", type: "reconstruction", visible: true,
+      matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], bounds: null, frameCount: 0, frame: 0, playing: false, physics: null }] }),
+    new Map([["m", { id: "m", model }]])
+  );
+  assert.deepEqual(sources.find((m) => m.type === "loadColmap"),
+    { type: "loadColmap", id: "m", label: "Renamed", format: "txt", urls, imageBaseUrl: "https://x.org/photos/" });
+});
+
+test("settings and physics parameters are saved when they are not at their default", () => {
+  const box = (physics: ViewerSnapshot["items"][number]["physics"]): ViewerSnapshot["items"][number] => ({
+    id: "box", label: "box.npz", type: "physics", visible: true,
+    matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+    bounds: null, frameCount: 0, frame: 0, playing: false, physics,
+  });
+  const at = (config: ViewerSnapshot["config"], physics: ViewerSnapshot["items"][number]["physics"]) =>
+    buildSceneManifest(baseSnapshot({ config: { ...baseSnapshot().config, ...config }, items: [box(physics)] }), new Map()).sources;
+
+  const untouched = at(CONFIG_DEFAULTS, { mode: "dynamic", modes: ["off", "dynamic"], strength: 10, shatterSpeed: null, shape: false });
+  assert.ok(!untouched.some((m) => m.type === "setPhysics"));
+  const base = untouched.find((m) => m.type === "configure")!;
+  assert.deepEqual(Object.keys(CONFIG_DEFAULTS).filter((k) => k in base), []);
+
+  const changed = at(
+    { ...CONFIG_DEFAULTS, adaptivePointSize: false, physics: { ...CONFIG_DEFAULTS.physics, floor: false } },
+    { mode: "dynamic", modes: ["off", "dynamic"], strength: 3, shatterSpeed: 2, shape: true }
+  );
+  const cfg = changed.find((m) => m.type === "configure")!;
+  assert.ok(cfg.type === "configure" && cfg.adaptivePointSize === false);
+  assert.deepEqual(cfg.physics, { floor: false });
+  assert.deepEqual(changed.find((m) => m.type === "setPhysics"), { type: "setPhysics", id: "box", strength: 3, shatterSpeed: 2, shape: true });
+  parseManifest({ version: 2, sources: changed }, "https://example.org/scene.json"); // all of it allowed
+});
+
+test("linked sequences are saved with the frame of the longest one", () => {
+  const item = (id: string, frameCount: number, frame: number): ViewerSnapshot["items"][number] => ({
+    id, label: id, type: "sequence", visible: true, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+    bounds: null, frameCount, frame, playing: false, physics: null,
+  });
+  const frames = (linkTimelines: boolean) => buildSceneManifest(baseSnapshot({
+    config: { ...baseSnapshot().config, linkTimelines }, items: [item("short", 3, 2), item("long", 9, 7)],
+  })).sources.flatMap((m) => (m.type === "setFrame" ? [[m.id, m.frame]] : []));
+  assert.deepEqual(frames(true), [["long", 7]]); // "short", held at its end, would take the others there
+  assert.deepEqual(frames(false), [["short", 2], ["long", 7]]);
+});
+
+test("an item's appearance is saved, the fields not at their default", () => {
+  const tracks = (appearance: ViewerSnapshot["items"][number]["appearance"]) => buildSceneManifest(baseSnapshot({ items: [{
+    id: "t", label: "t.npz", type: "tracks", visible: true,
+    matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+    bounds: null, frameCount: 0, frame: 0, playing: false, physics: null, appearance,
+  }] }), new Map()).sources.filter((s) => s.type === "setAppearance");
+  assert.deepEqual(tracks({ trackTrail: null, trackOpacity: 1 }), []);
+  const saved = tracks({ trackTrail: 12, trackOpacity: 1, trackDensity: 0.25 });
+  assert.deepEqual(saved, [{ type: "setAppearance", id: "t", trackTrail: 12, trackDensity: 0.25 }]);
+  parseManifest({ version: 2, sources: saved }, "https://example.org/scene.json"); // allowed
 });
 
 test("resolveDroppedManifest maps relative files to dropped blobs while keeping remote URLs", () => {

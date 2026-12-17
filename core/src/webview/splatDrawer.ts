@@ -3,11 +3,12 @@
 // them in a single call; this feeds it from the scene. Just before each frame the
 // visible SplatObjects are gathered and handed over as a collection, each drawn
 // through its own matrixWorld, so show/hide, per-item transforms and the upright flip
-// apply with nothing to keep in sync.
+// apply with nothing to keep in sync. In a split view each pane draws its own objects, from GPU
+// arrays they share.
 import * as THREE from "three";
 import type { WebGPURenderer } from "three/webgpu";
 import { GpuArrays, SplatCollection, SplatRenderer } from "@sparkjsdev/radix";
-import type { AnySplatObject } from "@sparkjsdev/radix";
+import type { AnySplatObject, SplatView } from "@sparkjsdev/radix";
 import { SplatObject } from "./splats";
 import type { SceneLighting } from "./lighting";
 import { glowLength } from "./shadows";
@@ -22,15 +23,45 @@ interface Uploaded {
   refs: number;
 }
 
+/** Radix takes the size splats are projected for from the render target, which is the whole view:
+ *  in a pane, only its part of it counts. */
+class PaneSplatRenderer extends SplatRenderer {
+  override onBeforeRender(...args: Parameters<SplatRenderer["onBeforeRender"]>): void {
+    const { renderer } = this;
+    const target = renderer.getRenderTarget();
+    if (!target || target.viewport.z === target.width && target.viewport.w === target.height) {
+      super.onBeforeRender(...args);
+      return;
+    }
+    const pane = Object.create(target, { width: { value: target.viewport.z }, height: { value: target.viewport.w } });
+    renderer.getRenderTarget = () => pane;
+    try {
+      super.onBeforeRender(...args);
+    } finally {
+      delete (renderer as Partial<WebGPURenderer>).getRenderTarget; // back to the class's own
+    }
+  }
+}
+
+/** What one pane draws. */
+interface Pane {
+  objects: SplatObject[];
+  records: AnySplatObject[];
+  /** Its Radix view, whose splats are sorted on their own: of a pane before it with the same
+   *  objects, if any. 0, the first pane's, is the camera's own view. */
+  view: number;
+}
+
+const same = <T>(a: readonly T[], b: readonly T[]) => a.length === b.length && a.every((v, i) => v === b[i]);
+
 export class SplatDrawer {
   /** Goes in the scene (not `root`): it draws every object through that object's own
    *  matrixWorld, so its own placement must stay the identity. */
   readonly mesh: SplatRenderer;
   private readonly uploaded = new Map<SplatObject, Uploaded>();
-  private readonly scratchVisible: SplatObject[] = [];
-  private drawn: SplatObject[] = [];
+  private panes: Pane[] = [];
+  private shown = 0;
   private shadows = false;
-  private sortLanded?: () => void;
 
   /** `onDirty` fires when a sort lands after the frame it was for (the WebGL2
    *  backend sorts on a worker) — exactly when the last frame went stale. */
@@ -40,13 +71,11 @@ export class SplatDrawer {
     /** The scene lighting lit splat objects are drawn under (their splats carry a material). */
     private readonly lighting: SceneLighting
   ) {
-    this.mesh = new SplatRenderer({
+    this.mesh = new PaneSplatRenderer({
       renderer,
       sortBits: 16,
-      onInvalidate: () => {
-        onDirty();
-        this.sortLanded?.();
-      },
+      viewKey: (camera) => this.panes[this.shown]?.view || camera,
+      onInvalidate: onDirty,
     });
   }
 
@@ -62,15 +91,21 @@ export class SplatDrawer {
     this.mesh.autoSort = { distance: Math.max(radius * 0.002, 1e-6), angle: 0.005 };
   }
 
-  /** Give a dedicated video-export camera exact sorting (`distance: 0, angle: 0`) so
-   *  renderSettled never skips a sort on fine camera-path steps. */
-  prepareVideoView(camera: THREE.Camera): void {
-    this.mesh.viewFor(camera, { autoSort: { distance: 0, angle: 0 } });
+  /** Sort what each pane shows as `camera` sees it, now, where sorts land later: the next draw has
+   *  these orders. Call after a draw (which gathers), and `endVideo` once done with the camera. */
+  async sortFor(camera: THREE.Camera): Promise<void> {
+    const keys = new Set(this.panes.map((p) => p.view || camera));
+    await Promise.all([...keys].map(async (key) => {
+      const view = this.mesh.viewFor(key, { autoSort: false });
+      view.apply(await view.sort(camera));
+    }));
   }
 
-  /** Free a temporary camera's Radix SplatView (and its GPU index/key arrays) once done. */
-  disposeView(camera: THREE.Camera): void {
+  /** Free a temporary camera's own order, and sort the panes for the view's camera again. */
+  endVideo(camera: THREE.Camera): void {
     this.mesh.views.get(camera)?.dispose();
+    this.mesh.views.forEach((view) => (view.autoSort = undefined));
+    this.mesh.requestSort();
   }
 
   /** Re-sort before the next draw: splat objects moved relative to each other (physics). */
@@ -78,21 +113,9 @@ export class SplatDrawer {
     this.mesh.requestSort();
   }
 
-  /** Resolves when the next sort lands, or after `ms` if none does. */
-  nextSort(ms: number): Promise<void> {
-    return new Promise((resolve) => {
-      const done = () => {
-        clearTimeout(timer);
-        this.sortLanded = undefined;
-        resolve();
-      };
-      const timer = setTimeout(done, ms);
-      this.sortLanded = done;
-    });
-  }
-
   /**
-   * Hand Radix what `scene` shows now. Call before every render. An object seen for
+   * Hand Radix what each pane shows now (`splatsIn`; one list without a split). Call before every
+   * frame, then `show` before each pane's render. An object seen for
    * the first time is uploaded; one rewritten in place (a sequence frame) is
    * re-uploaded and re-sorted. WebGPU sorts within the frame, so it is re-uploaded into
    * the same GPU arrays. The WebGL2 backend sorts on a worker and keeps drawing the last
@@ -103,24 +126,16 @@ export class SplatDrawer {
    * Radix releases it — and its GPU arrays with it — once no pending sort needs it.
    * `shadows`: whether a sun casts any, which plain splats' baked colours then receive.
    */
-  gather(root: THREE.Object3D, shadows: boolean): void {
+  gather(panes: SplatObject[][], shadows: boolean): void {
     this.shadows = shadows;
-    const visible = this.scratchVisible;
-    visible.length = 0;
-    root.traverseVisible((object) => {
-      if (object instanceof SplatObject) {
-        visible.push(object);
-      }
-    });
-    let replaced = false;
-    for (const object of visible) {
+    const all = new Set(panes.flat());
+    for (const object of all) {
       const known = this.uploaded.get(object);
       if (!known) {
         this.uploaded.set(object, this.upload(object));
       } else if (known.version !== object.version) {
         if (this.sortsLater) {
           this.uploaded.set(object, this.upload(object)); // the old arrays: Radix's release
-          replaced = true;
         } else {
           known.arrays.upload(object.data);
           known.version = object.version;
@@ -131,26 +146,48 @@ export class SplatDrawer {
         known.relight = object.relight;
         known.shadowed = shadows;
         known.record = this.makeRecord(object, known);
-        replaced = true;
       }
     }
-    if (replaced || visible.length !== this.drawn.length || visible.some((o, i) => o !== this.drawn[i])) {
-      for (const object of this.uploaded.keys()) {
-        if (!visible.includes(object)) {
-          this.uploaded.delete(object);
-        }
-      }
-      this.drawn = visible.slice();
-      this.mesh.collection = new SplatCollection(visible.map((o) => this.uploaded.get(o)!.record));
+    for (const object of this.uploaded.keys()) {
+      if (!all.has(object)) this.uploaded.delete(object);
     }
-    // An empty collection does not stop Radix drawing what it last sorted: with every splat
-    // object hidden (the scene's only one, say), the mesh itself must go.
-    this.mesh.visible = visible.length > 0;
+    const before = this.panes;
+    this.panes = [];
+    let kept: SplatView | undefined;
+    panes.forEach((objects, i) => {
+      const records = objects.map((o) => this.uploaded.get(o)!.record);
+      const twin = this.panes.find((p) => same(p.records, records));
+      this.panes.push({ objects, records, view: twin ? twin.view : i });
+      const was = before[i];
+      if (twin || (was?.view === i && same(was.records, records))) return;
+      // Radix frees an object's arrays once no collection holds it: one does while it changes panes.
+      kept ??= this.mesh.viewFor("kept", { collection: new SplatCollection([...this.uploaded.values()].map((u) => u.record)) });
+      const collection = new SplatCollection(records);
+      if (i === 0) this.mesh.collection = collection;
+      else this.mesh.viewFor(i, { collection });
+    });
+    before.forEach(({ view }, i) => {
+      if (i > 0 && view === i && this.panes[i]?.view !== i) this.mesh.views.get(i)?.dispose();
+    });
+    kept?.dispose();
   }
 
-  /** What was last gathered, with the GPU arrays each object is drawn from. */
+  /** Draw pane `i` of those gathered in the next render. */
+  show(i: number): void {
+    this.shown = i;
+    // An empty collection does not stop Radix drawing what it last sorted: with every splat
+    // object hidden (the scene's only one, say), the mesh itself must go.
+    this.mesh.visible = this.panes[i].objects.length > 0;
+  }
+
+  /** What the pane shown draws, with the GPU arrays each object is drawn from. */
   get visible(): ReadonlyMap<SplatObject, GpuArrays> {
-    return new Map(this.drawn.map((object) => [object, this.uploaded.get(object)!.arrays]));
+    return new Map(this.panes[this.shown].objects.map((object) => [object, this.uploaded.get(object)!.arrays]));
+  }
+
+  /** Whether some pane draws `object`. */
+  holds(object: SplatObject): boolean {
+    return this.uploaded.has(object);
   }
 
   private upload(object: SplatObject): Uploaded {
@@ -210,6 +247,15 @@ export class SplatDrawer {
     this.mesh.removeFromParent();
     this.mesh.dispose();
     this.uploaded.clear();
-    this.drawn = [];
+    this.panes = [];
   }
+}
+
+/** The splat objects `root` shows. */
+export function splatsIn(root: THREE.Object3D): SplatObject[] {
+  const splats: SplatObject[] = [];
+  root.traverseVisible((object) => {
+    if (object instanceof SplatObject) splats.push(object);
+  });
+  return splats;
 }

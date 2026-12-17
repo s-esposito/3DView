@@ -7,9 +7,7 @@ import { PMREMGenerator, type WebGPURenderer } from "three/webgpu";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { HDRLoader } from "three/examples/jsm/loaders/HDRLoader.js";
 import { EXRLoader } from "three/examples/jsm/loaders/EXRLoader.js";
-import { ENVIRONMENT_PRESETS, type EnvironmentPreset } from "../shared/messages";
-
-export { ENVIRONMENT_PRESETS, type EnvironmentPreset };
+import type { EnvironmentPreset } from "../shared/messages";
 
 export interface BakedEnvironment {
   /** Prefiltered CubeUV PMREM texture bound to `scene.environment` and `SceneLighting.setEnvironment`. */
@@ -20,12 +18,6 @@ export interface BakedEnvironment {
   readonly isPmremBackground: boolean;
   /** Free all GPU render targets / textures owned by this environment. */
   dispose(): void;
-}
-
-const PRESET_SET: ReadonlySet<string> = new Set(ENVIRONMENT_PRESETS);
-
-export function isEnvironmentPreset(value: string): value is EnvironmentPreset {
-  return PRESET_SET.has(value);
 }
 
 /**

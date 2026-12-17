@@ -3,9 +3,10 @@
 // over the same messages and events the IDE hosts use (messages.ts), nothing of its own. Each
 // method is named after the message it sends. A plain script that defines the global `ThreeDView`.
 import type {
-  CaptureMsg, HostToWebview, LightParams, MaterialParams, PhysicsMode, PhysicsMsg, SetViewMsg, ViewerConfig,
-  ViewerSnapshot, WebviewToHost,
+  AddOptions, AppearanceParams, CaptureMsg, EnvironmentParams, HostToWebview, LightParams, MaterialParams, PhysicsMode, PhysicsMsg, PhysicsParams,
+  SceneManifest, SetViewMsg, StandardView, VideoOptions, ViewerConfig, ViewerSnapshot, WebviewToHost,
 } from "../shared/messages";
+import { isEnvironmentPreset } from "../shared/messages";
 import { itemMessage, type EmbedItem } from "./items";
 
 /** Where this script was loaded from (<major>/dist/embed.js): embed.html is one folder up. */
@@ -97,6 +98,14 @@ export class EmbeddedViewer {
   setView(position: SetViewMsg["position"], target: SetViewMsg["target"]): void {
     this.send({ type: "setView", position, target });
   }
+  /** Look along an axis ("front", "top", ...), at the point the camera looks at now. */
+  setStandardView(view: StandardView): void {
+    this.send({ type: "setStandardView", view });
+  }
+  /** Go back to the home view, or frame one item. */
+  resetView(id?: string): void {
+    this.send({ type: "resetView", id });
+  }
   /** Place an item, or a named node in it, by a 4x4 matrix, row-major (scene frame). */
   setTransform(id: string, matrix: number[], node?: string): void {
     this.send({ type: "setTransform", id, matrix, node });
@@ -104,20 +113,43 @@ export class EmbeddedViewer {
   setItemVisible(id: string, visible: boolean): void {
     this.send({ type: "setItemVisible", id, visible });
   }
+  /** Put an item in these panes (1 to 4) of a split view. */
+  setItemPanes(id: string, panes: number[]): void {
+    this.send({ type: "setItemPanes", id, panes });
+  }
   setItemLabel(id: string, label: string): void {
     this.send({ type: "setItemLabel", id, label });
   }
-  /** Add a point light (an item); `position` in the scene frame, else above the scene. */
-  addLight(id: string, light: LightParams & { label?: string; position?: [number, number, number] } = {}): void {
+  /** Add a light (an item); `position` and `rotation` in the scene frame, else above the scene. */
+  addLight(
+    id: string,
+    light: LightParams & AddOptions & { label?: string; position?: [number, number, number]; rotation?: [number, number, number] } = {}
+  ): void {
     this.send({ type: "addLight", id, ...light });
   }
   /** Change a light's parameters (the fields given). */
   setLight(id: string, params: LightParams): void {
     this.send({ type: "setLight", id, ...params });
   }
+  /** Add an environment map (an item), and put it in use; a relative URL resolves against the page. */
+  addEnvironment(id: string, environment: EnvironmentParams & AddOptions & { label?: string } = {}): void {
+    this.send({ type: "addEnvironment", id, ...this.resolved(environment) });
+  }
+  /** Change an environment map (the fields given). */
+  setEnvironment(id: string, params: EnvironmentParams): void {
+    this.send({ type: "setEnvironment", id, ...this.resolved(params) });
+  }
+  private resolved<T extends EnvironmentParams>(params: T): T {
+    const { source } = params;
+    return source && !isEnvironmentPreset(source) ? { ...params, source: new URL(source, this.base).href } : params;
+  }
   /** Change a lit splat item's material parameters (translucency wrap). */
   setMaterial(id: string, params: MaterialParams): void {
     this.send({ type: "setMaterial", id, ...params });
+  }
+  /** Change how an item is drawn (the fields given): points, frustums, tracks. */
+  setAppearance(id: string, params: AppearanceParams): void {
+    this.send({ type: "setAppearance", id, ...params });
   }
   selectItem(id: string | null): void {
     this.send({ type: "selectItem", id });
@@ -131,9 +163,14 @@ export class EmbeddedViewer {
   setPhysicsMode(id: string, mode: PhysicsMode): void {
     this.send({ type: "setPhysicsMode", id, mode });
   }
-  /** Run the simulation, stop it, or put every object back where it started. */
-  physics(action: PhysicsMsg["action"]): void {
-    this.send({ type: "physics", action });
+  /** Change how an item behaves in the physics (the fields given). */
+  setPhysics(id: string, params: PhysicsParams): void {
+    this.send({ type: "setPhysics", id, ...params });
+  }
+  /** Run the simulation, stop it, put every object back where it started; or act on one item
+   *  (`options.id`): "reset", "drop", "shatter", "explode", "volley", "crumble". */
+  physics(action?: PhysicsMsg["action"], options: Omit<PhysicsMsg, "type" | "action"> = {}): void {
+    this.send({ type: "physics", action, ...options });
   }
 
   getState(): Promise<ViewerSnapshot> {
@@ -146,6 +183,32 @@ export class EmbeddedViewer {
       if (data === undefined) throw new Error(error ?? "capture failed");
       return data;
     });
+  }
+
+  /** A video flying through a reconstruction's cameras. Rejects when it cannot be rendered, or is
+   *  cancelled (cancelVideo). */
+  renderVideo(
+    id: string,
+    options: VideoOptions = {},
+    onProgress?: (frame: number, frames: number) => void
+  ): Promise<{ data: string; extension: string }> {
+    const msg: HostToWebview & { requestId?: string | number } = { type: "renderVideo", id, ...options };
+    const done = this.request(msg);
+    const off = this.on("videoProgress", (e) => {
+      if (e.requestId === msg.requestId) onProgress?.(e.frame, e.frames);
+    });
+    return done.finally(off).then((r) => {
+      const { data, extension, error } = r as EventOf<"videoRendered">;
+      if (data === undefined || extension === undefined) throw new Error(error ?? "the video failed");
+      return { data, extension };
+    });
+  }
+  cancelVideo(): void {
+    this.send({ type: "cancelVideo" });
+  }
+  /** The scene as a manifest: save it as JSON, and `mount`'s `manifest` option opens it again. */
+  exportManifest(): Promise<SceneManifest> {
+    return this.request({ type: "exportManifest" }).then((r) => (r as EventOf<"manifest">).manifest);
   }
 
   /** Take the viewer off the page; whatever is still waiting rejects, and so does anything asked
@@ -207,6 +270,8 @@ export class EmbeddedViewer {
       }
       case "state":
       case "captured":
+      case "videoRendered":
+      case "manifest":
         this.settle(event.requestId, event);
         break;
     }

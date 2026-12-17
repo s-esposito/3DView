@@ -19,7 +19,7 @@ message and event is listed here (a test fails if one is missing).
 5. [Configuration](#configuration): how it looks, the UI, what a person may do
 6. [Messages](#messages): page → viewer
 7. [Events and replies](#events-and-replies): viewer → page
-8. [Recipes](#recipes): a gallery, a demo scene as a manifest, live poses, thumbnails, clicks
+8. [Recipes](#recipes): a gallery, two versions side by side, a demo scene as a manifest, live poses, thumbnails, clicks
 9. [Migrating from 1.x](#migrating-from-1x)
 
 ## Quick start
@@ -145,10 +145,28 @@ holds messages until then for you.
   `show.lightMarkers` used to default to `true`. A page or manifest that shows lit meshes, material
   splats or lights must now ask for it: `"show": { "shaded": true }`, plus `"studio": true` if it
   relied on the built-in lights. Values a page already sets are kept, and both work on older 2.x too.
+- **A default does not change within a major**, except as listed here.
+- **The panel has no head start.** What a person can do in the viewer, a page can do through the API
+  from the same release on (but undo, and the pointer's own tools: gizmo modes, walking).
+- **What you set, you can read and save.** `getState` returns it, and
+  [`exportManifest`](#exportmanifest) saves it.
 - **Unknown things are ignored.** The viewer ignores message types and fields it does not know;
   a page should ignore event types and fields it does not know.
 - **Feature-detect with `apiVersion`.** The `ready` event (and the SDK's `viewer.apiVersion`)
   carries it. Each section below notes the API version a feature arrived in when it is above 1.
+
+| API | 3DView | Added |
+|-----|--------|-------|
+| 1 | 2.0 | the messages, events, configuration and SDK |
+| 2 | 2.1 | lights (`addLight`, `setLight`), `setMaterial`, `show.studio`, `ambient`, `toneMapping` |
+| 2 | 2.2 | `playbackFps`, `playbackMode`, `show.lightMarkers`, `relight`, `physics`'s `clickMode` |
+| 2 | 2.3 | directional lights (`kind`, `rotation`) |
+| 2 | 2.4 | `environment`, `envRotation`, `show.skybox` |
+| 2 | 2.5 | `castShadow` |
+| 3 | 2.6 | a split view ([configuration](#configuration): `split`, `ui.paneLabels`; [`setItemPanes`](#setitempanes), and `panes` on the messages that add items); [configuration](#configuration): `linkTimelines`; environments as items ([`addEnvironment`](#addenvironment), [`setEnvironment`](#setenvironment)); [configuration](#configuration): `adaptivePointSize`, `camera`, `physics`; messages: [`setAppearance`](#setappearance), [`setStandardView`](#setstandardview), [`resetView`](#resetview), [`setPhysics`](#setphysics), [`physics`](#physics) on one item, [`renderVideo`](#rendervideo), [`cancelVideo`](#cancelvideo), [`exportManifest`](#exportmanifest) |
+
+Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
+To tell 2.2 to 2.5 apart, read `version`.
 
 ## embed.html URL parameters
 
@@ -208,11 +226,13 @@ resolves when the viewer is ready.
 The object `add()`, `items` and the `items` URL parameter take. One of:
 
 ```ts
-{ url: string, id?: string, label?: string }                          // one file
-{ colmap: string, format?: "bin" | "txt", images?: string, id?: string, label?: string }
-                                                                      // a COLMAP model folder; images: its photos' folder
-{ sequence: string[], id?: string, label?: string }                   // files as one item with a timeline
+{ url: string }                                                 // one file
+{ colmap: string, format?: "bin" | "txt", images?: string }     // a COLMAP model folder; images: its photos' folder
+{ sequence: string[] }                                          // files as one item with a timeline
 ```
+
+Each can also have an `id`, a `label`, and (API 3) `panes`: the panes of a
+[split view](#setitempanes) it is in, all of them when left out.
 
 ### `EmbeddedViewer`
 
@@ -225,18 +245,27 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `removeItem(id)` | removes an item |
 | `configure(config)` | changes the configuration; the fields given merge in |
 | `setView(position, target)` | moves the camera; also the home view |
+| `setStandardView(view)` | looks along an axis: `"front"`, `"top"`, ... (API 3) |
+| `resetView(id?)` | back to the home view, or frames an item (API 3) |
 | `setTransform(id, matrix, node?)` | places an item (or a named node of a glTF) |
 | `setItemVisible(id, visible)` | shows / hides an item |
+| `setItemPanes(id, panes)` | which panes of a split view an item is in ([`setItemPanes`](#setitempanes), API 3) |
 | `setItemLabel(id, label)` | renames an item |
 | `addLight(id, light?)`, `setLight(id, params)` | add a point light, change its parameters (API 2) |
+| `addEnvironment(id, environment?)`, `setEnvironment(id, params)` | add an environment map, change it ([`addEnvironment`](#addenvironment), API 3) |
 | `setMaterial(id, params)` | change a lit splat item's material parameters (`wrap`, API 2) |
+| `setAppearance(id, params)` | change how an item is drawn: points, frustums, tracks ([`setAppearance`](#setappearance), API 3) |
 | `selectItem(id \| null)` | selects an item, or nothing |
 | `setFrame(id, frame)` | shows a sequence's frame |
 | `setPlaying(id, playing)` | plays / pauses a sequence |
 | `setPhysicsMode(id, mode)` | an item's part in the physics |
-| `physics(action)` | `"play"` \| `"pause"` \| `"restoreAll"` |
+| `setPhysics(id, params)` | an item's `strength`, `shatterSpeed`, `shape` ([`setPhysics`](#setphysics), API 3) |
+| `physics(action, options?)` | `"play"` \| `"pause"` \| `"restoreAll"`; with `{ id, height? }` (API 3), one item's: `"reset"`, `"drop"`, `"shatter"`, ... ([`physics`](#physics)); `{ clickMode }` |
 | `getState() → Promise<ViewerSnapshot>` | the viewer's state |
 | `capture(options?) → Promise<dataURL>` | a PNG of the view; `{ scale?, transparent? }` |
+| `renderVideo(id, options?, onProgress?) → Promise<{ data, extension }>` | a video through a reconstruction's cameras ([`renderVideo`](#rendervideo)); `onProgress(frame, frames)` (API 3) |
+| `cancelVideo()` | stops it: the promise rejects (API 3) |
+| `exportManifest() → Promise<manifest>` | the scene as a manifest, ready to save as JSON (API 3) |
 | `on(type, listener) → unsubscribe` | listens for an [event](#events-and-replies) |
 | `send(message)` | sends any message as it is |
 | `ready() → Promise<this>` | resolves once the viewer is ready (`mount` already waits for it) |
@@ -249,7 +278,8 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 The `ViewerConfig` object: in `window.__viewerHost.config`, the `config` URL parameter, the
 SDK's `config` option, or a `configure` message at any time. Every field is optional. A
 field left out keeps its value; at startup that is the preset's, else the full UI. Groups
-(`show`, `ui`, `interaction`) merge field by field.
+(`show`, `camera`, `physics`, `ui`, `interaction`) merge field by field. A number outside
+its range is brought to the nearest end of it.
 
 | Field | Type | Default | |
 |-------|------|---------|-|
@@ -259,12 +289,23 @@ field left out keeps its value; at startup that is the preset's, else the full U
 | `show` | `{ grid, axes, box, points, frustums, images, shaded, wireframe, studio, lightMarkers, skybox }`, each boolean | the helpers and contents on (`grid`, `axes`, `box`, `points`, `frustums`, `images`); `wireframe` and the lighting switches off (`shaded`, `studio`, `lightMarkers`, `skybox`) | helpers and display switches. Lights, the environment and shadows show only with `shaded` on |
 | `ambient` | number | `0.6` | scene-wide ambient lighting strength (mesh environment intensity & material splat ambient) |
 | `toneMapping` | `"none"` \| `"aces"` | `"none"` | scene-wide tone mapping applied identically to meshes and material splats |
-| `environment` | `"room"` \| `"studio"` \| `"outdoor"` \| `"sunset"` \| `.hdr`/`.exr` URL | `"room"` | procedural IBL preset or equirectangular HDR/EXR environment map (relative URLs in manifests resolve against the manifest URL) |
-| `envRotation` | number (`0`–`360` degrees) | `0` | yaw rotation of the environment map and skybox around the vertical axis |
+| `environment` | `"room"` \| `"studio"` \| `"outdoor"` \| `"sunset"` \| `.hdr`/`.exr` URL | `"room"` | the environment map in use: a built-in preset or an equirectangular file (relative URLs in manifests resolve against the manifest URL). The short form of an [environment item](#addenvironment): it changes the one in use, or adds one with the id `environment` |
+| `envRotation` | number (`0`–`360` degrees) | `0` | its turn about the vertical axis |
+| `split` | number (`1`–`4`) | `1` | splits the view into that many panes under one camera: columns for 2 and 3 (rows where the view is taller than wide), 2 x 2 for 4. Every item is in all of them until [`setItemPanes`](#setitempanes); everything else in this table holds for all of them (API 3) |
 | `upright` | boolean | `true` | show +y up (the scene turned 180° about x) or the raw COLMAP frame |
 | `splatMode` | `"splatting"` \| `"ellipsoids"` \| `"points"` | `"splatting"` | how Gaussian splats are drawn |
 | `playbackFps` | number (`1`–`60`) | `10` | playback frame rate for temporal sequences |
 | `playbackMode` | `"loop"` \| `"bounce"` | `"loop"` | wrap back to frame 0 (`loop`) or ping-pong (`bounce`) |
+| `linkTimelines` | boolean | `false` | every sequence plays, pauses and scrubs with the others, on the same frame; a shorter one stays on its last until the longest wraps (API 3) |
+| `adaptivePointSize` | boolean | `true` | captures and videos size points by the cloud's own spacing, so that it fills in at their resolution (API 3) |
+| `camera.fov` | number (`5`–`150`) | `60` | vertical field of view, in degrees (API 3) |
+| `camera.roll` | number (`-180`–`180`) | `0` | tilt about the viewing direction, in degrees (API 3) |
+| `camera.projection` | `"perspective"` \| `"orthographic"` | `"perspective"` | the projection (API 3) |
+| `physics.gravity` | number (`0`–`100`) | `9.81` | gravity, in m/s² (API 3) |
+| `physics.unit` | number (`0.001`–`1000`) | `1` | metres per scene unit. A new value puts every object back at rest (API 3) |
+| `physics.floor` | boolean | `true` | a floor at the scene's bottom (API 3) |
+| `physics.speed` | number (`0.01`–`10`) | `1` | simulated seconds per real second (API 3) |
+| `physics.follow` | boolean | `true` | the camera follows the object last acted on (API 3) |
 | `ui.panels` | `("scene" \| "display" \| "physics" \| "capture")[]` \| `false` | all four | the icon rail's panels, in order; `false`: no rail, no panels |
 | `ui.open` | panel name \| `null` | `"scene"` | the panel to open now (`null`: rail only). Opens once; the person may close it |
 | `ui.footer` | boolean | `true` | the footer under the panels (frame rate, backend, version, help, theme) |
@@ -272,6 +313,7 @@ field left out keeps its value; at startup that is the preset's, else the full U
 | `ui.themeSwitcher` | boolean | `true` | the theme switcher in the footer |
 | `ui.help` | boolean | `true` | the "?" shortcuts overlay |
 | `ui.keyboard` | boolean | `true` | keyboard shortcuts; off, keys do nothing in the viewer |
+| `ui.paneLabels` | boolean | `true` | the number in each pane of a split view (API 3) |
 | `interaction.select` | boolean | `true` | a click selects an item (in the view or the Scene list) and opens its Inspector |
 | `interaction.edit` | boolean | `true` | the scene can be changed: gizmo, placement fields, rename, remove, "+" add menu, file drops |
 | `interaction.physics` | boolean | `true` | physics: the Physics panel, the playback bar, Shoot / Blast, an item's physics mode |
@@ -284,8 +326,13 @@ force with every field filled (but `ui.open`). A `configure` with it restores th
 
 Page → viewer. Post each message to the viewer's window: `iframe.contentWindow.postMessage(msg, "*")`,
 or `window.postMessage(msg, "*")` in the bundle's own page. A message about an unknown id is ignored.
+One about an item still loading waits for it (from API 3 on; before, a model or a sequence being
+fetched missed it), so a page can add an item and place it in one go.
 
 ### Adding items
+
+Each message that adds an item (`addLight` and `addEnvironment` too) can have `panes` (API 3): the panes
+of a split view it starts in, as [`setItemPanes`](#setitempanes) takes them.
 
 #### `addAsset`
 
@@ -353,6 +400,24 @@ Answered by `removed`. An item still loading is removed too: it never appears.
 
 A hidden physics item also leaves the simulation.
 
+#### `setItemPanes`
+
+API 3. Which panes of a split view ([`configure`](#configure)'s `split`) an item is in. To compare two
+reconstructions side by side, see the [recipe](#two-versions-side-by-side).
+
+```json
+{ "type": "setItemPanes", "id": "ours", "panes": [1] }
+```
+
+`panes` are numbers from 1 to 4, in reading order. An item is in all of them until told otherwise, so in
+the panes a larger `split` adds too; with an empty list it is in none. Panes beyond the `split` are kept
+for when there are that many; without a split, everything shows in the one view.
+
+A light lights the panes it is in, and what is in a pane casts its shadows there. A pane has one
+[environment](#addenvironment): an environment item replaces the one each of its panes has, and one
+replaced everywhere, or given no pane, is out of use (`visible: false`). A pane left with none has the
+built-in `room`. The physics is one world, whichever panes show it.
+
 #### `setItemLabel`
 
 ```json
@@ -397,6 +462,40 @@ API 2. Change a light's parameters: the fields given merge in. Not a light: igno
 { "type": "setLight", "id": "key", "intensity": 2 }
 ```
 
+#### `addEnvironment`
+
+```json
+{ "type": "addEnvironment", "id": "sky", "label": "Evening sky", "source": "https://x.org/evening.hdr", "rotation": 90 }
+```
+
+API 3. An environment map, as a scene item: what meshes and material splats reflect (with
+`show.shaded`), and the backdrop (with `show.skybox`). One is in use at a time
+(one in each pane of a [split view](#setitempanes)): adding one puts it in use, and so does showing it
+(`setItemVisible`), which hides the others. With none in use, the scene has
+the built-in `room`. It has no place in the scene: `setTransform` does nothing to it.
+
+| Field | Default | |
+|-------|---------|-|
+| `source` | `"studio"` | `"room"`, `"studio"`, `"outdoor"`, `"sunset"`, or the URL of an equirectangular `.hdr` / `.exr` file |
+| `name` | from the URL | the file's name, where the URL does not tell it (a `blob:` URL) |
+| `rotation` | `0` | turn about the vertical axis, in degrees |
+
+`itemLoaded` comes once it lights the scene; until then, the scene has the `room`. If it
+cannot be loaded, `itemFailed` comes and the one it replaced is in use again. `label` is optional.
+
+[`configure`](#configure)'s `environment` and `envRotation` are its short form. They change the one in
+use (in the first pane), or add one with the id `environment`, which `"room"` with no rotation removes again.
+For that one, no `itemAdded`, `itemLoaded`, `itemFailed` or `removed` is sent: the page did not add an item.
+
+#### `setEnvironment`
+
+```json
+{ "type": "setEnvironment", "id": "sky", "rotation": 180 }
+```
+
+API 3. Change an environment: the `source`, `name` and `rotation` given merge in. A new file replaces the
+old one once it is loaded; if it cannot be, the old one stays. Not an environment: ignored.
+
 #### `setMaterial`
 
 API 2. Change a splat item's material parameters. Non-asset or unknown ids are ignored; may
@@ -410,6 +509,28 @@ arrive while the asset is still loading.
 |-------|---------|-|
 | `wrap` | `0` | how far diffuse light wraps past the shadow line, softening it as in a translucent material (about `0.4` for marble, wax, skin) |
 | `relight` | `false` | opt-in relighting for a plain 3DGS item using each Gaussian's thinnest axis as its surface normal (roughness `1`, file colour as albedo); ignored on native material PLYs (always lit) |
+
+#### `setAppearance`
+
+API 3. Change how one item is drawn: the fields given merge in. A field applies to the items that have
+such content and is ignored on the others. A sequence's frames share one appearance. It may be sent right
+after the message that adds the item. `getState` gives the fields that apply in `items[].appearance`.
+
+```json
+{ "type": "setAppearance", "id": "tracks", "trackTrail": 12, "trackOpacity": 0.5 }
+```
+
+| Field | Range | Default | |
+|-------|-------|---------|-|
+| `pointSize` | `0.1`–`50` | `1.5` | size of points, in screen pixels: a reconstruction's, a point cloud's, and splats drawn as points |
+| `frustumScale` | from `0`, or `null` | `null` | how far a reconstruction's camera frustums reach, in its own units; `null`: measured from what its cameras see |
+| `frustumLineWidth` | `0.5`–`20` | `3` | width of the frustums' lines, in screen pixels |
+| `frustumColor` | CSS colour | `"#6c8ebf"` | colour of the frustums' lines |
+| `trackTrail` | from `2`, or `null` | `null` | length of the point tracks' trails, in time steps; `null`: all of them |
+| `trackOpacity` | `0`–`1` | `1` | the tracks' opacity |
+| `trackDensity` | `0.01`–`1` | `1` | the fraction of the tracks drawn |
+| `trackLineWidth` | `0.5`–`20` | `3` | width of the tracks' lines, in screen pixels |
+| `trackSmoothing` | `0`–`50` | `0.5` | smoothing of the tracks along time, in steps; `0`: as they are in the file |
 
 #### `selectItem`
 
@@ -436,7 +557,8 @@ instead. Cheap to resend: an unchanged matrix costs nothing, so a page may strea
 { "type": "setFrame", "id": "run", "frame": 3 }
 ```
 
-Shows a sequence's frame (0-based, clamped).
+Shows a sequence's frame (0-based, clamped); every sequence's with
+[`linkTimelines`](#configuration).
 
 #### `setPlaying`
 
@@ -444,7 +566,7 @@ Shows a sequence's frame (0-based, clamped).
 { "type": "setPlaying", "id": "run", "playing": true }
 ```
 
-Plays a sequence (it loops) or pauses it.
+Plays a sequence (it loops) or pauses it; every one with [`linkTimelines`](#configuration).
 
 ### Camera and look
 
@@ -457,6 +579,25 @@ Plays a sequence (it loops) or pauses it.
 The camera at `position`, looking at `target`, in the [scene's frame](#the-scenes-frame). It
 becomes the home view, where Reset view and fitting the scene go back to. It may arrive
 before any item.
+
+#### `setStandardView`
+
+```json
+{ "type": "setStandardView", "view": "top" }
+```
+
+API 3. Look along an axis, at the point the camera looks at now: `"front"`, `"back"`, `"right"`,
+`"left"`, `"top"` or `"bottom"`.
+
+#### `resetView`
+
+```json
+{ "type": "resetView" }
+{ "type": "resetView", "id": "mug" }
+```
+
+API 3. Go back to the home view: `setView`'s, else one that shows the whole scene. With an `id`,
+frame that item instead, from the current direction.
 
 #### `configure`
 
@@ -494,9 +635,35 @@ person can turn it off in the Physics panel.
 started. Optional `clickMode` (`"select"` | `"shoot"` | `"blast"`) activates that click tool once
 a physics object is ready.
 
+With an `id`, an action on one item in the physics (API 3), and the simulation runs:
+
+```json
+{ "type": "physics", "action": "drop", "id": "mug", "height": 1.5 }
+```
+
+- `"reset"`: back where it started.
+- `"drop"`: let it fall from `height` metres (default 3).
+- `"shatter"`, `"explode"`, `"volley"`, `"crumble"`: break a breakable object, from rest: a 3 m drop
+  as if brittle, a blast at its middle, five shots from the camera, its glue gone.
+
+#### `setPhysics`
+
+```json
+{ "type": "setPhysics", "id": "vase", "strength": 4, "shatterSpeed": 3, "shape": true }
+```
+
+API 3. How an item behaves in the physics: the fields given merge in. Ignored while it is not in the
+physics.
+
+| Field | Default | |
+|-------|---------|-|
+| `strength` | `10` | a breakable object's glue (`0.1`–`1000`): each weld breaks at this many times the load it carries at rest |
+| `shatterSpeed` | `null` | a piece hit faster than this (m/s) comes loose; `null`: never |
+| `shape` | `false` | draw the item's collision shape, as a wireframe |
+
 ### Requests
 
-Both answer with a reply carrying the same `requestId` (a string or a number of your choice).
+Each answers with a reply carrying the same `requestId` (a string or a number of your choice).
 
 #### `getState`
 
@@ -513,7 +680,41 @@ Answered by [`state`](#state).
 ```
 
 A PNG of the current view at `scale` times the view's size (default 1). It is transparent unless
-`transparent` is `false`, which keeps the viewport's background. Answered by [`captured`](#captured).
+`transparent` is `false`, which keeps the viewport's background. A split view is captured as it is
+shown, without the pane numbers. Answered by [`captured`](#captured).
+
+#### `renderVideo`
+
+```json
+{ "type": "renderVideo", "requestId": "fly", "id": "garden", "framesPerCamera": 4, "fps": 24, "loop": false, "scale": 1, "fov": 60 }
+```
+
+API 3. A video flying through the cameras of reconstruction `id`, in the order of their image names.
+All but `id` is optional; the values above are the defaults, but for `fov`:
+- `framesPerCamera`: frames from one camera to the next; `1` renders the cameras' own views.
+- `fps`: frames per second.
+- `loop`: close the path back to the first camera.
+- `scale`: size, as a multiple of the first camera's image. In a split view every pane has that size.
+- `fov`: vertical field of view for every frame, in degrees; left out, each camera's own.
+
+It needs a browser with WebCodecs, and renders one video at a time. Reported by
+[`videoProgress`](#videoprogress), answered by [`videoRendered`](#videorendered).
+
+#### `cancelVideo`
+
+```json
+{ "type": "cancelVideo" }
+```
+
+API 3. Stop the video being rendered; its `videoRendered` then carries an `error`.
+
+#### `exportManifest`
+
+```json
+{ "type": "exportManifest", "requestId": 2 }
+```
+
+API 3. The scene as a [manifest](#a-demo-scene-as-a-manifest), answered by [`manifest`](#manifest).
 
 ## Events and replies
 
@@ -572,6 +773,7 @@ An item left the scene: removed by the page, by the person, or after failing to 
 ```
 
 The selection changed: by a click, by `selectItem`, or to `null` when the selected item was removed.
+By a click in a [split view](#setitempanes), it also has the `pane` clicked, from 1 to 4 (API 3).
 
 #### `state`
 
@@ -579,7 +781,7 @@ The selection changed: by a click, by `selectItem`, or to `null` when the select
 { "type": "state", "requestId": 1, "state": {
   "version": "2.0.0", "apiVersion": 1,
   "items": [ { "id": "mug", "label": "Mug", "type": "mesh", "visible": true,
-               "matrix": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1],
+               "panes": [1,2,3,4], "matrix": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1],
                "bounds": { "min": [-0.3, -0.2, -0.5], "max": [0.3, 0.2, 0.5] },
                "frameCount": 0, "frame": 0, "playing": false,
                "physics": { "mode": "off", "modes": ["off", "static", "dynamic"] } } ],
@@ -592,15 +794,21 @@ The selection changed: by a click, by `selectItem`, or to `null` when the select
 ```
 
 The reply to `getState`.
-- `items[].type`: `reconstruction`, `sequence`, `mesh`, `splats`, `points`, `tracks`, `physics` or `light`
-  (a breakable object).
+- `items[].type`: `reconstruction`, `sequence`, `mesh`, `splats`, `points`, `tracks`, `physics` (a breakable
+  object), `light` or `environment`.
+- `items[].panes`: the panes it is in, as [`setItemPanes`](#setitempanes) takes them (API 3).
 - `items[].matrix`: row-major, as `setTransform` takes it.
+- `items[].appearance`: how the item is drawn, the [`setAppearance`](#setappearance) fields that apply to it (API 3).
 - `items[].physics`: `null` for an item that cannot take part.
 - `camera`: in the [scene's frame](#the-scenes-frame), as `setView` takes it.
 - `physics`: `{ "running": boolean }`, or `null` while no item is in the physics.
 
-`items[]` also carries `light: { color, intensity, kind?, castShadow? }` on `"light"` items and `material: { wrap }`
-on lit splat items (API 2). `config` includes `show.studio`, `ambient` and `toneMapping`.
+While an item takes part, `items[].physics` also has its `shape` and, for a breakable object, its
+`strength` and `shatterSpeed`, as [`setPhysics`](#setphysics) takes them (API 3).
+
+`items[]` also carries `light: { color, intensity, kind?, castShadow? }` on `"light"` items and `material: { wrap, relight? }`
+on lit and relit splat items (API 2), and `environment: { source, name?, rotation }` on `"environment"` items, whose
+`visible` says which one is in use (API 3). `config` includes `show.studio`, `ambient` and `toneMapping`.
 
 #### `captured`
 
@@ -610,6 +818,34 @@ on lit splat items (API 2). `config` includes `show.studio`, `ambient` and `tone
 ```
 
 The reply to `capture`: `data` (a PNG data URL), or `error` when the view could not be drawn.
+
+#### `videoProgress`
+
+```json
+{ "type": "videoProgress", "requestId": "fly", "frame": 12, "frames": 96 }
+```
+
+API 3. `frame` of `frames` are rendered.
+
+#### `videoRendered`
+
+```json
+{ "type": "videoRendered", "requestId": "fly", "data": "data:video/mp4;base64,AAAA...", "extension": "mp4" }
+{ "type": "videoRendered", "requestId": "fly", "error": "The video was cancelled." }
+```
+
+API 3. The reply to `renderVideo`: `data` (the file, a data URL) and its `extension` (`mp4` or `webm`,
+whichever the browser can encode), or `error` when there is none.
+
+#### `manifest`
+
+```json
+{ "type": "manifest", "requestId": 2, "manifest": { "version": 2, "sources": [ { "type": "configure", "theme": "dark" } ] } }
+```
+
+API 3. The reply to `exportManifest`: save `manifest` as a JSON file, and `?manifest=` or the SDK's
+`manifest` option opens the scene again. Items are named by the URL they came from; one that came from
+a dropped or picked file has only its file name, to be put beside the manifest.
 
 ### IDE host messages
 
@@ -624,7 +860,7 @@ the 3DView web app. A page embedding the viewer does not need them.
 | `requestAdd` `{ kind }` | to host | the person chose "+" in the Scene panel; the host opens its file picker |
 | `openUris` `{ uris }` | to host | files dropped as paths; sent only when the bridge has `opensUris` |
 | `saveFile` `{ suggestedName, data }` | to host | a capture to save; sent only when the bridge has `savesFiles` |
-| `syncLights` `{ lights }` | to host | current scene lights to replay on panel recreate; sent only when the bridge has `syncsLights` |
+| `syncLights` `{ lights, environment? }` | to host | current scene lights, and the environment in use when it is a preset, to replay on panel recreate; sent only when the bridge has `syncsLights` |
 
 ## Recipes
 
@@ -640,6 +876,21 @@ async function show(url, view) {
   if (view) viewer.setView(view.position, view.target);
   current = await viewer.add({ url });
 }
+```
+
+### Two versions side by side
+
+One camera, two panes, a version in each. What both should show, such as a ground truth mesh, gets no
+`panes`. Two captures over time stay on the same frame with `linkTimelines`.
+
+```js
+const viewer = await ThreeDView.mount("#viewer", {
+  config: { split: 2, linkTimelines: true },
+  items: [
+    { sequence: ["ours/000.ply", "ours/001.ply"], label: "Ours", panes: [1] },
+    { sequence: ["baseline/000.ply", "baseline/001.ply"], label: "Baseline", panes: [2] },
+  ],
+});
 ```
 
 ### A demo scene as a manifest

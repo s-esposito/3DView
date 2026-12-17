@@ -1,14 +1,16 @@
 // The control UI. On the right (#viewer-ui), an icon rail and the one panel it has open, at
-// full height: "Scene" (the item list + add menu), "Display" (scene-wide Show / Appearance /
+// full height: "Scene" (the item list + add menu), "Display" (scene-wide Show / Lighting /
 // View / Camera), "Physics" while the scene holds a chunked object, "Capture" once it holds
 // anything; under them the footer (backend, version, theme). At the bottom (#viewer-transport),
 // the simulation's playback bar while there is something to simulate. All are thin views over
 // the Viewer: they read `getState()` to render and call Viewer setters on interaction; the
 // Viewer owns all state.
-import type { Viewer, ViewerState, SceneItem, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
-import type { EnvironmentPreset, LightKind, LightParams, PanelName, PlaybackMode, ToneMappingMode } from "../../shared/messages";
-import { ENVIRONMENT_PRESETS } from "../../shared/messages";
-import { isEnvironmentPreset } from "../environments";
+import type { Viewer, ViewerState, SceneItem, ShownAppearance, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
+import type { AppearanceParams, EnvironmentParams, EnvironmentPreset, LightKind, LightParams, PanelName, PlaybackMode, ToneMappingMode } from "../../shared/messages";
+import { ENVIRONMENT_PRESETS, isEnvironmentPreset } from "../../shared/messages";
+import { VIDEO_DEFAULTS } from "../../shared/configDefaults";
+import { hexColor } from "../config";
+import { PRESET_NAMES, type EnvironmentSettings } from "../environmentLayer";
 import { DEFAULT_LIGHT, type LightSettings } from "../lightLayer";
 import { DEFAULT_AMBIENT, TONE_MAPPING_MODES } from "../lighting";
 import type { PhysicsPreset } from "../physics/run";
@@ -65,6 +67,7 @@ const TYPE_ICONS: Record<ItemType, string> = {
   tracks: `<svg ${TYPE_SVG}><path d="M4 18c4-10 8 2 15-10"/><circle cx="19.5" cy="7.5" r="1.5"/></svg>`,
   physics: `<svg ${TYPE_SVG}><circle cx="12" cy="8" r="4"/><path d="M4 20h16M9 14.5l-1 2.5M15 14.5l1 2.5M12 15v2.5"/></svg>`,
   light: `<svg ${TYPE_SVG}><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/></svg>`,
+  environment: `<svg ${TYPE_SVG}><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg>`,
 };
 
 // Play / pause, for a temporal item's timeline and the playback bar.
@@ -127,7 +130,7 @@ export class ControlPanel {
   private readonly playheads = new Map<string, (frame: number) => void>();
   /** "Render video" settings, kept across panel re-renders; `item` is unset until
    *  picked, which means the first reconstruction with cameras. */
-  private readonly video = { item: "", framesPerCamera: 4, fps: 24, loop: false, overrideFov: false, fov: 60 };
+  private readonly video = { item: "", ...VIDEO_DEFAULTS, overrideFov: false, fov: 60 };
 
   /** `archives`: offer "COLMAP (zip)" in the "+" menu (the host can unzip one). */
   constructor(
@@ -152,9 +155,11 @@ export class ControlPanel {
     }
     document.getElementById("viewer-ui")?.remove();
     document.getElementById("viewer-transport")?.remove();
+    document.getElementById("viewer-panes")?.remove();
     this.physicsLines.clear(); // the lines built below re-register
     this.playheads.clear();
     const s = this.viewer.getState();
+    if (s.split > 1) document.body.appendChild(buildPanes(s.split, s.ui.paneLabels));
 
     if (s.selected !== this.selected) {
       this.selected = s.selected;
@@ -343,53 +348,10 @@ export class ControlPanel {
       "Show skybox",
       s.skybox,
       (v) => this.viewer.setGlobal("skybox", v),
-      "Display the active environment map as the viewport background instead of a solid color."
+      "Show the environment map behind the scene, instead of a solid color. Add one with + in the Scene panel; with none, it is a plain room."
     );
     lighting.append(skyboxCb);
 
-    const envCopy: Record<EnvironmentPreset, { label: string; title: string }> = {
-      room: { label: "Room", title: "Balanced neutral room (default)" },
-      studio: { label: "Studio", title: "Photographic softbox rig on dark cyclorama" },
-      outdoor: { label: "Day", title: "Clear blue sky with overhead sun" },
-      sunset: { label: "Sunset", title: "Warm golden-hour horizon with cool twilight fill" },
-    };
-    const activePreset = isEnvironmentPreset(s.environment) ? s.environment : ("" as EnvironmentPreset);
-    const envRow = choiceRow(
-      ENVIRONMENT_PRESETS.map((value) => ({ value, ...envCopy[value] })),
-      activePreset,
-      (p) => this.viewer.setEnvironment(p)
-    );
-    const envTitle = document.createElement("div");
-    envTitle.className = "viewer-action-label";
-    const envTitleText = document.createElement("span");
-    envTitleText.className = "viewer-slider-label-text";
-    envTitleText.textContent = isEnvironmentPreset(s.environment)
-      ? "Environment"
-      : `Environment · ${s.environmentLabel}`;
-    envTitle.append(
-      envTitleText,
-      infoTip("Image-based lighting (IBL) reflected by meshes and material splats. Pick a preset or load any .hdr / .exr map.")
-    );
-    const hdriInput = document.createElement("input");
-    hdriInput.type = "file";
-    hdriInput.accept = ".hdr,.exr";
-    hdriInput.style.display = "none";
-    hdriInput.addEventListener("change", () => {
-      const file = hdriInput.files?.[0];
-      if (!file) return;
-      void file.arrayBuffer().then((buf) => this.viewer.setEnvironmentBytes(new Uint8Array(buf), file.name));
-    });
-    const hdriBtn = button(
-      isEnvironmentPreset(s.environment) ? "Load .hdr / .exr…" : `Replace HDRI (${s.environmentLabel})…`,
-      () => hdriInput.click(),
-      true
-    );
-    hdriBtn.style.marginTop = "0";
-    const envRotSlider = slider("Env rotation", 0, 360, 1, s.envRotation, (v) => this.viewer.setEnvRotation(v), {
-      format: (v) => `${Math.round(v)}°`,
-      reset: 0,
-      info: "Rotates the environment IBL and skybox around the vertical axis.",
-    });
     const ambientSlider = slider("Ambient", 0, 2, 0.05, s.ambient, (v) => this.viewer.setAmbient(v), {
       reset: DEFAULT_AMBIENT,
       info: "Environment IBL strength for reflections and fill light across meshes and material splats.",
@@ -405,7 +367,7 @@ export class ControlPanel {
       ),
       "Maps bright HDR lighting into screen colors. None clips directly at 1.0; ACES rolls off highlights smoothly."
     );
-    body.append(section("Lighting", [lighting, ambientSlider, envTitle, envRow, hdriBtn, hdriInput, envRotSlider, tmRow]));
+    body.append(section("Lighting", [lighting, ambientSlider, tmRow]));
 
     // Gaussians — how 3DGS assets are drawn; only when the scene holds one.
     if (s.hasSplat) {
@@ -419,49 +381,6 @@ export class ControlPanel {
       );
     }
 
-    // Appearance — sliders relevant to present content.
-    const appearance: HTMLElement[] = [];
-    // One slider for every bare point cloud in the scene: a reconstruction's own
-    // cloud and a point-cloud asset alike.
-    if (s.hasPoints || s.hasPointCloud) {
-      appearance.push(slider("Point size", 0.5, 6, 0.5, s.pointSize, (v) => this.viewer.setPointSize(v),
-        { format: (v) => `${v} px` }));
-    }
-    if (s.hasCameras) {
-      appearance.push(
-        slider("Frustum size", 0, s.frustumScaleMax, s.frustumScaleMax / 80, s.frustumScale, (v) =>
-          this.viewer.setFrustumScale(v)
-        ),
-        slider("Frustum line width", 1, 10, 0.5, s.frustumLineWidth, (v) =>
-          this.viewer.setFrustumLineWidth(v), { format: (v) => `${v} px` }
-        ),
-        colorRow("Frustum color", s.frustumColor, (v) => this.viewer.setFrustumColor(v))
-      );
-    }
-    if (s.trackSteps > 1) {
-      // Trail length in time steps; at the far right the whole trajectory shows.
-      // Opacity and density are how a few thousand overlapping trails stay readable;
-      // thickness (screen px, as for frustums) is how a sparse set stops being a
-      // hairline, and smoothing (in time steps) is how a jittery tracker reads.
-      appearance.push(
-        slider("Track trail", 2, s.trackSteps, 1, s.trackTrail, (v) =>
-          this.viewer.setTrackTrail(v)
-        ),
-        slider("Track opacity", 0.05, 1, 0.05, s.trackOpacity, (v) =>
-          this.viewer.setTrackOpacity(v)
-        ),
-        slider("Track density", 0.05, 1, 0.05, s.trackDensity, (v) =>
-          this.viewer.setTrackDensity(v),
-          { info: "Draws a stable random subset of tracks to keep dense trajectories readable." }
-        ),
-        slider("Track line width", 1, 10, 0.5, s.trackLineWidth, (v) => this.viewer.setTrackLineWidth(v),
-          { format: (v) => `${v} px` }),
-        slider("Track smoothing", 0, 5, 0.25, s.trackSmoothing, (v) =>
-          this.viewer.setTrackSmoothing(v),
-          { info: "Gaussian temporal filter over visible samples to reduce tracker jitter without bridging occlusions." }
-        )
-      );
-    }
     if (s.items.some((i) => i.frameCount > 0)) {
       // One rate & mode for every temporal item: each owns its playhead, but they share a
       // clock, which keeps the per-item rows to a scrubber and a play button.
@@ -470,17 +389,20 @@ export class ControlPanel {
         { value: "bounce", label: "Bounce", title: "Ping-pong forward and backward cleanly" },
       ];
       const playRow = actionRow(
-        "Playback",
+        "Direction",
         choiceRow(playOpts, s.playbackMode, (m) => this.viewer.setPlaybackMode(m)),
         "Loop wraps back to frame 1; Bounce reverses cleanly at both ends."
       );
-      appearance.push(
+      body.append(section("Playback", [
         slider("Playback FPS", 1, 60, 1, s.playbackFps, (v) => this.viewer.setPlaybackFps(v)),
-        playRow
-      );
-    }
-    if (appearance.length > 0) {
-      body.append(section("Appearance", appearance));
+        playRow,
+        ...(s.items.filter((i) => i.frameCount > 0).length > 1 ? [checkbox(
+          "Link timelines",
+          s.linkTimelines,
+          (on) => this.viewer.setLinkTimelines(on),
+          "Play, pause and scrub every sequence together, on the same frame. A shorter one stays on its last."
+        )] : []),
+      ]));
     }
 
     // View — orientation, following a simulation, reset.
@@ -492,6 +414,15 @@ export class ControlPanel {
         "Flips COLMAP's +Y-down world frame 180° around X so scenes stand upright."
       ), "U"),
     ];
+    view.push(withKey(actionRow(
+      "Split",
+      choiceRow(
+        [1, 2, 3, 4].map((n) => ({ value: String(n), label: n === 1 ? "Off" : String(n), title: n === 1 ? "One view" : `${n} panes` })),
+        String(s.split),
+        (n) => this.viewer.setSplit(Number(n))
+      ),
+      "Panes side by side under one camera. Every item starts in all of them: the numbers beside it in the Scene list say which panes show it."
+    ), "V"));
     if (s.physics) {
       const follow = checkbox(
         "Follow the pieces",
@@ -747,7 +678,7 @@ export class ControlPanel {
     // Camera fly-through — only a reconstruction with a camera path to fly; otherwise say so.
     const withPath = s.items.filter((i) => i.cameraCount > 1);
     const rows = withPath.length > 0
-      ? [...fill(), ...this.buildVideoRows(withPath)]
+      ? [...fill(), ...this.buildVideoRows(withPath, s.split)]
       : [hint("Needs a reconstruction with two cameras or more: the video flies through them.")];
     body.append(subsection("Camera fly-through", open.video, (o) => (open.video = o), rows));
 
@@ -767,7 +698,7 @@ export class ControlPanel {
    * The Camera fly-through sub-menu: fly through a reconstruction's cameras (in image-name
    * order) and save the video. Settings live on the panel; the scale buttons start it.
    */
-  private buildVideoRows(withPath: SceneItem[]): HTMLElement[] {
+  private buildVideoRows(withPath: SceneItem[], split: number): HTMLElement[] {
     const v = this.video;
     if (!withPath.some((i) => i.id === v.item)) {
       v.item = withPath[0].id;
@@ -800,7 +731,7 @@ export class ControlPanel {
     const cancel = isTouchOnly() ? "" : " (Esc cancels)";
     const scales = scaleButtons(
       [1, 2],
-      (sc) => `Render the camera path at ${sc}× the cameras' image size; frustums are hidden while it runs${cancel}`,
+      (sc) => `Render the camera path at ${sc}× the cameras' image size${split > 1 ? ", in each pane" : ""}; frustums are hidden while it runs${cancel}`,
       (sc) => {
         const { item: itemId, framesPerCamera, fps, loop } = v;
         const fov = v.overrideFov ? v.fov : undefined;
@@ -886,6 +817,8 @@ export class ControlPanel {
       // Needs no file: scene lights for meshes, ellipsoids, and relit/material splats.
       { label: "Point light", onClick: () => this.viewer.addLight({ kind: "point", select: true }) },
       { label: "Sun light", onClick: () => this.viewer.addLight({ kind: "directional", select: true }) },
+      // A preset to begin with; its Inspector has the others, and loads a file.
+      { label: "Environment", onClick: () => this.viewer.addEnvironment({ select: true }) },
     ]);
   }
 
@@ -939,7 +872,15 @@ export class ControlPanel {
         row.classList.add("static"); // nothing to select: no pointer, no highlight
       }
 
-      row.append(this.visibilityToggle(item), label, kind);
+      row.append(this.visibilityToggle(item));
+      if (s.split > 1) {
+        row.append(this.paneChips(item, s.split));
+        if (!item.panes.some((n) => n <= s.split)) {
+          row.classList.add("nowhere");
+          label.title += "\nIn no pane: click a number to show it there";
+        }
+      }
+      row.append(label, kind);
       if (item.lightDimmed) {
         const dimmed = document.createElement("span");
         dimmed.className = "kind temporal";
@@ -1010,11 +951,17 @@ export class ControlPanel {
         : "A breakable object's welds are calibrated to its size: turn its physics Off to scale it";
     }
     wrap.append(head);
-    if (s.interaction.edit) {
+    if (s.interaction.edit && !item.environment) {
       wrap.append(section("Placement", [gizmo, this.buildTransformEditor(item, s.positionStep, s.rotateLocked, s.scaleLocked)]));
+    }
+    if (item.appearance && s.interaction.edit) {
+      wrap.append(this.buildAppearanceSection(item.id, item.appearance));
     }
     if (item.light && s.interaction.edit) {
       wrap.append(this.buildLightSection(item.id, item.light, s.shaded));
+    }
+    if (item.environment && s.interaction.edit) {
+      wrap.append(this.buildEnvironmentSection(item, item.environment, s));
     }
     if (item.material && s.interaction.edit) {
       const matRows: HTMLElement[] = [];
@@ -1053,10 +1000,79 @@ export class ControlPanel {
     return wrap;
   }
 
+  /** How the item is drawn: its points, its camera frustums, its tracks (Viewer.setAppearance). */
+  private buildAppearanceSection(id: string, look: ShownAppearance): HTMLElement {
+    const px = { format: (v: number) => `${v} px` };
+    const set = (params: AppearanceParams) => this.viewer.setAppearance(id, params);
+    const rows: HTMLElement[] = [];
+    if (look.pointSize !== undefined) {
+      rows.push(slider("Point size", 0.5, 6, 0.5, look.pointSize, (pointSize) => set({ pointSize }), px));
+    }
+    if (look.frustumColor !== undefined) {
+      const max = look.frustumScaleMax;
+      rows.push(
+        slider("Frustum size", 0, max, max / 80, look.frustumScale!, (frustumScale) => set({ frustumScale })),
+        slider("Frustum line width", 1, 10, 0.5, look.frustumLineWidth!, (frustumLineWidth) => set({ frustumLineWidth }), px),
+        colorRow("Frustum color", look.frustumColor, (c) => set({ frustumColor: hexColor(c) }))
+      );
+    }
+    if (look.trackTrail !== undefined) {
+      // Trail length in time steps; at the far right the whole trajectory shows.
+      // Opacity and density are how a few thousand overlapping trails stay readable;
+      // thickness (screen px, as for frustums) is how a sparse set stops being a
+      // hairline, and smoothing (in time steps) is how a jittery tracker reads.
+      const steps = look.trackSteps;
+      rows.push(
+        slider("Trail length", 2, steps, 1, look.trackTrail, (v) => set({ trackTrail: v >= steps ? null : v })),
+        slider("Opacity", 0.05, 1, 0.05, look.trackOpacity!, (trackOpacity) => set({ trackOpacity })),
+        slider("Density", 0.05, 1, 0.05, look.trackDensity!, (trackDensity) => set({ trackDensity }),
+          { info: "Draws a stable random subset of tracks to keep dense trajectories readable." }),
+        slider("Line width", 1, 10, 0.5, look.trackLineWidth!, (trackLineWidth) => set({ trackLineWidth }), px),
+        slider("Smoothing", 0, 5, 0.25, look.trackSmoothing!, (trackSmoothing) => set({ trackSmoothing }),
+          { info: "Gaussian temporal filter over visible samples to reduce tracker jitter without bridging occlusions." })
+      );
+    }
+    return section("Appearance", rows);
+  }
+
+  /** An environment map's source and turn (environmentLayer.ts). */
+  private buildEnvironmentSection(item: SceneItem, env: EnvironmentSettings, s: ViewerState): HTMLElement {
+    const set = (params: EnvironmentParams) => this.viewer.setEnvironment(item.id, params);
+    const titles: Record<EnvironmentPreset, string> = {
+      room: "Balanced neutral room (what a scene without an environment has)",
+      studio: "Photographic softbox rig on dark cyclorama",
+      outdoor: "Clear blue sky with overhead sun",
+      sunset: "Warm golden-hour horizon with cool twilight fill",
+    };
+    const preset = isEnvironmentPreset(env.source);
+    const presets = choiceRow<string>(
+      ENVIRONMENT_PRESETS.map((value) => ({ value, label: PRESET_NAMES[value], title: titles[value] })),
+      env.source,
+      (source) => set({ source })
+    );
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = ".hdr,.exr";
+    input.style.display = "none";
+    input.addEventListener("change", () => {
+      const file = input.files?.[0];
+      if (file) set({ source: URL.createObjectURL(file), name: file.name });
+    });
+    const load = button(preset ? "Load .hdr / .exr…" : `Replace ${item.source}…`, () => input.click(), true);
+    const rotation = slider("Rotation", 0, 360, 1, env.rotation, (v) => set({ rotation: v }), {
+      format: (v) => `${Math.round(v)}°`,
+      reset: 0,
+      info: "Turns the reflections and the skybox about the vertical axis.",
+    });
+    const rows: HTMLElement[] = [presets, load, input, rotation];
+    if (!item.visible) rows.push(hint("Not in use: show it (the eye in the list) to light the scene with it."));
+    else if (!s.shaded && !s.skybox) rows.push(hint("It shows with Shaded or Show skybox on (Display, Lighting)."));
+    return section("Environment", rows);
+  }
+
   /** A light's own parameters (lightLayer.ts); hold L to place/aim it with the pointer. */
   private buildLightSection(id: string, light: LightSettings, shaded: boolean): HTMLElement {
     const set = (params: LightParams) => this.viewer.setLight(id, params);
-    const hex = (n: number) => "#" + n.toString(16).padStart(6, "0");
     const kindOpts: Array<{ value: LightKind; label: string; title: string }> = [
       { value: "point", label: "Point", title: "Omnidirectional bulb with inverse-square falloff" },
       { value: "directional", label: "Sun", title: "Parallel directional rays steered by rotation (press R)" },
@@ -1066,7 +1082,7 @@ export class ControlPanel {
       choiceRow(kindOpts, light.kind, (kind) => set({ kind })),
       "Point shines in all directions from its position; Sun casts parallel rays along its rotation arrow."
     );
-    const color = colorRow("Color", light.color, (c) => set({ color: hex(c) }));
+    const color = colorRow("Color", light.color, (c) => set({ color: hexColor(c) }));
     color.title = "Light color tint";
     const intensity = slider("Intensity", 0, 10, 0.1, light.intensity, (v) => set({ intensity: v }), {
       reset: DEFAULT_LIGHT.intensity,
@@ -1212,6 +1228,29 @@ export class ControlPanel {
     return btn;
   }
 
+  /** Which panes show an item: a number each, to click on and off. */
+  private paneChips(item: SceneItem, split: number): HTMLElement {
+    const chips = document.createElement("span");
+    chips.className = "viewer-chips";
+    chips.setAttribute("role", "group");
+    chips.setAttribute("aria-label", `Panes showing ${item.label}`);
+    for (let n = 1; n <= split; n++) {
+      const on = item.panes.includes(n);
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "viewer-chip";
+      chip.textContent = String(n);
+      chip.title = `${on ? "Shown" : "Not shown"} in pane ${n} (Shift-click: only there)`;
+      chip.setAttribute("aria-label", `Pane ${n}`);
+      chip.setAttribute("aria-pressed", String(on));
+      chip.addEventListener("click", (e) => {
+        this.viewer.setItemPanes(item.id, e.shiftKey ? [n] : on ? item.panes.filter((p) => p !== n) : [...item.panes, n]);
+      });
+      chips.append(chip);
+    }
+    return chips;
+  }
+
   /** Replace a scene item's label with an inline text field; commit on Enter/blur, cancel on Esc. */
   private startRename(label: HTMLElement, item: SceneItem): void {
     const input = document.createElement("input");
@@ -1245,6 +1284,25 @@ export class ControlPanel {
     input.focus();
     input.select();
   }
+}
+
+/** The lines between the panes of a split view, and their numbers: over the canvas, so never in a
+ *  capture. The stylesheet lays them out as split.ts does. */
+function buildPanes(count: number, labels: boolean): HTMLElement {
+  const panes = document.createElement("div");
+  panes.id = "viewer-panes";
+  panes.className = "viewer-panes";
+  panes.dataset.count = String(count);
+  for (let n = 1; n <= count; n++) {
+    const pane = document.createElement("div");
+    if (labels) {
+      const label = document.createElement("span");
+      label.textContent = String(n);
+      pane.append(label);
+    }
+    panes.append(pane);
+  }
+  return panes;
 }
 
 /** A glue multiple as the slider reads it: "0.5", "3", "30". */
@@ -1365,6 +1423,7 @@ const ITEM_TYPE_LABELS: Record<ItemType, string> = {
   tracks: "Point tracks",
   physics: "Breakable object (physics)",
   light: "Point light",
+  environment: "Environment map",
 };
 
 /** What a Scene item is, for the Inspector: its type and, where known, its size. */
@@ -1384,18 +1443,9 @@ function itemDescription(item: SceneItem): string {
 
 /** Human-readable scene summary, e.g. "1 reconstruction · 2 assets". */
 function sceneSummary(s: ViewerState): string {
-  const recon = s.items.filter((i) => i.kind === "reconstruction").length;
-  const assets = s.items.filter((i) => i.kind === "asset").length;
-  const parts: string[] = [];
-  if (recon) {
-    parts.push(`${recon} reconstruction${recon > 1 ? "s" : ""}`);
-  }
-  if (assets) {
-    parts.push(`${assets} asset${assets > 1 ? "s" : ""}`);
-  }
-  const lights = s.items.filter((i) => i.kind === "light").length;
-  if (lights) {
-    parts.push(`${lights} light${lights > 1 ? "s" : ""}`);
-  }
+  const parts = (["reconstruction", "asset", "light", "environment"] as const).flatMap((kind) => {
+    const n = s.items.filter((i) => i.kind === kind).length;
+    return n > 0 ? [`${n} ${kind}${n > 1 ? "s" : ""}`] : [];
+  });
   return parts.join(" · ") || "Empty scene";
 }

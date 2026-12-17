@@ -16,6 +16,12 @@ const TAP_DRAG_TOLERANCE_PX = 12;
 // linewidth plus this margin (both screen px), so thin frustums stay clickable.
 const FRUSTUM_PICK_MARGIN_PX = 8;
 
+/** A point in a pane (0-based; the whole view is pane 0). */
+export interface PanePoint {
+  pane: number;
+  ndc: THREE.Vector2;
+}
+
 export interface InteractionDeps {
   dom: HTMLElement;
   /** Currently active camera (Perspective or Orthographic), used for picking. */
@@ -24,8 +30,11 @@ export interface InteractionDeps {
   perspCamera: THREE.PerspectiveCamera;
   controls: OrbitControls;
   root: THREE.Group;
-  /** Current reconstruction layers (cameras live in these). */
-  reconstructions: () => ReconstructionLayer[];
+  /** Current reconstruction layers (cameras live in these): all, or those a pane shows. */
+  reconstructions: (pane?: number) => ReconstructionLayer[];
+  /** Where a point of the window is in the view: in which pane of a split, and there in normalized
+   *  device coordinates. Null between panes. */
+  locate: (clientX: number, clientY: number) => PanePoint | null;
   /** World-space diagonal of the scene, for the POV pivot distance. */
   boundsDiagonal: () => number;
   /** Called right before flying into a reconstruction camera (switches back to perspective). */
@@ -34,22 +43,23 @@ export interface InteractionDeps {
   onSelect: (cam: CameraView | null) => void;
   /** Request a redraw (hover/selection change colors without moving the camera). */
   requestRender: () => void;
-  /** A click that hit no camera, as a world-space ray from the eye (it selects an item, or
+  /** A click that hit no camera, as a world-space ray from the eye in a pane (it selects an item, or
    *  shoots / blasts a physics object, by the Viewer's click mode). */
-  onMiss?: (ray: THREE.Ray) => void;
+  onMiss?: (ray: THREE.Ray, pane: number) => void;
   /** True when this click belongs to something else (the gizmo): it neither picks nor misses. */
   ignoreClick?: () => boolean;
 }
 
 export class CameraInteraction {
   private readonly raycaster = new THREE.Raycaster();
-  private readonly pointer = new THREE.Vector2();
   private pointerDown?: { x: number; y: number };
   /** Pointers currently down: a second finger makes the gesture a pinch, not a tap. */
   private readonly activePointers = new Set<number>();
   private hovered?: CameraHit;
   private selected?: CameraHit;
   private povActive = false;
+  /** The field of view before the POV, to go back to. */
+  private freeFov = DEFAULT_FOV;
 
   constructor(private readonly deps: InteractionDeps) {
     this.raycaster.params.Line2 = { threshold: FRUSTUM_PICK_MARGIN_PX };
@@ -77,7 +87,7 @@ export class CameraInteraction {
     el.addEventListener("pointermove", (e) => this.onPointerMove(e));
   }
 
-  /** Leave point-of-view mode (the Viewer re-fits the global view afterwards). */
+  /** Leave point-of-view mode, if in it (the Viewer then moves the camera). */
   exitPov(): void {
     this.deselect();
   }
@@ -114,40 +124,37 @@ export class CameraInteraction {
     if (moved > tolerance || this.deps.ignoreClick?.()) {
       return; // an orbit drag, or a click on the gizmo — not a click here
     }
-    const hit = this.pick(e.clientX, e.clientY);
+    const at = this.deps.locate(e.clientX, e.clientY);
+    if (!at) {
+      return;
+    }
+    const hit = this.pick(at);
     if (hit) {
       this.select(hit);
-    } else if (this.deps.onMiss) {
-      this.aim(e.clientX, e.clientY);
-      this.deps.onMiss(this.raycaster.ray.clone());
+    } else {
+      this.raycaster.setFromCamera(at.ndc, this.deps.getCamera());
+      this.deps.onMiss?.(this.raycaster.ray.clone(), at.pane);
     }
-  }
-
-  /** Point the raycaster from the eye through a pixel of the canvas. */
-  private aim(clientX: number, clientY: number): void {
-    const rect = this.deps.dom.getBoundingClientRect();
-    this.pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
-    this.pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
-    this.raycaster.setFromCamera(this.pointer, this.deps.getCamera());
   }
 
   private onPointerMove(e: PointerEvent): void {
     if (e.buttons !== 0 || e.pointerType === "touch") {
       return; // ignore movement while orbiting; a finger has no hover
     }
-    this.setHover(this.pick(e.clientX, e.clientY));
+    const at = this.deps.locate(e.clientX, e.clientY);
+    this.setHover(at && this.pick(at));
   }
 
-  /** Resolve the camera under the cursor across all visible reconstructions. */
-  private pick(clientX: number, clientY: number): CameraHit | null {
+  /** Resolve the camera at a point across the reconstructions visible there. */
+  private pick(at: PanePoint): CameraHit | null {
     const objects = this.deps
-      .reconstructions()
+      .reconstructions(at.pane)
       .filter((l) => isShown(l.cameras.object))
       .map((l) => l.cameras.object);
     if (objects.length === 0) {
       return null;
     }
-    this.aim(clientX, clientY);
+    this.raycaster.setFromCamera(at.ndc, this.deps.getCamera());
     for (const hit of this.raycaster.intersectObjects(objects, true)) {
       let obj: THREE.Object3D | null = hit.object;
       while (obj && obj.userData.cameraIndex === undefined) {
@@ -198,7 +205,7 @@ export class CameraInteraction {
   private deselect(): void {
     this.clearSelection(); // clear highlight + selection, hide popup, request render
     if (this.povActive) {
-      this.deps.perspCamera.fov = DEFAULT_FOV;
+      this.deps.perspCamera.fov = this.freeFov;
       this.deps.perspCamera.up.set(0, 1, 0);
       this.deps.perspCamera.updateProjectionMatrix();
       this.povActive = false;
@@ -224,6 +231,7 @@ export class CameraInteraction {
     const back = diag * 0.1; // sit a bit behind the lens so the frustum is in view
     const targetDist = diag * 0.15;
 
+    this.freeFov = camera.fov;
     camera.up.copy(up);
     // Behind the camera center, looking along its view direction.
     camera.position.copy(center).addScaledVector(forward, -back);

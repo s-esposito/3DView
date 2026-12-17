@@ -105,6 +105,12 @@ export const ASSET_KIND_LABELS: Record<AssetKind, string> = {
   tracks: "3D point tracks",
 };
 
+/** What every message that adds an item may say. */
+export interface AddOptions {
+  /** The panes of a split view it starts in (setItemPanes); left out: all of them. */
+  panes?: number[];
+}
+
 /**
  * One COLMAP model the webview can fetch + parse from URLs — the `loadColmap`
  * payload minus its message `type`. Reused by `chooseColmap` so a host can offer
@@ -130,7 +136,7 @@ export interface ColmapModelRef {
  * tooltip (the host knows it; the webview only has parsed data). Falls back to
  * `label` when absent.
  */
-export interface AddReconstructionMsg {
+export interface AddReconstructionMsg extends AddOptions {
   type: "addReconstruction";
   id: string;
   label: string;
@@ -143,10 +149,10 @@ export interface AddReconstructionMsg {
  * URLs the host serves (so the host need not parse or ship a big ModelData). The
  * PyCharm/JCEF host + drag-drop use this.
  */
-export type LoadColmapMsg = { type: "loadColmap" } & ColmapModelRef;
+export type LoadColmapMsg = { type: "loadColmap" } & ColmapModelRef & AddOptions;
 
 /** A mesh / point cloud / 3DGS splat / point-track file for the webview to load. */
-export interface AddAssetMsg {
+export interface AddAssetMsg extends AddOptions {
   type: "addAsset";
   id: string;
   label: string;
@@ -164,7 +170,7 @@ export type AddItem = AddReconstructionMsg | LoadColmapMsg | AddAssetMsg;
  * that temporal item takes (members keep their own ids when loaded separately), and
  * is what `removed` reports so the host can forget the whole group.
  */
-export interface AddGroupMsg {
+export interface AddGroupMsg extends AddOptions {
   type: "addGroup";
   id: string;
   label: string;
@@ -215,6 +221,10 @@ export type PanelName = "scene" | "display" | "physics" | "capture";
 export const ENVIRONMENT_PRESETS = ["room", "studio", "outdoor", "sunset"] as const;
 export type EnvironmentPreset = (typeof ENVIRONMENT_PRESETS)[number];
 
+export function isEnvironmentPreset(value: string): value is EnvironmentPreset {
+  return (ENVIRONMENT_PRESETS as readonly string[]).includes(value);
+}
+
 /** A helper or display switch (the Display panel's Show / Lighting / Meshes toggles). */
 export type ShowName = "grid" | "axes" | "box" | "points" | "frustums" | "images" | "shaded" | "wireframe" | "studio" | "lightMarkers" | "skybox";
 
@@ -245,11 +255,15 @@ export interface ViewerConfig {
   ambient?: number;
   /** Scene-wide tone mapping ("none" default for v2.0.2 parity, or "aces"). */
   toneMapping?: ToneMappingMode;
-  /** Environment map lighting meshes and material splats: a built-in preset ("room" default,
-   *  "studio", "outdoor", "sunset") or a URL to an equirectangular `.hdr` / `.exr` file. */
+  /** The environment in use: a built-in preset ("room" by default) or a `.hdr` / `.exr` URL. The
+   *  short form of an environment item: it changes the one in use, or adds one called
+   *  "environment" (and takes it away again at "room", unrotated). */
   environment?: EnvironmentPreset | string;
-  /** Yaw rotation of the environment map and skybox, in degrees (0–360, default 0). */
+  /** Its turn about the vertical axis, in degrees (0–360, default 0). */
   envRotation?: number;
+  /** How many panes the view is split into, side by side under one camera: 1 (the default, no split)
+   *  to 4. Every item is in all of them until `setItemPanes`. */
+  split?: number;
   /** Show the scene Y-up (true, the default) or in its raw COLMAP frame (+y down). */
   upright?: boolean;
   /** How 3D Gaussian splats are drawn. */
@@ -258,6 +272,32 @@ export interface ViewerConfig {
   playbackFps?: number;
   /** Temporal sequence playback direction ("loop" wraps to start; "bounce" ping-pongs). */
   playbackMode?: PlaybackMode;
+  /** Every sequence plays, pauses and scrubs with the others, on the same frame (a shorter one
+   *  stays on its last). */
+  linkTimelines?: boolean;
+  /** Captures and videos size points by the cloud's own spacing, so it fills in at their resolution. */
+  adaptivePointSize?: boolean;
+  /** The camera's lens and tilt; `setView` places it. */
+  camera?: {
+    /** Vertical field of view, in degrees. */
+    fov?: number;
+    /** Tilt about the view axis, in degrees. */
+    roll?: number;
+    projection?: "perspective" | "orthographic";
+  };
+  /** The simulation's world, shared by every item in the physics. */
+  physics?: {
+    /** m/s^2, down. */
+    gravity?: number;
+    /** Metres per scene unit. Changing it puts every object back at rest. */
+    unit?: number;
+    /** A floor at the scene's bottom. */
+    floor?: boolean;
+    /** Simulated seconds per real second. */
+    speed?: number;
+    /** The camera follows the object last acted on. */
+    follow?: boolean;
+  };
   /** The viewer's chrome. */
   ui?: {
     /** Which panels the icon rail offers, in rail order; false = no rail and no panels. */
@@ -271,6 +311,8 @@ export interface ViewerConfig {
     help?: boolean;
     /** Keyboard shortcuts (off: keys do nothing in the viewer). */
     keyboard?: boolean;
+    /** The number in each pane of a split view. */
+    paneLabels?: boolean;
   };
   /** What a person may do. */
   interaction?: {
@@ -287,7 +329,7 @@ export interface ViewerConfig {
 export type ConfigureMsg = { type: "configure" } & ViewerConfig;
 
 /** What a scene item holds: a COLMAP reconstruction, a sequence of frames, or one asset. */
-export type ItemType = "reconstruction" | "sequence" | "mesh" | "splats" | "points" | "tracks" | "physics" | "light";
+export type ItemType = "reconstruction" | "sequence" | "mesh" | "splats" | "points" | "tracks" | "physics" | "light" | "environment";
 
 /** Whether an item takes part in the physics: not at all, as a static body (an environment that
  *  only stops others), or as a dynamic one that moves (a breakable object is always the last). */
@@ -299,6 +341,8 @@ export interface ItemState {
   label: string;
   type: ItemType;
   visible: boolean;
+  /** The panes it is in (setItemPanes). */
+  panes?: number[];
   /** Its placement: the 4x4 matrix row-major, in the scene's frame (as setTransform takes it). */
   matrix: number[];
   /** Its box in the scene's frame, placement included; null while it has nothing to measure. */
@@ -307,12 +351,17 @@ export interface ItemState {
   frameCount: number;
   frame: number;
   playing: boolean;
-  /** Its physics mode, and the modes it can take; null when it cannot take part. */
-  physics: { mode: PhysicsMode; modes: PhysicsMode[] } | null;
+  /** Its physics mode, and the modes it can take; null when it cannot take part. While it takes
+   *  part, also its parameters (setPhysics). */
+  physics: ({ mode: PhysicsMode; modes: PhysicsMode[] } & PhysicsParams) | null;
   /** A light item's parameters (`kind`, `color` as "#rrggbb", `intensity`, `castShadow`); undefined for anything else. */
   light?: { kind?: LightKind; color: string; intensity: number; castShadow?: boolean };
+  /** An environment item's parameters; undefined for anything else. `visible` says whether it is the one in use. */
+  environment?: { source: string; name?: string; rotation: number };
   /** A lit or relit splat item's material parameters (`wrap`, optional `relight`); undefined for anything else. */
   material?: { wrap: number; relight?: boolean };
+  /** How it is drawn (setAppearance), the fields that apply to it; undefined when none does. */
+  appearance?: AppearanceParams;
 }
 
 /** The viewer's state, in `state`. Positions are in the scene's frame (COLMAP's, +y down). */
@@ -330,7 +379,7 @@ export interface ViewerSnapshot {
 
 /** The embedding API's version, in `ready`: raised whenever a message, event or field is added
  *  (additions only; an embedder feature-detects with it). */
-export const API_VERSION = 2;
+export const API_VERSION = 3;
 
 /** Remove an item from the scene, or one still loading (it never appears); answered by `removed`. */
 export interface RemoveItemMsg {
@@ -343,6 +392,18 @@ export interface SetItemVisibleMsg {
   type: "setItemVisible";
   id: string;
   visible: boolean;
+}
+
+/** The most panes a split view has. */
+export const MAX_PANES = 4;
+
+/** Which panes of a split view (`configure`'s `split`) an item is in. A pane has one environment: an
+ *  environment item replaces the one each of them has, and with none it is out of use. */
+export interface SetItemPanesMsg {
+  type: "setItemPanes";
+  id: string;
+  /** By number, 1 to 4: columns or rows in order, 2 x 2 in reading order. */
+  panes: number[];
 }
 
 /** Point (omnidirectional, inverse-square) or directional (sun, parallel rays steered by rotation). */
@@ -365,6 +426,23 @@ export interface LightParams {
   castShadow?: boolean;
 }
 
+/** An environment map: what meshes and material splats reflect, and the skybox. */
+export interface EnvironmentParams {
+  /** A built-in preset (default "studio"), or the URL of an equirectangular `.hdr` / `.exr` file. */
+  source?: EnvironmentPreset | string;
+  /** The file's name, where the URL does not tell it (a `blob:` URL). */
+  name?: string;
+  /** Turn about the vertical axis, in degrees (0–360, default 0). */
+  rotation?: number;
+}
+
+/** Add an environment map, as an item. The scene has one in use at a time: the one added last, or
+ *  shown last (`setItemVisible`); with none, the built-in "room". */
+export type AddEnvironmentMsg = { type: "addEnvironment"; id: string; label?: string } & EnvironmentParams & AddOptions;
+
+/** Change an environment item: the fields given merge in. */
+export type SetEnvironmentMsg = { type: "setEnvironment"; id: string } & EnvironmentParams;
+
 /** Per-asset material controls for a material splat or a plain 3DGS item. */
 export interface MaterialParams {
   /** How far diffuse light wraps past the shadow line, softening it as in a translucent
@@ -373,6 +451,29 @@ export interface MaterialParams {
   /** Opt-in relighting for a plain 3DGS item using each Gaussian's thinnest axis as its normal
    *  (roughness 1, file colour as albedo). Ignored on native material PLYs (always lit). */
   relight?: boolean;
+}
+
+/** How one item is drawn. Each field applies to the items that have such content, and is ignored
+ *  on the others. */
+export interface AppearanceParams {
+  /** Point size, in screen pixels (a reconstruction's points, a point cloud, splats drawn as points). */
+  pointSize?: number;
+  /** How far a reconstruction's camera frustums reach, in its own units; null (the default) measures
+   *  it from what its cameras see. */
+  frustumScale?: number | null;
+  /** Frustum line width, in screen pixels. */
+  frustumLineWidth?: number;
+  /** Frustum line colour, any CSS colour. */
+  frustumColor?: string;
+  /** Length of point tracks' trails, in time steps; null = all of them. */
+  trackTrail?: number | null;
+  trackOpacity?: number;
+  /** Fraction of the tracks drawn. */
+  trackDensity?: number;
+  /** Track line width, in screen pixels. */
+  trackLineWidth?: number;
+  /** Smoothing of the tracks along time, in steps; 0 = raw. */
+  trackSmoothing?: number;
 }
 
 /** Add a scene light (point or directional sun): a scene item (placed by `setTransform`, hidden,
@@ -384,13 +485,16 @@ export type AddLightMsg = {
   label?: string;
   position?: [number, number, number];
   rotation?: [number, number, number];
-} & LightParams;
+} & LightParams & AddOptions;
 
 /** Change a light's parameters: the fields given merge in. An unknown id is ignored. */
 export type SetLightMsg = { type: "setLight"; id: string } & LightParams;
 
 /** Change a lit splat item's material parameters (`wrap`). Non-asset / unknown ids are ignored. */
 export type SetMaterialMsg = { type: "setMaterial"; id: string } & MaterialParams;
+
+/** Change how an item is drawn: the fields given merge in. A sequence's frames share one appearance. */
+export type SetAppearanceMsg = { type: "setAppearance"; id: string } & AppearanceParams;
 
 /** Change the label an item shows in the Scene list. */
 export interface SetItemLabelMsg {
@@ -430,6 +534,34 @@ export interface SetPhysicsModeMsg {
   mode: PhysicsMode;
 }
 
+/** How one item behaves in the physics. */
+export interface PhysicsParams {
+  /** A breakable object's glue: each weld breaks at this many times the load it carries at rest. */
+  strength?: number;
+  /** A breakable object's piece hit faster than this (m/s) comes loose; null = never. */
+  shatterSpeed?: number | null;
+  /** Draw its collision shape, as a wireframe. */
+  shape?: boolean;
+}
+
+/** Change an item's physics parameters: the fields given merge in. Ignored while it is not in the
+ *  physics (setPhysicsMode). */
+export type SetPhysicsMsg = { type: "setPhysics"; id: string } & PhysicsParams;
+
+/** One of the six axis-aligned views, around the point the camera looks at. */
+export type StandardView = "front" | "back" | "right" | "left" | "top" | "bottom";
+export interface SetStandardViewMsg {
+  type: "setStandardView";
+  view: StandardView;
+}
+
+/** Go back to the home view (`setView`'s, else the whole scene); with `id`, frame that item
+ *  instead, from the current direction. */
+export interface ResetViewMsg {
+  type: "resetView";
+  id?: string;
+}
+
 /** Ask for the viewer's state; answered by `state` with the same `requestId`. */
 export interface GetStateMsg {
   type: "getState";
@@ -446,10 +578,49 @@ export interface CaptureMsg {
   transparent?: boolean;
 }
 
-/** Drive the simulation: run its clock, stop it, or put every object back where it started. */
+/** How a camera-path video is rendered. */
+export interface VideoOptions {
+  /** Frames from one camera to the next (default 4); 1 renders the cameras' own views. */
+  framesPerCamera?: number;
+  /** Default 24. */
+  fps?: number;
+  /** Close the path back to the first camera (default false). */
+  loop?: boolean;
+  /** Size, as a multiple of the first camera's image (default 1). */
+  scale?: number;
+  /** Vertical field of view, in degrees, for every frame (default: the cameras' own). */
+  fov?: number;
+}
+
+/** Render a video flying through reconstruction `id`'s cameras, in image-name order. Reports
+ *  `videoProgress`, then `videoRendered`, with the same `requestId`. One at a time. */
+export type RenderVideoMsg = { type: "renderVideo"; requestId?: string | number; id: string } & VideoOptions;
+
+/** Stop the video being rendered: its `videoRendered` then carries an `error`. */
+export interface CancelVideoMsg {
+  type: "cancelVideo";
+}
+
+/** Ask for the scene as a manifest (what Capture > Scene manifest saves); answered by `manifest`
+ *  with the same `requestId`. */
+export interface ExportManifestMsg {
+  type: "exportManifest";
+  requestId?: string | number;
+}
+
+/** What `physics` can do to one item (`id`): put it back at rest, drop it, or break it. */
+export const PHYSICS_ITEM_ACTIONS = ["reset", "drop", "shatter", "explode", "volley", "crumble"] as const;
+export type PhysicsItemAction = (typeof PHYSICS_ITEM_ACTIONS)[number];
+
+/** Drive the simulation: run its clock, stop it, or put every object back where it started; or,
+ *  with `id`, act on one item. */
 export interface PhysicsMsg {
   type: "physics";
-  action: "play" | "pause" | "restoreAll";
+  action?: "play" | "pause" | "restoreAll" | PhysicsItemAction;
+  /** The item a PhysicsItemAction acts on. */
+  id?: string;
+  /** "drop": from how high, in metres (default 3). */
+  height?: number;
   /** Optional click tool ("select" | "shoot" | "blast") to activate once a physics object is ready. */
   clickMode?: "select" | "shoot" | "blast";
 }
@@ -477,17 +648,27 @@ export type HostToWebview =
   | ConfigureMsg
   | RemoveItemMsg
   | SetItemVisibleMsg
+  | SetItemPanesMsg
   | SetItemLabelMsg
   | AddLightMsg
   | SetLightMsg
+  | AddEnvironmentMsg
+  | SetEnvironmentMsg
   | SetMaterialMsg
+  | SetAppearanceMsg
   | SelectItemMsg
   | SetFrameMsg
   | SetPlayingMsg
   | SetPhysicsModeMsg
   | PhysicsMsg
+  | SetPhysicsMsg
+  | SetStandardViewMsg
+  | ResetViewMsg
   | GetStateMsg
   | CaptureMsg
+  | RenderVideoMsg
+  | CancelVideoMsg
+  | ExportManifestMsg
   | { type: "error"; message: string };
 
 /**
@@ -505,13 +686,24 @@ export type ViewerEvent =
   | { type: "itemLoaded"; id: string; bounds: Bounds | null }
   | { type: "itemFailed"; id: string; message: string }
   | { type: "removed"; id: string } // an item left the scene: the host can forget it
-  | { type: "selected"; id: string | null }; // the selection changed (a click, or selectItem)
+  /** The selection changed: by selectItem or a click; by a click in a split view, in which pane (1 to 4). */
+  | { type: "selected"; id: string | null; pane?: number };
 
-/** The answers to `getState` and `capture`, carrying the request's `requestId`. */
+/** The answers to `getState`, `capture`, `renderVideo` and `exportManifest`, carrying the request's `requestId`. */
 export type ViewerReply =
   | { type: "state"; requestId?: string | number; state: ViewerSnapshot }
   // `data`: a PNG data URL; `error` instead when the view could not be drawn.
-  | { type: "captured"; requestId?: string | number; data?: string; error?: string };
+  | { type: "captured"; requestId?: string | number; data?: string; error?: string }
+  | { type: "videoProgress"; requestId?: string | number; frame: number; frames: number }
+  // `data`: the file as a data URL, `extension` "mp4" or "webm"; `error` instead when there is none.
+  | { type: "videoRendered"; requestId?: string | number; data?: string; extension?: string; error?: string }
+  | { type: "manifest"; requestId?: string | number; manifest: SceneManifest };
+
+/** A scene as the messages that build it, in order: a `scene.json`. */
+export interface SceneManifest {
+  version: 2;
+  sources: HostToWebview[];
+}
 
 /** A snapshot of one light item, sent to a host that replays lights across panel recreates. */
 export interface SavedLight {
@@ -565,6 +757,7 @@ export type WebviewToHost =
   // that `suggestedName`'s extension names. Only a host that advertises
   // `HostBridge.savesFiles` is sent this; elsewhere the webview downloads it itself.
   | { type: "saveFile"; suggestedName: string; data: string }
-  // Current scene lights, sent only when the bridge advertises `HostBridge.syncsLights`
-  // (VS Code) so lights survive a webview panel recreate.
-  | { type: "syncLights"; lights: SavedLight[] };
+  // Current scene lights, and the environment in use when it is a preset (a dropped file is gone
+  // with the panel), sent only when the bridge advertises `HostBridge.syncsLights` (VS Code) so
+  // they survive a webview panel recreate.
+  | { type: "syncLights"; lights: SavedLight[]; environment?: AddEnvironmentMsg };

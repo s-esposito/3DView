@@ -1,7 +1,7 @@
 // What an embedding page asks to show, as the viewer's own add messages: one conversion shared by
 // embed.html's URL parameters (frame.ts) and the embed.js SDK (sdk.ts). Pure, so node tests run it.
 import type { AddAssetMsg, AddGroupMsg, HostToWebview, LoadColmapMsg, ViewerConfig } from "../shared/messages";
-import { ENVIRONMENT_PRESETS } from "../shared/messages";
+import { isEnvironmentPreset } from "../shared/messages";
 
 /**
  * One item to show. URLs may be relative to `base` (the embedding page, for the SDK); the files
@@ -13,12 +13,14 @@ import { ENVIRONMENT_PRESETS } from "../shared/messages";
  *   `images`, the folder of its photos, shows them in the camera frustums.
  * - `{ sequence }`: several files as ONE item with a timeline (a capture's timesteps).
  * `id` names it in later messages and events (default: one is made up); `label` is what the Scene
- * list shows (default: the file or folder name).
+ * list shows (default: the file or folder name); `panes`, the panes of a split view it is in
+ * (default: all).
  */
-export type EmbedItem =
-  | { url: string; id?: string; label?: string }
-  | { colmap: string; format?: "bin" | "txt"; images?: string; id?: string; label?: string }
-  | { sequence: string[]; id?: string; label?: string };
+export type EmbedItem = (
+  | { url: string }
+  | { colmap: string; format?: "bin" | "txt"; images?: string }
+  | { sequence: string[] }
+) & { id?: string; label?: string; panes?: number[] };
 
 /** The last path segment of ``url``, decoded ("model.glb"); a numbered folder keeps its parent
  *  ("sparse/0"), which alone would say nothing. */
@@ -35,6 +37,11 @@ function asset(url: string, id: string, label?: string): AddAssetMsg {
 
 /** The message that adds ``item`` as ``id`` (its own id wins), its URLs resolved against ``base``. */
 export function itemMessage(item: EmbedItem, id: string, base: string): AddAssetMsg | LoadColmapMsg | AddGroupMsg {
+  const msg = addMessage(item, id, base);
+  return item.panes ? { ...msg, panes: item.panes } : msg;
+}
+
+function addMessage(item: EmbedItem, id: string, base: string): AddAssetMsg | LoadColmapMsg | AddGroupMsg {
   id = item.id ?? id;
   const abs = (u: string) => new URL(u, base).href;
   const folder = (u: string) => abs(u.endsWith("/") ? u : `${u}/`);
@@ -80,15 +87,22 @@ export const MANIFEST_MESSAGE_TYPES = new Set([
   "addGroup",
   "addLight",
   "setLight",
+  "addEnvironment",
+  "setEnvironment",
   "setMaterial",
+  "setAppearance",
   "setTransform",
   "setItemVisible",
+  "setItemPanes",
   "setItemLabel",
   "selectItem",
   "setFrame",
   "setPlaying",
   "setPhysicsMode",
   "physics",
+  "setPhysics",
+  "setStandardView",
+  "resetView",
 ]);
 
 /** Resolve relative URIs inside one manifest message against `manifestUrl`. */
@@ -143,10 +157,12 @@ function resolveManifestMessage(raw: unknown, manifestUrl: string, index: number
     });
     return { ...obj, members } as unknown as HostToWebview;
   }
-  if (obj.type === "configure" && typeof obj.environment === "string") {
-    if (!(ENVIRONMENT_PRESETS as readonly string[]).includes(obj.environment)) {
-      return { ...obj, environment: abs(obj.environment) } as HostToWebview;
-    }
+  if (obj.type === "configure" && typeof obj.environment === "string" && !isEnvironmentPreset(obj.environment)) {
+    return { ...obj, environment: abs(obj.environment) } as HostToWebview;
+  }
+  if ((obj.type === "addEnvironment" || obj.type === "setEnvironment") &&
+      typeof obj.source === "string" && !isEnvironmentPreset(obj.source)) {
+    return { ...obj, source: abs(obj.source) } as unknown as HostToWebview;
   }
   return obj as unknown as HostToWebview;
 }

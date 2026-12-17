@@ -1,7 +1,10 @@
 // Pure serializer turning a ViewerSnapshot (+ per-item source hints) into a
 // replayable `scene.json` manifest (parseManifest-compatible, embed.html?manifest=...).
-import type { AddAssetMsg, AddGroupMsg, HostToWebview, LoadColmapMsg, ViewerSnapshot } from "./messages";
-import { ENVIRONMENT_PRESETS } from "./messages";
+import type {
+  AddAssetMsg, AddGroupMsg, AddItem, ColmapModelRef, HostToWebview, ItemState, LoadColmapMsg, SceneManifest, ViewerSnapshot,
+} from "./messages";
+import { APPEARANCE_DEFAULTS, CONFIG_DEFAULTS, PHYSICS_DEFAULTS } from "./configDefaults";
+import { isEnvironmentPreset, MAX_PANES } from "./messages";
 import { parseManifest } from "../embed/items";
 
 const basename = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? "";
@@ -61,11 +64,11 @@ export function resolveDroppedManifest(
         members: m.members.map((member) => rewrite(member) as AddGroupMsg["members"][number]),
       };
     }
-    if (m.type === "configure" && typeof m.environment === "string") {
-      if (!(ENVIRONMENT_PRESETS as readonly string[]).includes(m.environment)) {
-        return { ...m, environment: mapUri(m.environment) };
-      }
-      return m;
+    if (m.type === "configure" && m.environment && !isEnvironmentPreset(m.environment)) {
+      return { ...m, environment: mapUri(m.environment) };
+    }
+    if ((m.type === "addEnvironment" || m.type === "setEnvironment") && m.source && !isEnvironmentPreset(m.source)) {
+      return { ...m, source: mapUri(m.source), name: m.name ?? basename(m.source) };
     }
     return m;
   };
@@ -77,13 +80,19 @@ export interface ManifestItemSource {
   id: string;
   /** Original URI or filename (an https:// URL is preserved; a blob: or local path becomes a relative filename). */
   source?: string;
+  /** A COLMAP model fetched from http(s): how it was asked for. */
+  model?: ColmapModelRef;
   /** For temporal sequences: each frame's label and source URI/filename. */
-  frames?: Array<{ id: string; label: string; source?: string }>;
+  frames?: Array<{ id: string; label: string; source?: string; model?: ColmapModelRef }>;
 }
 
-export interface SceneManifest {
-  version: 2;
-  sources: HostToWebview[];
+/** The message that fetches a model again from where it came. */
+function modelMessage({ format, urls, imageBaseUrl, imageUrls }: ColmapModelRef, id: string, label: string): LoadColmapMsg {
+  return {
+    type: "loadColmap", id, label, format, urls,
+    ...(imageBaseUrl ? { imageBaseUrl } : {}),
+    ...(imageUrls ? { imageUrls } : {}),
+  };
 }
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
@@ -108,6 +117,22 @@ function portableUri(source: string | undefined, fallbackName: string): { uri: s
   return { uri: name, name };
 }
 
+/** The fields of ``value`` that are not as in ``standard``, group by group: the rest is left out. */
+function changed<T extends object>(value: T, standard: object): Partial<T> {
+  const out: Record<string, unknown> = {};
+  for (const [key, base] of Object.entries(standard)) {
+    const v = (value as Record<string, unknown>)[key];
+    if (v === undefined) continue;
+    if (base !== null && typeof base === "object") {
+      const group = changed(v as object, base);
+      if (Object.keys(group).length > 0) out[key] = group;
+    } else if (v !== base) {
+      out[key] = typeof v === "number" ? round(v) : v;
+    }
+  }
+  return out as Partial<T>;
+}
+
 /** Build a clean, human-readable `scene.json` manifest reproducing the current scene. */
 export function buildSceneManifest(
   snapshot: ViewerSnapshot,
@@ -116,6 +141,8 @@ export function buildSceneManifest(
   const out: HostToWebview[] = [];
   const cfg = snapshot.config;
   const hasSequence = snapshot.items.some((i) => i.frameCount > 0);
+  // Linked, the longest sequence has the frame of them all: a shorter one may be held at its last.
+  const clock = cfg.linkTimelines ? [...snapshot.items].sort((a, b) => b.frameCount - a.frameCount)[0] : undefined;
 
   out.push({
     type: "configure",
@@ -124,18 +151,11 @@ export function buildSceneManifest(
     show: { ...cfg.show },
     ambient: round(cfg.ambient ?? 0.6),
     toneMapping: cfg.toneMapping,
-    ...(cfg.environment && cfg.environment !== "room"
-      ? {
-          environment: (ENVIRONMENT_PRESETS as readonly string[]).includes(cfg.environment)
-            ? cfg.environment
-            : portableUri(cfg.environment, "environment.hdr").uri,
-        }
-      : {}),
-    ...(cfg.envRotation ? { envRotation: round(cfg.envRotation) } : {}),
     upright: cfg.upright,
     splatMode: cfg.splatMode,
     ...(hasSequence && cfg.playbackFps !== undefined ? { playbackFps: cfg.playbackFps } : {}),
     ...(hasSequence && cfg.playbackMode && cfg.playbackMode !== "loop" ? { playbackMode: cfg.playbackMode } : {}),
+    ...changed(cfg, CONFIG_DEFAULTS),
   });
 
   out.push({
@@ -144,7 +164,13 @@ export function buildSceneManifest(
     target: roundVec3(snapshot.camera.target),
   });
 
+  /** What places the items in the panes of a split, once all are added. */
+  const after: HostToWebview[] = [];
+  const placed = (item: ItemState) => item.panes !== undefined && item.panes.length < MAX_PANES;
   for (const item of snapshot.items) {
+    if (item.type !== "environment" && placed(item)) {
+      after.push({ type: "setItemPanes", id: item.id, panes: item.panes! });
+    }
     const meta = sourcesById.get(item.id);
     if (item.type === "light" && item.light) {
       const isDir = item.light.kind === "directional";
@@ -167,7 +193,21 @@ export function buildSceneManifest(
       continue;
     }
 
-    if (item.type === "reconstruction") {
+    if (item.type === "environment" && item.environment) {
+      const { source, name, rotation } = item.environment;
+      out.push({
+        type: "addEnvironment",
+        id: item.id,
+        label: item.label,
+        source: isEnvironmentPreset(source) ? source : portableUri(source, name ?? "environment.hdr").uri,
+        ...(rotation ? { rotation: round(rotation) } : {}),
+      });
+      continue;
+    }
+
+    if (item.type === "reconstruction" && meta?.model) {
+      out.push(modelMessage(meta.model, item.id, item.label));
+    } else if (item.type === "reconstruction") {
       const base = meta?.source && /^https?:\/\//i.test(meta.source)
         ? (meta.source.endsWith("/") ? meta.source : `${meta.source}/`)
         : "sparse/0/";
@@ -190,12 +230,13 @@ export function buildSceneManifest(
         id: item.id,
         label: item.label,
         grouping: "temporal",
-        members: frames.map((f, idx) => {
+        members: frames.map((f, idx): AddItem => {
+          if (f.model) return modelMessage(f.model, f.id, f.label);
           const { uri, name } = portableUri(f.source, f.label || `frame_${idx}.ply`);
           return { type: "addAsset", id: f.id, label: f.label, asset: { uri, name } };
         }),
       });
-      if (item.frame > 0) {
+      if (item.frame > 0 && (!clock || item === clock)) {
         out.push({ type: "setFrame", id: item.id, frame: item.frame });
       }
       if (item.playing) {
@@ -225,13 +266,38 @@ export function buildSceneManifest(
         ...(item.material.wrap > 0 ? { wrap: round(item.material.wrap) } : {}),
       });
     }
+    const appearance = changed(item.appearance ?? {}, APPEARANCE_DEFAULTS);
+    if (Object.keys(appearance).length > 0) {
+      out.push({ type: "setAppearance", id: item.id, ...appearance });
+    }
     if (item.physics) {
       const defaultMode = item.type === "physics" ? "dynamic" : "off";
       if (item.physics.mode !== defaultMode) {
         out.push({ type: "setPhysicsMode", id: item.id, mode: item.physics.mode });
       }
+      const { strength, shatterSpeed, shape } = item.physics;
+      const params = {
+        ...(strength !== undefined && strength !== PHYSICS_DEFAULTS.strength ? { strength: round(strength) } : {}),
+        ...(shatterSpeed != null ? { shatterSpeed: round(shatterSpeed) } : {}),
+        ...(shape ? { shape } : {}),
+      };
+      if (Object.keys(params).length > 0) out.push({ type: "setPhysics", id: item.id, ...params });
     }
   }
+
+  // Each environment added was put in use, everywhere, in its turn: say which ones are, and where.
+  const environments = snapshot.items.filter((i) => i.type === "environment");
+  const last = environments[environments.length - 1];
+  if (environments.some((i) => placed(i) || i.visible !== (i === last))) {
+    const inPanes = (i: ItemState) => after.push({ type: "setItemPanes", id: i.id, panes: i.panes ?? [1, 2, 3, 4] });
+    // The last one first: in use, it would lose the panes the others take.
+    for (const item of environments.filter((i) => !i.visible && (placed(i) || i === last)).reverse()) {
+      if (placed(item)) inPanes(item);
+      after.push({ type: "setItemVisible", id: item.id, visible: false });
+    }
+    environments.filter((i) => i.visible).forEach(inPanes); // last: each takes its panes back
+  }
+  out.push(...after);
 
   if (snapshot.physics?.running) {
     out.push({ type: "physics", action: "play" });

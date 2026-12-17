@@ -7,5 +7,6 @@ export * from "./shared/hostBridge";
 export * from "./shared/naming";
 export * from "./shared/uriList";
 export * from "./shared/manifest";
+export * from "./shared/configDefaults";
 export { parseManifest } from "./embed/items";
 export * from "./colmap";

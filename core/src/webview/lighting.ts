@@ -308,11 +308,21 @@ export class SceneLighting {
     this.envOn.value = 1;
   }
 
-  /** Sync every LightLayer's marker, three.js Point/DirectionalLight, and the splat shader's uniforms. */
-  update(layers: readonly LightLayer[], center: THREE.Vector3, live: boolean): void {
+  /** Sync every LightLayer's marker, three.js Point/DirectionalLight, and the splat shader's uniforms,
+   *  for a pane the lights `here` are in. */
+  update(layers: readonly LightLayer[], center: THREE.Vector3, live: boolean, here: (light: LightLayer) => boolean = () => true): void {
     let active = 0;
     for (const light of layers) {
-      light.showMarker(live);
+      light.showMarker(live && here(light));
+      if (light.visible && !here(light)) {
+        // At no strength rather than off: another set of lights would have three build every lit
+        // mesh's shader again, each pane of each frame.
+        const sun = light.settings.kind === "directional";
+        light.directionalLight.visible = sun;
+        light.pointLight.visible = !sun;
+        light.directionalLight.intensity = light.pointLight.intensity = 0;
+        continue;
+      }
       if (!light.visible || active >= MAX_LIGHTS) {
         light.pointLight.visible = false;
         light.directionalLight.visible = false;
@@ -350,7 +360,7 @@ export class SceneLighting {
     }
   }
 
-  /** Point each slot at its light's shadow map. `layers` as given to `update`, after the maps are drawn. */
+  /** Point each slot at its light's shadow map, after the maps are drawn. `layers`: those of `update` in the pane. */
   bindShadows(layers: readonly LightLayer[]): void {
     const shining = layers.filter((l) => l.visible).slice(0, MAX_LIGHTS);
     const total = this._ambient + (this._studio ? STUDIO_SHARE : 0) + shining.reduce((sum, l) => sum + l.settings.intensity, 0);

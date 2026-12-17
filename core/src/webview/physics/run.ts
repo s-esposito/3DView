@@ -337,19 +337,20 @@ export class PhysicsRun {
     this.changed();
   }
 
-  /** A shot along a world-space ray: knocks out the first chunk it meets (of any object).
-   *  Whether it hit one. */
-  async shoot(ray: THREE.Ray): Promise<boolean> {
+  /** A shot along a world-space ray: knocks out the first chunk it meets, of any object in
+   *  ``among``. Whether it hit one. */
+  async shoot(ray: THREE.Ray, among = this.runtime?.runs): Promise<boolean> {
     const sim = await this.prepared();
-    const hit = sim.world.shoot(...this.toWorldFrame(ray)) !== null;
+    const hit = sim.world.shoot(...this.toWorldFrame(ray), { among: (s) => !!among?.some((run) => run.sim === s) }) !== null;
     if (hit) this.start();
     return hit;
   }
 
-  /** A blast where a world-space ray first meets a chunk (of any object). Whether it hit one. */
-  async blast(ray: THREE.Ray): Promise<boolean> {
+  /** A blast where a world-space ray first meets a chunk, of any object in ``among``. Whether it
+   *  hit one. */
+  async blast(ray: THREE.Ray, among = this.runtime?.runs): Promise<boolean> {
     const sim = await this.prepared();
-    const hit = sim.world.cast(...this.toWorldFrame(ray));
+    const hit = sim.world.cast(...this.toWorldFrame(ray), undefined, (s) => !!among?.some((run) => run.sim === s));
     if (!hit) return false;
     hit.sim.explode(hit.point, { radius: 0.3 });
     this.start();

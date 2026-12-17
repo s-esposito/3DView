@@ -5,7 +5,9 @@
 // local +Z showing the travel direction for directional/sun lights). Hidden in captures or
 // when `show.lightMarkers` is off.
 import * as THREE from "three";
+import { renderGroup, uniform } from "three/tsl";
 import type { Bounds, LightKind, LightParams } from "../shared/messages";
+import { hexColor } from "./config";
 import type { AssetOptions, SceneLayer } from "./sceneLayer";
 
 /** A light's parameters, every one set (messages.ts LightParams, the colour as 0xRRGGBB). */
@@ -24,6 +26,16 @@ export function mergeLight(base: LightSettings, params: LightParams): LightSetti
   const { color, ...rest } = params;
   const defined = Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined));
   return { ...base, ...defined, ...(color !== undefined && { color: new THREE.Color(color).getHex() }) };
+}
+
+/** The other way: the settings as the API gives them, without those at their default. */
+export function lightFields({ kind, color, intensity, castShadow }: LightSettings): LightParams & { color: string; intensity: number } {
+  return {
+    ...(kind !== "point" && { kind }),
+    color: hexColor(color),
+    intensity,
+    ...(castShadow && { castShadow }),
+  };
 }
 
 const _origin = new THREE.Vector3();
@@ -77,6 +89,13 @@ export class LightLayer implements SceneLayer {
     this.directionalTarget.position.set(0, 0, 1);
     this.directionalLight.target = this.directionalTarget;
     this.directionalLight.visible = false;
+    // three's own colour uniform is brought up to date once per browser frame, so it would give every
+    // pane of a split view the first one's: this one is, every render.
+    for (const light of [this.pointLight, this.directionalLight] as (THREE.Light & { colorNode?: unknown })[]) {
+      light.colorNode = uniform(new THREE.Color())
+        .setGroup(renderGroup)
+        .onRenderUpdate((_frame, { value }) => void value.copy(light.color).multiplyScalar(light.intensity));
+    }
 
     this.object.add(this.markerGroup, this.pointLight, this.directionalLight, this.directionalTarget);
     this.set({});

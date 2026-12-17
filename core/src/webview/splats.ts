@@ -543,10 +543,8 @@ function buildSplatEllipsoids(cloud: SplatCloud): THREE.InstancedMesh {
   const indices = selectEllipsoids(unpacked);
   const n = indices.length;
   const geometry = ellipsoidGeometry(ellipsoidDetail(n));
-  // Lambert, not Standard: at this instance count the cost that matters is per-
-  // fragment shading, and a PBR BRDF + environment IBL buys nothing on matte
-  // single-color blobs. Diffuse-only from the scene's hemisphere + key light.
-  const material = new THREE.MeshLambertMaterial();
+  // Matte, but Standard rather than Lambert, which no environment lights: the ambient light is one.
+  const material = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
   const mesh = new THREE.InstancedMesh(geometry, material, n);
   mesh.instanceMatrix.setUsage(THREE.StaticDrawUsage); // built once, never animated
 

@@ -203,12 +203,27 @@ function makeColmapFiles() {
   };
 }
 
+/** A small equirectangular .hdr (flat RGBE): a sky gradient with one bright, off-centre sun. */
+function environmentHdr(width = 64, height = 32) {
+  const head = Buffer.from(`#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y ${height} +X ${width}\n`, "latin1");
+  const body = Buffer.alloc(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const sun = Math.hypot(x - 14, y - 8) < 3;
+      const up = 1 - y / height;
+      body.set(sun ? [255, 220, 160, 133] : [60 + 60 * up, 90 + 60 * up, 100 + 150 * up, 128], (y * width + x) * 4);
+    }
+  }
+  return Buffer.concat([head, body]);
+}
+
 function buildFixtures() {
   const colmap = makeColmapFiles();
   return new Map([
     ["/fixtures/sphere.gltf", { body: makeSphereGltf(), type: "model/gltf+json" }],
     ["/fixtures/lambert-sphere.gltf", { body: makeSphereGltf({ color: [1, 1, 1, 1], metallic: 0, roughness: 1 }), type: "model/gltf+json" }],
     ["/fixtures/metal-sphere.gltf", { body: makeSphereGltf({ color: [0.9, 0.9, 0.9, 1], metallic: 1, roughness: 0.1 }), type: "model/gltf+json" }],
+    ["/fixtures/env.hdr", { body: environmentHdr(), type: "application/octet-stream" }],
     ["/fixtures/plain.ply", { body: makeSplatPly({ material: false }), type: "application/octet-stream" }],
     ["/fixtures/material.ply", { body: makeSplatPly({ material: true }), type: "application/octet-stream" }],
     ["/fixtures/scene.json", {
@@ -243,6 +258,16 @@ const BASE_CONFIG = {
 };
 
 function buildScenes(baseUrl) {
+  // No view given: the first content, not the environment, is what the camera is fitted to.
+  const environmentScene = (environment) => ({
+    waitIds: ["mesh-1", "mat-1"],
+    messages: [
+      { type: "configure", ...BASE_CONFIG, show: { ...BASE_CONFIG.show, studio: false, skybox: true }, environment, envRotation: 120 },
+      { type: "addAsset", id: "mesh-1", label: "metal.gltf", asset: { uri: `${baseUrl}/fixtures/metal-sphere.gltf`, name: "metal-sphere.gltf" } },
+      { type: "addAsset", id: "mat-1", label: "metal.ply", asset: { uri: `${baseUrl}/fixtures/metal-splat.ply`, name: "metal-splat.ply" } },
+      { type: "setTransform", id: "mat-1", matrix: [0.5,0,0,1.3, 0,0.5,0,0, 0,0,0.5,0, 0,0,0,1] },
+    ],
+  });
   return {
     mesh: {
       waitIds: ["mesh-1"],
@@ -312,6 +337,22 @@ function buildScenes(baseUrl) {
         { type: "setTransform", id: "floor-1", matrix: [2.4,0,0,0.4, 0,0.04,0,1, 0,0,2.4,0, 0,0,0,1] },
         { type: "setTransform", id: "mat-1", matrix: [0.5,0,0,-0.9, 0,0.5,0,0, 0,0,0.5,0, 0,0,0,1] },
         { type: "setTransform", id: "splat-1", matrix: [0.5,0,0,0.6, 0,0.5,0,0.35, 0,0,0.5,0.1, 0,0,0,1] },
+      ],
+    },
+    // The environment map, set through `configure`: reflections on a metal mesh and splats, and the skybox.
+    environment: environmentScene("sunset"),
+    "environment-hdr": environmentScene(`${baseUrl}/fixtures/env.hdr`),
+    // Four panes: a mesh and splats in some of them, a light and an environment in one each.
+    split: {
+      waitIds: ["mesh-1", "mat-1", "splat-1", "key-1", "dusk-1"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG, split: 4 },
+        { type: "setView", position: [0, -0.4, -3.4], target: [0, 0, 0] },
+        { type: "addLight", id: "key-1", label: "Key", position: [-1.8, -1.4, -2.2], color: "#ffffff", intensity: 2.2, panes: [2] },
+        { type: "addEnvironment", id: "dusk-1", label: "Dusk", source: "sunset", panes: [4] },
+        { type: "addAsset", id: "mesh-1", label: "metal", asset: { uri: `${baseUrl}/fixtures/metal-sphere.gltf`, name: "metal-sphere.gltf" }, panes: [1, 4] },
+        { type: "addAsset", id: "mat-1", label: "material.ply", asset: { uri: `${baseUrl}/fixtures/material.ply`, name: "material.ply" }, panes: [2] },
+        { type: "addAsset", id: "splat-1", label: "plain.ply", asset: { uri: `${baseUrl}/fixtures/plain.ply`, name: "plain.ply" }, panes: [3] },
       ],
     },
     "pair-studio-off": {
@@ -568,6 +609,184 @@ window.runProgressTest = (embedSrc, slowUrl) => new Promise((resolve, reject) =>
   frame.src = embedSrc;
   document.body.appendChild(frame);
 });
+// The API 3 additions through the SDK (dist/embed.js), then the same scene again from its manifest.
+window.runApi3 = (base, gpu) => {
+  let step = "start";
+  return Promise.race([
+    api3(base, gpu, (name) => (step = name)),
+    new Promise((_, reject) => setTimeout(() => reject(new Error("API 3 timeout at: " + step)), 60000)),
+  ]);
+};
+const api3 = async (base, gpu, at) => {
+  document.querySelector("iframe")?.remove();
+  await new Promise((resolve, reject) => {
+    const script = Object.assign(document.createElement("script"), { src: base + "/dist/embed.js", onload: resolve, onerror: reject });
+    document.head.append(script);
+  });
+  const box = document.body.appendChild(document.createElement("div"));
+  box.style.cssText = "width:${VIEWPORT.width}px;height:${VIEWPORT.height}px";
+  const src = base + "/embed.html?gpu=" + gpu;
+  const expect = (what, got, want) => {
+    if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(what + ": " + JSON.stringify(got) + ", expected " + JSON.stringify(want));
+  };
+  const fails = (what, promise, text) => promise.then(
+    () => { throw new Error(what + " did not reject"); },
+    (err) => { if (!err.message.includes(text)) throw new Error(what + ": " + err.message); });
+  const loaded = (viewer, ids) => new Promise((resolve) => {
+    const left = new Set(ids);
+    viewer.on("itemLoaded", (e) => { left.delete(e.id); if (left.size === 0) resolve(); });
+  });
+
+  const look = {
+    adaptivePointSize: false, camera: { fov: 40, roll: 10 },
+    physics: { gravity: 1.62, unit: 2, floor: false, speed: 0.5, follow: false },
+  };
+  const want = {
+    adaptivePointSize: false,
+    camera: { fov: 40, roll: 10, projection: "perspective" },
+    physics: { gravity: 1.62, unit: 2, floor: false, speed: 0.5, follow: false },
+  };
+  const lookOf = (state) => Object.fromEntries(Object.keys(want).map((k) => [k, state.config[k]]));
+  const viewer = await ThreeDView.mount(box, { src, config: look });
+  expect("apiVersion", viewer.apiVersion, 3);
+  expect("config at startup", lookOf(await viewer.getState()), want);
+
+  at("load");
+  // Placed and put in the physics while still loading.
+  const there = loaded(viewer, ["model", "ball"]);
+  const moved = [1,0,0,0.5, 0,1,0,0, 0,0,1,0, 0,0,0,1];
+  viewer.send({ type: "loadColmap", id: "model", label: "model", format: "txt", urls: {
+    cameras: base + "/fixtures/colmap/cameras.txt", images: base + "/fixtures/colmap/images.txt", points3d: base + "/fixtures/colmap/points3D.txt" } });
+  viewer.setTransform("model", moved);
+  viewer.setItemLabel("model", "Moved");
+  viewer.setAppearance("model", { pointSize: 4, frustumScale: 0.3, frustumLineWidth: 99, frustumColor: "red", trackTrail: 5 });
+  viewer.send({ type: "addAsset", id: "ball", label: "ball", asset: { uri: base + "/fixtures/sphere.gltf", name: "sphere.gltf" } });
+  viewer.setPhysicsMode("ball", "dynamic");
+  viewer.setPhysics("ball", { shape: true });
+  await there;
+  const item = (state, id) => state.items.find((i) => i.id === id);
+  const check = (what, state) => {
+    expect(what + " config", lookOf(state), want);
+    expect(what + " transform", item(state, "model").matrix, moved);
+    expect(what + " label", item(state, "model").label, "Moved");
+    expect(what + " appearance", item(state, "model").appearance, { pointSize: 4, frustumScale: 0.3, frustumLineWidth: 20, frustumColor: "#ff0000" });
+    expect(what + " appearance of a mesh", item(state, "ball").appearance, undefined);
+    expect(what + " physics", [item(state, "ball").physics.mode, item(state, "ball").physics.shape], ["dynamic", true]);
+  };
+  const first = await viewer.getState();
+  check("loaded", first);
+
+  at("manifest");
+
+  // Environments: one in use at a time; the short form changes that one, or comes and goes by itself.
+  at("environments");
+  const envs = async () => {
+    const { items, config } = await viewer.getState();
+    return [...items.filter((i) => i.environment).map((i) => [i.id, i.visible, i.environment.rotation]), config.environment.split("/").pop(), config.envRotation];
+  };
+  const told = [];
+  viewer.on("itemAdded", (e) => told.push(e.id));
+  viewer.configure({ environment: "sunset", envRotation: 400 });
+  expect("short form", await envs(), [["environment", true, 40], "sunset", 40]);
+  viewer.configure({ environment: "room", envRotation: 0 });
+  expect("short form taken back", await envs(), ["room", 0]);
+  expect("not an item the page added", told, []);
+  const sky = loaded(viewer, ["sky"]);
+  viewer.addEnvironment("sky", { source: base + "/fixtures/env.hdr", rotation: 90 });
+  await sky;
+  viewer.addEnvironment("day", { source: "outdoor" });
+  expect("the last added", await envs(), [["sky", false, 90], ["day", true, 0], "outdoor", 0]);
+  viewer.setItemVisible("sky", true);
+  expect("the one shown", await envs(), [["sky", true, 90], ["day", false, 0], "env.hdr", 90]);
+  const bad = new Promise((resolve) => viewer.on("itemFailed", resolve));
+  viewer.addEnvironment("gone", { source: base + "/fixtures/scene.json" });
+  expect("a file that is no environment", (await bad).id, "gone");
+  expect("after it failed", await envs(), [["sky", true, 90], ["day", false, 0], "env.hdr", 90]);
+  viewer.setEnvironment("sky", { source: base + "/fixtures/scene.json" });
+  expect("a bad file asked for", (await envs())[2], "scene.json");
+  await new Promise((r) => setTimeout(r, 1000));
+  expect("what it had is back", (await envs())[2], "env.hdr");
+  viewer.configure((await viewer.getState()).config);
+  expect("the state's own config", await envs(), [["sky", true, 90], ["day", false, 0], "env.hdr", 90]);
+
+  // A split view: an item may start in some panes; an environment there leaves the others theirs.
+  at("split");
+  const panesIn = (state) => state.items.filter((i) => i.visible).map((i) => [i.id, i.panes]).sort();
+  const panes = async () => panesIn(await viewer.getState());
+  viewer.configure({ split: 2, linkTimelines: true });
+  viewer.addEnvironment("dusk", { source: "sunset", panes: [2] });
+  viewer.setItemPanes("ball", [1]);
+  const split = [["ball", [1]], ["dusk", [2]], ["model", [1, 2, 3, 4]], ["sky", [1, 3, 4]]];
+  expect("panes", await panes(), split);
+  expect("added to a pane", await viewer.add({ url: base + "/fixtures/sphere.gltf", id: "extra", panes: [2] }), "extra");
+  expect("its panes", (await panes()).find(([id]) => id === "extra"), ["extra", [2]]);
+  viewer.removeItem("extra");
+
+  viewer.addEnvironment("none", { source: "outdoor", panes: [] });
+  expect("an environment in no pane", await panes(), split);
+  viewer.removeItem("none");
+
+  // What is asked of a sequence while it loads; of two selections, the later one counts.
+  const sequence = viewer.add({ sequence: [base + "/fixtures/sphere.gltf", base + "/fixtures/sphere.gltf"], id: "frames" });
+  viewer.setPlaying("frames", true);
+  viewer.selectItem("frames");
+  viewer.selectItem("ball");
+  await sequence;
+  const then = await viewer.getState();
+  expect("played once loaded", [item(then, "frames").playing, then.selected], [true, "ball"]);
+  viewer.removeItem("frames");
+
+  // Saved while running, and opened again.
+  viewer.physics("play");
+  const manifest = await viewer.exportManifest();
+  const url = URL.createObjectURL(new Blob([JSON.stringify(manifest)], { type: "application/json" }));
+  const again = document.body.appendChild(document.createElement("div"));
+  const copy = await ThreeDView.mount(again, { src, manifest: url });
+  await loaded(copy, ["model", "ball", "sky"]);
+  const second = await copy.getState();
+  expect("reopened environments", second.items.filter((i) => i.environment).map((i) => [i.id, i.visible]), [["sky", true], ["day", false], ["dusk", true]]);
+  expect("reopened split", [second.config.split, second.config.linkTimelines, panesIn(second)], [2, true, split]);
+  check("reopened", second);
+  expect("reopened camera", second.camera.position.map((v) => v.toFixed(3)), first.camera.position.map((v) => v.toFixed(3)));
+  copy.destroy();
+
+  at("view");
+  // The view.
+  viewer.setStandardView("top");
+  const top = (await viewer.getState()).camera;
+  const d = top.position.map((v, i) => v - top.target[i]);
+  if (!(Math.abs(d[0]) < 1e-2 * Math.abs(d[1]) && Math.abs(d[2]) < 1e-2 * Math.abs(d[1]) && d[1] < 0)) throw new Error("top view: " + d);
+  viewer.resetView("ball");
+  const near = (await viewer.getState()).camera;
+  viewer.resetView();
+  const home = (await viewer.getState()).camera;
+  if (JSON.stringify(near) === JSON.stringify(home)) throw new Error("resetView(id) is the home view");
+  viewer.physics("restoreAll");
+  viewer.setAppearance("model", { frustumScale: null });
+  expect("measured frustums", item(await viewer.getState(), "model").appearance.frustumScale, null);
+
+  at("physics");
+  // Physics on one item.
+  viewer.physics("drop", { id: "ball", height: 1 });
+  await new Promise((r) => setTimeout(r, 1500));
+  expect("dropped", (await viewer.getState()).physics, { running: true });
+  viewer.physics("reset", { id: "ball" });
+  viewer.physics("pause");
+
+  at("video");
+  // The video: rendered, refused, cancelled.
+  let seen = 0;
+  const options = { framesPerCamera: 2, scale: 0.25 };
+  const video = await viewer.renderVideo("model", options, (frame) => (seen = frame));
+  if (!video.data.startsWith("data:video/") || !video.extension || seen < 2) throw new Error("video: " + video.extension + ", " + seen + " frames");
+  at("refused and cancelled videos");
+  await fails("video of a mesh", viewer.renderVideo("ball"), "not a reconstruction");
+  const stopped = viewer.renderVideo("model", { framesPerCamera: 50 }, (frame) => { if (frame === 1) viewer.cancelVideo(); });
+  await fails("second video at once", viewer.renderVideo("model"), "already rendering");
+  await fails("cancelled video", stopped, "cancelled");
+  viewer.destroy();
+  return { frames: seen, extension: video.extension, sources: manifest.sources.length };
+};
 </script>
 </body>
 </html>`;
@@ -925,6 +1144,16 @@ async function main() {
         throw new Error("Expected progress bar to hide after load completed");
       }
       console.log(`PASS progress bar (${prog.seen.length} samples, e.g. "${determinate[0].text}", hidden after load)`);
+
+      // 4. API 3: settings, messages sent while items load, physics, video and manifest, through the SDK
+      const apiRes = await chrome.send("Runtime.evaluate", {
+        expression: `window.runApi3(${JSON.stringify(baseUrl)}, ${JSON.stringify(opts.gpu)})`,
+        awaitPromise: true,
+        returnByValue: true,
+      });
+      if (apiRes.exceptionDetails) throw new Error(apiRes.exceptionDetails.exception?.description || "API 3 test failed");
+      const api = apiRes.result.value;
+      console.log(`PASS API 3 through the SDK, environments (${api.sources} manifest messages reopened, ${api.frames}-frame ${api.extension})`);
       return;
     }
 

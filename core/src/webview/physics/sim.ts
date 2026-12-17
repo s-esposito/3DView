@@ -187,18 +187,31 @@ export class World {
     return null;
   }
 
-  /** The first chunk along ``dir`` (unit) from ``origin``, within ``range`` m. */
-  cast(origin: V3, dir: V3, range = 100): ChunkHit | null {
-    const hit = this.box3d.castRayClosest(v3(origin), v3(dir.map((d) => (d * range) / this.unit)));
-    const owner = hit.hit ? this.owner(hit.bodyUserData) : null;
-    return owner && { ...owner, point: [hit.point.x, hit.point.y, hit.point.z] };
+  /** The first chunk along ``dir`` (unit) from ``origin``, within ``range`` m, of the objects
+   *  ``among`` accepts (the ray passes the others: box3d's has no filter, so it starts again a
+   *  little past each hit on one). */
+  cast(origin: V3, dir: V3, range = 100, among: (sim: Sim) => boolean = () => true): ChunkHit | null {
+    const along = (from: V3, d: number) => from.map((x, i) => x + dir[i] * d) as V3;
+    const step = 0.02 / this.unit;
+    for (let gone = 0, end = range / this.unit; gone < end; ) {
+      const from = along(origin, gone);
+      const hit = this.box3d.castRayClosest(v3(from), v3(dir.map((d) => d * (end - gone))));
+      const owner = hit.hit ? this.owner(hit.bodyUserData) : null;
+      if (!owner) return null;
+      const point: V3 = [hit.point.x, hit.point.y, hit.point.z];
+      if (among(owner.sim)) return { ...owner, point };
+      gone += Math.hypot(...point.map((x, i) => x - from[i])) + step;
+    }
+    return null;
   }
 
   /** A shot along ``dir`` (unit) from ``origin``: the chunk it meets first, of whichever object,
    *  is knocked out and kicked (Sim.knockOut) to ``speed`` m/s, the welds within ``radius`` m
-   *  broken. What it hit. */
-  shoot(origin: V3, dir: V3, { speed = 6, radius = 0.1, range = 100 } = {}): ChunkHit | null {
-    const hit = this.cast(origin, dir, range);
+   *  broken. What it hit. ``range``, ``among``: cast's. */
+  shoot(origin: V3, dir: V3, { speed = 6, radius = 0.1, range = 100, among }: {
+    speed?: number; radius?: number; range?: number; among?: (sim: Sim) => boolean;
+  } = {}): ChunkHit | null {
+    const hit = this.cast(origin, dir, range, among);
     hit?.sim.knockOut(hit.chunk, hit.point, dir, speed / this.unit, radius / this.unit);
     return hit;
   }

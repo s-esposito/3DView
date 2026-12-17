@@ -283,7 +283,7 @@ export class AssetLayer implements FrameSource {
   }
 
   /**
-   * Apply the scene-wide asset options. Geometry is rebuilt only for the three that
+   * Apply this asset's options. Geometry is rebuilt only for the three that
    * change which primitives exist or where they are — the 3DGS render mode, track
    * density and track smoothing — and each rebuilds from data this layer already
    * holds, so nothing is re-decoded. Trail length, opacity and thickness are applied
@@ -510,7 +510,7 @@ function collectShadingPairs(object: THREE.Object3D): ShadingPair[] {
  * shows GLB/PBR albedo exactly; carries over transparency/cutout and sidedness.
  */
 function toUnlit(mat: THREE.Material): THREE.MeshBasicMaterial {
-  // Any lit mesh material (Standard/Physical/Phong/Lambert) carries .map and .color.
+  // Any lit mesh material (Standard/Physical) carries .map and .color.
   const m = mat as THREE.MeshStandardMaterial;
   return new THREE.MeshBasicMaterial({
     map: m.map,
@@ -540,6 +540,20 @@ interface LoadedAsset {
 /** Reports structured loading progress (phase + optional 0..1 fraction + byte detail). */
 type Progress = ProgressCallback;
 
+/** An .obj's meshes in the PBR material: OBJLoader's own, Phong, takes no light from an environment. */
+function matte(group: THREE.Group): THREE.Group {
+  const standard = (m: THREE.Material) => {
+    if (!("isMeshPhongMaterial" in m)) return m; // lines, points
+    const { color, vertexColors, flatShading } = m as THREE.MeshPhongMaterial;
+    return new THREE.MeshStandardMaterial({ color, vertexColors, flatShading, roughness: 1, metalness: 0 });
+  };
+  group.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (mesh.isMesh) mesh.material = Array.isArray(mesh.material) ? mesh.material.map(standard) : standard(mesh.material);
+  });
+  return group;
+}
+
 const gltfLoader = new GLTFLoader();
 const objLoader = new OBJLoader();
 const plyLoader = new PLYLoader();
@@ -557,7 +571,7 @@ function loadAsset(
     case "gltf":
       return load(gltfLoader, uri, onProgress).then((gltf) => finalize(gltf.scene));
     case "obj":
-      return load(objLoader, uri, onProgress).then((group) => finalize(group));
+      return load(objLoader, uri, onProgress).then((group) => finalize(matte(group)));
     case "ply":
       return loadPly(uri, name, opts.splatMode, fallbackColor, onProgress);
     case "splat":

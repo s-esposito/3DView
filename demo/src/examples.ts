@@ -1,7 +1,7 @@
 // Built-in showcase examples for the standalone GitHub Pages demo ONLY (never loaded in
 // VS Code, PyCharm, or embed.html iframes). Renders a top-left frosted-glass pill + dropdown
 // matching the viewer's own theme tokens, and wires `?example=<id>` shareable links.
-import { parseManifest, type HostToWebview } from "@3dview/core";
+import { CONFIG_DEFAULTS, parseManifest, type HostToWebview } from "@3dview/core";
 
 export interface DemoExample {
   readonly id: string;
@@ -42,6 +42,12 @@ export const DEMO_EXAMPLES: readonly DemoExample[] = [
     title: "Damaged Helmet (HDRI)",
     tag: "PBR Mesh · .hdr Skybox · Sun · 5 MB",
     manifest: `${BUCKET}/helmet/scene.json`,
+  },
+  {
+    id: "skies",
+    title: "Helmet, Four Skies",
+    tag: "Split view · 4 environments · 5 MB",
+    manifest: `${BUCKET}/skies/scene.json`,
   },
 ];
 
@@ -106,6 +112,7 @@ const RESET_CONFIG: HostToWebview = {
   splatMode: "splatting",
   playbackFps: 10,
   playbackMode: "loop",
+  ...CONFIG_DEFAULTS,
 };
 
 export function createExamplesController(send: (msg: HostToWebview) => void): ExamplesController {
@@ -260,7 +267,8 @@ export function createExamplesController(send: (msg: HostToWebview) => void): Ex
           m.type === "addAsset" ||
           m.type === "loadColmap" ||
           m.type === "addGroup" ||
-          m.type === "addLight"
+          m.type === "addLight" ||
+          m.type === "addEnvironment"
         ) {
           activeIds.add(m.id);
         }
