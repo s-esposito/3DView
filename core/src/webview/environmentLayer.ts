@@ -53,6 +53,10 @@ export class EnvironmentLayer implements SceneLayer {
   loaded?: EnvironmentSettings;
   /** Loads begun: one that is no longer the last is dropped. */
   loads = 0;
+  /** Added by `configure`'s short form: the host is not told of it. */
+  quiet = false;
+  /** Puts those it replaced when it was added back in use; until it has loaded. */
+  replaced?: () => void;
 
   constructor(readonly id: string, label: string | undefined, public settings: EnvironmentSettings) {
     this.label = label ?? environmentName(settings);

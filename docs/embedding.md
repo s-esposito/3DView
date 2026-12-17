@@ -480,10 +480,12 @@ the built-in `room`. It has no place in the scene: `setTransform` does nothing t
 | `name` | from the URL | the file's name, where the URL does not tell it (a `blob:` URL) |
 | `rotation` | `0` | turn about the vertical axis, in degrees |
 
-`itemLoaded` comes once it lights the scene; until then, the scene has the `room`. `label` is optional.
+`itemLoaded` comes once it lights the scene; until then, the scene has the `room`. If it
+cannot be loaded, `itemFailed` comes and the one it replaced is in use again. `label` is optional.
 
 [`configure`](#configure)'s `environment` and `envRotation` are its short form. They change the one in
 use (in the first pane), or add one with the id `environment`, which `"room"` with no rotation removes again.
+For that one, no `itemAdded`, `itemLoaded`, `itemFailed` or `removed` is sent: the page did not add an item.
 
 #### `setEnvironment`
 

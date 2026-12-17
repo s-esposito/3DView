@@ -170,6 +170,8 @@ test("the panes of a split are saved, and the environment of each", () => {
   assert.deepEqual(saved(item("a", { panes: [1] }), item("b", { visible: false })), [shown("b", false), panes("a", [1])]);
   assert.deepEqual(saved(item("a", {}), item("b", { visible: false, panes: [2] })), [panes("b", [2]), shown("b", false), panes("a", [1, 2, 3, 4])]);
   assert.deepEqual(saved(item("a", { visible: false, panes: [2] }), item("b", {})), [panes("a", [2]), shown("a", false), panes("b", [1, 2, 3, 4])]);
+  // Both out of use: the last one first, or "a" would take its pane 2.
+  assert.deepEqual(saved(item("a", { visible: false, panes: [2] }), item("b", { visible: false })), [shown("b", false), panes("a", [2]), shown("a", false)]);
 });
 
 test("a COLMAP model fetched from URLs is asked for again as it was", () => {

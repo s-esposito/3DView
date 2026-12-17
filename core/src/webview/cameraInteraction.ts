@@ -58,6 +58,8 @@ export class CameraInteraction {
   private hovered?: CameraHit;
   private selected?: CameraHit;
   private povActive = false;
+  /** The field of view before the POV, to go back to. */
+  private freeFov = DEFAULT_FOV;
 
   constructor(private readonly deps: InteractionDeps) {
     this.raycaster.params.Line2 = { threshold: FRUSTUM_PICK_MARGIN_PX };
@@ -85,7 +87,7 @@ export class CameraInteraction {
     el.addEventListener("pointermove", (e) => this.onPointerMove(e));
   }
 
-  /** Leave point-of-view mode (the Viewer re-fits the global view afterwards). */
+  /** Leave point-of-view mode, if in it (the Viewer then moves the camera). */
   exitPov(): void {
     this.deselect();
   }
@@ -203,7 +205,7 @@ export class CameraInteraction {
   private deselect(): void {
     this.clearSelection(); // clear highlight + selection, hide popup, request render
     if (this.povActive) {
-      this.deps.perspCamera.fov = DEFAULT_FOV;
+      this.deps.perspCamera.fov = this.freeFov;
       this.deps.perspCamera.up.set(0, 1, 0);
       this.deps.perspCamera.updateProjectionMatrix();
       this.povActive = false;
@@ -229,6 +231,7 @@ export class CameraInteraction {
     const back = diag * 0.1; // sit a bit behind the lens so the frustum is in view
     const targetDist = diag * 0.15;
 
+    this.freeFov = camera.fov;
     camera.up.copy(up);
     // Behind the camera center, looking along its view direction.
     camera.position.copy(center).addScaledVector(forward, -back);

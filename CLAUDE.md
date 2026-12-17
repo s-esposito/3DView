@@ -484,7 +484,9 @@ therefore go through *that layer's* matrix, never the `root`'s: scene bounds
 `Viewer.whenLoaded`): a COLMAP model or a sequence is in the scene only once fetched, and a body is
 built from loaded content, so a manifest's `setTransform` / `setPhysicsMode` / … arrive too early.
 A new message with an item `id` goes into `ITEM_MESSAGES` (and `CONTENT_MESSAGES` when it needs the
-content). What waits runs just before `itemLoaded`, and is dropped if the item fails or is removed.
+content). What waits runs just before `itemLoaded`, and is dropped if the item fails or is removed. Once one
+waits, later ones for that item do too (order is kept); a held selection or view is dropped when a
+newer one was sent (`LAST_COUNTS`).
 
 **Scene-item flow (multiple reconstructions + assets):** the host assigns each item
 a stable `id` and tracks the list in `panel.ts`. The Scene "+" menu posts
@@ -626,7 +628,8 @@ routinely carries `dense/fused.ply` and friends.
   bounds, gizmo or placement, and do not count as the scene's first item, or one added before the
   content would take its fit-to-view (`contentCount`). `configure.environment` / `envRotation` are the
   short form (`configureEnvironment`): they change the one in use, or add / remove the item called
-  `environment`.
+  `environment`, of which the host gets no events (`EnvironmentLayer.quiet`: it added no item). One whose
+  file cannot be loaded gives its place back to those it replaced.
 - **A split view is one scene drawn several times a frame** (`Viewer.draw`): per pane, viewport +
   scissor, the items in it (`panes`, by id; absent = all four), its lights, shadows and environment. The
   item's own `visible` never changes: `draw` sets `object.visible` for a pane and puts it back. What to

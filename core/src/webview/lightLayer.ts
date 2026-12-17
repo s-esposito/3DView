@@ -7,6 +7,7 @@
 import * as THREE from "three";
 import { renderGroup, uniform } from "three/tsl";
 import type { Bounds, LightKind, LightParams } from "../shared/messages";
+import { hexColor } from "./config";
 import type { AssetOptions, SceneLayer } from "./sceneLayer";
 
 /** A light's parameters, every one set (messages.ts LightParams, the colour as 0xRRGGBB). */
@@ -25,6 +26,16 @@ export function mergeLight(base: LightSettings, params: LightParams): LightSetti
   const { color, ...rest } = params;
   const defined = Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined));
   return { ...base, ...defined, ...(color !== undefined && { color: new THREE.Color(color).getHex() }) };
+}
+
+/** The other way: the settings as the API gives them, without those at their default. */
+export function lightFields({ kind, color, intensity, castShadow }: LightSettings): LightParams & { color: string; intensity: number } {
+  return {
+    ...(kind !== "point" && { kind }),
+    color: hexColor(color),
+    intensity,
+    ...(castShadow && { castShadow }),
+  };
 }
 
 const _origin = new THREE.Vector3();

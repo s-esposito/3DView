@@ -15,7 +15,7 @@ import type {
 import { API_VERSION, isEnvironmentPreset } from "../shared/messages";
 import { buildSceneManifest, type ManifestItemSource } from "../shared/manifest";
 import {
-  expand, inRange, readAppearance, whenNumber, writeAppearance, FULL_INTERACTION, FULL_UI, type InteractionConfig, type UiConfig,
+  expand, hexColor, inRange, readAppearance, whenNumber, writeAppearance, FULL_INTERACTION, FULL_UI, type InteractionConfig, type UiConfig,
 } from "./config";
 import { themeColor } from "./theme";
 import { bakeEnvironment, type BakedEnvironment } from "./environments";
@@ -51,7 +51,7 @@ import { ALL_PANES, gridOf, layout, paneAt, paneNumbers, paneSet, type PaneRect,
 import { PaneEnvironments, SKY_BLUR } from "./paneEnvironments";
 import { fetchBytesWithProgress, type ProgressUpdate } from "./loadingTracker";
 import { MAX_LIGHTS, SceneLighting, threeToneMapping } from "./lighting";
-import { DEFAULT_LIGHT, LightLayer, mergeLight, type LightSettings } from "./lightLayer";
+import { DEFAULT_LIGHT, LightLayer, lightFields, mergeLight, type LightSettings } from "./lightLayer";
 import { HistoryStack } from "./history";
 import { SunShadows } from "./shadows";
 import { SPLAT_RENDER_MODES, sameSplatLayout } from "./splats";
@@ -182,7 +182,7 @@ const FRUSTUM_REACH = 0.16;
 const FRUSTUM_FIELDS = ["frustumScale", "frustumLineWidth", "frustumColor"] as const;
 const TRACK_FIELDS = ["trackTrail", "trackOpacity", "trackDensity", "trackLineWidth", "trackSmoothing"] as const;
 
-/** What renderCameraPath renders. */
+/** What encodeCameraPath renders. */
 export interface CameraPathVideo {
   /** The reconstruction whose cameras the path follows, in image-name order. */
   itemId: string;
@@ -771,7 +771,9 @@ export class Viewer {
       rotateLocked: this.rotateLocked(),
       scaleLocked: this.scaleLocked(),
       items: (() => {
-        const shiningLights = new Set(this.lightLayers().filter((l) => l.visible).slice(0, MAX_LIGHTS));
+        const lights = [...Array(this.split).keys()].map((pane) => this.lightLayers().filter((l) => l.visible && this.inPane(l, pane)));
+        const shining = new Set(lights.flatMap((here) => here.slice(0, MAX_LIGHTS)));
+        const dimmed = new Set(lights.flat().filter((l) => !shining.has(l)));
         return this.layers.map((l) => ({
           id: l.id,
           label: l.label,
@@ -788,7 +790,7 @@ export class Viewer {
           cameraCount: l instanceof ReconstructionLayer ? l.cameraCount : 0,
           light: l instanceof LightLayer ? { ...l.settings } : undefined,
           environment: l instanceof EnvironmentLayer ? l.settings : undefined,
-          lightDimmed: l instanceof LightLayer && l.visible && !shiningLights.has(l) ? true : undefined,
+          lightDimmed: l instanceof LightLayer && dimmed.has(l) ? true : undefined,
           material: this.itemMaterialState(l),
           appearance: this.shownAppearance(l),
         }));
@@ -810,9 +812,10 @@ export class Viewer {
   }
 
   /** Hold ``run`` until item ``id`` is loaded, if it is on its way; false when there is nothing to
-   *  wait for. ``content``: wait for a listed item's content too (its body is made from it). */
+   *  wait for. ``content``: wait for a listed item's content too (its body is made from it). What
+   *  comes after something held is held too, or it would be undone by it. */
   whenLoaded(id: string, content: boolean, run: () => void): boolean {
-    if (!this.loading.has(id) || (!content && this.byId.has(id))) return false;
+    if (!this.loading.has(id) || (!content && this.byId.has(id) && !this.afterLoad.has(id))) return false;
     this.afterLoad.set(id, [...(this.afterLoad.get(id) ?? []), run]);
     return true;
   }
@@ -826,6 +829,7 @@ export class Viewer {
   /** ``id`` is no longer loading: what waited for it runs if it ``arrived``, else is dropped. */
   private settleLoad(id: string, arrived: boolean): void {
     this.loading.delete(id);
+    this.pendingPlaying.delete(id);
     const waiting = this.afterLoad.get(id) ?? [];
     this.afterLoad.delete(id);
     if (arrived) waiting.forEach((run) => run());
@@ -1172,13 +1176,9 @@ export class Viewer {
 
   /** Start / stop playback of a temporal item; it wraps at the end. Works while loading too. */
   setItemPlaying(id: string, playing: boolean): void {
+    if (this.loading.has(id)) this.pendingPlaying.set(id, playing); // it may have no second frame yet
     const layer = this.byId.get(id);
-    if (!(layer instanceof TemporalLayer)) {
-      if (this.pending.has(id)) {
-        this.pendingPlaying.set(id, playing);
-      }
-      return;
-    }
+    if (!(layer instanceof TemporalLayer)) return;
     for (const l of this.linkedWith(layer)) {
       if (playing && l.frameCount > 1) this.playingLayers.add(l);
       else this.playingLayers.delete(l);
@@ -1587,9 +1587,10 @@ export class Viewer {
       return;
     }
     const run = hits.map((h) => this.runOf(h.layer)).find((r) => r !== undefined);
+    const here = this.layers.flatMap((l) => (this.inPane(l, pane) ? this.runOf(l) ?? [] : []));
     if (run) {
       this.followRun = run;
-      void (this.clickMode === "blast" ? run.blast(ray) : run.shoot(ray));
+      void (this.clickMode === "blast" ? run.blast(ray, here) : run.shoot(ray, here));
     }
   }
 
@@ -1693,7 +1694,8 @@ export class Viewer {
       // Without a split there is one view to light, whichever panes the others are kept for.
       const panes = visible ? this.panesOf(id) : 0;
       const idle = visible && this.split === 1 && layer !== this.environmentInUse(); // in use in a pane not drawn
-      if (visible !== layer.visible || idle) this.useEnvironment(layer, panes, record, this.split === 1 ? ALL_PANES : panes);
+      const taken = this.split === 1 && (visible || layer === this.environmentInUse()) ? ALL_PANES : panes;
+      if (visible !== layer.visible || idle) this.useEnvironment(layer, panes, record, taken);
       return;
     }
     const prev = layer.visible;
@@ -1866,7 +1868,6 @@ export class Viewer {
     this.settleLoad(id, false);
     this.models.delete(id);
     if (!layer) {
-      this.pendingPlaying.delete(id);
       this.panes.delete(id);
       if (this.pending.delete(id)) {
         this.cancelled.add(id); // still on its way: it will not enter the scene
@@ -1906,7 +1907,7 @@ export class Viewer {
     this.recomputeBounds();
     this.rebuildHelpers();
     this.onChange?.();
-    this.onEvent?.({ type: "removed", id });
+    if (!isQuiet(layer)) this.onEvent?.({ type: "removed", id });
   }
 
   setGlobal(toggle: GlobalToggle, on: boolean): void {
@@ -2153,7 +2154,7 @@ export class Viewer {
   /** The environment in use in a pane, the first one's unless told otherwise. */
   private environmentInUse(pane = 0): EnvironmentLayer | undefined {
     const used = this.environmentLayers().filter((l) => l.visible);
-    return used.find((l) => this.panesOf(l.id) & (1 << pane)) ?? (this.split === 1 ? used[0] : undefined);
+    return used.find((l) => this.panesOf(l.id) & (1 << pane)) ?? (this.paneCount === 1 ? used[0] : undefined);
   }
 
   /** An environment's maps: the built-in Room's for none, or until its file is there. */
@@ -2183,14 +2184,22 @@ export class Viewer {
     this.lighting.setEnvironmentRotation(turn);
   }
 
-  /** Add an environment map as a scene item (environmentLayer.ts) and put it in use. */
-  addEnvironment({ id, label, select = false, ...params }: EnvironmentParams & {
-    id?: string; label?: string; select?: boolean;
+  /** Add an environment map as a scene item (environmentLayer.ts) and put it in use. `quiet`: the
+   *  host hears nothing of it (configureEnvironment). */
+  addEnvironment({ id, label, select = false, quiet = false, ...params }: EnvironmentParams & {
+    id?: string; label?: string; select?: boolean; quiet?: boolean;
   } = {}): void {
     for (let n = 1; id === undefined; n++) if (!this.byId.has(`environment-${n}`)) id = `environment-${n}`;
     if (this.byId.has(id)) return;
     const layer = new EnvironmentLayer(id, label, mergeEnvironment(DEFAULT_ENVIRONMENT, params));
-    this.takePanes(layer, this.panesOf(id));
+    layer.quiet = quiet;
+    layer.replaced = this.keepEnvironments();
+    const panes = this.panesOf(id);
+    if (!panes) {
+      layer.setVisible(false);
+      this.panes.delete(id);
+    }
+    this.takePanes(layer, panes);
     this.loading.add(id);
     this.attach(layer);
     void this.loadEnvironment(layer);
@@ -2207,18 +2216,22 @@ export class Viewer {
     const newSource = after.source !== before.source;
     if (!newSource && after.rotation === before.rotation) return;
     layer.set(after);
-    if (record) {
+    const keep = (was: EnvironmentSettings) => {
+      if (!record) return;
       this.history.push({
         key: newSource ? undefined : `environment:${id}`,
         label: `Edit ${layer.label}`,
-        undo: () => this.setEnvironment(id, before, false),
+        undo: () => this.setEnvironment(id, was, false),
         redo: () => this.setEnvironment(id, after, false),
       });
-    }
+    };
     if (newSource) {
-      void this.loadEnvironment(layer);
+      // To undo once it is there: a file that cannot be loaded changes nothing.
+      const was = { ...(layer.loaded ?? before), rotation: before.rotation };
+      void this.loadEnvironment(layer, () => keep(was));
       this.onChange?.();
     } else {
+      keep(before);
       this.applyEnvironment();
       this.onLightsChange?.();
     }
@@ -2230,8 +2243,10 @@ export class Viewer {
     const selected = this.environmentLayers().find((l) => l.id === this.selectedId);
     const target = selected ?? this.environmentInUse();
     const params = { source: URL.createObjectURL(file), name: file.name };
-    if (target) this.setEnvironment(target.id, params);
-    else this.addEnvironment(params);
+    if (target) {
+      this.setEnvironment(target.id, params);
+      this.setItemVisible(target.id, true);
+    } else this.addEnvironment(params);
   }
 
   /** Put an environment in use in `panes`; in each of `taken` it replaces the one there. One replaced
@@ -2272,8 +2287,9 @@ export class Viewer {
   }
 
   /** Load what an environment's source names. What it had stays until then, and for good if this
-   *  one cannot be loaded; with nothing loaded yet, it fails as an item. */
-  private async loadEnvironment(layer: EnvironmentLayer): Promise<void> {
+   *  one cannot be loaded; with nothing loaded yet, it fails as an item, and those it replaced are
+   *  back. `done`: once it is there. */
+  private async loadEnvironment(layer: EnvironmentLayer, done?: () => void): Promise<void> {
     const { id, settings } = layer;
     const load = ++layer.loads;
     const current = () => load === layer.loads;
@@ -2283,6 +2299,8 @@ export class Viewer {
       layer.loaded = settings;
       this.applyEnvironment();
       old?.dispose(); // once nothing is lit by it
+      layer.replaced = undefined;
+      done?.();
       if (this.loading.has(id)) this.loaded(id);
       this.onLightsChange?.();
     };
@@ -2306,8 +2324,10 @@ export class Viewer {
         layer.set({ ...layer.loaded, rotation: layer.settings.rotation });
         this.onChange?.();
       } else {
-        this.onEvent?.({ type: "itemFailed", id, message });
+        if (!layer.quiet) this.onEvent?.({ type: "itemFailed", id, message });
+        const { visible, replaced } = layer;
         this.removeItem(id);
+        if (visible) replaced?.();
       }
       this.onError?.(message);
     } finally {
@@ -2381,7 +2401,7 @@ export class Viewer {
     else if (!room && this.byId.has("environment")) {
       this.setItemVisible("environment", true, false);
       this.setEnvironment("environment", next, false);
-    } else if (!room) this.addEnvironment({ id: "environment", ...next });
+    } else if (!room) this.addEnvironment({ id: "environment", quiet: true, ...next });
   }
 
   /**
@@ -2472,12 +2492,11 @@ export class Viewer {
         before.castShadow !== layer.settings.castShadow)
     ) {
       const after = { ...layer.settings };
-      const hex = (c: number) => `#${(c & 0xffffff).toString(16).padStart(6, "0")}`;
       this.history.push({
         key: kindChanged || before.castShadow !== after.castShadow ? undefined : `light:${id}`,
         label: `Edit ${layer.label}`,
-        undo: () => this.setLight(id, { ...before, color: hex(before.color) }, false),
-        redo: () => this.setLight(id, { ...after, color: hex(after.color) }, false),
+        undo: () => this.setLight(id, { ...before, color: hexColor(before.color) }, false),
+        redo: () => this.setLight(id, { ...after, color: hexColor(after.color) }, false),
       });
     }
     if (kindChanged) {
@@ -2604,12 +2623,9 @@ export class Viewer {
     return this.lightLayers().map((l) => ({
       id: l.id,
       label: l.label,
-      ...(l.settings.kind !== "point" ? { kind: l.settings.kind } : {}),
+      ...lightFields(l.settings),
       position: l.object.position.toArray() as Vec3,
       ...(l.settings.kind === "directional" ? { rotation: readTransform(l.object).rotation } : {}),
-      color: `#${l.settings.color.toString(16).padStart(6, "0")}`,
-      intensity: l.settings.intensity,
-      ...(l.settings.castShadow ? { castShadow: true } : {}),
       visible: l.visible,
     }));
   }
@@ -2641,14 +2657,7 @@ export class Viewer {
           playing: temporal && this.playingLayers.has(l),
           physics: physics && { mode: physics.mode, modes: physics.modes, ...this.physicsParams(l) },
           ...(l instanceof EnvironmentLayer && { environment: { ...l.settings } }),
-          ...(l instanceof LightLayer && {
-            light: {
-              ...(l.settings.kind !== "point" ? { kind: l.settings.kind } : {}),
-              color: `#${l.settings.color.toString(16).padStart(6, "0")}`,
-              intensity: l.settings.intensity,
-              ...(l.settings.castShadow ? { castShadow: true } : {}),
-            },
-          }),
+          ...(l instanceof LightLayer && { light: lightFields(l.settings) }),
           ...(() => {
             const mat = this.itemMaterialState(l);
             if (!mat || (!mat.native && !mat.relight)) return {};
@@ -2860,6 +2869,7 @@ export class Viewer {
     const wMax = new THREE.Vector3().fromArray(world.max);
     const center = wMin.clone().add(wMax).multiplyScalar(0.5);
     const diag = Math.max(wMin.distanceTo(wMax), 1e-3);
+    this.interaction.exitPov(); // its up and lens were that camera's
     this.snapControls(() => {
       const cam = this.activeCamera;
       const dir = cam.position.clone().sub(this.controls.target);
@@ -2905,7 +2915,6 @@ export class Viewer {
   }
 
   exitPov(): void {
-    this.interaction.exitPov();
     this.fitCamera();
   }
 
@@ -2920,23 +2929,19 @@ export class Viewer {
     this.layers.push(layer);
     this.byId.set(layer.id, layer);
     this.root.add(layer.object);
-    const wantPlay = this.pendingPlaying.get(layer.id);
-    if (wantPlay !== undefined) {
-      this.pendingPlaying.delete(layer.id);
-      if (wantPlay && layer instanceof TemporalLayer && layer.frameCount > 1) {
-        this.playingLayers.add(layer);
-      }
-    }
-    this.onEvent?.({ type: "itemAdded", id: layer.id, label: layer.label });
+    if (!isQuiet(layer)) this.onEvent?.({ type: "itemAdded", id: layer.id, label: layer.label });
     this.refreshScene(first);
   }
 
   /** Tell the host an item is all drawn, with its box; nothing when it was removed meanwhile. */
   private loaded(id: string): void {
     const layer = this.byId.get(id);
-    if (layer instanceof TemporalLayer) this.alignTimelines(layer);
+    if (layer instanceof TemporalLayer) {
+      if (this.pendingPlaying.get(id) && layer.frameCount > 1) this.playingLayers.add(layer);
+      this.alignTimelines(layer);
+    }
     this.settleLoad(id, layer !== undefined); // before itemLoaded, whose bounds include a placement held back
-    if (layer) this.onEvent?.({ type: "itemLoaded", id, bounds: itemBounds(layer) });
+    if (layer && !isQuiet(layer)) this.onEvent?.({ type: "itemLoaded", id, bounds: itemBounds(layer) });
   }
 
   /**
@@ -3033,6 +3038,7 @@ export class Viewer {
   }
 
   private fitCamera(): void {
+    this.interaction.exitPov(); // its up and lens were that camera's
     this.root.updateMatrixWorld(true);
     const world = transformBounds(this.bounds, this.root.matrixWorld);
     const wMin = new THREE.Vector3().fromArray(world.min);
@@ -3096,7 +3102,7 @@ export class Viewer {
    */
   saveViewpoint(scale: number): void {
     if (this.videoRender || !this.renderer) {
-      return; // the drawing buffer is a video frame until renderCameraPath is done
+      return; // the drawing buffer is a video frame until encodeCameraPath is done
     }
     let png: string;
     try {
@@ -3153,7 +3159,7 @@ export class Viewer {
     return png;
   }
 
-  /** Whether a camera-path video is being rendered (see renderCameraPath). */
+  /** Whether a camera-path video is being rendered (see encodeCameraPath). */
   get isRenderingVideo(): boolean {
     return this.videoRender !== undefined;
   }
@@ -3377,7 +3383,7 @@ export class Viewer {
 
   private onResize(): void {
     if (this.videoRender) {
-      return; // the drawing buffer is the video's size; renderCameraPath restores it after
+      return; // the drawing buffer is the video's size; encodeCameraPath restores it after
     }
     this.fitAspect();
     this.renderer?.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
@@ -3505,7 +3511,7 @@ export class Viewer {
   private animate = (): void => {
     requestAnimationFrame(this.animate);
     if (this.videoRender) {
-      return; // renderCameraPath owns the canvas until it's done
+      return; // encodeCameraPath owns the canvas until it's done
     }
     const now = performance.now();
     const dtSec = this.lastAnimTime ? Math.min((now - this.lastAnimTime) / 1000, 0.1) : 0;
@@ -3573,4 +3579,9 @@ function sameTransform(a: ItemTransform, b: ItemTransform): boolean {
  *  as a round number whatever the scene's scale. Zero-safe. */
 function roundToPowerOfTen(value: number): number {
   return value > 0 ? 10 ** Math.floor(Math.log10(value)) : 0.01;
+}
+
+/** Whether the host is not told of an item: the environment `configure`'s short form added. */
+function isQuiet(layer: SceneLayer): boolean {
+  return layer instanceof EnvironmentLayer && layer.quiet;
 }

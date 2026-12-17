@@ -290,7 +290,8 @@ export function buildSceneManifest(
   const last = environments[environments.length - 1];
   if (environments.some((i) => placed(i) || i.visible !== (i === last))) {
     const inPanes = (i: ItemState) => after.push({ type: "setItemPanes", id: i.id, panes: i.panes ?? [1, 2, 3, 4] });
-    for (const item of environments.filter((i) => !i.visible && (placed(i) || i === last))) {
+    // The last one first: in use, it would lose the panes the others take.
+    for (const item of environments.filter((i) => !i.visible && (placed(i) || i === last)).reverse()) {
       if (placed(item)) inPanes(item);
       after.push({ type: "setItemVisible", id: item.id, visible: false });
     }

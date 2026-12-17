@@ -102,11 +102,16 @@ export function readAppearance(params: AppearanceParams): Partial<Appearance> {
   return out;
 }
 
+/** 0xrrggbb as "#rrggbb". */
+export function hexColor(color: number): string {
+  return `#${(color & 0xffffff).toString(16).padStart(6, "0")}`;
+}
+
 /** The other way: ``fields`` of ``look`` as the API gives them. */
 export function writeAppearance(look: Appearance, fields: readonly (keyof Appearance)[]): AppearanceParams {
   return Object.fromEntries(fields.map((key) => {
     const value = look[key];
-    if (key === "frustumColor") return [key, `#${look.frustumColor.toString(16).padStart(6, "0")}`];
+    if (key === "frustumColor") return [key, hexColor(look.frustumColor)];
     return [key, value === Number.POSITIVE_INFINITY ? null : value];
   }));
 }

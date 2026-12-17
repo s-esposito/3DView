@@ -9,6 +9,7 @@ import type { Viewer, ViewerState, SceneItem, ShownAppearance, ItemType, ThemeNa
 import type { AppearanceParams, EnvironmentParams, EnvironmentPreset, LightKind, LightParams, PanelName, PlaybackMode, ToneMappingMode } from "../../shared/messages";
 import { ENVIRONMENT_PRESETS, isEnvironmentPreset } from "../../shared/messages";
 import { VIDEO_DEFAULTS } from "../../shared/configDefaults";
+import { hexColor } from "../config";
 import { PRESET_NAMES, type EnvironmentSettings } from "../environmentLayer";
 import { DEFAULT_LIGHT, type LightSettings } from "../lightLayer";
 import { DEFAULT_AMBIENT, TONE_MAPPING_MODES } from "../lighting";
@@ -1012,7 +1013,7 @@ export class ControlPanel {
       rows.push(
         slider("Frustum size", 0, max, max / 80, look.frustumScale!, (frustumScale) => set({ frustumScale })),
         slider("Frustum line width", 1, 10, 0.5, look.frustumLineWidth!, (frustumLineWidth) => set({ frustumLineWidth }), px),
-        colorRow("Frustum color", look.frustumColor, (c) => set({ frustumColor: `#${c.toString(16).padStart(6, "0")}` }))
+        colorRow("Frustum color", look.frustumColor, (c) => set({ frustumColor: hexColor(c) }))
       );
     }
     if (look.trackTrail !== undefined) {
@@ -1072,7 +1073,6 @@ export class ControlPanel {
   /** A light's own parameters (lightLayer.ts); hold L to place/aim it with the pointer. */
   private buildLightSection(id: string, light: LightSettings, shaded: boolean): HTMLElement {
     const set = (params: LightParams) => this.viewer.setLight(id, params);
-    const hex = (n: number) => "#" + n.toString(16).padStart(6, "0");
     const kindOpts: Array<{ value: LightKind; label: string; title: string }> = [
       { value: "point", label: "Point", title: "Omnidirectional bulb with inverse-square falloff" },
       { value: "directional", label: "Sun", title: "Parallel directional rays steered by rotation (press R)" },
@@ -1082,7 +1082,7 @@ export class ControlPanel {
       choiceRow(kindOpts, light.kind, (kind) => set({ kind })),
       "Point shines in all directions from its position; Sun casts parallel rays along its rotation arrow."
     );
-    const color = colorRow("Color", light.color, (c) => set({ color: hex(c) }));
+    const color = colorRow("Color", light.color, (c) => set({ color: hexColor(c) }));
     color.title = "Light color tint";
     const intensity = slider("Intensity", 0, 10, 0.1, light.intensity, (v) => set({ intensity: v }), {
       reset: DEFAULT_LIGHT.intensity,

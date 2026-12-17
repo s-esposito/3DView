@@ -1,5 +1,6 @@
 // Small, stateless DOM builders shared by the control panel and popup. They only
 // produce elements with class names; all styling lives in styles.ts.
+import { hexColor } from "../config";
 
 /** Adaptive number formatting for slider readouts, without trailing zeros ("1.5", not "1.50"). */
 function fmtNum(v: number): string {
@@ -334,16 +335,11 @@ export function colorRow(
   const input = document.createElement("input");
   input.type = "color";
   input.className = "viewer-color";
-  input.value = numToHex(value);
+  input.value = hexColor(value);
   input.setAttribute("aria-label", label);
   input.addEventListener("input", () => onInput(hexToNum(input.value)));
   wrap.append(caption, input);
   return wrap;
-}
-
-/** 0xRRGGBB → "#rrggbb" for a color input. */
-function numToHex(n: number): string {
-  return "#" + (n & 0xffffff).toString(16).padStart(6, "0");
 }
 
 /** "#rrggbb" → 0xRRGGBB. */

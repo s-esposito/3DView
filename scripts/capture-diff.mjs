@@ -684,10 +684,13 @@ const api3 = async (base, gpu, at) => {
     const { items, config } = await viewer.getState();
     return [...items.filter((i) => i.environment).map((i) => [i.id, i.visible, i.environment.rotation]), config.environment.split("/").pop(), config.envRotation];
   };
+  const told = [];
+  viewer.on("itemAdded", (e) => told.push(e.id));
   viewer.configure({ environment: "sunset", envRotation: 400 });
   expect("short form", await envs(), [["environment", true, 40], "sunset", 40]);
   viewer.configure({ environment: "room", envRotation: 0 });
   expect("short form taken back", await envs(), ["room", 0]);
+  expect("not an item the page added", told, []);
   const sky = loaded(viewer, ["sky"]);
   viewer.addEnvironment("sky", { source: base + "/fixtures/env.hdr", rotation: 90 });
   await sky;
@@ -698,8 +701,7 @@ const api3 = async (base, gpu, at) => {
   const bad = new Promise((resolve) => viewer.on("itemFailed", resolve));
   viewer.addEnvironment("gone", { source: base + "/fixtures/scene.json" });
   expect("a file that is no environment", (await bad).id, "gone");
-  expect("after it failed", await envs(), [["sky", false, 90], ["day", false, 0], "room", 0]);
-  viewer.setItemVisible("sky", true);
+  expect("after it failed", await envs(), [["sky", true, 90], ["day", false, 0], "env.hdr", 90]);
   viewer.setEnvironment("sky", { source: base + "/fixtures/scene.json" });
   expect("a bad file asked for", (await envs())[2], "scene.json");
   await new Promise((r) => setTimeout(r, 1000));
@@ -719,6 +721,20 @@ const api3 = async (base, gpu, at) => {
   expect("added to a pane", await viewer.add({ url: base + "/fixtures/sphere.gltf", id: "extra", panes: [2] }), "extra");
   expect("its panes", (await panes()).find(([id]) => id === "extra"), ["extra", [2]]);
   viewer.removeItem("extra");
+
+  viewer.addEnvironment("none", { source: "outdoor", panes: [] });
+  expect("an environment in no pane", await panes(), split);
+  viewer.removeItem("none");
+
+  // What is asked of a sequence while it loads; of two selections, the later one counts.
+  const sequence = viewer.add({ sequence: [base + "/fixtures/sphere.gltf", base + "/fixtures/sphere.gltf"], id: "frames" });
+  viewer.setPlaying("frames", true);
+  viewer.selectItem("frames");
+  viewer.selectItem("ball");
+  await sequence;
+  const then = await viewer.getState();
+  expect("played once loaded", [item(then, "frames").playing, then.selected], [true, "ball"]);
+  viewer.removeItem("frames");
 
   // Saved while running, and opened again.
   viewer.physics("play");

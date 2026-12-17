@@ -440,7 +440,7 @@ function updateStatus() {
     showStatus(active.text, true, active.fraction);
     return;
   }
-  const empty = viewer.getState().items.length === 0;
+  const empty = viewer.getState().items.every((item) => item.kind === "environment");
   if (empty && errorShown) {
     return;
   }
@@ -464,9 +464,20 @@ const CONTENT_MESSAGES = new Set<HostToWebview["type"]>(["setPhysicsMode", "setP
  *  what acts on the body comes after it. */
 let physicsSettled: Promise<void> = Promise.resolve();
 
+/** Of those that set one thing of the whole scene, only the last one sent counts: a held one is
+ *  dropped when a newer one came. */
+const LAST_COUNTS: Partial<Record<HostToWebview["type"], "selection" | "view">> = {
+  selectItem: "selection", resetView: "view", setView: "view", setStandardView: "view",
+};
+const lastSent: { selection?: HostToWebview; view?: HostToWebview } = {};
+
 function waitsForItem(msg: HostToWebview): boolean {
+  const sets = LAST_COUNTS[msg.type];
+  if (sets) lastSent[sets] = msg;
   if (!ITEM_MESSAGES.has(msg.type) || !("id" in msg) || !msg.id) return false;
-  return viewer.whenLoaded(msg.id, CONTENT_MESSAGES.has(msg.type), () => handleHostMessage(msg));
+  return viewer.whenLoaded(msg.id, CONTENT_MESSAGES.has(msg.type), () => {
+    if (!sets || lastSent[sets] === msg) handleHostMessage(msg);
+  });
 }
 
 // Handle a content message, whether it arrives from the embedding host (the
