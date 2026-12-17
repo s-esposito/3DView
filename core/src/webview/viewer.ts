@@ -240,6 +240,7 @@ export interface ViewerState {
   /** How fast temporal items play back, in frames per second (shared by all of them). */
   playbackFps: number;
   playbackMode: PlaybackMode;
+  linkTimelines: boolean;
   /** Which GPU backend draws the scene; null until the renderer is up. */
   backend: "WebGPU" | "WebGL2" | null;
   items: SceneItem[];
@@ -474,6 +475,7 @@ export class Viewer {
   private readonly canvas: HTMLCanvasElement;
   private playbackFps = 10;
   private playbackMode: PlaybackMode = "loop";
+  private linkTimelines: boolean = CONFIG_DEFAULTS.linkTimelines;
   private lastStep = 0;
   // Camera roll (tilt) about the view axis, in degrees. Re-applied every frame
   // after OrbitControls.update() (which owns the un-rolled orientation).
@@ -740,6 +742,7 @@ export class Viewer {
       positionStep: roundToPowerOfTen(diagonalOf(this.bounds) / 100),
       playbackFps: this.playbackFps,
       playbackMode: this.playbackMode,
+      linkTimelines: this.linkTimelines,
       backend: this.renderer
         ? (this.renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend
           ? "WebGPU"
@@ -1103,10 +1106,39 @@ export class Viewer {
   setItemFrame(id: string, frame: number): number | undefined {
     const layer = this.byId.get(id);
     if (layer instanceof TemporalLayer) {
-      this.showFrame(layer, frame, true);
+      for (const l of this.linkedWith(layer)) {
+        this.showFrame(l, frame, true);
+        if (l !== layer) this.onFrame?.(l.id, l.frame);
+      }
       return layer.frame; // the frame shown: clamped
     }
     return undefined;
+  }
+
+  private sequences(): TemporalLayer[] {
+    return this.layers.filter((l): l is TemporalLayer => l instanceof TemporalLayer);
+  }
+
+  /** The sequences that move with one: all of them when linked, else itself alone. */
+  private linkedWith(layer: TemporalLayer): TemporalLayer[] {
+    return this.linkTimelines ? this.sequences() : [layer];
+  }
+
+  /** Have every sequence play, pause and scrub with the others. */
+  setLinkTimelines(on: boolean): void {
+    if (on === this.linkTimelines) return;
+    this.linkTimelines = on;
+    this.alignTimelines();
+    this.onChange?.();
+  }
+
+  /** Linked: put the sequences on one frame, all playing if one is. `joining`, just loaded, takes
+   *  the others' frame. */
+  private alignTimelines(joining?: TemporalLayer): void {
+    const lead = longest(this.sequences().filter((l) => l !== joining));
+    if (!this.linkTimelines || !lead) return;
+    this.setItemFrame(lead.id, lead.frame);
+    this.setItemPlaying(lead.id, this.playingLayers.size > 0);
   }
 
   /**
@@ -1146,13 +1178,13 @@ export class Viewer {
       }
       return;
     }
-    if (playing && layer.frameCount > 1) {
-      this.playingLayers.add(layer);
-    } else {
-      this.playingLayers.delete(layer);
-      this.refreshTextures(); // the frame it stopped on is worth its thumbnails
+    for (const l of this.linkedWith(layer)) {
+      if (playing && l.frameCount > 1) this.playingLayers.add(l);
+      else this.playingLayers.delete(l);
     }
+    if (!this.playingLayers.has(layer)) this.refreshTextures(); // the frame it stopped on is worth its thumbnails
     this.requestRender();
+    if (this.linkTimelines) this.onChange?.(); // the other rows' play buttons
   }
 
   /** Drive an object's physics (its Inspector). ``height``: a drop's, in metres. */
@@ -2295,6 +2327,7 @@ export class Viewer {
     if (c.splatMode) this.setSplatMode(c.splatMode);
     if (c.playbackFps !== undefined) this.setPlaybackFps(c.playbackFps);
     if (c.playbackMode !== undefined) this.playbackMode = c.playbackMode;
+    if (c.linkTimelines !== undefined) this.setLinkTimelines(c.linkTimelines);
     if (c.adaptivePointSize !== undefined) this.setAdaptivePointSize(c.adaptivePointSize);
     this.configureWorld(c);
     const { panels, open, ...rest } = c.ui!;
@@ -2630,6 +2663,7 @@ export class Viewer {
         splatMode: this.splatMode,
         playbackFps: this.playbackFps,
         playbackMode: this.playbackMode,
+        linkTimelines: this.linkTimelines,
         adaptivePointSize: this.adaptivePointSize,
         camera: { fov: this.camera.fov, roll: this.rollDeg, projection: this.projection },
         physics: {
@@ -2883,6 +2917,7 @@ export class Viewer {
   /** Tell the host an item is all drawn, with its box; nothing when it was removed meanwhile. */
   private loaded(id: string): void {
     const layer = this.byId.get(id);
+    if (layer instanceof TemporalLayer) this.alignTimelines(layer);
     this.settleLoad(id, layer !== undefined); // before itemLoaded, whose bounds include a placement held back
     if (layer) this.onEvent?.({ type: "itemLoaded", id, bounds: itemBounds(layer) });
   }
@@ -3393,7 +3428,9 @@ export class Viewer {
       return;
     }
     this.lastStep = now;
-    for (const layer of this.playingLayers) {
+    // Linked, the longest one has the clock: a shorter one waits at its end.
+    const lead = this.linkTimelines ? longest(this.sequences()) : undefined;
+    for (const layer of lead ? [lead] : this.playingLayers) {
       let next: number;
       if (this.playbackMode === "bounce" && layer.frameCount > 1) {
         let dir = this.playDirs.get(layer) ?? 1;
@@ -3409,8 +3446,10 @@ export class Viewer {
       } else {
         next = (layer.frame + 1) % layer.frameCount;
       }
-      this.showFrame(layer, next, false);
-      this.onFrame?.(layer.id, layer.frame);
+      for (const l of this.linkedWith(layer)) {
+        this.showFrame(l, next, false);
+        this.onFrame?.(l.id, l.frame);
+      }
     }
   }
 
@@ -3477,6 +3516,11 @@ export class Viewer {
 /** The layer an item draws: itself, or a temporal item's frame on screen. */
 function drawnOf(item: SceneLayer): SceneLayer | undefined {
   return item instanceof TemporalLayer ? item.drawnFrame : item;
+}
+
+/** The sequence with the most frames, the first of them in a tie. */
+function longest(sequences: readonly TemporalLayer[]): TemporalLayer | undefined {
+  return sequences.reduce<TemporalLayer | undefined>((best, l) => (best && best.frameCount >= l.frameCount ? best : l), undefined);
 }
 
 /** An object's placement in the units the transform fields edit: metres and degrees. */

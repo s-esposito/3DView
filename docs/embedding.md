@@ -294,6 +294,7 @@ its range is brought to the nearest end of it.
 | `splatMode` | `"splatting"` \| `"ellipsoids"` \| `"points"` | `"splatting"` | how Gaussian splats are drawn |
 | `playbackFps` | number (`1`–`60`) | `10` | playback frame rate for temporal sequences |
 | `playbackMode` | `"loop"` \| `"bounce"` | `"loop"` | wrap back to frame 0 (`loop`) or ping-pong (`bounce`) |
+| `linkTimelines` | boolean | `false` | every sequence plays, pauses and scrubs with the others, on the same frame; a shorter one stays on its last until the longest wraps (API 3) |
 | `adaptivePointSize` | boolean | `true` | captures and videos size points by the cloud's own spacing, so that it fills in at their resolution (API 3) |
 | `camera.fov` | number (`5`–`150`) | `60` | vertical field of view, in degrees (API 3) |
 | `camera.roll` | number (`-180`–`180`) | `0` | tilt about the viewing direction, in degrees (API 3) |
@@ -551,7 +552,8 @@ instead. Cheap to resend: an unchanged matrix costs nothing, so a page may strea
 { "type": "setFrame", "id": "run", "frame": 3 }
 ```
 
-Shows a sequence's frame (0-based, clamped).
+Shows a sequence's frame (0-based, clamped); every sequence's with
+[`linkTimelines`](#configuration).
 
 #### `setPlaying`
 
@@ -559,7 +561,7 @@ Shows a sequence's frame (0-based, clamped).
 { "type": "setPlaying", "id": "run", "playing": true }
 ```
 
-Plays a sequence (it loops) or pauses it.
+Plays a sequence (it loops) or pauses it; every one with [`linkTimelines`](#configuration).
 
 ### Camera and look
 

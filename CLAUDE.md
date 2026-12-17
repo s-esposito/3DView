@@ -436,7 +436,9 @@ changes, and a hidden frame was not there to receive it. That is safe to do on e
 switch, playback included, because both layer kinds rebuild only what actually
 changed (`AssetLayer.applyAssetOptions` and `ReconstructionLayer.rebuildCameras` both
 diff). Playback rides `animate()` rather than a timer of its own — see the
-on-demand-rendering invariant.
+on-demand-rendering invariant. With Link timelines on, whatever moves one sequence moves them
+all (`linkedWith`), and the longest has the clock: a shorter one, held at its end, does not say
+what the time is.
 
 **A 3DGS sequence plays back only if the splat object never changes.** A new
 object per frame changes the set the drawer hands Radix: new GPU arrays, and on the

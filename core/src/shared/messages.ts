@@ -266,6 +266,9 @@ export interface ViewerConfig {
   playbackFps?: number;
   /** Temporal sequence playback direction ("loop" wraps to start; "bounce" ping-pongs). */
   playbackMode?: PlaybackMode;
+  /** Every sequence plays, pauses and scrubs with the others, on the same frame (a shorter one
+   *  stays on its last). */
+  linkTimelines?: boolean;
   /** Captures and videos size points by the cloud's own spacing, so it fills in at their resolution. */
   adaptivePointSize?: boolean;
   /** The camera's lens and tilt; `setView` places it. */

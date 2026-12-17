@@ -141,6 +141,8 @@ export function buildSceneManifest(
   const out: HostToWebview[] = [];
   const cfg = snapshot.config;
   const hasSequence = snapshot.items.some((i) => i.frameCount > 0);
+  // Linked, the longest sequence has the frame of them all: a shorter one may be held at its last.
+  const clock = cfg.linkTimelines ? [...snapshot.items].sort((a, b) => b.frameCount - a.frameCount)[0] : undefined;
 
   out.push({
     type: "configure",
@@ -234,7 +236,7 @@ export function buildSceneManifest(
           return { type: "addAsset", id: f.id, label: f.label, asset: { uri, name } };
         }),
       });
-      if (item.frame > 0) {
+      if (item.frame > 0 && (!clock || item === clock)) {
         out.push({ type: "setFrame", id: item.id, frame: item.frame });
       }
       if (item.playing) {

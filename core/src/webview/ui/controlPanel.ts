@@ -395,6 +395,12 @@ export class ControlPanel {
       body.append(section("Playback", [
         slider("Playback FPS", 1, 60, 1, s.playbackFps, (v) => this.viewer.setPlaybackFps(v)),
         playRow,
+        ...(s.items.filter((i) => i.frameCount > 0).length > 1 ? [checkbox(
+          "Link timelines",
+          s.linkTimelines,
+          (on) => this.viewer.setLinkTimelines(on),
+          "Play, pause and scrub every sequence together, on the same frame. A shorter one stays on its last."
+        )] : []),
       ]));
     }
 

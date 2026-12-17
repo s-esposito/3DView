@@ -209,6 +209,18 @@ test("settings and physics parameters are saved when they are not at their defau
   parseManifest({ version: 2, sources: changed }, "https://example.org/scene.json"); // all of it allowed
 });
 
+test("linked sequences are saved with the frame of the longest one", () => {
+  const item = (id: string, frameCount: number, frame: number): ViewerSnapshot["items"][number] => ({
+    id, label: id, type: "sequence", visible: true, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+    bounds: null, frameCount, frame, playing: false, physics: null,
+  });
+  const frames = (linkTimelines: boolean) => buildSceneManifest(baseSnapshot({
+    config: { ...baseSnapshot().config, linkTimelines }, items: [item("short", 3, 2), item("long", 9, 7)],
+  })).sources.flatMap((m) => (m.type === "setFrame" ? [[m.id, m.frame]] : []));
+  assert.deepEqual(frames(true), [["long", 7]]); // "short", held at its end, would take the others there
+  assert.deepEqual(frames(false), [["short", 2], ["long", 7]]);
+});
+
 test("an item's appearance is saved, the fields not at their default", () => {
   const tracks = (appearance: ViewerSnapshot["items"][number]["appearance"]) => buildSceneManifest(baseSnapshot({ items: [{
     id: "t", label: "t.npz", type: "tracks", visible: true,

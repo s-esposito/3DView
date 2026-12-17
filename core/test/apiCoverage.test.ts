@@ -24,6 +24,7 @@ const API: Record<string, string> = {
   cycleSplatMode: "configure.splatMode",
   setPlaybackFps: "configure.playbackFps",
   setPlaybackMode: "configure.playbackMode",
+  setLinkTimelines: "configure.linkTimelines",
   setAdaptivePointSize: "configure.adaptivePointSize",
   setFov: "configure.camera",
   setRoll: "configure.camera",
