@@ -675,7 +675,8 @@ Answered by [`state`](#state).
 ```
 
 A PNG of the current view at `scale` times the view's size (default 1). It is transparent unless
-`transparent` is `false`, which keeps the viewport's background. Answered by [`captured`](#captured).
+`transparent` is `false`, which keeps the viewport's background. A split view is captured as it is
+shown, without the pane numbers. Answered by [`captured`](#captured).
 
 #### `renderVideo`
 
@@ -688,7 +689,7 @@ All but `id` is optional; the values above are the defaults, but for `fov`:
 - `framesPerCamera`: frames from one camera to the next; `1` renders the cameras' own views.
 - `fps`: frames per second.
 - `loop`: close the path back to the first camera.
-- `scale`: size, as a multiple of the first camera's image.
+- `scale`: size, as a multiple of the first camera's image. In a split view every pane has that size.
 - `fov`: vertical field of view for every frame, in degrees; left out, each camera's own.
 
 It needs a browser with WebCodecs, and renders one video at a time. Reported by

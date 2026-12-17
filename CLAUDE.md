@@ -639,7 +639,9 @@ routinely carries `dense/fused.ply` and friends.
   (`fitAspect`). The pointer acts in the pane under it: whatever turns a pointer position into a ray goes
   through `Viewer.locate` (pane + its NDC), never the window's size, and reads only that pane's items; the
   gizmo takes its `viewport` from there too (`aimGizmo`). The lines and numbers are DOM (`buildPanes`), laid
-  out by the stylesheet as `layout()` does: change both together. A video is not split yet.
+  out by the stylesheet as `layout()` does: change both together. A video gives each pane the cameras' image size, keeps the
+  window's layout (`rectsIn`) and the panes it began with; on WebGL2 each frame sorts every pane's splats for
+  its own camera (`SplatDrawer.sortFor`).
 - **Lights stay out of scene bounds.** `LightLayer` items (`kind === "light"`) may
   sit well outside the geometry they illuminate, so `Viewer.recomputeBounds` skips
   them — scene extent, grid, fit-to-view, and physics floor follow content only.

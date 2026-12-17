@@ -677,7 +677,7 @@ export class ControlPanel {
     // Camera fly-through — only a reconstruction with a camera path to fly; otherwise say so.
     const withPath = s.items.filter((i) => i.cameraCount > 1);
     const rows = withPath.length > 0
-      ? [...fill(), ...this.buildVideoRows(withPath)]
+      ? [...fill(), ...this.buildVideoRows(withPath, s.split)]
       : [hint("Needs a reconstruction with two cameras or more: the video flies through them.")];
     body.append(subsection("Camera fly-through", open.video, (o) => (open.video = o), rows));
 
@@ -697,7 +697,7 @@ export class ControlPanel {
    * The Camera fly-through sub-menu: fly through a reconstruction's cameras (in image-name
    * order) and save the video. Settings live on the panel; the scale buttons start it.
    */
-  private buildVideoRows(withPath: SceneItem[]): HTMLElement[] {
+  private buildVideoRows(withPath: SceneItem[], split: number): HTMLElement[] {
     const v = this.video;
     if (!withPath.some((i) => i.id === v.item)) {
       v.item = withPath[0].id;
@@ -730,7 +730,7 @@ export class ControlPanel {
     const cancel = isTouchOnly() ? "" : " (Esc cancels)";
     const scales = scaleButtons(
       [1, 2],
-      (sc) => `Render the camera path at ${sc}× the cameras' image size; frustums are hidden while it runs${cancel}`,
+      (sc) => `Render the camera path at ${sc}× the cameras' image size${split > 1 ? ", in each pane" : ""}; frustums are hidden while it runs${cancel}`,
       (sc) => {
         const { item: itemId, framesPerCamera, fps, loop } = v;
         const fov = v.overrideFov ? v.fov : undefined;

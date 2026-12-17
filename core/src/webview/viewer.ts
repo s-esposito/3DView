@@ -47,7 +47,7 @@ import {
 import { AssetLayer, loadSplatCloud } from "./assetLayer";
 import { TemporalLayer } from "./temporalLayer";
 import { SplatDrawer, splatsIn } from "./splatDrawer";
-import { ALL_PANES, layout, paneAt, paneNumbers, paneSet, type PaneRect, type PaneSet } from "./split";
+import { ALL_PANES, gridOf, layout, paneAt, paneNumbers, paneSet, type PaneRect, type PaneSet } from "./split";
 import { PaneEnvironments, SKY_BLUR } from "./paneEnvironments";
 import { fetchBytesWithProgress, type ProgressUpdate } from "./loadingTracker";
 import { MAX_LIGHTS, SceneLighting, threeToneMapping } from "./lighting";
@@ -485,7 +485,7 @@ export class Viewer {
   private needsRender = true;
   // The camera-path video being rendered, if any; while set, the live render loop
   // stands down (the canvas is the video's frame buffer, and shows its frames).
-  private videoRender?: { cancelled: boolean };
+  private videoRender?: { cancelled: boolean; split: number; wide: boolean };
   // Renders size points by each cloud's spacing (see adaptPoints); the spacing is
   // measured once per geometry, on its first render.
   private adaptivePointSize: boolean = CONFIG_DEFAULTS.adaptivePointSize;
@@ -1670,9 +1670,9 @@ export class Viewer {
     return this.panes.get(id) ?? ALL_PANES;
   }
 
-  /** How many panes are drawn: a video is of the whole scene. */
+  /** How many panes are drawn; a video keeps those it began with. */
   private get paneCount(): number {
-    return this.videoRender ? 1 : this.split;
+    return this.videoRender?.split ?? this.split;
   }
 
   /** Whether a pane (0-based) shows an item, if it is shown at all: without a split, every one. */
@@ -1686,7 +1686,8 @@ export class Viewer {
     if (layer instanceof EnvironmentLayer) {
       // Without a split there is one view to light, whichever panes the others are kept for.
       const panes = visible ? this.panesOf(id) : 0;
-      if (visible !== layer.visible) this.useEnvironment(layer, panes, record, this.split === 1 ? ALL_PANES : panes);
+      const idle = visible && this.split === 1 && layer !== this.environmentInUse(); // in use in a pane not drawn
+      if (visible !== layer.visible || idle) this.useEnvironment(layer, panes, record, this.split === 1 ? ALL_PANES : panes);
       return;
     }
     const prev = layer.visible;
@@ -2129,9 +2130,13 @@ export class Viewer {
       this.scene.background = this.bakedEnv.background;
       this.scene.backgroundBlurriness = this.bakedEnv.isPmremBackground ? SKY_BLUR : 0;
     } else {
-      this.scene.background = this.background ?? themeColor("--vscode-editor-background", 0x1e1e1e);
+      this.scene.background = this.backgroundColor();
       this.scene.backgroundBlurriness = 0;
     }
+  }
+
+  private backgroundColor(): THREE.Color {
+    return this.background ?? themeColor("--vscode-editor-background", 0x1e1e1e);
   }
 
   private environmentLayers(): EnvironmentLayer[] {
@@ -3124,7 +3129,7 @@ export class Viewer {
       this.scene.background = null;
       renderer.setClearColor(0x000000, 0);
     }
-    const points = this.adaptPoints(scale, layout(this.split, w, h, PANE_GAP * scale)[0].height);
+    const points = this.adaptPoints(scale, this.rectsIn(w, h)[0].height);
     points.fit(this.camera.fov);
     this.draw(this.activeCamera);
     points.restore();
@@ -3163,7 +3168,7 @@ export class Viewer {
    * Render a video flying through a reconstruction's cameras; null when cancelled, throws when it
    * cannot be rendered. Frames are the cameras' own views (their pose and vertical FOV,
    * unless `fov` overrides it; principal point assumed centered) at `scale`× the
-   * first camera's image size,
+   * first camera's image size (each pane of a split view),
    * drawn with a camera of its own so the interactive view is left as it was.
    * Frustums and their images are hidden meanwhile: at a camera's own pose, its
    * image plane would fill the frame. Progress goes to `onProgress`, and to `onFrame`.
@@ -3187,21 +3192,23 @@ export class Viewer {
     const even = (v: number) => Math.max(2, 2 * Math.round(v / 2));
     const w = even(cameras[0].width * video.scale);
     const h = even(cameras[0].height * video.scale);
+    const wide = window.innerWidth >= window.innerHeight;
+    const [columns, rows] = gridOf(this.split, wide);
+    const width = w * columns + PANE_GAP * (columns - 1);
+    const height = h * rows + PANE_GAP * (rows - 1);
     const maxDim = getGpuCaps(renderer).maxTextureSize;
-    if (w > maxDim || h > maxDim) {
-      throw new Error(`Video too large (${w}×${h}px); max ${maxDim}px per side — try a lower scale.`);
+    if (width > maxDim || height > maxDim) {
+      throw new Error(`Video too large (${width}×${height}px); max ${maxDim}px per side — try a lower scale.`);
     }
 
     const camera = new THREE.PerspectiveCamera(DEFAULT_FOV, w / h, this.camera.near, this.camera.far);
-    this.splats?.prepareVideoView(camera);
     const frustums = this.reconstructionLayers().map((l) => l.cameras.object);
     const frustumsShown = frustums.map((o) => o.visible);
-    const prevRatio = renderer.getPixelRatio();
-    const render = (this.videoRender = { cancelled: false });
-    const points = this.adaptPoints(h / window.innerHeight, h);
+    const points = this.adaptPoints(h / this.paneRects()[0].height, h);
+    const render = (this.videoRender = { cancelled: false, split: this.split, wide });
     frustums.forEach((o) => (o.visible = false));
     renderer.setPixelRatio(1);
-    renderer.setSize(w, h, false);
+    renderer.setSize(width, height, false);
     try {
       return await encodeVideo(
         renderer.domElement,
@@ -3223,14 +3230,12 @@ export class Viewer {
         () => render.cancelled
       );
     } finally {
-      this.splats?.disposeView(camera);
+      this.splats?.endVideo(camera);
       this.videoRender = undefined;
       this.onProgress?.("video", "Rendering video", null);
       points.restore();
       frustums.forEach((o, i) => (o.visible = frustumsShown[i]));
-      renderer.setPixelRatio(prevRatio);
-      renderer.setSize(window.innerWidth, window.innerHeight);
-      this.requestRender();
+      this.onResize(); // the window's size again, whatever it and the split became meanwhile
       this.onChange?.(); // clears the progress status
     }
   }
@@ -3291,9 +3296,14 @@ export class Viewer {
     if (casting) this.shadows ??= new SunShadows(this.scene);
     const { center } = this.sceneSphere();
     const { x: width, y: height } = renderer.getSize(new THREE.Vector2());
-    const rects = layout(count, width, height, (PANE_GAP * width) / window.innerWidth);
+    const rects = this.rectsIn(width, height);
     const selected = this.byId.get(this.selectedId ?? "");
 
+    if (count > 1 && !live && this.scene.background !== null) {
+      // Between the panes, where on screen the stylesheet draws lines.
+      renderer.setClearColor(this.backgroundColor(), 1);
+      renderer.clear();
+    }
     for (const pane of panes) {
       if (count > 1) {
         const r = rects[pane];
@@ -3342,14 +3352,13 @@ export class Viewer {
 
   /**
    * Draw `camera`'s view. On the WebGL2 backend splats are sorted per viewpoint on a
-   * worker, so a first draw from a new viewpoint uses the previous order: wait for the
-   * sort to land and draw again (bounded, on a timer — rAF may not fire in a hidden
-   * webview). WebGPU sorts within the frame, so its first draw is already settled.
+   * worker, so a first draw from a new viewpoint uses the previous order: sort every
+   * pane's and draw again. WebGPU sorts within the frame, so its first draw is already settled.
    */
   private async renderSettled(camera: THREE.PerspectiveCamera): Promise<void> {
     this.draw(camera);
     if (this.splats?.sortsLater) {
-      await this.splats.nextSort(1000);
+      await this.splats.sortFor(camera);
       this.draw(camera);
     }
   }
@@ -3379,7 +3388,14 @@ export class Viewer {
 
   /** The panes as laid out in the window. */
   private paneRects(): PaneRect[] {
-    return layout(this.split, window.innerWidth, Math.max(window.innerHeight, 1), PANE_GAP);
+    return this.rectsIn(window.innerWidth, Math.max(window.innerHeight, 1));
+  }
+
+  /** The panes in a drawing of that size, laid out as in the window (a video: as when it began). */
+  private rectsIn(width: number, height: number): PaneRect[] {
+    const video = this.videoRender;
+    const gap = video ? PANE_GAP : (PANE_GAP * width) / window.innerWidth;
+    return layout(this.paneCount, width, height, gap, video?.wide ?? window.innerWidth >= window.innerHeight);
   }
 
   /** The pane at a point of the window, and where in it. */

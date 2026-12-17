@@ -62,7 +62,6 @@ export class SplatDrawer {
   private panes: Pane[] = [];
   private shown = 0;
   private shadows = false;
-  private sortLanded?: () => void;
 
   /** `onDirty` fires when a sort lands after the frame it was for (the WebGL2
    *  backend sorts on a worker) — exactly when the last frame went stale. */
@@ -76,10 +75,7 @@ export class SplatDrawer {
       renderer,
       sortBits: 16,
       viewKey: (camera) => this.panes[this.shown]?.view || camera,
-      onInvalidate: () => {
-        onDirty();
-        this.sortLanded?.();
-      },
+      onInvalidate: onDirty,
     });
   }
 
@@ -95,33 +91,26 @@ export class SplatDrawer {
     this.mesh.autoSort = { distance: Math.max(radius * 0.002, 1e-6), angle: 0.005 };
   }
 
-  /** Give a dedicated video-export camera exact sorting (`distance: 0, angle: 0`) so
-   *  renderSettled never skips a sort on fine camera-path steps. */
-  prepareVideoView(camera: THREE.Camera): void {
-    this.mesh.viewFor(camera, { autoSort: { distance: 0, angle: 0 } });
+  /** Sort what each pane shows as `camera` sees it, now, where sorts land later: the next draw has
+   *  these orders. Call after a draw (which gathers), and `endVideo` once done with the camera. */
+  async sortFor(camera: THREE.Camera): Promise<void> {
+    const keys = new Set(this.panes.map((p) => p.view || camera));
+    await Promise.all([...keys].map(async (key) => {
+      const view = this.mesh.viewFor(key, { autoSort: false });
+      view.apply(await view.sort(camera));
+    }));
   }
 
-  /** Free a temporary camera's Radix SplatView (and its GPU index/key arrays) once done. */
-  disposeView(camera: THREE.Camera): void {
+  /** Free a temporary camera's own order, and sort the panes for the view's camera again. */
+  endVideo(camera: THREE.Camera): void {
     this.mesh.views.get(camera)?.dispose();
+    this.mesh.views.forEach((view) => (view.autoSort = undefined));
+    this.mesh.requestSort();
   }
 
   /** Re-sort before the next draw: splat objects moved relative to each other (physics). */
   requestSort(): void {
     this.mesh.requestSort();
-  }
-
-  /** Resolves when the next sort lands, or after `ms` if none does. */
-  nextSort(ms: number): Promise<void> {
-    return new Promise((resolve) => {
-      const done = () => {
-        clearTimeout(timer);
-        this.sortLanded = undefined;
-        resolve();
-      };
-      const timer = setTimeout(done, ms);
-      this.sortLanded = done;
-    });
   }
 
   /**

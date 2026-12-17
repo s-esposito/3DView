@@ -26,12 +26,16 @@ export interface PaneRect {
   height: number;
 }
 
-/** `count` panes of one size in `width` x `height`, `gap` apart, in reading order: columns for 2
- *  and 3 (rows where it is taller than wide), 2 x 2 for 4. */
-export function layout(count: number, width: number, height: number, gap = 0): PaneRect[] {
-  const along = count === MAX_PANES ? 2 : count;
-  const across = count === MAX_PANES ? 2 : 1;
-  const [columns, rows] = width >= height ? [along, across] : [across, along];
+/** How `count` panes are laid out, as [columns, rows]: side by side for 2 and 3, or stacked where
+ *  the view is not `wide`; 2 x 2 for 4. */
+export function gridOf(count: number, wide: boolean): [number, number] {
+  if (count === MAX_PANES) return [2, 2];
+  return wide ? [count, 1] : [1, count];
+}
+
+/** `count` panes of one size in `width` x `height`, `gap` apart, in reading order. */
+export function layout(count: number, width: number, height: number, gap = 0, wide = width >= height): PaneRect[] {
+  const [columns, rows] = gridOf(count, wide);
   // Whole numbers, so that every pane has the same shape; what is left over widens the gaps.
   const w = Math.max(1, Math.floor((width - gap * (columns - 1)) / columns));
   const h = Math.max(1, Math.floor((height - gap * (rows - 1)) / rows));

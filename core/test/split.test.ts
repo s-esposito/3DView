@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ALL_PANES, layout, paneAt, paneNumbers, paneSet } from "../src/webview/split";
+import { ALL_PANES, gridOf, layout, paneAt, paneNumbers, paneSet } from "../src/webview/split";
 
 test("one pane is the whole view", () => {
   assert.deepEqual(layout(1, 1280, 720, 2), [{ x: 0, y: 0, width: 1280, height: 720 }]);
@@ -40,4 +40,10 @@ test("pane sets read and write as numbers from 1", () => {
   assert.deepEqual(paneNumbers(paneSet([3, 1])), [1, 3]);
   assert.deepEqual(paneNumbers(ALL_PANES), [1, 2, 3, 4]);
   assert.equal(paneSet([0, 5, 1.5, NaN]), 0);
+});
+
+test("a video's panes keep the window's layout, whatever its own shape", () => {
+  assert.deepEqual([gridOf(1, true), gridOf(3, true), gridOf(2, false), gridOf(4, false)], [[1, 1], [3, 1], [1, 2], [2, 2]]);
+  // two portrait views side by side: taller than wide, and still columns
+  assert.deepEqual(layout(2, 302 * 2 + 2, 1000, 2, true).map((p) => [p.x, p.width, p.height]), [[0, 302, 1000], [304, 302, 1000]]);
 });
