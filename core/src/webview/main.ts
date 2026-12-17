@@ -7,8 +7,10 @@ import type {
   HostToWebview,
   ColmapModelRef,
   GroupingChoice,
+  RenderVideoMsg,
 } from "../shared/messages";
 import { API_VERSION } from "../shared/messages";
+import { VIDEO_DEFAULTS } from "../shared/configDefaults";
 import { getHostBridge } from "../shared/hostBridge";
 import { Viewer, GlobalToggle } from "./viewer";
 import type { TemporalFrame } from "./viewer";
@@ -445,10 +447,29 @@ function updateStatus() {
   }
 }
 
+/** Messages about one item: sent while a model or a sequence is still being fetched (as a scene
+ *  manifest does), they are held until it is in the scene. */
+const ITEM_MESSAGES = new Set<HostToWebview["type"]>([
+  "setTransform", "setItemVisible", "setItemLabel", "setMaterial", "selectItem", "setFrame",
+  "setPhysicsMode", "setPhysics", "physics", "resetView",
+]);
+/** Those of them that need the item's content: a listed asset may still be loading its own. */
+const CONTENT_MESSAGES = new Set<HostToWebview["type"]>(["setPhysicsMode", "setPhysics", "physics", "resetView"]);
+
+/** The last physics mode asked for: building a large item's body takes a moment, and what acts on
+ *  the body comes after it. */
+let physicsSettled: Promise<void> = Promise.resolve();
+
+function waitsForItem(msg: HostToWebview): boolean {
+  if (!ITEM_MESSAGES.has(msg.type) || !("id" in msg) || !msg.id) return false;
+  return viewer.whenLoaded(msg.id, CONTENT_MESSAGES.has(msg.type), () => handleHostMessage(msg));
+}
+
 // Handle a content message, whether it arrives from the embedding host (the
 // message channel below) or from an in-webview drag-and-drop (dropZone produces
 // the same host-shaped messages from dropped files). Both converge here.
 function handleHostMessage(msg: HostToWebview) {
+  if (waitsForItem(msg)) return;
   switch (msg.type) {
     case "loading":
       loading.start("host", "", msg.message, null);
@@ -552,7 +573,7 @@ function handleHostMessage(msg: HostToWebview) {
       panel.render();
       break;
     case "setPhysicsMode":
-      void viewer.setPhysicsMode(msg.id, msg.mode);
+      physicsSettled = viewer.setPhysicsMode(msg.id, msg.mode).catch((err: unknown) => console.error(err));
       break;
     case "getState":
       host.postMessage({ type: "state", requestId: msg.requestId, state: viewer.snapshot() });
@@ -568,14 +589,67 @@ function handleHostMessage(msg: HostToWebview) {
         }
       });
       break;
+    case "renderVideo":
+      void renderVideo(msg);
+      break;
+    case "cancelVideo":
+      viewer.cancelVideo();
+      break;
+    case "exportManifest":
+      host.postMessage({ type: "manifest", requestId: msg.requestId, manifest: viewer.manifest() });
+      break;
+    case "setStandardView":
+      viewer.setStandardView(msg.view);
+      break;
+    case "resetView":
+      if (msg.id) viewer.frameItem(msg.id);
+      else viewer.resetView();
+      break;
+    case "setPhysics": {
+      const { type: _type, id, ...params } = msg;
+      void physicsSettled.then(() => {
+        viewer.setPhysicsParams(id, params);
+        panel.render();
+      });
+      break;
+    }
     case "physics":
       if (msg.action === "restoreAll") viewer.resetPhysics();
-      else viewer.playPhysics(msg.action === "play");
+      else if (msg.action === "play" || msg.action === "pause") viewer.playPhysics(msg.action === "play");
+      else if (msg.action && msg.id) {
+        const { action, id, height } = msg;
+        void physicsSettled.then(() => {
+          if (action === "reset" || action === "drop") viewer.runPhysics(id, action, height);
+          else viewer.physicsPreset(id, action);
+        });
+      }
       if (msg.clickMode) viewer.setClickMode(msg.clickMode);
       break;
     case "error":
       showError(msg.message);
       break;
+  }
+}
+
+/** Render a camera-path video for the host, reporting as it goes. */
+async function renderVideo({ requestId, id, framesPerCamera, fps, loop, scale, fov }: RenderVideoMsg) {
+  await viewer.rendererUp;
+  try {
+    const video = await viewer.encodeCameraPath(
+      {
+        itemId: id,
+        framesPerCamera: Math.max(1, Math.round(framesPerCamera ?? VIDEO_DEFAULTS.framesPerCamera)),
+        fps: fps ?? VIDEO_DEFAULTS.fps,
+        loop: loop ?? VIDEO_DEFAULTS.loop,
+        scale: scale ?? VIDEO_DEFAULTS.scale,
+        fov,
+      },
+      (frame, frames) => host.postMessage({ type: "videoProgress", requestId, frame, frames })
+    );
+    if (!video) throw new Error("The video was cancelled.");
+    host.postMessage({ type: "videoRendered", requestId, data: video.dataUrl, extension: video.extension });
+  } catch (err) {
+    host.postMessage({ type: "videoRendered", requestId, error: (err as Error).message });
   }
 }
 
@@ -677,6 +751,7 @@ function nextGroupId(): string {
  * across a chooser's models).
  */
 function loadColmapData(m: ColmapModelRef, onProgress?: ProgressCallback) {
+  viewer.rememberModel(m);
   return loadColmapFromUrls(m.urls, m.format, m.imageBaseUrl, m.imageUrls, onProgress).finally(() =>
     revokeColmapTrio(m.urls)
   );

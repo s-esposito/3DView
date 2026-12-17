@@ -8,6 +8,7 @@
 import type { Viewer, ViewerState, SceneItem, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
 import type { EnvironmentPreset, LightKind, LightParams, PanelName, PlaybackMode, ToneMappingMode } from "../../shared/messages";
 import { ENVIRONMENT_PRESETS } from "../../shared/messages";
+import { VIDEO_DEFAULTS } from "../../shared/configDefaults";
 import { isEnvironmentPreset } from "../environments";
 import { DEFAULT_LIGHT, type LightSettings } from "../lightLayer";
 import { DEFAULT_AMBIENT, TONE_MAPPING_MODES } from "../lighting";
@@ -127,7 +128,7 @@ export class ControlPanel {
   private readonly playheads = new Map<string, (frame: number) => void>();
   /** "Render video" settings, kept across panel re-renders; `item` is unset until
    *  picked, which means the first reconstruction with cameras. */
-  private readonly video = { item: "", framesPerCamera: 4, fps: 24, loop: false, overrideFov: false, fov: 60 };
+  private readonly video = { item: "", ...VIDEO_DEFAULTS, overrideFov: false, fov: 60 };
 
   /** `archives`: offer "COLMAP (zip)" in the "+" menu (the host can unzip one). */
   constructor(

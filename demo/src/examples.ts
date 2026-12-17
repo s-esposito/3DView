@@ -1,7 +1,7 @@
 // Built-in showcase examples for the standalone GitHub Pages demo ONLY (never loaded in
 // VS Code, PyCharm, or embed.html iframes). Renders a top-left frosted-glass pill + dropdown
 // matching the viewer's own theme tokens, and wires `?example=<id>` shareable links.
-import { parseManifest, type HostToWebview } from "@3dview/core";
+import { CONFIG_DEFAULTS, parseManifest, type HostToWebview } from "@3dview/core";
 
 export interface DemoExample {
   readonly id: string;
@@ -106,6 +106,7 @@ const RESET_CONFIG: HostToWebview = {
   splatMode: "splatting",
   playbackFps: 10,
   playbackMode: "loop",
+  ...CONFIG_DEFAULTS,
 };
 
 export function createExamplesController(send: (msg: HostToWebview) => void): ExamplesController {

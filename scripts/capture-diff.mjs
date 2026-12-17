@@ -568,6 +568,120 @@ window.runProgressTest = (embedSrc, slowUrl) => new Promise((resolve, reject) =>
   frame.src = embedSrc;
   document.body.appendChild(frame);
 });
+// The API 3 additions through the SDK (dist/embed.js), then the same scene again from its manifest.
+window.runApi3 = (base, gpu) => {
+  let step = "start";
+  return Promise.race([
+    api3(base, gpu, (name) => (step = name)),
+    new Promise((_, reject) => setTimeout(() => reject(new Error("API 3 timeout at: " + step)), 60000)),
+  ]);
+};
+const api3 = async (base, gpu, at) => {
+  document.querySelector("iframe")?.remove();
+  await new Promise((resolve, reject) => {
+    const script = Object.assign(document.createElement("script"), { src: base + "/dist/embed.js", onload: resolve, onerror: reject });
+    document.head.append(script);
+  });
+  const box = document.body.appendChild(document.createElement("div"));
+  box.style.cssText = "width:${VIEWPORT.width}px;height:${VIEWPORT.height}px";
+  const src = base + "/embed.html?gpu=" + gpu;
+  const expect = (what, got, want) => {
+    if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(what + ": " + JSON.stringify(got) + ", expected " + JSON.stringify(want));
+  };
+  const fails = (what, promise, text) => promise.then(
+    () => { throw new Error(what + " did not reject"); },
+    (err) => { if (!err.message.includes(text)) throw new Error(what + ": " + err.message); });
+  const loaded = (viewer, ids) => new Promise((resolve) => {
+    const left = new Set(ids);
+    viewer.on("itemLoaded", (e) => { left.delete(e.id); if (left.size === 0) resolve(); });
+  });
+
+  const look = {
+    pointSize: 4, adaptivePointSize: false, frustumScale: 0.3, frustumLineWidth: 99, frustumColor: "red",
+    tracks: { trail: 5, opacity: 0.5 }, camera: { fov: 40, roll: 10 },
+    physics: { gravity: 1.62, unit: 2, floor: false, speed: 0.5, follow: false },
+  };
+  const want = {
+    pointSize: 4, adaptivePointSize: false, frustumScale: 0.3, frustumLineWidth: 20, frustumColor: "#ff0000",
+    tracks: { trail: 5, opacity: 0.5, density: 1, lineWidth: 3, smoothing: 0.5 },
+    camera: { fov: 40, roll: 10, projection: "perspective" },
+    physics: { gravity: 1.62, unit: 2, floor: false, speed: 0.5, follow: false },
+  };
+  const lookOf = (state) => Object.fromEntries(Object.keys(want).map((k) => [k, state.config[k]]));
+  const viewer = await ThreeDView.mount(box, { src, config: look });
+  expect("apiVersion", viewer.apiVersion, 3);
+  expect("config at startup", lookOf(await viewer.getState()), want);
+
+  at("load");
+  // Placed and put in the physics while still loading.
+  const there = loaded(viewer, ["model", "ball"]);
+  const moved = [1,0,0,0.5, 0,1,0,0, 0,0,1,0, 0,0,0,1];
+  viewer.send({ type: "loadColmap", id: "model", label: "model", format: "txt", urls: {
+    cameras: base + "/fixtures/colmap/cameras.txt", images: base + "/fixtures/colmap/images.txt", points3d: base + "/fixtures/colmap/points3D.txt" } });
+  viewer.setTransform("model", moved);
+  viewer.setItemLabel("model", "Moved");
+  viewer.send({ type: "addAsset", id: "ball", label: "ball", asset: { uri: base + "/fixtures/sphere.gltf", name: "sphere.gltf" } });
+  viewer.setPhysicsMode("ball", "dynamic");
+  viewer.setPhysics("ball", { shape: true });
+  await there;
+  const item = (state, id) => state.items.find((i) => i.id === id);
+  const check = (what, state) => {
+    expect(what + " config", lookOf(state), want);
+    expect(what + " transform", item(state, "model").matrix, moved);
+    expect(what + " label", item(state, "model").label, "Moved");
+    expect(what + " physics", [item(state, "ball").physics.mode, item(state, "ball").physics.shape], ["dynamic", true]);
+  };
+  const first = await viewer.getState();
+  check("loaded", first);
+
+  at("manifest");
+  // Saved, and opened again.
+  const manifest = await viewer.exportManifest();
+  const url = URL.createObjectURL(new Blob([JSON.stringify(manifest)], { type: "application/json" }));
+  const again = document.body.appendChild(document.createElement("div"));
+  const copy = await ThreeDView.mount(again, { src, manifest: url });
+  await loaded(copy, ["model", "ball"]);
+  const second = await copy.getState();
+  check("reopened", second);
+  expect("reopened camera", second.camera.position.map((v) => v.toFixed(3)), first.camera.position.map((v) => v.toFixed(3)));
+  copy.destroy();
+
+  at("view");
+  // The view.
+  viewer.setStandardView("top");
+  const top = (await viewer.getState()).camera;
+  const d = top.position.map((v, i) => v - top.target[i]);
+  if (!(Math.abs(d[0]) < 1e-2 * Math.abs(d[1]) && Math.abs(d[2]) < 1e-2 * Math.abs(d[1]) && d[1] < 0)) throw new Error("top view: " + d);
+  viewer.resetView("ball");
+  const near = (await viewer.getState()).camera;
+  viewer.resetView();
+  const home = (await viewer.getState()).camera;
+  if (JSON.stringify(near) === JSON.stringify(home)) throw new Error("resetView(id) is the home view");
+  viewer.configure({ frustumScale: null });
+  expect("measured frustums", (await viewer.getState()).config.frustumScale, null);
+
+  at("physics");
+  // Physics on one item.
+  viewer.physics("drop", { id: "ball", height: 1 });
+  await new Promise((r) => setTimeout(r, 1500));
+  expect("dropped", (await viewer.getState()).physics, { running: true });
+  viewer.physics("reset", { id: "ball" });
+  viewer.physics("pause");
+
+  at("video");
+  // The video: rendered, refused, cancelled.
+  let seen = 0;
+  const options = { framesPerCamera: 2, scale: 0.25 };
+  const video = await viewer.renderVideo("model", options, (frame) => (seen = frame));
+  if (!video.data.startsWith("data:video/") || !video.extension || seen < 2) throw new Error("video: " + video.extension + ", " + seen + " frames");
+  at("refused and cancelled videos");
+  await fails("video of a mesh", viewer.renderVideo("ball"), "not a reconstruction");
+  const stopped = viewer.renderVideo("model", { framesPerCamera: 50 }, (frame) => { if (frame === 1) viewer.cancelVideo(); });
+  await fails("second video at once", viewer.renderVideo("model"), "already rendering");
+  await fails("cancelled video", stopped, "cancelled");
+  viewer.destroy();
+  return { frames: seen, extension: video.extension, sources: manifest.sources.length };
+};
 </script>
 </body>
 </html>`;
@@ -925,6 +1039,16 @@ async function main() {
         throw new Error("Expected progress bar to hide after load completed");
       }
       console.log(`PASS progress bar (${prog.seen.length} samples, e.g. "${determinate[0].text}", hidden after load)`);
+
+      // 4. API 3: settings, messages sent while items load, physics, video and manifest, through the SDK
+      const apiRes = await chrome.send("Runtime.evaluate", {
+        expression: `window.runApi3(${JSON.stringify(baseUrl)}, ${JSON.stringify(opts.gpu)})`,
+        awaitPromise: true,
+        returnByValue: true,
+      });
+      if (apiRes.exceptionDetails) throw new Error(apiRes.exceptionDetails.exception?.description || "API 3 test failed");
+      const api = apiRes.result.value;
+      console.log(`PASS API 3 through the SDK (${api.sources} manifest messages reopened, ${api.frames}-frame ${api.extension})`);
       return;
     }
 

@@ -10,10 +10,11 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type {
   CameraView, Bounds, ModelData, AddKind, ViewerConfig, ViewerEvent, ItemType, PhysicsMode, ViewerSnapshot,
   PanelName, ShowName, LightParams, MaterialParams, ToneMappingMode, PlaybackMode, SavedLight, EnvironmentPreset,
+  PhysicsParams, SceneManifest, ColmapModelRef,
 } from "../shared/messages";
 import { API_VERSION } from "../shared/messages";
 import { buildSceneManifest, type ManifestItemSource } from "../shared/manifest";
-import { expand, FULL_INTERACTION, FULL_UI, type InteractionConfig, type UiConfig } from "./config";
+import { expand, inRange, FULL_INTERACTION, FULL_UI, type InteractionConfig, type UiConfig } from "./config";
 import { themeColor } from "./theme";
 import { bakeEnvironment, isEnvironmentPreset, type BakedEnvironment } from "./environments";
 import {
@@ -65,7 +66,8 @@ import {
   type StandardView,
 } from "./blenderCamera";
 import { cameraPose, orderCameras, samplePath } from "./cameraPath";
-import { encodeVideo } from "./videoEncoder";
+import { encodeVideo, type EncodedVideo } from "./videoEncoder";
+import { CONFIG_DEFAULTS } from "../shared/configDefaults";
 
 // Cap render resolution: above this, HiDPI fill/memory cost (∝ ratio²) isn't
 // worth the marginal sharpness for point clouds. Never below 1.
@@ -371,9 +373,9 @@ export class Viewer {
     frustums: true,
     images: true,
     box: true,
-    pointSize: 1.5,
+    pointSize: CONFIG_DEFAULTS.pointSize,
     frustumScale: 0,
-    frustumLineWidth: 3,
+    frustumLineWidth: CONFIG_DEFAULTS.frustumLineWidth,
     frustumColor: FRUSTUM_COLOR,
   };
   private showGrid = true;
@@ -398,6 +400,10 @@ export class Viewer {
   private themeName: ThemeName = "dark";
   private frustumScaleMax = 1;
   private frustumInitialized = false;
+  /** The frustum size the configuration asks for (null: measured), and whether the one drawn is
+   *  that or a person's rather than a measured one. */
+  private frustumScaleAsked: number | null = null;
+  private frustumScaleChosen = false;
   // Palette turn for the next scene item's fallback color. Taken per ITEM, not per
   // layer — see addTemporal, where one turn covers every frame.
   private colorTurn = 0;
@@ -430,6 +436,11 @@ export class Viewer {
   /** Items on their way (expectItem), and those of them removed meanwhile (landed), by id. */
   private readonly pending = new Set<string>();
   private readonly cancelled = new Set<string>();
+  /** Items whose content is not all there yet, and what waits for it (whenLoaded), by id. */
+  private readonly loading = new Set<string>();
+  /** COLMAP models fetched from http(s), by item or frame id (rememberModel). */
+  private readonly models = new Map<string, ColmapModelRef>();
+  private readonly afterLoad = new Map<string, (() => void)[]>();
   /** Deferred setPlaying intents for temporal items that arrived while still loading (e.g. manifests). */
   private readonly pendingPlaying = new Map<string, boolean>();
   /** The scene unit asked for (setPhysicsUnit), applied to the physics once the slider settles. */
@@ -469,7 +480,7 @@ export class Viewer {
   private videoRender?: { cancelled: boolean };
   // Renders size points by each cloud's spacing (see adaptPoints); the spacing is
   // measured once per geometry, on its first render.
-  private adaptivePointSize = true;
+  private adaptivePointSize: boolean = CONFIG_DEFAULTS.adaptivePointSize;
   private readonly pointSpacing = new WeakMap<THREE.BufferGeometry, number>();
 
   constructor(container: HTMLElement = document.body) {
@@ -803,6 +814,29 @@ export class Viewer {
    *  group's members; addTemporal: its frames decoding). removeItem can cancel it meanwhile. */
   expectItem(id: string): void {
     this.pending.add(id);
+    this.loading.add(id);
+  }
+
+  /** Hold ``run`` until item ``id`` is loaded, if it is on its way; false when there is nothing to
+   *  wait for. ``content``: wait for a listed item's content too (its body is made from it). */
+  whenLoaded(id: string, content: boolean, run: () => void): boolean {
+    if (!this.loading.has(id) || (!content && this.byId.has(id))) return false;
+    this.afterLoad.set(id, [...(this.afterLoad.get(id) ?? []), run]);
+    return true;
+  }
+
+  /** Keep how a model was asked for, so a manifest can ask again; a blob: URL means nothing later. */
+  rememberModel(ref: ColmapModelRef): void {
+    if (Object.values(ref.urls).every((url) => /^https?:/i.test(url))) this.models.set(ref.id, ref);
+    else this.models.delete(ref.id);
+  }
+
+  /** ``id`` is no longer loading; what waited for it (nothing, if it failed or was removed). */
+  private settleLoad(id: string): (() => void)[] {
+    this.loading.delete(id);
+    const waiting = this.afterLoad.get(id) ?? [];
+    this.afterLoad.delete(id);
+    return waiting;
   }
 
   /** The item ``id`` arrived, or failed: no longer on its way. False when it was removed meanwhile
@@ -815,6 +849,7 @@ export class Viewer {
   /** ``id`` could not be loaded: the host hears itemFailed (unless it was removed meanwhile), the
    *  person sees ``message``. */
   fail(id: string, message: string): void {
+    this.settleLoad(id);
     if (this.landed(id)) this.onEvent?.({ type: "itemFailed", id, message });
     this.onError?.(message);
   }
@@ -832,22 +867,27 @@ export class Viewer {
     source?: string
   ): ReconstructionLayer {
     if (!this.frustumInitialized) {
-      const b = computeLocalBounds(data);
-      this.frustumScaleMax = diagonalOf(b) * 0.16;
-      // What the cameras see, falling back to one slider step of the scene extent
-      // for a model that gives nothing to measure, and capped at the slider's own
-      // maximum so the initial value is always one it can express.
-      const measured = frustumScaleFromDepth(data);
-      const spacingCap = frustumScaleFromSpacing(data.cameras);
-      const initial = measured || this.frustumScaleMax / 80;
-      const capped = spacingCap > 0 ? Math.min(initial, spacingCap) : initial;
-      this.opts.frustumScale = Math.min(capped, this.frustumScaleMax);
+      this.frustumScaleMax = diagonalOf(computeLocalBounds(data)) * 0.16;
+      this.frustumScaleChosen = this.frustumScaleAsked !== null;
+      this.opts.frustumScale = this.frustumScaleAsked ?? this.measureFrustums(data);
       this.frustumInitialized = true;
     }
     return new ReconstructionLayer(id, label, data, this.opts, this.requestRender, source);
   }
 
+  private measureFrustums(data: ModelData): number {
+    // What the cameras see, falling back to one slider step of the scene extent
+    // for a model that gives nothing to measure, and capped at the slider's own
+    // maximum so the initial value is always one it can express.
+    const measured = frustumScaleFromDepth(data);
+    const spacingCap = frustumScaleFromSpacing(data.cameras);
+    const initial = measured || this.frustumScaleMax / 80;
+    const capped = spacingCap > 0 ? Math.min(initial, spacingCap) : initial;
+    return Math.min(capped, this.frustumScaleMax);
+  }
+
   addAsset(id: string, label: string, uri: string, name: string): void {
+    this.loading.add(id);
     const layer = new AssetLayer(id, label, uri, cloudColor(this.colorTurn++));
     this.layers.push(layer);
     this.byId.set(id, layer);
@@ -1288,8 +1328,13 @@ export class Viewer {
    *  calibrated again), so a live slider's steps are applied once it settles; no onChange, which
    *  would rebuild the slider mid-drag. */
   setPhysicsUnit(metres: number): void {
+    if (metres === this.unitWanted) return; // the same again would put every object back at rest
     this.unitWanted = metres;
     clearTimeout(this.unitTimer);
+    if (this.physics.runs.length === 0) {
+      this.physics.setUnit(metres); // nothing to rebuild
+      return;
+    }
     this.unitTimer = setTimeout(() => this.physics.setUnit(metres), 300);
   }
 
@@ -1374,6 +1419,28 @@ export class Viewer {
       return { mode: this.rigidMode(l.id), modes: ["off", "static", "dynamic"], shape };
     }
     return null;
+  }
+
+  /** What an item in the physics says of itself in the state: its parameters (PhysicsParams). */
+  private physicsParams(l: SceneLayer): PhysicsParams {
+    const run = this.runOf(l);
+    if (!run) return {};
+    return {
+      ...(run.breakable && {
+        strength: run.strength,
+        shatterSpeed: Number.isFinite(run.shatterSpeed) ? run.shatterSpeed : null,
+      }),
+      shape: run.shapeShown,
+    };
+  }
+
+  /** Change an item's physics parameters: the fields given. Not in the physics: nothing. */
+  setPhysicsParams(id: string, params: PhysicsParams): void {
+    const strength = inRange("strength", params.strength);
+    if (strength !== undefined) this.setPhysicsStrength(id, strength);
+    const shatter = params.shatterSpeed === null ? Number.POSITIVE_INFINITY : inRange("shatterSpeed", params.shatterSpeed);
+    if (shatter !== undefined) this.setPhysicsShatterSpeed(id, shatter);
+    if (params.shape !== undefined) this.setPhysicsShape(id, params.shape);
   }
 
   /**
@@ -1708,6 +1775,8 @@ export class Viewer {
   removeItem(id: string): void {
     this.onProgress?.(id, "", null);
     const layer = this.byId.get(id);
+    this.settleLoad(id);
+    this.models.delete(id);
     if (!layer) {
       this.pendingPlaying.delete(id);
       if (this.pending.delete(id)) {
@@ -1886,6 +1955,7 @@ export class Viewer {
   }
 
   setFrustumScale(scale: number): void {
+    this.frustumScaleChosen = true;
     this.opts.frustumScale = scale;
     this.reconstructionLayers().forEach((l) => l.rebuildCameras(this.opts));
     this.refreshTextures();
@@ -2075,6 +2145,8 @@ export class Viewer {
     if (c.splatMode) this.setSplatMode(c.splatMode);
     if (c.playbackFps !== undefined) this.setPlaybackFps(c.playbackFps);
     if (c.playbackMode !== undefined) this.playbackMode = c.playbackMode;
+    this.configureSizes(c);
+    this.configureWorld(c);
     const { panels, open, ...rest } = c.ui!;
     this.ui = { ...this.ui, ...rest, ...(panels !== undefined && { panels: panels || [] }) };
     if (open !== undefined) this.onOpenPanel?.(open);
@@ -2083,6 +2155,52 @@ export class Viewer {
     if (!this.allowed.physics && this.clickMode !== "select") this.setClickMode("select");
     this.attachGizmo(); // none without `edit`
     this.onChange?.();
+  }
+
+  /** The point, frustum and track settings of a configuration. */
+  private configureSizes(c: ViewerConfig): void {
+    const pointSize = inRange("pointSize", c.pointSize);
+    if (pointSize !== undefined) this.setPointSize(pointSize);
+    if (c.adaptivePointSize !== undefined) this.setAdaptivePointSize(c.adaptivePointSize);
+    const scale = c.frustumScale === null ? null : inRange("frustumScale", c.frustumScale);
+    if (scale !== undefined) {
+      this.frustumScaleAsked = scale;
+      const first = this.reconstructionLayers()[0];
+      if (first) {
+        this.setFrustumScale(scale ?? this.measureFrustums(first.data));
+        this.frustumScaleChosen = scale !== null;
+      }
+    }
+    const lineWidth = inRange("frustumLineWidth", c.frustumLineWidth);
+    if (lineWidth !== undefined) this.setFrustumLineWidth(lineWidth);
+    if (c.frustumColor !== undefined) this.setFrustumColor(new THREE.Color(c.frustumColor).getHex());
+    const t = c.tracks ?? {};
+    const tracks: [keyof AssetOptions, number | undefined][] = [
+      ["trackTrail", t.trail === null ? Number.POSITIVE_INFINITY : inRange("tracks.trail", t.trail)],
+      ["trackOpacity", inRange("tracks.opacity", t.opacity)],
+      ["trackDensity", inRange("tracks.density", t.density)],
+      ["trackLineWidth", inRange("tracks.lineWidth", t.lineWidth)],
+      ["trackSmoothing", inRange("tracks.smoothing", t.smoothing)],
+    ];
+    const given = tracks.filter(([, v]) => v !== undefined);
+    if (given.length > 0) this.setAssetOptions(Object.fromEntries(given));
+  }
+
+  /** The camera and physics settings of a configuration. */
+  private configureWorld(c: ViewerConfig): void {
+    if (c.camera?.projection) this.setProjection(c.camera.projection);
+    const fov = inRange("camera.fov", c.camera?.fov);
+    if (fov !== undefined) this.setFov(fov);
+    const roll = inRange("camera.roll", c.camera?.roll);
+    if (roll !== undefined) this.setRoll(roll);
+    const gravity = inRange("physics.gravity", c.physics?.gravity);
+    if (gravity !== undefined) this.setPhysicsGravity(gravity);
+    const unit = inRange("physics.unit", c.physics?.unit);
+    if (unit !== undefined) this.setPhysicsUnit(unit);
+    const speed = inRange("physics.speed", c.physics?.speed);
+    if (speed !== undefined) this.setPhysicsSpeed(speed);
+    if (c.physics?.floor !== undefined) this.setPhysicsFloor(c.physics.floor);
+    if (c.physics?.follow !== undefined) this.setPhysicsFollow(c.physics.follow);
   }
 
   /**
@@ -2350,7 +2468,7 @@ export class Viewer {
           frameCount: temporal ? l.frameCount : 0,
           frame: temporal ? l.frame : 0,
           playing: temporal && this.playingLayers.has(l),
-          physics: physics && { mode: physics.mode, modes: physics.modes },
+          physics: physics && { mode: physics.mode, modes: physics.modes, ...this.physicsParams(l) },
           ...(l instanceof LightLayer && {
             light: {
               ...(l.settings.kind !== "point" ? { kind: l.settings.kind } : {}),
@@ -2388,6 +2506,26 @@ export class Viewer {
         splatMode: this.assetOpts.splatMode,
         playbackFps: this.playbackFps,
         playbackMode: this.playbackMode,
+        pointSize: this.opts.pointSize,
+        adaptivePointSize: this.adaptivePointSize,
+        frustumScale: this.frustumInitialized && this.frustumScaleChosen ? this.opts.frustumScale : this.frustumScaleAsked,
+        frustumLineWidth: this.opts.frustumLineWidth,
+        frustumColor: `#${this.opts.frustumColor.toString(16).padStart(6, "0")}`,
+        tracks: {
+          trail: Number.isFinite(this.assetOpts.trackTrail) ? this.assetOpts.trackTrail : null,
+          opacity: this.assetOpts.trackOpacity,
+          density: this.assetOpts.trackDensity,
+          lineWidth: this.assetOpts.trackLineWidth,
+          smoothing: this.assetOpts.trackSmoothing,
+        },
+        camera: { fov: this.camera.fov, roll: this.rollDeg, projection: this.projection },
+        physics: {
+          gravity: this.physics.gravity,
+          unit: this.unitWanted,
+          floor: this.floorOn,
+          speed: this.physics.speed,
+          follow: this.followPhysics,
+        },
         ui: { ...this.ui, panels: [...this.ui.panels] },
         interaction: { ...this.allowed },
       },
@@ -2539,10 +2677,14 @@ export class Viewer {
     this.requestRender();
   }
 
-  /** Frame the currently selected item (Numpad .), preserving the viewing direction; falls
-   *  back to framing the entire scene when nothing is selected. */
+  /** Frame the currently selected item (Numpad .), or the entire scene when nothing is selected. */
   frameSelected(): void {
-    const layer = this.selectedId ? this.byId.get(this.selectedId) : undefined;
+    this.frameItem(this.selectedId);
+  }
+
+  /** Frame an item, preserving the viewing direction; falls back to framing the entire scene. */
+  frameItem(id: string | null): void {
+    const layer = id ? this.byId.get(id) : undefined;
     const local = layer ? itemBounds(layer) : undefined;
     if (!local) {
       this.fitCamera();
@@ -2628,7 +2770,10 @@ export class Viewer {
   /** Tell the host an item is all drawn, with its box; nothing when it was removed meanwhile. */
   private loaded(id: string): void {
     const layer = this.byId.get(id);
-    if (layer) this.onEvent?.({ type: "itemLoaded", id, bounds: itemBounds(layer) });
+    const waiting = this.settleLoad(id);
+    if (!layer) return;
+    waiting.forEach((run) => run()); // before itemLoaded, whose bounds include a placement held back
+    this.onEvent?.({ type: "itemLoaded", id, bounds: itemBounds(layer) });
   }
 
   /**
@@ -2761,23 +2906,28 @@ export class Viewer {
   /** Serialize the current scene (assets, lights, transforms, camera, lighting config) as a
    *  `scene.json` manifest and hand it to `onSaveFile`. */
   saveManifest(): void {
+    const json = JSON.stringify(this.manifest(), null, 2) + "\n";
+    const bytes = new TextEncoder().encode(json);
+    let bin = "";
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    this.onSaveFile?.(`data:application/json;base64,${btoa(bin)}`, "scene.json");
+  }
+
+  /** The scene as the messages that rebuild it. */
+  manifest(): SceneManifest {
     const meta = new Map<string, ManifestItemSource>();
     for (const l of this.layers) {
       if (l instanceof TemporalLayer) {
         meta.set(l.id, {
           id: l.id,
           source: l.source,
-          frames: l.frames.map((f) => ({ id: f.id, label: f.label, source: f.source })),
+          frames: l.frames.map((f) => ({ id: f.id, label: f.label, source: f.source, model: this.models.get(f.id) })),
         });
       } else {
-        meta.set(l.id, { id: l.id, source: l.source });
+        meta.set(l.id, { id: l.id, source: l.source, model: this.models.get(l.id) });
       }
     }
-    const json = JSON.stringify(buildSceneManifest(this.snapshot(), meta), null, 2) + "\n";
-    const bytes = new TextEncoder().encode(json);
-    let bin = "";
-    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-    this.onSaveFile?.(`data:application/json;base64,${btoa(bin)}`, "scene.json");
+    return buildSceneManifest(this.snapshot(), meta);
   }
 
   /**
@@ -2857,20 +3007,36 @@ export class Viewer {
     }
   }
 
+  /** Render a camera-path video and hand it to `onSaveFile` (Capture > Camera fly-through). */
+  async renderCameraPath(video: CameraPathVideo): Promise<void> {
+    if (this.videoRender) return; // one at a time
+    try {
+      const result = await this.encodeCameraPath(video);
+      if (result) this.onSaveFile?.(result.dataUrl, `camera-path.${result.extension}`);
+    } catch (err) {
+      this.onError?.(`Video render failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
   /**
-   * Render a video flying through a reconstruction's cameras and hand it to
-   * `onSaveFile`. Frames are the cameras' own views (their pose and vertical FOV,
+   * Render a video flying through a reconstruction's cameras; null when cancelled, throws when it
+   * cannot be rendered. Frames are the cameras' own views (their pose and vertical FOV,
    * unless `fov` overrides it; principal point assumed centered) at `scale`× the
    * first camera's image size,
    * drawn with a camera of its own so the interactive view is left as it was.
    * Frustums and their images are hidden meanwhile: at a camera's own pose, its
-   * image plane would fill the frame. Progress goes to `onProgress`.
+   * image plane would fill the frame. Progress goes to `onProgress`, and to `onFrame`.
    */
-  async renderCameraPath(video: CameraPathVideo): Promise<void> {
+  async encodeCameraPath(
+    video: CameraPathVideo,
+    onFrame?: (frame: number, frames: number) => void
+  ): Promise<EncodedVideo | null> {
     const layer = this.byId.get(video.itemId);
     const renderer = this.renderer;
-    if (this.videoRender || !renderer || !(layer instanceof ReconstructionLayer) || layer.cameraCount === 0) {
-      return;
+    if (this.videoRender) throw new Error("A camera-path video is already rendering.");
+    if (!renderer) throw new Error("The renderer is not up yet.");
+    if (!(layer instanceof ReconstructionLayer) || layer.cameraCount === 0) {
+      throw new Error(`"${video.itemId}" is not a reconstruction with cameras.`);
     }
     const cameras = orderCameras(layer.data.cameras);
     this.root.updateMatrixWorld(true); // also refreshes layer.object.matrixWorld
@@ -2882,8 +3048,7 @@ export class Viewer {
     const h = even(cameras[0].height * video.scale);
     const maxDim = getGpuCaps(renderer).maxTextureSize;
     if (w > maxDim || h > maxDim) {
-      this.onError?.(`Video too large (${w}×${h}px); max ${maxDim}px per side — try a lower scale.`);
-      return;
+      throw new Error(`Video too large (${w}×${h}px); max ${maxDim}px per side — try a lower scale.`);
     }
 
     const camera = new THREE.PerspectiveCamera(DEFAULT_FOV, w / h, this.camera.near, this.camera.far);
@@ -2897,7 +3062,7 @@ export class Viewer {
     renderer.setPixelRatio(1);
     renderer.setSize(w, h, false);
     try {
-      const result = await encodeVideo(
+      return await encodeVideo(
         renderer.domElement,
         frames.length,
         video.fps,
@@ -2906,6 +3071,7 @@ export class Viewer {
             phase: `Frame ${i + 1}/${frames.length}`,
             fraction: (i + 1) / frames.length,
           });
+          onFrame?.(i + 1, frames.length);
           camera.position.copy(frames[i].position);
           camera.quaternion.copy(frames[i].quaternion);
           camera.fov = video.fov ?? frames[i].fov;
@@ -2915,11 +3081,6 @@ export class Viewer {
         },
         () => render.cancelled
       );
-      if (result) {
-        this.onSaveFile?.(result.dataUrl, `camera-path.${result.extension}`);
-      }
-    } catch (err) {
-      this.onError?.(`Video render failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       this.splats?.disposeView(camera);
       this.videoRender = undefined;

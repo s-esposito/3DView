@@ -1,6 +1,9 @@
 // Pure serializer turning a ViewerSnapshot (+ per-item source hints) into a
 // replayable `scene.json` manifest (parseManifest-compatible, embed.html?manifest=...).
-import type { AddAssetMsg, AddGroupMsg, HostToWebview, LoadColmapMsg, ViewerSnapshot } from "./messages";
+import type {
+  AddAssetMsg, AddGroupMsg, AddItem, ColmapModelRef, HostToWebview, LoadColmapMsg, SceneManifest, ViewerConfig, ViewerSnapshot,
+} from "./messages";
+import { CONFIG_DEFAULTS, PHYSICS_DEFAULTS } from "./configDefaults";
 import { ENVIRONMENT_PRESETS } from "./messages";
 import { parseManifest } from "../embed/items";
 
@@ -77,13 +80,19 @@ export interface ManifestItemSource {
   id: string;
   /** Original URI or filename (an https:// URL is preserved; a blob: or local path becomes a relative filename). */
   source?: string;
+  /** A COLMAP model fetched from http(s): how it was asked for. */
+  model?: ColmapModelRef;
   /** For temporal sequences: each frame's label and source URI/filename. */
-  frames?: Array<{ id: string; label: string; source?: string }>;
+  frames?: Array<{ id: string; label: string; source?: string; model?: ColmapModelRef }>;
 }
 
-export interface SceneManifest {
-  version: 2;
-  sources: HostToWebview[];
+/** The message that fetches a model again from where it came. */
+function modelMessage({ format, urls, imageBaseUrl, imageUrls }: ColmapModelRef, id: string, label: string): LoadColmapMsg {
+  return {
+    type: "loadColmap", id, label, format, urls,
+    ...(imageBaseUrl ? { imageBaseUrl } : {}),
+    ...(imageUrls ? { imageUrls } : {}),
+  };
 }
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
@@ -106,6 +115,25 @@ function portableUri(source: string | undefined, fallbackName: string): { uri: s
   }
   const name = source && !source.startsWith("blob:") ? basename(source) || fallbackName : fallbackName;
   return { uri: name, name };
+}
+
+/** The API 3 look settings that are not at their default, group by group: the rest is left out. */
+function changedSettings(cfg: ViewerConfig): ViewerConfig {
+  const changed = (value: object | undefined, base: object): Record<string, unknown> | undefined => {
+    const out: Record<string, unknown> = {};
+    for (const [key, standard] of Object.entries(base)) {
+      const v = (value as Record<string, unknown> | undefined)?.[key];
+      if (v === undefined) continue;
+      if (standard !== null && typeof standard === "object") {
+        const group = changed(v as object, standard);
+        if (group) out[key] = group;
+      } else if (v !== standard) {
+        out[key] = typeof v === "number" ? round(v) : v;
+      }
+    }
+    return Object.keys(out).length > 0 ? out : undefined;
+  };
+  return (changed(cfg, CONFIG_DEFAULTS) ?? {}) as ViewerConfig;
 }
 
 /** Build a clean, human-readable `scene.json` manifest reproducing the current scene. */
@@ -136,6 +164,7 @@ export function buildSceneManifest(
     splatMode: cfg.splatMode,
     ...(hasSequence && cfg.playbackFps !== undefined ? { playbackFps: cfg.playbackFps } : {}),
     ...(hasSequence && cfg.playbackMode && cfg.playbackMode !== "loop" ? { playbackMode: cfg.playbackMode } : {}),
+    ...changedSettings(cfg),
   });
 
   out.push({
@@ -167,7 +196,9 @@ export function buildSceneManifest(
       continue;
     }
 
-    if (item.type === "reconstruction") {
+    if (item.type === "reconstruction" && meta?.model) {
+      out.push(modelMessage(meta.model, item.id, item.label));
+    } else if (item.type === "reconstruction") {
       const base = meta?.source && /^https?:\/\//i.test(meta.source)
         ? (meta.source.endsWith("/") ? meta.source : `${meta.source}/`)
         : "sparse/0/";
@@ -190,7 +221,8 @@ export function buildSceneManifest(
         id: item.id,
         label: item.label,
         grouping: "temporal",
-        members: frames.map((f, idx) => {
+        members: frames.map((f, idx): AddItem => {
+          if (f.model) return modelMessage(f.model, f.id, f.label);
           const { uri, name } = portableUri(f.source, f.label || `frame_${idx}.ply`);
           return { type: "addAsset", id: f.id, label: f.label, asset: { uri, name } };
         }),
@@ -230,6 +262,13 @@ export function buildSceneManifest(
       if (item.physics.mode !== defaultMode) {
         out.push({ type: "setPhysicsMode", id: item.id, mode: item.physics.mode });
       }
+      const { strength, shatterSpeed, shape } = item.physics;
+      const params = {
+        ...(strength !== undefined && strength !== PHYSICS_DEFAULTS.strength ? { strength: round(strength) } : {}),
+        ...(shatterSpeed != null ? { shatterSpeed: round(shatterSpeed) } : {}),
+        ...(shape ? { shape } : {}),
+      };
+      if (Object.keys(params).length > 0) out.push({ type: "setPhysics", id: item.id, ...params });
     }
   }
 

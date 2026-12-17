@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { buildSceneManifest, resolveDroppedManifest } from "../src/shared/manifest";
+import { CONFIG_DEFAULTS } from "../src/shared/configDefaults";
 import { parseManifest } from "../src/embed/items";
 import type { ViewerSnapshot } from "../src/shared/messages";
 
@@ -133,6 +134,44 @@ test("buildSceneManifest emits valid scene.json that round-trips through parseMa
   assert.ok(parsed.some((m) => m.type === "setTransform" && m.id === "sun" && m.matrix[6] === -1));
   assert.ok(parsed.some((m) => m.type === "addGroup" && m.id === "bb" && m.members.length === 2));
   assert.ok(parsed.some((m) => m.type === "setPlaying" && m.id === "bb" && m.playing === true));
+});
+
+test("a COLMAP model fetched from URLs is asked for again as it was", () => {
+  const urls = { cameras: "https://x.org/c.txt", images: "https://x.org/i.txt", points3d: "https://x.org/p.txt" };
+  const model = { id: "m", label: "desk", format: "txt" as const, urls, imageBaseUrl: "https://x.org/photos/" };
+  const { sources } = buildSceneManifest(
+    baseSnapshot({ items: [{ id: "m", label: "Renamed", type: "reconstruction", visible: true,
+      matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], bounds: null, frameCount: 0, frame: 0, playing: false, physics: null }] }),
+    new Map([["m", { id: "m", model }]])
+  );
+  assert.deepEqual(sources.find((m) => m.type === "loadColmap"),
+    { type: "loadColmap", id: "m", label: "Renamed", format: "txt", urls, imageBaseUrl: "https://x.org/photos/" });
+});
+
+test("settings and physics parameters are saved when they are not at their default", () => {
+  const box = (physics: ViewerSnapshot["items"][number]["physics"]): ViewerSnapshot["items"][number] => ({
+    id: "box", label: "box.npz", type: "physics", visible: true,
+    matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+    bounds: null, frameCount: 0, frame: 0, playing: false, physics,
+  });
+  const at = (config: ViewerSnapshot["config"], physics: ViewerSnapshot["items"][number]["physics"]) =>
+    buildSceneManifest(baseSnapshot({ config: { ...baseSnapshot().config, ...config }, items: [box(physics)] }), new Map()).sources;
+
+  const untouched = at(CONFIG_DEFAULTS, { mode: "dynamic", modes: ["off", "dynamic"], strength: 10, shatterSpeed: null, shape: false });
+  assert.ok(!untouched.some((m) => m.type === "setPhysics"));
+  const base = untouched.find((m) => m.type === "configure")!;
+  assert.deepEqual(Object.keys(CONFIG_DEFAULTS).filter((k) => k in base), []);
+
+  const changed = at(
+    { ...CONFIG_DEFAULTS, pointSize: 4, tracks: { ...CONFIG_DEFAULTS.tracks, trail: 12 }, physics: { ...CONFIG_DEFAULTS.physics, floor: false } },
+    { mode: "dynamic", modes: ["off", "dynamic"], strength: 3, shatterSpeed: 2, shape: true }
+  );
+  const cfg = changed.find((m) => m.type === "configure")!;
+  assert.ok(cfg.type === "configure" && cfg.pointSize === 4);
+  assert.deepEqual(cfg.tracks, { trail: 12 });
+  assert.deepEqual(cfg.physics, { floor: false });
+  assert.deepEqual(changed.find((m) => m.type === "setPhysics"), { type: "setPhysics", id: "box", strength: 3, shatterSpeed: 2, shape: true });
+  parseManifest({ version: 2, sources: changed }, "https://example.org/scene.json"); // all of it allowed
 });
 
 test("resolveDroppedManifest maps relative files to dropped blobs while keeping remote URLs", () => {

@@ -61,6 +61,10 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
   src/index.ts           public API consumed by hosts (re-exports shared + colmap)
   src/shared/
     messages.ts          host↔webview message contract + DTOs (HostToWebview/WebviewToHost)
+    configDefaults.ts    the defaults of the settings `configure` gained with API 3, plus a video's and
+                         the glue's: the Viewer starts from them, a manifest leaves out what is still
+                         at them, the demo's RESET_CONFIG resets to them (config.test.ts holds them
+                         equal to the modules' own constants)
     hostBridge.ts        getHostBridge(): the neutral window.__viewerHost channel
                          (+ opensUris: whether this host can open files by path;
                          savesFiles: whether it saves captures itself — VS Code and
@@ -338,7 +342,8 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          tracks.test.ts (NumPy reader + track polylines),
                          naming.test.ts, uriList.test.ts, temporal.test.ts,
                          cameraPath.test.ts, shadows.test.ts, config.test.ts, embed.test.ts,
-                         embeddingDocs.test.ts, physics.test.ts, voxelize.test.ts,
+                         embeddingDocs.test.ts, apiCoverage.test.ts (everything the panel and the keys
+                         call on the Viewer has an API counterpart, or a reason), physics.test.ts, voxelize.test.ts,
                          rigid.test.ts, chunkedObject.test.ts
   scripts/check-boundaries.mjs   boundary guard (run by core's build)
 vscode/                3dview — VS Code extension (Node + vscode) → out/extension.js
@@ -467,6 +472,12 @@ rotation onto the layer's root group, so sources that don't share a coordinate f
 can be lined up by hand. Anything that turns layer-local data into world space must
 therefore go through *that layer's* matrix, never the `root`'s: scene bounds
 (`transformBounds`), fit-to-view, click-to-fly POV, and the frustum-texture LOD all do.
+
+**A message about an item still loading is held, not dropped** (`main.ts waitsForItem` →
+`Viewer.whenLoaded`): a COLMAP model or a sequence is in the scene only once fetched, and a body is
+built from loaded content, so a manifest's `setTransform` / `setPhysicsMode` / … arrive too early.
+A new message with an item `id` goes into `ITEM_MESSAGES` (and `CONTENT_MESSAGES` when it needs the
+content). What waits runs just before `itemLoaded`, and is dropped if the item fails or is removed.
 
 **Scene-item flow (multiple reconstructions + assets):** the host assigns each item
 a stable `id` and tracks the list in `panel.ts`. The Scene "+" menu posts
@@ -738,6 +749,32 @@ routinely carries `dense/fused.ply` and friends.
 - **Disposal:** removing scene objects must free GPU resources — use
   `builders.disposeObject` (geometry + materials + maps). Rebuilding cameras
   bumps a generation so stale async texture loads are discarded.
+
+## Embedding API rules
+
+The API is `messages.ts` as embed.html, the SDK and the manifest expose it (reference:
+[docs/embedding.md](docs/embedding.md); its "Versions" section carries the public half of these).
+
+1. **Same release.** A capability a person gets in the panel ships with its API counterpart in the same
+   release, never later.
+2. **Where it goes.** A setting → a `configure` field. An action → a message (with a reply message when it
+   produces something). A property of an item → a field on its add message + a `set…` message + `ItemState`.
+   Something a person can cause → an event.
+3. **Round trip.** What the API can set, `getState` returns, and the scene manifest saves and replays
+   (`MANIFEST_MESSAGE_TYPES` in `embed/items.ts`).
+4. **Additions only within a major.** Nothing is removed, renamed or changes meaning. A new field is
+   optional and its default keeps the previous behaviour.
+5. **A changed default is a breaking change.** It waits for the next major, unless the owner approves it;
+   then "Versions" lists it as an exception, with the line that restores the old look (as 2.5.0 did).
+6. **Old ways stay.** What a new design replaces keeps working for the whole major, as an alias.
+7. **`API_VERSION` +1** once per release that adds anything; each addition is marked "API n" in the docs,
+   which carry a table of API version per release.
+8. **Unknown is ignored**, both ways: the viewer for messages and fields, a page for events and fields.
+9. **Docs, SDK and tests in the same change**: the embedding.md entry, the SDK method, a test, and a
+   `verify-embed` case when it needs a browser. `embeddingDocs.test.ts` and `apiCoverage.test.ts` fail
+   otherwise. Kotlin's `Messages.kt` only if a bundled host sends it.
+10. **Panel-only is explicit**: listed in `apiCoverage.test.ts`'s `PANEL_ONLY` with its reason.
+11. **Release notes** carry an "Embedding API" section whenever rule 7 applies.
 
 ## How to extend
 

@@ -28,6 +28,33 @@ export const FULL_UI: UiConfig = {
 };
 export const FULL_INTERACTION: InteractionConfig = { select: true, edit: true, physics: true };
 
+/** What a number in the configuration (or setPhysics) may be, so a page cannot ask for a view that
+ *  cannot be drawn; at least what the panel's sliders offer. */
+const RANGES = {
+  pointSize: [0.1, 50],
+  frustumScale: [0, Infinity],
+  frustumLineWidth: [0.5, 20],
+  "tracks.trail": [2, Infinity],
+  "tracks.opacity": [0, 1],
+  "tracks.density": [0.01, 1],
+  "tracks.lineWidth": [0.5, 20],
+  "tracks.smoothing": [0, 50],
+  "camera.fov": [5, 150],
+  "camera.roll": [-180, 180],
+  "physics.gravity": [0, 100],
+  "physics.unit": [0.001, 1000],
+  "physics.speed": [0.01, 10],
+  strength: [0.1, 1000],
+  shatterSpeed: [0.1, Infinity],
+} as const;
+
+/** ``value`` held to ``name``'s range; undefined when it is no number (the field is then ignored). */
+export function inRange(name: keyof typeof RANGES, value: unknown): number | undefined {
+  if (typeof value !== "number" || Number.isNaN(value)) return undefined;
+  const [min, max] = RANGES[name];
+  return Math.min(Math.max(value, min), max);
+}
+
 export const PRESETS: Record<NonNullable<ViewerConfig["preset"]>, ViewerConfig> = {
   full: { ui: FULL_UI, interaction: FULL_INTERACTION },
   /** A showcase: the Scene panel (the items, a sequence's timeline) and nothing to change. */

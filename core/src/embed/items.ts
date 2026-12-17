@@ -89,6 +89,9 @@ export const MANIFEST_MESSAGE_TYPES = new Set([
   "setPlaying",
   "setPhysicsMode",
   "physics",
+  "setPhysics",
+  "setStandardView",
+  "resetView",
 ]);
 
 /** Resolve relative URIs inside one manifest message against `manifestUrl`. */

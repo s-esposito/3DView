@@ -258,6 +258,50 @@ export interface ViewerConfig {
   playbackFps?: number;
   /** Temporal sequence playback direction ("loop" wraps to start; "bounce" ping-pongs). */
   playbackMode?: PlaybackMode;
+  /** Point size, in screen pixels (clouds, and splats drawn as points). */
+  pointSize?: number;
+  /** Captures and videos size points by the cloud's own spacing, so it fills in at their resolution. */
+  adaptivePointSize?: boolean;
+  /** How far the camera frustums reach, in scene units; null (the default) measures it from the
+   *  first reconstruction. */
+  frustumScale?: number | null;
+  /** Frustum line width, in screen pixels. */
+  frustumLineWidth?: number;
+  /** Frustum line colour, any CSS colour. */
+  frustumColor?: string;
+  /** How point tracks are drawn. */
+  tracks?: {
+    /** Trail length, in time steps; null = all of them. */
+    trail?: number | null;
+    opacity?: number;
+    /** Fraction of the tracks drawn. */
+    density?: number;
+    /** Line width, in screen pixels. */
+    lineWidth?: number;
+    /** Smoothing along time, in steps; 0 = raw. */
+    smoothing?: number;
+  };
+  /** The camera's lens and tilt; `setView` places it. */
+  camera?: {
+    /** Vertical field of view, in degrees. */
+    fov?: number;
+    /** Tilt about the view axis, in degrees. */
+    roll?: number;
+    projection?: "perspective" | "orthographic";
+  };
+  /** The simulation's world, shared by every item in the physics. */
+  physics?: {
+    /** m/s^2, down. */
+    gravity?: number;
+    /** Metres per scene unit. Changing it puts every object back at rest. */
+    unit?: number;
+    /** A floor at the scene's bottom. */
+    floor?: boolean;
+    /** Simulated seconds per real second. */
+    speed?: number;
+    /** The camera follows the object last acted on. */
+    follow?: boolean;
+  };
   /** The viewer's chrome. */
   ui?: {
     /** Which panels the icon rail offers, in rail order; false = no rail and no panels. */
@@ -307,8 +351,9 @@ export interface ItemState {
   frameCount: number;
   frame: number;
   playing: boolean;
-  /** Its physics mode, and the modes it can take; null when it cannot take part. */
-  physics: { mode: PhysicsMode; modes: PhysicsMode[] } | null;
+  /** Its physics mode, and the modes it can take; null when it cannot take part. While it takes
+   *  part, also its parameters (setPhysics). */
+  physics: ({ mode: PhysicsMode; modes: PhysicsMode[] } & PhysicsParams) | null;
   /** A light item's parameters (`kind`, `color` as "#rrggbb", `intensity`, `castShadow`); undefined for anything else. */
   light?: { kind?: LightKind; color: string; intensity: number; castShadow?: boolean };
   /** A lit or relit splat item's material parameters (`wrap`, optional `relight`); undefined for anything else. */
@@ -330,7 +375,7 @@ export interface ViewerSnapshot {
 
 /** The embedding API's version, in `ready`: raised whenever a message, event or field is added
  *  (additions only; an embedder feature-detects with it). */
-export const API_VERSION = 2;
+export const API_VERSION = 3;
 
 /** Remove an item from the scene, or one still loading (it never appears); answered by `removed`. */
 export interface RemoveItemMsg {
@@ -430,6 +475,34 @@ export interface SetPhysicsModeMsg {
   mode: PhysicsMode;
 }
 
+/** How one item behaves in the physics. */
+export interface PhysicsParams {
+  /** A breakable object's glue: each weld breaks at this many times the load it carries at rest. */
+  strength?: number;
+  /** A breakable object's piece hit faster than this (m/s) comes loose; null = never. */
+  shatterSpeed?: number | null;
+  /** Draw its collision shape, as a wireframe. */
+  shape?: boolean;
+}
+
+/** Change an item's physics parameters: the fields given merge in. Ignored while it is not in the
+ *  physics (setPhysicsMode). */
+export type SetPhysicsMsg = { type: "setPhysics"; id: string } & PhysicsParams;
+
+/** One of the six axis-aligned views, around the point the camera looks at. */
+export type StandardView = "front" | "back" | "right" | "left" | "top" | "bottom";
+export interface SetStandardViewMsg {
+  type: "setStandardView";
+  view: StandardView;
+}
+
+/** Go back to the home view (`setView`'s, else the whole scene); with `id`, frame that item
+ *  instead, from the current direction. */
+export interface ResetViewMsg {
+  type: "resetView";
+  id?: string;
+}
+
 /** Ask for the viewer's state; answered by `state` with the same `requestId`. */
 export interface GetStateMsg {
   type: "getState";
@@ -446,10 +519,49 @@ export interface CaptureMsg {
   transparent?: boolean;
 }
 
-/** Drive the simulation: run its clock, stop it, or put every object back where it started. */
+/** How a camera-path video is rendered. */
+export interface VideoOptions {
+  /** Frames from one camera to the next (default 4); 1 renders the cameras' own views. */
+  framesPerCamera?: number;
+  /** Default 24. */
+  fps?: number;
+  /** Close the path back to the first camera (default false). */
+  loop?: boolean;
+  /** Size, as a multiple of the first camera's image (default 1). */
+  scale?: number;
+  /** Vertical field of view, in degrees, for every frame (default: the cameras' own). */
+  fov?: number;
+}
+
+/** Render a video flying through reconstruction `id`'s cameras, in image-name order. Reports
+ *  `videoProgress`, then `videoRendered`, with the same `requestId`. One at a time. */
+export type RenderVideoMsg = { type: "renderVideo"; requestId?: string | number; id: string } & VideoOptions;
+
+/** Stop the video being rendered: its `videoRendered` then carries an `error`. */
+export interface CancelVideoMsg {
+  type: "cancelVideo";
+}
+
+/** Ask for the scene as a manifest (what Capture > Scene manifest saves); answered by `manifest`
+ *  with the same `requestId`. */
+export interface ExportManifestMsg {
+  type: "exportManifest";
+  requestId?: string | number;
+}
+
+/** What `physics` can do to one item (`id`): put it back at rest, drop it, or break it. */
+export const PHYSICS_ITEM_ACTIONS = ["reset", "drop", "shatter", "explode", "volley", "crumble"] as const;
+export type PhysicsItemAction = (typeof PHYSICS_ITEM_ACTIONS)[number];
+
+/** Drive the simulation: run its clock, stop it, or put every object back where it started; or,
+ *  with `id`, act on one item. */
 export interface PhysicsMsg {
   type: "physics";
-  action: "play" | "pause" | "restoreAll";
+  action?: "play" | "pause" | "restoreAll" | PhysicsItemAction;
+  /** The item a PhysicsItemAction acts on. */
+  id?: string;
+  /** "drop": from how high, in metres (default 3). */
+  height?: number;
   /** Optional click tool ("select" | "shoot" | "blast") to activate once a physics object is ready. */
   clickMode?: "select" | "shoot" | "blast";
 }
@@ -486,8 +598,14 @@ export type HostToWebview =
   | SetPlayingMsg
   | SetPhysicsModeMsg
   | PhysicsMsg
+  | SetPhysicsMsg
+  | SetStandardViewMsg
+  | ResetViewMsg
   | GetStateMsg
   | CaptureMsg
+  | RenderVideoMsg
+  | CancelVideoMsg
+  | ExportManifestMsg
   | { type: "error"; message: string };
 
 /**
@@ -507,11 +625,21 @@ export type ViewerEvent =
   | { type: "removed"; id: string } // an item left the scene: the host can forget it
   | { type: "selected"; id: string | null }; // the selection changed (a click, or selectItem)
 
-/** The answers to `getState` and `capture`, carrying the request's `requestId`. */
+/** The answers to `getState`, `capture`, `renderVideo` and `exportManifest`, carrying the request's `requestId`. */
 export type ViewerReply =
   | { type: "state"; requestId?: string | number; state: ViewerSnapshot }
   // `data`: a PNG data URL; `error` instead when the view could not be drawn.
-  | { type: "captured"; requestId?: string | number; data?: string; error?: string };
+  | { type: "captured"; requestId?: string | number; data?: string; error?: string }
+  | { type: "videoProgress"; requestId?: string | number; frame: number; frames: number }
+  // `data`: the file as a data URL, `extension` "mp4" or "webm"; `error` instead when there is none.
+  | { type: "videoRendered"; requestId?: string | number; data?: string; extension?: string; error?: string }
+  | { type: "manifest"; requestId?: string | number; manifest: SceneManifest };
+
+/** A scene as the messages that build it, in order: a `scene.json`. */
+export interface SceneManifest {
+  version: 2;
+  sources: HostToWebview[];
+}
 
 /** A snapshot of one light item, sent to a host that replays lights across panel recreates. */
 export interface SavedLight {
