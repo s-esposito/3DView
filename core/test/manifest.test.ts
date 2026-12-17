@@ -178,15 +178,26 @@ test("settings and physics parameters are saved when they are not at their defau
   assert.deepEqual(Object.keys(CONFIG_DEFAULTS).filter((k) => k in base), []);
 
   const changed = at(
-    { ...CONFIG_DEFAULTS, pointSize: 4, tracks: { ...CONFIG_DEFAULTS.tracks, trail: 12 }, physics: { ...CONFIG_DEFAULTS.physics, floor: false } },
+    { ...CONFIG_DEFAULTS, adaptivePointSize: false, physics: { ...CONFIG_DEFAULTS.physics, floor: false } },
     { mode: "dynamic", modes: ["off", "dynamic"], strength: 3, shatterSpeed: 2, shape: true }
   );
   const cfg = changed.find((m) => m.type === "configure")!;
-  assert.ok(cfg.type === "configure" && cfg.pointSize === 4);
-  assert.deepEqual(cfg.tracks, { trail: 12 });
+  assert.ok(cfg.type === "configure" && cfg.adaptivePointSize === false);
   assert.deepEqual(cfg.physics, { floor: false });
   assert.deepEqual(changed.find((m) => m.type === "setPhysics"), { type: "setPhysics", id: "box", strength: 3, shatterSpeed: 2, shape: true });
   parseManifest({ version: 2, sources: changed }, "https://example.org/scene.json"); // all of it allowed
+});
+
+test("an item's appearance is saved, the fields not at their default", () => {
+  const tracks = (appearance: ViewerSnapshot["items"][number]["appearance"]) => buildSceneManifest(baseSnapshot({ items: [{
+    id: "t", label: "t.npz", type: "tracks", visible: true,
+    matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+    bounds: null, frameCount: 0, frame: 0, playing: false, physics: null, appearance,
+  }] }), new Map()).sources.filter((s) => s.type === "setAppearance");
+  assert.deepEqual(tracks({ trackTrail: null, trackOpacity: 1 }), []);
+  const saved = tracks({ trackTrail: 12, trackOpacity: 1, trackDensity: 0.25 });
+  assert.deepEqual(saved, [{ type: "setAppearance", id: "t", trackTrail: 12, trackDensity: 0.25 }]);
+  parseManifest({ version: 2, sources: saved }, "https://example.org/scene.json"); // allowed
 });
 
 test("resolveDroppedManifest maps relative files to dropped blobs while keeping remote URLs", () => {

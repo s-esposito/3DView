@@ -1,9 +1,9 @@
 // Pure serializer turning a ViewerSnapshot (+ per-item source hints) into a
 // replayable `scene.json` manifest (parseManifest-compatible, embed.html?manifest=...).
 import type {
-  AddAssetMsg, AddGroupMsg, AddItem, ColmapModelRef, HostToWebview, LoadColmapMsg, SceneManifest, ViewerConfig, ViewerSnapshot,
+  AddAssetMsg, AddGroupMsg, AddItem, ColmapModelRef, HostToWebview, LoadColmapMsg, SceneManifest, ViewerSnapshot,
 } from "./messages";
-import { CONFIG_DEFAULTS, PHYSICS_DEFAULTS } from "./configDefaults";
+import { APPEARANCE_DEFAULTS, CONFIG_DEFAULTS, PHYSICS_DEFAULTS } from "./configDefaults";
 import { isEnvironmentPreset } from "./messages";
 import { parseManifest } from "../embed/items";
 
@@ -117,23 +117,20 @@ function portableUri(source: string | undefined, fallbackName: string): { uri: s
   return { uri: name, name };
 }
 
-/** The API 3 look settings that are not at their default, group by group: the rest is left out. */
-function changedSettings(cfg: ViewerConfig): ViewerConfig {
-  const changed = (value: object | undefined, base: object): Record<string, unknown> | undefined => {
-    const out: Record<string, unknown> = {};
-    for (const [key, standard] of Object.entries(base)) {
-      const v = (value as Record<string, unknown> | undefined)?.[key];
-      if (v === undefined) continue;
-      if (standard !== null && typeof standard === "object") {
-        const group = changed(v as object, standard);
-        if (group) out[key] = group;
-      } else if (v !== standard) {
-        out[key] = typeof v === "number" ? round(v) : v;
-      }
+/** The fields of ``value`` that are not as in ``standard``, group by group: the rest is left out. */
+function changed<T extends object>(value: T, standard: object): Partial<T> {
+  const out: Record<string, unknown> = {};
+  for (const [key, base] of Object.entries(standard)) {
+    const v = (value as Record<string, unknown>)[key];
+    if (v === undefined) continue;
+    if (base !== null && typeof base === "object") {
+      const group = changed(v as object, base);
+      if (Object.keys(group).length > 0) out[key] = group;
+    } else if (v !== base) {
+      out[key] = typeof v === "number" ? round(v) : v;
     }
-    return Object.keys(out).length > 0 ? out : undefined;
-  };
-  return (changed(cfg, CONFIG_DEFAULTS) ?? {}) as ViewerConfig;
+  }
+  return out as Partial<T>;
 }
 
 /** Build a clean, human-readable `scene.json` manifest reproducing the current scene. */
@@ -156,7 +153,7 @@ export function buildSceneManifest(
     splatMode: cfg.splatMode,
     ...(hasSequence && cfg.playbackFps !== undefined ? { playbackFps: cfg.playbackFps } : {}),
     ...(hasSequence && cfg.playbackMode && cfg.playbackMode !== "loop" ? { playbackMode: cfg.playbackMode } : {}),
-    ...changedSettings(cfg),
+    ...changed(cfg, CONFIG_DEFAULTS),
   });
 
   out.push({
@@ -260,6 +257,10 @@ export function buildSceneManifest(
         ...(item.material.relight ? { relight: true } : {}),
         ...(item.material.wrap > 0 ? { wrap: round(item.material.wrap) } : {}),
       });
+    }
+    const appearance = changed(item.appearance ?? {}, APPEARANCE_DEFAULTS);
+    if (Object.keys(appearance).length > 0) {
+      out.push({ type: "setAppearance", id: item.id, ...appearance });
     }
     if (item.physics) {
       const defaultMode = item.type === "physics" ? "dynamic" : "off";

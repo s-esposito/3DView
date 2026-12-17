@@ -14,22 +14,23 @@ import {
   buildBox,
   computeLocalBounds,
   DEFAULT_POINT_SIZE,
+  FRUSTUM_COLOR,
   disposeObject,
 } from "./builders";
 import type { PointCloud } from "./builders";
 
-/**
- * Scene-wide options for what an asset *draws* (as opposed to how it is lit, which
- * is the Shaded/Wireframe pair). Grouped so the layer interface doesn't grow a
- * method per control, mirroring `DisplayOptions` for reconstructions.
- */
-export interface AssetOptions {
-  /** How 3DGS clouds render: real splatting, solid ellipsoids, or bare centers. */
-  splatMode: SplatRenderMode;
-  /** Screen-pixel size of any bare point cloud an asset draws — a plain PLY cloud,
-   *  or a 3DGS asset in "points" mode. The same slider as DisplayOptions.pointSize,
-   *  which is the reconstruction side of it. */
+/** How one scene item is drawn: its Appearance section in the Inspector. Each item has its own;
+ *  a temporal item one for all its frames. */
+export interface Appearance {
+  /** Screen-pixel size of a bare point cloud: a reconstruction's, a plain PLY's, or a 3DGS
+   *  asset's in "points" mode. */
   pointSize: number;
+  /** Reach of the camera frustums, in the item's units; null: as measured (Viewer.measureFrustums). */
+  frustumScale: number | null;
+  /** Frustum wireframe thickness, in screen pixels. */
+  frustumLineWidth: number;
+  /** Frustum wireframe base color, as 0xRRGGBB. */
+  frustumColor: number;
   /** Point-track trail length in time steps; Infinity draws the whole trajectory. */
   trackTrail: number;
   /** Point-track line opacity, 0..1. */
@@ -42,11 +43,12 @@ export interface AssetOptions {
   trackSmoothing: number;
 }
 
-/** Splats render 3DGS as it was trained to look; tracks start whole, opaque and
- *  undecimated, thick enough to read, and lightly smoothed along time. */
-export const DEFAULT_ASSET_OPTIONS: AssetOptions = {
-  splatMode: "splatting",
+/** Tracks start whole, opaque and undecimated, thick enough to read, and lightly smoothed along time. */
+export const DEFAULT_APPEARANCE: Appearance = {
   pointSize: DEFAULT_POINT_SIZE,
+  frustumScale: null,
+  frustumLineWidth: 3,
+  frustumColor: FRUSTUM_COLOR,
   trackTrail: Number.POSITIVE_INFINITY,
   trackOpacity: 1,
   trackDensity: 1,
@@ -54,18 +56,25 @@ export const DEFAULT_ASSET_OPTIONS: AssetOptions = {
   trackSmoothing: DEFAULT_TRACK_SMOOTHING,
 };
 
-/** Scene-wide display options applied to every reconstruction layer. */
-export interface DisplayOptions {
+/** What an asset draws: its appearance, and the scene-wide 3DGS render mode. */
+export interface AssetOptions extends Appearance {
+  /** How 3DGS clouds render: real splatting, solid ellipsoids, or bare centers. */
+  splatMode: SplatRenderMode;
+}
+
+export const DEFAULT_ASSET_OPTIONS: AssetOptions = { ...DEFAULT_APPEARANCE, splatMode: "splatting" };
+
+/** The scene-wide display switches. */
+export interface DisplayToggles {
   points: boolean;
   frustums: boolean;
   images: boolean;
   box: boolean;
-  pointSize: number;
+}
+
+/** What a reconstruction draws: its appearance (the frustum size worked out) under the switches. */
+export interface DisplayOptions extends Appearance, DisplayToggles {
   frustumScale: number;
-  /** Frustum wireframe thickness, in screen pixels. */
-  frustumLineWidth: number;
-  /** Frustum wireframe base color, as 0xRRGGBB. */
-  frustumColor: number;
 }
 
 /** One source of content in the scene. */
@@ -87,7 +96,7 @@ export interface SceneLayer {
   setWireframe(on: boolean): void;
   /** Light mesh materials (the global "Shaded" option); off = unlit albedo. No-op otherwise. */
   setShaded(on: boolean): void;
-  /** Apply the scene-wide asset options (3DGS mode, the track options).
+  /** Apply an asset's options (3DGS mode, points, tracks).
    *  Rebuilds only what actually changed; a no-op for reconstructions. */
   applyAssetOptions(opts: AssetOptions): void;
   /** Local-space bounds for fit-to-view, or undefined if not yet known. */
@@ -183,7 +192,7 @@ export class ReconstructionLayer implements SceneLayer {
   setShaded(): void {}
   applyAssetOptions(): void {}
 
-  /** Apply scene-wide options that don't require rebuilding geometry. */
+  /** Apply the options that don't require rebuilding geometry. */
   applyOptions(opts: DisplayOptions): void {
     if (this.points) {
       this.points.visible = opts.points;

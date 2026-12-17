@@ -2,12 +2,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { CONFIG_DEFAULTS, PHYSICS_DEFAULTS } from "../src/shared/configDefaults";
-import { DEFAULT_POINT_SIZE, FRUSTUM_COLOR } from "../src/webview/builders";
+import { APPEARANCE_DEFAULTS, CONFIG_DEFAULTS, PHYSICS_DEFAULTS } from "../src/shared/configDefaults";
 import { DEFAULT_FOV } from "../src/webview/cameraInteraction";
-import { ALL_PANELS, expand, inRange, PRESETS } from "../src/webview/config";
+import { ALL_PANELS, expand, inRange, PRESETS, readAppearance, writeAppearance } from "../src/webview/config";
 import { DEFAULTS, EARTH_GRAVITY } from "../src/webview/physics/sim";
-import { DEFAULT_ASSET_OPTIONS } from "../src/webview/sceneLayer";
+import { DEFAULT_APPEARANCE } from "../src/webview/sceneLayer";
 
 test("no preset: the fields as given", () => {
   assert.deepEqual(expand({ theme: "light", show: { grid: false } }),
@@ -28,19 +27,21 @@ test("the full preset is every panel and every control", () => {
 
 test("a number is held to its range; what is no number is ignored", () => {
   assert.equal(inRange("camera.fov", 500), 150);
-  assert.equal(inRange("tracks.opacity", -1), 0);
+  assert.equal(inRange("trackOpacity", -1), 0);
   assert.equal(inRange("pointSize", 4), 4);
   for (const bad of [undefined, null, NaN, "4", {}]) assert.equal(inRange("pointSize", bad), undefined);
 });
 
+test("an appearance: what can be used of it, and the same given back", () => {
+  const asked = { pointSize: 400, frustumScale: null, frustumColor: "red", trackTrail: null, trackDensity: NaN, nonsense: 1 };
+  const read = readAppearance(asked);
+  assert.deepEqual(read, { pointSize: 50, frustumScale: null, frustumColor: 0xff0000, trackTrail: Infinity });
+  assert.deepEqual(writeAppearance({ ...DEFAULT_APPEARANCE, ...read }, ["frustumColor", "trackTrail"]), { frustumColor: "#ff0000", trackTrail: null });
+});
+
 test("the shared defaults are the ones the modules start from", () => {
-  const o = DEFAULT_ASSET_OPTIONS;
-  assert.equal(CONFIG_DEFAULTS.pointSize, DEFAULT_POINT_SIZE);
-  assert.equal(CONFIG_DEFAULTS.frustumColor, `#${FRUSTUM_COLOR.toString(16)}`);
-  assert.deepEqual(CONFIG_DEFAULTS.tracks, {
-    trail: Number.isFinite(o.trackTrail) ? o.trackTrail : null,
-    opacity: o.trackOpacity, density: o.trackDensity, lineWidth: o.trackLineWidth, smoothing: o.trackSmoothing,
-  });
+  const fields = Object.keys(DEFAULT_APPEARANCE) as (keyof typeof DEFAULT_APPEARANCE)[];
+  assert.deepEqual(writeAppearance(DEFAULT_APPEARANCE, fields), APPEARANCE_DEFAULTS);
   assert.equal(CONFIG_DEFAULTS.camera.fov, DEFAULT_FOV);
   assert.equal(CONFIG_DEFAULTS.physics.gravity, EARTH_GRAVITY);
   assert.equal(PHYSICS_DEFAULTS.strength, DEFAULTS.strength);

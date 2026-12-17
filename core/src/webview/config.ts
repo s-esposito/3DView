@@ -1,7 +1,9 @@
 // The embedding configuration (messages.ts ViewerConfig): its presets, and what the viewer keeps
 // of it — the chrome (UiConfig) and what a person may do (InteractionConfig). The look (theme,
 // background, helpers, upright, splat mode) goes straight to the Viewer's own setters.
-import type { PanelName, ViewerConfig } from "../shared/messages";
+import * as THREE from "three";
+import type { AppearanceParams, PanelName, ViewerConfig } from "../shared/messages";
+import type { Appearance } from "./sceneLayer";
 
 /** Every panel, in the rail's order. */
 export const ALL_PANELS: readonly PanelName[] = ["scene", "display", "physics", "capture"];
@@ -34,11 +36,11 @@ const RANGES = {
   pointSize: [0.1, 50],
   frustumScale: [0, Infinity],
   frustumLineWidth: [0.5, 20],
-  "tracks.trail": [2, Infinity],
-  "tracks.opacity": [0, 1],
-  "tracks.density": [0.01, 1],
-  "tracks.lineWidth": [0.5, 20],
-  "tracks.smoothing": [0, 50],
+  trackTrail: [2, Infinity],
+  trackOpacity: [0, 1],
+  trackDensity: [0.01, 1],
+  trackLineWidth: [0.5, 20],
+  trackSmoothing: [0, 50],
   "camera.fov": [5, 150],
   "camera.roll": [-180, 180],
   "physics.gravity": [0, 100],
@@ -81,4 +83,27 @@ export function expand(config: ViewerConfig): ViewerConfig {
     ui: { ...base.ui, ...config.ui },
     interaction: { ...base.interaction, ...config.interaction },
   };
+}
+
+/** The fields of ``params`` that can be used, as the layers take them: numbers held to their range. */
+export function readAppearance(params: AppearanceParams): Partial<Appearance> {
+  const out: Partial<Appearance> = {};
+  for (const key of ["pointSize", "frustumLineWidth", "trackOpacity", "trackDensity", "trackLineWidth", "trackSmoothing"] as const) {
+    whenNumber(key, params[key], (v) => (out[key] = v));
+  }
+  if (params.frustumScale === null) out.frustumScale = null;
+  else whenNumber("frustumScale", params.frustumScale, (v) => (out.frustumScale = v));
+  if (params.trackTrail === null) out.trackTrail = Number.POSITIVE_INFINITY;
+  else whenNumber("trackTrail", params.trackTrail, (v) => (out.trackTrail = v));
+  if (typeof params.frustumColor === "string") out.frustumColor = new THREE.Color(params.frustumColor).getHex();
+  return out;
+}
+
+/** The other way: ``fields`` of ``look`` as the API gives them. */
+export function writeAppearance(look: Appearance, fields: readonly (keyof Appearance)[]): AppearanceParams {
+  return Object.fromEntries(fields.map((key) => {
+    const value = look[key];
+    if (key === "frustumColor") return [key, `#${look.frustumColor.toString(16).padStart(6, "0")}`];
+    return [key, value === Number.POSITIVE_INFINITY ? null : value];
+  }));
 }

@@ -163,7 +163,7 @@ holds messages until then for you.
 | 2 | 2.3 | directional lights (`kind`, `rotation`) |
 | 2 | 2.4 | `environment`, `envRotation`, `show.skybox` |
 | 2 | 2.5 | `castShadow` |
-| 3 | 2.6 | environments as items ([`addEnvironment`](#addenvironment), [`setEnvironment`](#setenvironment)); [configuration](#configuration): `pointSize`, `adaptivePointSize`, `frustumScale`, `frustumLineWidth`, `frustumColor`, `tracks`, `camera`, `physics`; messages: [`setStandardView`](#setstandardview), [`resetView`](#resetview), [`setPhysics`](#setphysics), [`physics`](#physics) on one item, [`renderVideo`](#rendervideo), [`cancelVideo`](#cancelvideo), [`exportManifest`](#exportmanifest) |
+| 3 | 2.6 | environments as items ([`addEnvironment`](#addenvironment), [`setEnvironment`](#setenvironment)); [configuration](#configuration): `adaptivePointSize`, `camera`, `physics`; messages: [`setAppearance`](#setappearance), [`setStandardView`](#setstandardview), [`resetView`](#resetview), [`setPhysics`](#setphysics), [`physics`](#physics) on one item, [`renderVideo`](#rendervideo), [`cancelVideo`](#cancelvideo), [`exportManifest`](#exportmanifest) |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -251,6 +251,7 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `addLight(id, light?)`, `setLight(id, params)` | add a point light, change its parameters (API 2) |
 | `addEnvironment(id, environment?)`, `setEnvironment(id, params)` | add an environment map, change it ([`addEnvironment`](#addenvironment), API 3) |
 | `setMaterial(id, params)` | change a lit splat item's material parameters (`wrap`, API 2) |
+| `setAppearance(id, params)` | change how an item is drawn: points, frustums, tracks ([`setAppearance`](#setappearance), API 3) |
 | `selectItem(id \| null)` | selects an item, or nothing |
 | `setFrame(id, frame)` | shows a sequence's frame |
 | `setPlaying(id, playing)` | plays / pauses a sequence |
@@ -274,7 +275,7 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 The `ViewerConfig` object: in `window.__viewerHost.config`, the `config` URL parameter, the
 SDK's `config` option, or a `configure` message at any time. Every field is optional. A
 field left out keeps its value; at startup that is the preset's, else the full UI. Groups
-(`show`, `tracks`, `camera`, `physics`, `ui`, `interaction`) merge field by field. A number outside
+(`show`, `camera`, `physics`, `ui`, `interaction`) merge field by field. A number outside
 its range is brought to the nearest end of it.
 
 | Field | Type | Default | |
@@ -291,16 +292,7 @@ its range is brought to the nearest end of it.
 | `splatMode` | `"splatting"` \| `"ellipsoids"` \| `"points"` | `"splatting"` | how Gaussian splats are drawn |
 | `playbackFps` | number (`1`–`60`) | `10` | playback frame rate for temporal sequences |
 | `playbackMode` | `"loop"` \| `"bounce"` | `"loop"` | wrap back to frame 0 (`loop`) or ping-pong (`bounce`) |
-| `pointSize` | number (`0.1`–`50`) | `1.5` | size of points, in screen pixels: clouds, and splats drawn as points (API 3) |
 | `adaptivePointSize` | boolean | `true` | captures and videos size points by the cloud's own spacing, so that it fills in at their resolution (API 3) |
-| `frustumScale` | number \| `null` | `null` | how far the camera frustums reach, in scene units; `null`: measured from the first reconstruction (API 3) |
-| `frustumLineWidth` | number (`0.5`–`20`) | `3` | width of the frustums' lines, in screen pixels (API 3) |
-| `frustumColor` | CSS colour | `"#6c8ebf"` | colour of the frustums' lines (API 3) |
-| `tracks.trail` | number (from `2`) \| `null` | `null` | length of the point tracks' trails, in time steps; `null`: all of them (API 3) |
-| `tracks.opacity` | number (`0`–`1`) | `1` | the tracks' opacity (API 3) |
-| `tracks.density` | number (`0.01`–`1`) | `1` | the fraction of the tracks drawn (API 3) |
-| `tracks.lineWidth` | number (`0.5`–`20`) | `3` | width of the tracks' lines, in screen pixels (API 3) |
-| `tracks.smoothing` | number (`0`–`50`) | `0.5` | smoothing of the tracks along time, in steps; `0`: as they are in the file (API 3) |
 | `camera.fov` | number (`5`–`150`) | `60` | vertical field of view, in degrees (API 3) |
 | `camera.roll` | number (`-180`–`180`) | `0` | tilt about the viewing direction, in degrees (API 3) |
 | `camera.projection` | `"perspective"` \| `"orthographic"` | `"perspective"` | the projection (API 3) |
@@ -488,6 +480,28 @@ arrive while the asset is still loading.
 | `wrap` | `0` | how far diffuse light wraps past the shadow line, softening it as in a translucent material (about `0.4` for marble, wax, skin) |
 | `relight` | `false` | opt-in relighting for a plain 3DGS item using each Gaussian's thinnest axis as its surface normal (roughness `1`, file colour as albedo); ignored on native material PLYs (always lit) |
 
+#### `setAppearance`
+
+API 3. Change how one item is drawn: the fields given merge in. A field applies to the items that have
+such content and is ignored on the others. A sequence's frames share one appearance. It may be sent right
+after the message that adds the item. `getState` gives the fields that apply in `items[].appearance`.
+
+```json
+{ "type": "setAppearance", "id": "tracks", "trackTrail": 12, "trackOpacity": 0.5 }
+```
+
+| Field | Range | Default | |
+|-------|-------|---------|-|
+| `pointSize` | `0.1`–`50` | `1.5` | size of points, in screen pixels: a reconstruction's, a point cloud's, and splats drawn as points |
+| `frustumScale` | from `0`, or `null` | `null` | how far a reconstruction's camera frustums reach, in its own units; `null`: measured from what its cameras see |
+| `frustumLineWidth` | `0.5`–`20` | `3` | width of the frustums' lines, in screen pixels |
+| `frustumColor` | CSS colour | `"#6c8ebf"` | colour of the frustums' lines |
+| `trackTrail` | from `2`, or `null` | `null` | length of the point tracks' trails, in time steps; `null`: all of them |
+| `trackOpacity` | `0`–`1` | `1` | the tracks' opacity |
+| `trackDensity` | `0.01`–`1` | `1` | the fraction of the tracks drawn |
+| `trackLineWidth` | `0.5`–`20` | `3` | width of the tracks' lines, in screen pixels |
+| `trackSmoothing` | `0`–`50` | `0.5` | smoothing of the tracks along time, in steps; `0`: as they are in the file |
+
 #### `selectItem`
 
 ```json
@@ -609,10 +623,12 @@ With an `id`, an action on one item in the physics (API 3), and the simulation r
 
 API 3. How an item behaves in the physics: the fields given merge in. Ignored while it is not in the
 physics.
-- `strength` (`0.1`–`1000`, default `10`): a breakable object's glue. Each weld breaks at this many
-  times the load it carries at rest.
-- `shatterSpeed` (m/s, or `null`, the default: never): a piece hit faster than this comes loose.
-- `shape` (default `false`): draw the item's collision shape, as a wireframe.
+
+| Field | Default | |
+|-------|---------|-|
+| `strength` | `10` | a breakable object's glue (`0.1`–`1000`): each weld breaks at this many times the load it carries at rest |
+| `shatterSpeed` | `null` | a piece hit faster than this (m/s) comes loose; `null`: never |
+| `shape` | `false` | draw the item's collision shape, as a wireframe |
 
 ### Requests
 
@@ -748,6 +764,7 @@ The reply to `getState`.
 - `items[].type`: `reconstruction`, `sequence`, `mesh`, `splats`, `points`, `tracks`, `physics` (a breakable
   object), `light` or `environment`.
 - `items[].matrix`: row-major, as `setTransform` takes it.
+- `items[].appearance`: how the item is drawn, the [`setAppearance`](#setappearance) fields that apply to it (API 3).
 - `items[].physics`: `null` for an item that cannot take part.
 - `camera`: in the [scene's frame](#the-scenes-frame), as `setView` takes it.
 - `physics`: `{ "running": boolean }`, or `null` while no item is in the physics.
@@ -755,8 +772,8 @@ The reply to `getState`.
 While an item takes part, `items[].physics` also has its `shape` and, for a breakable object, its
 `strength` and `shatterSpeed`, as [`setPhysics`](#setphysics) takes them (API 3).
 
-`items[]` also carries `light: { color, intensity, kind?, castShadow? }` on `"light"` items and `material: { wrap }`
-on lit splat items (API 2), and `environment: { source, name?, rotation }` on `"environment"` items, whose
+`items[]` also carries `light: { color, intensity, kind?, castShadow? }` on `"light"` items and `material: { wrap, relight? }`
+on lit and relit splat items (API 2), and `environment: { source, name?, rotation }` on `"environment"` items, whose
 `visible` says which one is in use (API 3). `config` includes `show.studio`, `ambient` and `toneMapping`.
 
 #### `captured`

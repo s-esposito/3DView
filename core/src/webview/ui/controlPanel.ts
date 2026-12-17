@@ -1,12 +1,12 @@
 // The control UI. On the right (#viewer-ui), an icon rail and the one panel it has open, at
-// full height: "Scene" (the item list + add menu), "Display" (scene-wide Show / Appearance /
+// full height: "Scene" (the item list + add menu), "Display" (scene-wide Show / Lighting /
 // View / Camera), "Physics" while the scene holds a chunked object, "Capture" once it holds
 // anything; under them the footer (backend, version, theme). At the bottom (#viewer-transport),
 // the simulation's playback bar while there is something to simulate. All are thin views over
 // the Viewer: they read `getState()` to render and call Viewer setters on interaction; the
 // Viewer owns all state.
-import type { Viewer, ViewerState, SceneItem, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
-import type { EnvironmentParams, EnvironmentPreset, LightKind, LightParams, PanelName, PlaybackMode, ToneMappingMode } from "../../shared/messages";
+import type { Viewer, ViewerState, SceneItem, ShownAppearance, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
+import type { AppearanceParams, EnvironmentParams, EnvironmentPreset, LightKind, LightParams, PanelName, PlaybackMode, ToneMappingMode } from "../../shared/messages";
 import { ENVIRONMENT_PRESETS, isEnvironmentPreset } from "../../shared/messages";
 import { VIDEO_DEFAULTS } from "../../shared/configDefaults";
 import { PRESET_NAMES, type EnvironmentSettings } from "../environmentLayer";
@@ -378,49 +378,6 @@ export class ControlPanel {
       );
     }
 
-    // Appearance — sliders relevant to present content.
-    const appearance: HTMLElement[] = [];
-    // One slider for every bare point cloud in the scene: a reconstruction's own
-    // cloud and a point-cloud asset alike.
-    if (s.hasPoints || s.hasPointCloud) {
-      appearance.push(slider("Point size", 0.5, 6, 0.5, s.pointSize, (v) => this.viewer.setPointSize(v),
-        { format: (v) => `${v} px` }));
-    }
-    if (s.hasCameras) {
-      appearance.push(
-        slider("Frustum size", 0, s.frustumScaleMax, s.frustumScaleMax / 80, s.frustumScale, (v) =>
-          this.viewer.setFrustumScale(v)
-        ),
-        slider("Frustum line width", 1, 10, 0.5, s.frustumLineWidth, (v) =>
-          this.viewer.setFrustumLineWidth(v), { format: (v) => `${v} px` }
-        ),
-        colorRow("Frustum color", s.frustumColor, (v) => this.viewer.setFrustumColor(v))
-      );
-    }
-    if (s.trackSteps > 1) {
-      // Trail length in time steps; at the far right the whole trajectory shows.
-      // Opacity and density are how a few thousand overlapping trails stay readable;
-      // thickness (screen px, as for frustums) is how a sparse set stops being a
-      // hairline, and smoothing (in time steps) is how a jittery tracker reads.
-      appearance.push(
-        slider("Track trail", 2, s.trackSteps, 1, s.trackTrail, (v) =>
-          this.viewer.setTrackTrail(v)
-        ),
-        slider("Track opacity", 0.05, 1, 0.05, s.trackOpacity, (v) =>
-          this.viewer.setTrackOpacity(v)
-        ),
-        slider("Track density", 0.05, 1, 0.05, s.trackDensity, (v) =>
-          this.viewer.setTrackDensity(v),
-          { info: "Draws a stable random subset of tracks to keep dense trajectories readable." }
-        ),
-        slider("Track line width", 1, 10, 0.5, s.trackLineWidth, (v) => this.viewer.setTrackLineWidth(v),
-          { format: (v) => `${v} px` }),
-        slider("Track smoothing", 0, 5, 0.25, s.trackSmoothing, (v) =>
-          this.viewer.setTrackSmoothing(v),
-          { info: "Gaussian temporal filter over visible samples to reduce tracker jitter without bridging occlusions." }
-        )
-      );
-    }
     if (s.items.some((i) => i.frameCount > 0)) {
       // One rate & mode for every temporal item: each owns its playhead, but they share a
       // clock, which keeps the per-item rows to a scrubber and a play button.
@@ -429,17 +386,14 @@ export class ControlPanel {
         { value: "bounce", label: "Bounce", title: "Ping-pong forward and backward cleanly" },
       ];
       const playRow = actionRow(
-        "Playback",
+        "Direction",
         choiceRow(playOpts, s.playbackMode, (m) => this.viewer.setPlaybackMode(m)),
         "Loop wraps back to frame 1; Bounce reverses cleanly at both ends."
       );
-      appearance.push(
+      body.append(section("Playback", [
         slider("Playback FPS", 1, 60, 1, s.playbackFps, (v) => this.viewer.setPlaybackFps(v)),
-        playRow
-      );
-    }
-    if (appearance.length > 0) {
-      body.append(section("Appearance", appearance));
+        playRow,
+      ]));
     }
 
     // View — orientation, following a simulation, reset.
@@ -974,6 +928,9 @@ export class ControlPanel {
     if (s.interaction.edit && !item.environment) {
       wrap.append(section("Placement", [gizmo, this.buildTransformEditor(item, s.positionStep, s.rotateLocked, s.scaleLocked)]));
     }
+    if (item.appearance && s.interaction.edit) {
+      wrap.append(this.buildAppearanceSection(item.id, item.appearance));
+    }
     if (item.light && s.interaction.edit) {
       wrap.append(this.buildLightSection(item.id, item.light, s.shaded));
     }
@@ -1015,6 +972,41 @@ export class ControlPanel {
       wrap.append(this.buildPhysicsSection(item, s.physics?.objects.find((o) => o.id === item.id)));
     }
     return wrap;
+  }
+
+  /** How the item is drawn: its points, its camera frustums, its tracks (Viewer.setAppearance). */
+  private buildAppearanceSection(id: string, look: ShownAppearance): HTMLElement {
+    const px = { format: (v: number) => `${v} px` };
+    const set = (params: AppearanceParams) => this.viewer.setAppearance(id, params);
+    const rows: HTMLElement[] = [];
+    if (look.pointSize !== undefined) {
+      rows.push(slider("Point size", 0.5, 6, 0.5, look.pointSize, (pointSize) => set({ pointSize }), px));
+    }
+    if (look.frustumColor !== undefined) {
+      const max = look.frustumScaleMax;
+      rows.push(
+        slider("Frustum size", 0, max, max / 80, look.frustumScale!, (frustumScale) => set({ frustumScale })),
+        slider("Frustum line width", 1, 10, 0.5, look.frustumLineWidth!, (frustumLineWidth) => set({ frustumLineWidth }), px),
+        colorRow("Frustum color", look.frustumColor, (c) => set({ frustumColor: `#${c.toString(16).padStart(6, "0")}` }))
+      );
+    }
+    if (look.trackTrail !== undefined) {
+      // Trail length in time steps; at the far right the whole trajectory shows.
+      // Opacity and density are how a few thousand overlapping trails stay readable;
+      // thickness (screen px, as for frustums) is how a sparse set stops being a
+      // hairline, and smoothing (in time steps) is how a jittery tracker reads.
+      const steps = look.trackSteps;
+      rows.push(
+        slider("Trail length", 2, steps, 1, look.trackTrail, (v) => set({ trackTrail: v >= steps ? null : v })),
+        slider("Opacity", 0.05, 1, 0.05, look.trackOpacity!, (trackOpacity) => set({ trackOpacity })),
+        slider("Density", 0.05, 1, 0.05, look.trackDensity!, (trackDensity) => set({ trackDensity }),
+          { info: "Draws a stable random subset of tracks to keep dense trajectories readable." }),
+        slider("Line width", 1, 10, 0.5, look.trackLineWidth!, (trackLineWidth) => set({ trackLineWidth }), px),
+        slider("Smoothing", 0, 5, 0.25, look.trackSmoothing!, (trackSmoothing) => set({ trackSmoothing }),
+          { info: "Gaussian temporal filter over visible samples to reduce tracker jitter without bridging occlusions." })
+      );
+    }
+    return section("Appearance", rows);
   }
 
   /** An environment map's source and turn (environmentLayer.ts). */

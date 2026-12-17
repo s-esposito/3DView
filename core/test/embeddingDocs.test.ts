@@ -84,13 +84,20 @@ test("every configuration field and display switch matches the Configuration tab
   assert.deepEqual(missing(docShows, (s) => shows.includes(s)), []);
 });
 
-test("every LightParams field matches the addLight table", () => {
-  const lightSection = section(DOC, "#### `addLight`");
-  const documented = tableKeys(lightSection).filter((k) => k !== "position" && k !== "rotation");
-  const fields = all(block(MESSAGES, "export interface LightParams {"), /^ {2}(\w+)\??:/gm);
-  assert.ok(fields.includes("color") && fields.includes("intensity"), "LightParams fields read");
-  assert.deepEqual(missing(fields, (f) => documented.includes(f)), []);
-  assert.deepEqual(missing(documented, (d) => fields.includes(d)), []);
+test("the parameters of an item match the table of the message that takes them", () => {
+  const tables: [params: string, message: string, ownFields: string[]][] = [
+    ["LightParams", "addLight", ["position", "rotation"]],
+    ["EnvironmentParams", "addEnvironment", []],
+    ["MaterialParams", "setMaterial", []],
+    ["AppearanceParams", "setAppearance", []],
+    ["PhysicsParams", "setPhysics", []],
+  ];
+  for (const [params, message, own] of tables) {
+    const documented = tableKeys(section(DOC, `#### \`${message}\``)).filter((k) => !own.includes(k));
+    const fields = all(block(MESSAGES, `export interface ${params} {`), /^ {2}(\w+)\??:/gm);
+    assert.ok(fields.length > 0, `${params} fields read`);
+    assert.deepEqual(documented.sort(), fields.sort(), message);
+  }
 });
 
 test("every message's own fields are mentioned in its Messages section", () => {

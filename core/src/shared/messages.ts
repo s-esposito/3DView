@@ -263,29 +263,8 @@ export interface ViewerConfig {
   playbackFps?: number;
   /** Temporal sequence playback direction ("loop" wraps to start; "bounce" ping-pongs). */
   playbackMode?: PlaybackMode;
-  /** Point size, in screen pixels (clouds, and splats drawn as points). */
-  pointSize?: number;
   /** Captures and videos size points by the cloud's own spacing, so it fills in at their resolution. */
   adaptivePointSize?: boolean;
-  /** How far the camera frustums reach, in scene units; null (the default) measures it from the
-   *  first reconstruction. */
-  frustumScale?: number | null;
-  /** Frustum line width, in screen pixels. */
-  frustumLineWidth?: number;
-  /** Frustum line colour, any CSS colour. */
-  frustumColor?: string;
-  /** How point tracks are drawn. */
-  tracks?: {
-    /** Trail length, in time steps; null = all of them. */
-    trail?: number | null;
-    opacity?: number;
-    /** Fraction of the tracks drawn. */
-    density?: number;
-    /** Line width, in screen pixels. */
-    lineWidth?: number;
-    /** Smoothing along time, in steps; 0 = raw. */
-    smoothing?: number;
-  };
   /** The camera's lens and tilt; `setView` places it. */
   camera?: {
     /** Vertical field of view, in degrees. */
@@ -365,6 +344,8 @@ export interface ItemState {
   environment?: { source: string; name?: string; rotation: number };
   /** A lit or relit splat item's material parameters (`wrap`, optional `relight`); undefined for anything else. */
   material?: { wrap: number; relight?: boolean };
+  /** How it is drawn (setAppearance), the fields that apply to it; undefined when none does. */
+  appearance?: AppearanceParams;
 }
 
 /** The viewer's state, in `state`. Positions are in the scene's frame (COLMAP's, +y down). */
@@ -444,6 +425,29 @@ export interface MaterialParams {
   relight?: boolean;
 }
 
+/** How one item is drawn. Each field applies to the items that have such content, and is ignored
+ *  on the others. */
+export interface AppearanceParams {
+  /** Point size, in screen pixels (a reconstruction's points, a point cloud, splats drawn as points). */
+  pointSize?: number;
+  /** How far a reconstruction's camera frustums reach, in its own units; null (the default) measures
+   *  it from what its cameras see. */
+  frustumScale?: number | null;
+  /** Frustum line width, in screen pixels. */
+  frustumLineWidth?: number;
+  /** Frustum line colour, any CSS colour. */
+  frustumColor?: string;
+  /** Length of point tracks' trails, in time steps; null = all of them. */
+  trackTrail?: number | null;
+  trackOpacity?: number;
+  /** Fraction of the tracks drawn. */
+  trackDensity?: number;
+  /** Track line width, in screen pixels. */
+  trackLineWidth?: number;
+  /** Smoothing of the tracks along time, in steps; 0 = raw. */
+  trackSmoothing?: number;
+}
+
 /** Add a scene light (point or directional sun): a scene item (placed by `setTransform`, hidden,
  *  renamed and removed like any other). `position` / `rotation` (Euler XYZ degrees) are in the
  *  scene's frame; omitted, placed above the scene toward the camera (sun aimed at scene center). */
@@ -460,6 +464,9 @@ export type SetLightMsg = { type: "setLight"; id: string } & LightParams;
 
 /** Change a lit splat item's material parameters (`wrap`). Non-asset / unknown ids are ignored. */
 export type SetMaterialMsg = { type: "setMaterial"; id: string } & MaterialParams;
+
+/** Change how an item is drawn: the fields given merge in. A sequence's frames share one appearance. */
+export type SetAppearanceMsg = { type: "setAppearance"; id: string } & AppearanceParams;
 
 /** Change the label an item shows in the Scene list. */
 export interface SetItemLabelMsg {
@@ -619,6 +626,7 @@ export type HostToWebview =
   | AddEnvironmentMsg
   | SetEnvironmentMsg
   | SetMaterialMsg
+  | SetAppearanceMsg
   | SelectItemMsg
   | SetFrameMsg
   | SetPlayingMsg

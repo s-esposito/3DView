@@ -283,7 +283,7 @@ export class AssetLayer implements FrameSource {
   }
 
   /**
-   * Apply the scene-wide asset options. Geometry is rebuilt only for the three that
+   * Apply this asset's options. Geometry is rebuilt only for the three that
    * change which primitives exist or where they are — the 3DGS render mode, track
    * density and track smoothing — and each rebuilds from data this layer already
    * holds, so nothing is re-decoded. Trail length, opacity and thickness are applied

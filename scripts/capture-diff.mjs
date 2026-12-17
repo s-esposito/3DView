@@ -625,13 +625,11 @@ const api3 = async (base, gpu, at) => {
   });
 
   const look = {
-    pointSize: 4, adaptivePointSize: false, frustumScale: 0.3, frustumLineWidth: 99, frustumColor: "red",
-    tracks: { trail: 5, opacity: 0.5 }, camera: { fov: 40, roll: 10 },
+    adaptivePointSize: false, camera: { fov: 40, roll: 10 },
     physics: { gravity: 1.62, unit: 2, floor: false, speed: 0.5, follow: false },
   };
   const want = {
-    pointSize: 4, adaptivePointSize: false, frustumScale: 0.3, frustumLineWidth: 20, frustumColor: "#ff0000",
-    tracks: { trail: 5, opacity: 0.5, density: 1, lineWidth: 3, smoothing: 0.5 },
+    adaptivePointSize: false,
     camera: { fov: 40, roll: 10, projection: "perspective" },
     physics: { gravity: 1.62, unit: 2, floor: false, speed: 0.5, follow: false },
   };
@@ -648,6 +646,7 @@ const api3 = async (base, gpu, at) => {
     cameras: base + "/fixtures/colmap/cameras.txt", images: base + "/fixtures/colmap/images.txt", points3d: base + "/fixtures/colmap/points3D.txt" } });
   viewer.setTransform("model", moved);
   viewer.setItemLabel("model", "Moved");
+  viewer.setAppearance("model", { pointSize: 4, frustumScale: 0.3, frustumLineWidth: 99, frustumColor: "red", trackTrail: 5 });
   viewer.send({ type: "addAsset", id: "ball", label: "ball", asset: { uri: base + "/fixtures/sphere.gltf", name: "sphere.gltf" } });
   viewer.setPhysicsMode("ball", "dynamic");
   viewer.setPhysics("ball", { shape: true });
@@ -657,6 +656,8 @@ const api3 = async (base, gpu, at) => {
     expect(what + " config", lookOf(state), want);
     expect(what + " transform", item(state, "model").matrix, moved);
     expect(what + " label", item(state, "model").label, "Moved");
+    expect(what + " appearance", item(state, "model").appearance, { pointSize: 4, frustumScale: 0.3, frustumLineWidth: 20, frustumColor: "#ff0000" });
+    expect(what + " appearance of a mesh", item(state, "ball").appearance, undefined);
     expect(what + " physics", [item(state, "ball").physics.mode, item(state, "ball").physics.shape], ["dynamic", true]);
   };
   const first = await viewer.getState();
@@ -718,8 +719,8 @@ const api3 = async (base, gpu, at) => {
   const home = (await viewer.getState()).camera;
   if (JSON.stringify(near) === JSON.stringify(home)) throw new Error("resetView(id) is the home view");
   viewer.physics("restoreAll");
-  viewer.configure({ frustumScale: null });
-  expect("measured frustums", (await viewer.getState()).config.frustumScale, null);
+  viewer.setAppearance("model", { frustumScale: null });
+  expect("measured frustums", item(await viewer.getState(), "model").appearance.frustumScale, null);
 
   at("physics");
   // Physics on one item.

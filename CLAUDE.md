@@ -61,9 +61,9 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
   src/index.ts           public API consumed by hosts (re-exports shared + colmap)
   src/shared/
     messages.ts          host↔webview message contract + DTOs (HostToWebview/WebviewToHost)
-    configDefaults.ts    the defaults of the settings `configure` gained with API 3, plus a video's and
-                         the glue's: the Viewer starts from them, a manifest leaves out what is still
-                         at them, the demo's RESET_CONFIG resets to them (config.test.ts holds them
+    configDefaults.ts    the defaults of the settings `configure` gained with API 3, plus an
+                         item's appearance, a video's and the glue's: the Viewer starts from
+                         them, a manifest leaves out what is still at them, the demo's RESET_CONFIG resets to them (config.test.ts holds them
                          equal to the modules' own constants)
     hostBridge.ts        getHostBridge(): the neutral window.__viewerHost channel
                          (+ opensUris: whether this host can open files by path;
@@ -122,9 +122,8 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          of the editor's file explorer) goes back to the host as openUris
     viewer.ts            Viewer: scene graph/camera/layers/global display — THE seam
     sceneLayer.ts        SceneLayer interface + ReconstructionLayer + DisplayOptions
-                         (per-reconstruction) + AssetOptions (3DGS mode, track
-                         trail/opacity/density — one object so the layer interface
-                         doesn't grow a method per control)
+                         (a reconstruction's) + AssetOptions (an asset's), both an item's
+                         Appearance plus the scene-wide switches they draw under
     assetLayer.ts        AssetLayer (SceneLayer): loads a mesh (GLTF/OBJ/PLY), a bare
                          point cloud (.ply), a
                          3DGS splat (.ply/.splat/.spz/.ksplat) or 3D point tracks
@@ -405,9 +404,7 @@ tracks) under a single
 (`webview/ui/`) talks to the scene ONLY through the Viewer API (`addReconstruction`,
 `addAsset`, `removeItem`,
 `renameItem`, `setItemVisible`, `setItemTransform`/`resetItemTransform`, `setItemMatrix`,
-`setGlobal`/`toggleGlobal`, `setPointSize`, `setFrustumScale`, `setFrustumLineWidth`,
-`setFrustumColor`, `setTrackTrail`/`setTrackOpacity`/`setTrackDensity`/
-`setTrackLineWidth`/`setTrackSmoothing`, `setSplatMode`/`toggleSplatMode`, `setFov`/`setRoll`/`resetCamera`,
+`setGlobal`/`toggleGlobal`, `setAppearance`, `setSplatMode`/`toggleSplatMode`, `setFov`/`setRoll`/`resetCamera`,
 `setOrientation`, `setTheme`, `resetView`, `setHomeView`, `exitPov`, `saveViewpoint`, `renderCameraPath`/`cancelVideo`, `setAdaptivePointSize`, `getState`,
 `addTemporal`/`setItemFrame`/`setItemPlaying`/`setPlaybackFps`/`setPlaybackMode`, +
 `onSelect`/`onChange`/`onError`/`onFrame`/`onRequestAdd`/`onEvent`/`onSaveFile`
@@ -496,12 +493,17 @@ or N separate ones; a host that **discovered** them itself (walking a per-frame
 capture directory, so it already knows they are timesteps) answers in advance with
 `grouping: "temporal" | "separate"`, and the modal is skipped. Omitted still asks, so
 every host that does not set it behaves exactly as before. The group id lives on the panel's in-memory `Item`, never on `OpenTarget`,
-which is the persisted Recents schema. Per-item controls are
-visibility + remove; appearance (point/frustum size, images, grid, axes, orientation)
-is global across the scene.
+which is the persisted Recents schema.
+
+**Appearance belongs to the item** (`Appearance` in `sceneLayer.ts`: point size, frustum size / width /
+color, track trail / opacity / density / width / smoothing): the Viewer keeps one per item id (`looks`),
+changed only by `setAppearance` (the Inspector's Appearance section, the message of the same name) and
+applied by `applyAppearance`; a temporal item has one for all its frames. Scene-wide are the display
+switches (points, frustums, images, box, grid, axes), lighting, the 3DGS render mode, the playback rate
+and orientation: Display's, and `configure`'s.
 
 **Frustum size is measured, not guessed** (`frustumScaleFromDepth` + `frustumScaleFromSpacing`,
-applied once in `addReconstruction` and reset when the last reconstruction is removed).
+applied once per item in `buildReconstruction`: a sequence's frames share the first one's).
 Each camera's frustum reaches `NEAR_FRACTION` of the way to
 the nearest thing that camera actually sees: the cloud is projected into every
 camera, points behind it or outside the image are dropped, and a low quantile is
@@ -512,7 +514,7 @@ frustums don't pile over one another. Sizing off the scene's diagonal instead (w
 both directions: one far background point shrinks every frustum to nothing, and a
 camera standing close to its subject gets one that buries it. The measurement
 returns **0** when a model gives it nothing (no cloud, or cameras pointed away), so
-the fallback stays where the policy belongs — at the `addReconstruction` seam, which
+the fallback stays where the policy belongs — at `Viewer.measureFrustums`, which
 also caps the result at the slider's own `0.16 · diagonal` so the initial value is
 one the slider can express.
 
@@ -568,8 +570,7 @@ routinely carries `dense/fused.ply` and friends.
   calls `renderer.render` when `controls.update()` reports motion (incl. damping)
   OR `needsRender` is set. Anything that changes what's on screen *without moving
   the camera* MUST call `requestRender()` — every Viewer mutator
-  (`setGlobal`/`setPointSize`/`setFrustumScale`/`setFrustumLineWidth`/`setTrack*`/
-  `setFrustumColor`/`setFov`/`setRoll`/`setItemVisible`/`fitCamera`/`rebuildHelpers`/
+  (`setGlobal`/`setAppearance`/`setFov`/`setRoll`/`setItemVisible`/`fitCamera`/`rebuildHelpers`/
   `onResize`), interaction hover/select/deselect (via
   `InteractionDeps.requestRender`), and async texture load/evict (via
   `CameraLayer`'s `onTextureChange` → `Viewer.requestRender`). Forgetting this
@@ -731,20 +732,15 @@ routinely carries `dense/fused.ply` and friends.
   and don't key it off the file name (two names can collide; the point is distinctness,
   not stability). An uncolored *mesh* keeps its neutral grey — it is read by its
   shading, not its tint.
-- **"Point size" is one slider over two option bags**, all three defaults seeded from
-  `builders.DEFAULT_POINT_SIZE`. Reconstruction clouds read `DisplayOptions.pointSize`;
-  asset clouds read `AssetOptions.pointSize` (a plain PLY cloud, and a 3DGS asset in
-  `points` mode). `Viewer.setPointSize` writes both and fans out. Size is **never** a
+- **Point size** is `Appearance.pointSize` for every kind of cloud: a reconstruction's, a plain PLY's, a
+  3DGS asset's in `points` mode. Size is **never** a
   build parameter — builders seed the default and `AssetLayer` applies the live value
   in `attachCurrent` (so a rebuild — mode switch, frame swap — comes back right) and
   in `applyAssetOptions` **only when it changed**, since `setPointsSize` walks the
   object where the track setters next to it are O(1). Same rule as `trackTrail` /
   `trackOpacity` / `trackLineWidth`: build parameters are what change which primitives
   exist or where they are (`trackDensity`, `trackSmoothing`, `splatMode`), material
-  tweaks are re-applied on attach. The slider
-  shows when `hasPoints || hasPointCloud`; `hasPointCloud` comes from a flag recorded
-  at load time (beside `cloud`/`tracks`), not from the built object, so it doesn't
-  flip as E cycles the render mode.
+  tweaks are re-applied on attach. Splats show the slider only while drawn as points.
 - **Precision caveat:** point positions are downcast float64→float32 in
   `points3d.ts` (~7 sig digits). Fine for normalized scenes; revisit for
   geo-referenced coordinates (would need an origin offset).
@@ -769,7 +765,8 @@ The API is `messages.ts` as embed.html, the SDK and the manifest expose it (refe
 1. **Same release.** A capability a person gets in the panel ships with its API counterpart in the same
    release, never later.
 2. **Where it goes.** A setting → a `configure` field. An action → a message (with a reply message when it
-   produces something). A property of an item → a field on its add message + a `set…` message + `ItemState`.
+   produces something). A property of an item → a field on its add message + a `set…` message + `ItemState`
+   (`setTransform`, `setMaterial`, `setAppearance` are only a `set…` message: it is held until the item is in).
    Something a person can cause → an event.
 3. **Round trip.** What the API can set, `getState` returns, and the scene manifest saves and replays
    (`MANIFEST_MESSAGE_TYPES` in `embed/items.ts`).

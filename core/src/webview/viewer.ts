@@ -9,12 +9,14 @@ import { TransformControls } from "three/examples/jsm/controls/TransformControls
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type {
   CameraView, Bounds, ModelData, AddKind, ViewerConfig, ViewerEvent, ItemType, PhysicsMode, ViewerSnapshot,
-  PanelName, ShowName, LightParams, MaterialParams, ToneMappingMode, PlaybackMode, SavedLight,
+  PanelName, ShowName, AppearanceParams, LightParams, MaterialParams, ToneMappingMode, PlaybackMode, SavedLight,
   EnvironmentParams, AddEnvironmentMsg, PhysicsParams, SceneManifest, ColmapModelRef,
 } from "../shared/messages";
 import { API_VERSION, isEnvironmentPreset } from "../shared/messages";
 import { buildSceneManifest, type ManifestItemSource } from "../shared/manifest";
-import { expand, inRange, whenNumber, FULL_INTERACTION, FULL_UI, type InteractionConfig, type UiConfig } from "./config";
+import {
+  expand, inRange, readAppearance, whenNumber, writeAppearance, FULL_INTERACTION, FULL_UI, type InteractionConfig, type UiConfig,
+} from "./config";
 import { themeColor } from "./theme";
 import { bakeEnvironment, type BakedEnvironment } from "./environments";
 import {
@@ -30,16 +32,17 @@ import {
   frustumScaleFromDepth,
   frustumScaleFromSpacing,
   disposeObject,
-  FRUSTUM_COLOR,
   estimatePointSpacing,
   PointCloud,
 } from "./builders";
 import {
   SceneLayer,
   ReconstructionLayer,
-  DisplayOptions,
+  Appearance,
   AssetOptions,
-  DEFAULT_ASSET_OPTIONS,
+  DEFAULT_APPEARANCE,
+  DisplayOptions,
+  DisplayToggles,
 } from "./sceneLayer";
 import { AssetLayer, loadSplatCloud } from "./assetLayer";
 import { TemporalLayer } from "./temporalLayer";
@@ -155,9 +158,23 @@ export interface SceneItem {
   frame: number;
   /** Whether the playback clock is advancing this item. */
   playing: boolean;
+  /** How it is drawn, the fields that apply to what it shows now; undefined when none does. */
+  appearance?: ShownAppearance;
   /** Cameras in this item (a reconstruction's frustums); 0 for assets and temporal items. */
   cameraCount: number;
 }
+
+/** An item's appearance for its sliders: the values drawn, and where the two open-ended ones end. */
+export interface ShownAppearance extends Partial<Appearance> {
+  frustumScaleMax: number;
+  trackSteps: number;
+}
+
+/** The longest frustum the panel offers, as a share of the item's extent. */
+const FRUSTUM_REACH = 0.16;
+
+const FRUSTUM_FIELDS = ["frustumScale", "frustumLineWidth", "frustumColor"] as const;
+const TRACK_FIELDS = ["trackTrail", "trackOpacity", "trackDensity", "trackLineWidth", "trackSmoothing"] as const;
 
 /** What renderCameraPath renders. */
 export interface CameraPathVideo {
@@ -192,13 +209,6 @@ export interface ViewerState {
   splatMode: SplatRenderMode;
   orientation: Orientation;
   theme: ThemeName;
-  pointSize: number;
-  frustumScale: number;
-  frustumScaleMax: number;
-  /** Frustum wireframe thickness, in screen pixels. */
-  frustumLineWidth: number;
-  /** Frustum wireframe base color, as 0xRRGGBB. */
-  frustumColor: number;
   /** Perspective field of view, in degrees. */
   fov: number;
   /** Camera projection: perspective or orthographic (Numpad 5). */
@@ -215,21 +225,8 @@ export interface ViewerState {
   hasMeshes: boolean;
   hasSplat: boolean;
   hasLights: boolean;
-  /** Whether any asset is a bare point cloud, so the "Point size" slider applies
-   *  even in a scene with no reconstruction. */
+  /** Whether any asset is a bare point cloud: there are points a capture may fill in. */
   hasPointCloud: boolean;
-  /** Longest point-track asset in the scene, in time steps; 0 when there are none. */
-  trackSteps: number;
-  /** How many of those steps are currently drawn. */
-  trackTrail: number;
-  /** Point-track line opacity, 0..1. */
-  trackOpacity: number;
-  /** Fraction of point tracks drawn, 0..1. */
-  trackDensity: number;
-  /** Point-track trail thickness in screen pixels. */
-  trackLineWidth: number;
-  /** Gaussian smoothing of the trajectories along time, in steps; 0 = raw. */
-  trackSmoothing: number;
   /** Sensible nudge for the position fields, derived from the scene's size. */
   positionStep: number;
   /** How fast temporal items play back, in frames per second (shared by all of them). */
@@ -371,15 +368,11 @@ export class Viewer {
   private homeView: { position: Vec3; target: Vec3 } | null = null;
 
   // Scene-wide display state.
-  private readonly opts: DisplayOptions = {
+  private readonly opts: DisplayToggles = {
     points: true,
     frustums: true,
     images: true,
     box: true,
-    pointSize: CONFIG_DEFAULTS.pointSize,
-    frustumScale: 0,
-    frustumLineWidth: CONFIG_DEFAULTS.frustumLineWidth,
-    frustumColor: FRUSTUM_COLOR,
   };
   private showGrid = true;
   private showAxes = true;
@@ -392,18 +385,15 @@ export class Viewer {
   /** The environment lighting the scene, and the built-in one it has with none in use. */
   private bakedEnv: BakedEnvironment | null = null;
   private room?: BakedEnvironment;
-  // What assets draw: 3DGS render mode + point-track trail/opacity/density.
-  private assetOpts: AssetOptions = { ...DEFAULT_ASSET_OPTIONS };
+  private splatMode: SplatRenderMode = "splatting";
+  /** How each item is drawn, by its id; one never changed is not in it. */
+  private readonly looks = new Map<string, Appearance>();
+  /** The frustum size measured for each item with cameras (see measureFrustums). */
+  private readonly measuredFrustums = new Map<string, number>();
   private orientation: Orientation = "upright";
   // UI + viewport color scheme; applied to <body data-viewer-theme> so the CSS
   // palette and the 3D background follow it. Default is dark (the glass look).
   private themeName: ThemeName = "dark";
-  private frustumScaleMax = 1;
-  private frustumInitialized = false;
-  /** The frustum size the configuration asks for (null: measured), and whether the one drawn is
-   *  that or a person's rather than a measured one. */
-  private frustumScaleAsked: number | null = null;
-  private frustumScaleChosen = false;
   // Palette turn for the next scene item's fallback color. Taken per ITEM, not per
   // layer — see addTemporal, where one turn covers every frame.
   private colorTurn = 0;
@@ -698,7 +688,6 @@ export class Viewer {
   // --- Public API -----------------------------------------------------------
   getState(): ViewerState {
     const recon = this.reconstructionLayers();
-    const trackSteps = this.trackSteps();
     return {
       points: this.opts.points,
       frustums: this.opts.frustums,
@@ -713,14 +702,9 @@ export class Viewer {
       skybox: this.showSkybox,
       ambient: this.lighting.ambient,
       toneMapping: this.lighting.toneMapping,
-      splatMode: this.assetOpts.splatMode,
+      splatMode: this.splatMode,
       orientation: this.orientation,
       theme: this.themeName,
-      pointSize: this.opts.pointSize,
-      frustumScale: this.opts.frustumScale,
-      frustumScaleMax: this.frustumScaleMax,
-      frustumLineWidth: this.opts.frustumLineWidth,
-      frustumColor: this.opts.frustumColor,
       fov: this.camera.fov,
       projection: this.projection,
       roll: this.rollDeg,
@@ -729,17 +713,11 @@ export class Viewer {
       hasCameras: recon.some((l) => l.cameraCount > 0),
       hasAssets: this.layers.some((l) => l.kind === "asset"),
       hasMeshes: this.assetLayers().some(
-        (l) => l.type === "mesh" || (l.isSplat && this.assetOpts.splatMode === "ellipsoids")
+        (l) => l.type === "mesh" || (l.isSplat && this.splatMode === "ellipsoids")
       ),
       hasSplat: this.assetLayers().some((l) => l.isSplat),
       hasLights: this.lightLayers().length > 0,
       hasPointCloud: this.assetLayers().some((l) => l.isPointCloud),
-      trackSteps,
-      trackTrail: Math.min(this.assetOpts.trackTrail, trackSteps),
-      trackOpacity: this.assetOpts.trackOpacity,
-      trackDensity: this.assetOpts.trackDensity,
-      trackLineWidth: this.assetOpts.trackLineWidth,
-      trackSmoothing: this.assetOpts.trackSmoothing,
       positionStep: roundToPowerOfTen(diagonalOf(this.bounds) / 100),
       playbackFps: this.playbackFps,
       playbackMode: this.playbackMode,
@@ -789,6 +767,7 @@ export class Viewer {
           environment: l instanceof EnvironmentLayer ? l.settings : undefined,
           lightDimmed: l instanceof LightLayer && l.visible && !shiningLights.has(l) ? true : undefined,
           material: this.itemMaterialState(l),
+          appearance: this.shownAppearance(l),
         }));
       })(),
     };
@@ -796,7 +775,7 @@ export class Viewer {
 
   addReconstruction(id: string, label: string, data: ModelData, source?: string): void {
     if (!this.landed(id)) return; // removed while it was fetched
-    this.attach(this.buildReconstruction(id, label, data, source));
+    this.attach(this.buildReconstruction(id, id, label, data, source));
     this.loaded(id);
   }
 
@@ -846,35 +825,31 @@ export class Viewer {
   }
 
   /**
-   * Build a reconstruction layer, sizing the scene's frustums from the first model
-   * to arrive (see CLAUDE.md, "Frustum size is measured, not guessed"). Separate
-   * from `addReconstruction` because a temporal item builds its frames itself and
-   * must trip the same latch.
+   * Build a reconstruction layer for the item `item` (itself, or the sequence it is a frame of),
+   * sizing that item's frustums from the first model to arrive (see CLAUDE.md, "Frustum size is
+   * measured, not guessed"): a sequence's do not change from frame to frame.
    */
   private buildReconstruction(
+    item: string,
     id: string,
     label: string,
     data: ModelData,
     source?: string
   ): ReconstructionLayer {
-    if (!this.frustumInitialized) {
-      this.frustumScaleMax = diagonalOf(computeLocalBounds(data)) * 0.16;
-      this.frustumScaleChosen = this.frustumScaleAsked !== null;
-      this.opts.frustumScale = this.frustumScaleAsked ?? this.measureFrustums(data);
-      this.frustumInitialized = true;
+    if (!this.byId.has(item)) { // its first model: it joins the scene with it
+      this.measuredFrustums.set(item, this.measureFrustums(data));
     }
-    return new ReconstructionLayer(id, label, data, this.opts, this.requestRender, source);
+    return new ReconstructionLayer(id, label, data, this.displayOptions(item), this.requestRender, source);
   }
 
-  /** The frustum size what the cameras see asks for, falling back to one slider step of the scene
-   *  extent for a model that gives nothing to measure, and capped at the slider's own maximum so
-   *  the initial value is always one it can express. */
+  /** The frustum size what the cameras see asks for, falling back to one slider step of the model's
+   *  extent when it gives nothing to measure, and capped at the slider's own maximum so the initial
+   *  value is always one it can express. */
   private measureFrustums(data: ModelData): number {
-    const measured = frustumScaleFromDepth(data);
+    const max = FRUSTUM_REACH * diagonalOf(computeLocalBounds(data));
     const spacingCap = frustumScaleFromSpacing(data.cameras);
-    const initial = measured || this.frustumScaleMax / 80;
-    const capped = spacingCap > 0 ? Math.min(initial, spacingCap) : initial;
-    return Math.min(capped, this.frustumScaleMax);
+    const initial = frustumScaleFromDepth(data) || max / 80;
+    return Math.min(spacingCap > 0 ? Math.min(initial, spacingCap) : initial, max);
   }
 
   addAsset(id: string, label: string, uri: string, name: string): void {
@@ -886,7 +861,7 @@ export class Viewer {
     this.onEvent?.({ type: "itemAdded", id, label });
     this.onProgress?.(id, label, { phase: "Loading", fraction: null });
     layer
-      .load(uri, name, this.assetOpts, (u) => this.onProgress?.(id, label, u))
+      .load(uri, name, this.assetOptions(id), (u) => this.onProgress?.(id, label, u))
       .then(() => {
         layer.setVisible(layer.visible); // as wanted: a host or the eye may have hidden it meanwhile
         if (layer.physics && this.byId.get(id) === layer) {
@@ -903,7 +878,7 @@ export class Viewer {
           }
         }
         // The scene state may have changed while this was loading; a no-op otherwise.
-        this.syncLayerState(layer);
+        this.syncLayerState(layer, id);
         this.syncSplats(); // this asset may be the scene's first splat
         this.refreshScene(this.contentCount() === 1); // fit only if it's the first item
         this.loaded(id);
@@ -971,7 +946,7 @@ export class Viewer {
           });
         let built: SceneLayer;
         try {
-          built = await this.buildFrame(frame, progress, color);
+          built = await this.buildFrame(id, frame, progress, color);
         } catch (err) {
           this.onError?.(`${frame.label}: ${err instanceof Error ? err.message : String(err)}`);
           continue;
@@ -995,7 +970,7 @@ export class Viewer {
         this.fail(id, `${label}: no frame could be loaded.`);
         return;
       }
-      layer.frames.forEach((f) => this.syncLayerState(f));
+      layer.frames.forEach((f) => this.syncLayerState(f, id));
       this.syncSplats(); // the sequence may hold the scene's first splat
       this.refreshScene(fitWhenLoaded);
       this.loaded(id);
@@ -1063,8 +1038,8 @@ export class Viewer {
     const swappable = clouds.every((cloud) => sameSplatLayout(cloud, clouds[0]));
     const build = (held: SplatCloud[], at: number) => {
       const layer = new AssetLayer(frames[at].id, frames[at].label, source ?? label, fallbackColor);
-      layer.adoptSplatFrames(held, this.assetOpts);
-      this.syncLayerState(layer);
+      layer.adoptSplatFrames(held, this.assetOptions(id));
+      this.syncLayerState(layer, id);
       return layer;
     };
     const temporal = new TemporalLayer(
@@ -1081,18 +1056,19 @@ export class Viewer {
     this.syncSplats(); // the sequence may hold the scene's first splat
   }
 
-  /** One frame of a temporal item, built the same way a lone item of its kind is. */
+  /** One frame of the temporal item `item`, built the same way a lone item of its kind is. */
   private async buildFrame(
+    item: string,
     frame: TemporalFrame,
     onProgress: (update: ProgressUpdate) => void,
     fallbackColor: number
   ): Promise<SceneLayer> {
     if (frame.kind === "reconstruction") {
-      return this.buildReconstruction(frame.id, frame.label, frame.data, frame.source);
+      return this.buildReconstruction(item, frame.id, frame.label, frame.data, frame.source);
     }
     const layer = new AssetLayer(frame.id, frame.label, frame.uri, fallbackColor);
     try {
-      await layer.load(frame.uri, frame.name, this.assetOpts, onProgress);
+      await layer.load(frame.uri, frame.name, this.assetOptions(item), onProgress);
     } finally {
       // Fetched exactly once above; free a blob: URL (a dropped / demo file) so it
       // isn't pinned for the session. A no-op on non-blob host URLs.
@@ -1133,7 +1109,7 @@ export class Viewer {
     }
     if (layer.drawnFrame) {
       // It may have been hidden while the scene's state moved under it.
-      this.syncLayerState(layer.drawnFrame);
+      this.syncLayerState(layer.drawnFrame, layer.id);
     }
     if (withTextures) {
       this.refreshTextures();
@@ -1806,9 +1782,8 @@ export class Viewer {
     this.layers = this.layers.filter((l) => l !== layer);
     this.byId.delete(id);
     if (layer instanceof EnvironmentLayer) this.applyEnvironment();
-    if (this.reconstructionLayers().length === 0) {
-      this.frustumInitialized = false; // next reconstruction re-measures its own frustum scale
-    }
+    this.looks.delete(id);
+    this.measuredFrustums.delete(id);
     this.syncSplats(); // that may have been the scene's last splat
     this.recomputeBounds();
     this.rebuildHelpers();
@@ -1828,7 +1803,7 @@ export class Viewer {
         break;
       case "images":
         this.opts.images = on;
-        this.reconstructionLayers().forEach((l) => l.rebuildCameras(this.opts));
+        this.applyAppearances();
         this.refreshTextures();
         break;
       case "box":
@@ -1857,7 +1832,7 @@ export class Viewer {
         break;
       default:
         this.opts[toggle] = on; // points | frustums
-        this.reconstructionLayers().forEach((l) => l.applyOptions(this.opts));
+        this.applyAppearances();
     }
     this.requestRender();
   }
@@ -1868,57 +1843,107 @@ export class Viewer {
 
   /** Switch how 3DGS assets are drawn; each splat layer rebuilds from its decoded cloud. */
   setSplatMode(mode: SplatRenderMode): void {
-    const changed = mode !== this.assetOpts.splatMode;
-    this.setAssetOptions({ splatMode: mode });
+    const changed = mode !== this.splatMode;
+    this.splatMode = mode;
+    this.applyAppearances();
+    this.syncSplats();
+    this.requestRender();
     if (changed) {
-      // Ellipsoids count as meshes (Wireframe toggle visibility in Display -> Show).
+      // Ellipsoids count as meshes (Display's Wireframe), and Points have a size (the Inspector).
       this.onChange?.();
     }
   }
 
   /** Step through the 3DGS render modes (the E key), in decreasing fidelity. */
   cycleSplatMode(): void {
-    const at = SPLAT_RENDER_MODES.indexOf(this.assetOpts.splatMode);
+    const at = SPLAT_RENDER_MODES.indexOf(this.splatMode);
     this.setSplatMode(SPLAT_RENDER_MODES[(at + 1) % SPLAT_RENDER_MODES.length]);
   }
 
-  /** Draw point-track trajectories up to `frames` time steps. At the maximum this
-   *  reverts to "all steps", so a longer track asset added later still shows whole. */
-  setTrackTrail(frames: number): void {
-    this.setAssetOptions({
-      trackTrail: frames >= this.trackSteps() ? Number.POSITIVE_INFINITY : frames,
-    });
-  }
-
-  /** Fade point-track lines (1 = opaque) — how a dense set of trails stays legible. */
-  setTrackOpacity(opacity: number): void {
-    this.setAssetOptions({ trackOpacity: opacity });
-  }
-
-  /** Draw only a fraction of the point tracks (1 = all). The subset is stable, so
-   *  raising this adds tracks back rather than reshuffling the set. */
-  setTrackDensity(density: number): void {
-    this.setAssetOptions({ trackDensity: density });
-  }
-
-  /** Thicken the point-track trails (screen px). Live: a fat line's width is a
-   *  uniform, so nothing is rebuilt. */
-  setTrackLineWidth(width: number): void {
-    this.setAssetOptions({ trackLineWidth: width });
-  }
-
-  /** Smooth each trajectory along time (in steps; 0 = raw). Rebuilds the lines —
-   *  it moves where the points are — but from data already decoded. */
-  setTrackSmoothing(sigma: number): void {
-    this.setAssetOptions({ trackSmoothing: sigma });
-  }
-
-  /** Merge a change into the scene-wide asset options and push it to every layer. */
-  private setAssetOptions(patch: Partial<AssetOptions>): void {
-    this.assetOpts = { ...this.assetOpts, ...patch };
-    this.layers.forEach((l) => l.applyAssetOptions(this.assetOpts));
-    this.syncSplats();
+  /**
+   * Change how one item is drawn: the fields given merge into its own appearance, which a sequence's
+   * frames share. Does not fire onChange, so dragging a slider never rebuilds the Inspector mid-drag.
+   */
+  setAppearance(id: string, params: AppearanceParams, record = true): void {
+    const layer = this.byId.get(id);
+    if (!layer) return;
+    const before = this.lookOf(id);
+    const given = readAppearance(params);
+    const fields = (Object.keys(given) as (keyof Appearance)[]).filter((k) => given[k] !== before[k]);
+    if (fields.length === 0) return;
+    const after = { ...before, ...given };
+    this.looks.set(id, after);
+    this.applyAppearance(drawnOf(layer), id);
+    if (fields.includes("frustumScale")) this.refreshTextures(); // the frustums were rebuilt
     this.requestRender();
+    if (record) {
+      this.history.push({
+        key: `look:${id}:${fields.join()}`,
+        label: `Appearance ${layer.label}`,
+        undo: () => this.setAppearance(id, writeAppearance(before, fields), false),
+        redo: () => this.setAppearance(id, writeAppearance(after, fields), false),
+      });
+    }
+  }
+
+  private lookOf(id: string): Appearance {
+    return this.looks.get(id) ?? DEFAULT_APPEARANCE;
+  }
+
+  /** What an asset of the item `id` draws with. */
+  private assetOptions(id: string): AssetOptions {
+    return { ...this.lookOf(id), splatMode: this.splatMode };
+  }
+
+  /** What a reconstruction of the item `id` draws with. */
+  private displayOptions(id: string): DisplayOptions {
+    const look = this.lookOf(id);
+    return { ...look, ...this.opts, frustumScale: look.frustumScale ?? this.measuredFrustums.get(id) ?? 0 };
+  }
+
+  /** Bring every item's content up to date: a scene-wide switch changed. */
+  private applyAppearances(): void {
+    this.layers.forEach((l) => this.applyAppearance(drawnOf(l), l.id));
+  }
+
+  /** Bring a layer of the item `item` (itself, or a frame) up to that item's appearance and the
+   *  display switches; only what changed is rebuilt. */
+  private applyAppearance(layer: SceneLayer | undefined, item: string): void {
+    if (layer instanceof ReconstructionLayer) {
+      const options = this.displayOptions(item);
+      layer.rebuildCameras(options);
+      layer.applyOptions(options);
+    } else {
+      layer?.applyAssetOptions(this.assetOptions(item));
+    }
+  }
+
+  /** The appearance fields that apply to what an item holds. */
+  private appearanceFields(item: SceneLayer): (keyof Appearance)[] {
+    const layer = drawnOf(item);
+    if (layer instanceof ReconstructionLayer) {
+      return [...(layer.pointCount > 0 ? ["pointSize" as const] : []), ...(layer.cameraCount > 0 ? FRUSTUM_FIELDS : [])];
+    }
+    if (!(layer instanceof AssetLayer)) return [];
+    if (layer.trackSteps > 1) return [...TRACK_FIELDS];
+    return layer.isPointCloud || layer.isSplat ? ["pointSize"] : [];
+  }
+
+  /** The Inspector's Appearance section: as `appearanceFields`, but splats have points to size only
+   *  while they are drawn as points. */
+  private shownAppearance(item: SceneLayer): ShownAppearance | undefined {
+    const fields = this.appearanceFields(item);
+    const layer = drawnOf(item);
+    const asset = layer instanceof AssetLayer ? layer : undefined;
+    if (fields.length === 0 || (asset?.isSplat && this.splatMode !== "points")) return undefined;
+    const trackSteps = asset?.trackSteps ?? 0;
+    const drawn = { ...this.displayOptions(item.id), trackTrail: Math.min(this.lookOf(item.id).trackTrail, trackSteps) };
+    const bounds = item.bounds();
+    return {
+      ...Object.fromEntries(fields.map((k) => [k, drawn[k]])),
+      trackSteps,
+      frustumScaleMax: bounds ? FRUSTUM_REACH * diagonalOf(bounds) : 1,
+    };
   }
 
   /**
@@ -1936,42 +1961,11 @@ export class Viewer {
     if (this.splats && !hasSplat) {
       this.splats.dispose();
       this.splats = undefined;
-    } else if (!this.splats && hasSplat && (chunked || this.assetOpts.splatMode === "splatting") && this.renderer) {
+    } else if (!this.splats && hasSplat && (chunked || this.splatMode === "splatting") && this.renderer) {
       this.splats = new SplatDrawer(this.renderer, this.requestRender, this.lighting);
       this.splats.setSceneScale(Math.max(diagonalOf(this.bounds) / 2, 1e-9));
       this.scene.add(this.splats.mesh);
     }
-  }
-
-  /** One slider, two option bags: reconstructions read `opts.pointSize`, assets read
-   *  the asset options (a bare PLY cloud, or a 3DGS asset in "points" mode). */
-  setPointSize(size: number): void {
-    this.opts.pointSize = size;
-    this.reconstructionLayers().forEach((l) => l.applyOptions(this.opts));
-    this.setAssetOptions({ pointSize: size }); // also requests a render
-  }
-
-  setFrustumScale(scale: number): void {
-    this.frustumScaleChosen = true;
-    this.opts.frustumScale = scale;
-    this.reconstructionLayers().forEach((l) => l.rebuildCameras(this.opts));
-    this.refreshTextures();
-    this.requestRender();
-  }
-
-  /** Set the frustum wireframe thickness (screen px); live, no geometry rebuild. */
-  setFrustumLineWidth(width: number): void {
-    this.opts.frustumLineWidth = width;
-    this.reconstructionLayers().forEach((l) => l.applyOptions(this.opts));
-    this.requestRender();
-  }
-
-  /** Set the frustum wireframe base color (0xRRGGBB); live, no geometry rebuild.
-   *  Hovered/selected frustums keep their highlight colors until deselected. */
-  setFrustumColor(color: number): void {
-    this.opts.frustumColor = color;
-    this.reconstructionLayers().forEach((l) => l.applyOptions(this.opts));
-    this.requestRender();
   }
 
   /** Set the perspective field of view, in degrees. */
@@ -2196,7 +2190,7 @@ export class Viewer {
     if (c.splatMode) this.setSplatMode(c.splatMode);
     if (c.playbackFps !== undefined) this.setPlaybackFps(c.playbackFps);
     if (c.playbackMode !== undefined) this.playbackMode = c.playbackMode;
-    this.configureSizes(c);
+    if (c.adaptivePointSize !== undefined) this.setAdaptivePointSize(c.adaptivePointSize);
     this.configureWorld(c);
     const { panels, open, ...rest } = c.ui!;
     this.ui = { ...this.ui, ...rest, ...(panels !== undefined && { panels: panels || [] }) };
@@ -2206,33 +2200,6 @@ export class Viewer {
     if (!this.allowed.physics && this.clickMode !== "select") this.setClickMode("select");
     this.attachGizmo(); // none without `edit`
     this.onChange?.();
-  }
-
-  /** The point, frustum and track settings of a configuration. */
-  private configureSizes(c: ViewerConfig): void {
-    whenNumber("pointSize", c.pointSize, (v) => this.setPointSize(v));
-    if (c.adaptivePointSize !== undefined) this.setAdaptivePointSize(c.adaptivePointSize);
-    const scale = c.frustumScale === null ? null : inRange("frustumScale", c.frustumScale);
-    if (scale !== undefined) {
-      this.frustumScaleAsked = scale;
-      const first = this.reconstructionLayers()[0];
-      if (first) {
-        this.setFrustumScale(scale ?? this.measureFrustums(first.data));
-        this.frustumScaleChosen = scale !== null;
-      }
-    }
-    whenNumber("frustumLineWidth", c.frustumLineWidth, (v) => this.setFrustumLineWidth(v));
-    if (c.frustumColor !== undefined) this.setFrustumColor(new THREE.Color(c.frustumColor).getHex());
-    const t = c.tracks ?? {};
-    const tracks: [keyof AssetOptions, number | undefined][] = [
-      ["trackTrail", t.trail === null ? Number.POSITIVE_INFINITY : inRange("tracks.trail", t.trail)],
-      ["trackOpacity", inRange("tracks.opacity", t.opacity)],
-      ["trackDensity", inRange("tracks.density", t.density)],
-      ["trackLineWidth", inRange("tracks.lineWidth", t.lineWidth)],
-      ["trackSmoothing", inRange("tracks.smoothing", t.smoothing)],
-    ];
-    const given = tracks.filter(([, v]) => v !== undefined);
-    if (given.length > 0) this.setAssetOptions(Object.fromEntries(given));
   }
 
   /** The camera and physics settings of a configuration. */
@@ -2517,6 +2484,7 @@ export class Viewer {
       items: this.layers.map((l) => {
         const physics = this.physicsModes(l);
         const temporal = l instanceof TemporalLayer;
+        const fields = this.appearanceFields(l);
         const bounds = itemBounds(l); // first: it brings the matrix up to date
         return {
           id: l.id,
@@ -2543,6 +2511,7 @@ export class Viewer {
             if (!mat || (!mat.native && !mat.relight)) return {};
             return { material: mat.native ? { wrap: mat.wrap } : { wrap: mat.wrap, relight: true } };
           })(),
+          ...(fields.length > 0 && { appearance: writeAppearance(this.lookOf(l.id), fields) }),
         };
       }),
       selected: this.selectedId,
@@ -2564,21 +2533,10 @@ export class Viewer {
         environment: environment?.source ?? "room",
         envRotation: environment?.rotation ?? 0,
         upright: this.orientation === "upright",
-        splatMode: this.assetOpts.splatMode,
+        splatMode: this.splatMode,
         playbackFps: this.playbackFps,
         playbackMode: this.playbackMode,
-        pointSize: this.opts.pointSize,
         adaptivePointSize: this.adaptivePointSize,
-        frustumScale: this.frustumInitialized && this.frustumScaleChosen ? this.opts.frustumScale : this.frustumScaleAsked,
-        frustumLineWidth: this.opts.frustumLineWidth,
-        frustumColor: `#${this.opts.frustumColor.toString(16).padStart(6, "0")}`,
-        tracks: {
-          trail: Number.isFinite(this.assetOpts.trackTrail) ? this.assetOpts.trackTrail : null,
-          opacity: this.assetOpts.trackOpacity,
-          density: this.assetOpts.trackDensity,
-          lineWidth: this.assetOpts.trackLineWidth,
-          smoothing: this.assetOpts.trackSmoothing,
-        },
         camera: { fov: this.camera.fov, roll: this.rollDeg, projection: this.projection },
         physics: {
           gravity: this.physics.gravity,
@@ -2836,21 +2794,17 @@ export class Viewer {
   }
 
   /**
-   * Bring one layer up to the scene's current display + asset state — the single
+   * Bring one layer of the item `item` up to the current display + asset state — the single
    * owner of "what the scene state is". Needed wherever a layer joins the scene
    * later than the state it must obey: an asset whose load finished after a toggle
    * moved, or a temporal frame that was hidden while one did. Idempotent, and cheap
    * to repeat: both layer kinds rebuild only what actually changed.
    */
-  private syncLayerState(layer: SceneLayer): void {
+  private syncLayerState(layer: SceneLayer, item: string): void {
     layer.setBoxVisible(this.opts.box);
     layer.setWireframe(this.wireframe);
     layer.setShaded(this.shaded);
-    layer.applyAssetOptions(this.assetOpts);
-    if (layer instanceof ReconstructionLayer) {
-      layer.rebuildCameras(this.opts);
-      layer.applyOptions(this.opts);
-    }
+    this.applyAppearance(layer, item);
   }
 
   /** Recompute bounds/helpers after a content change; only re-fit when asked
@@ -2873,7 +2827,7 @@ export class Viewer {
    * texture budget, the derived state flags and camera picking.
    */
   private drawnLayers(): SceneLayer[] {
-    return this.layers.flatMap((l) => (l instanceof TemporalLayer ? (l.drawnFrame ?? []) : l));
+    return this.layers.flatMap((l) => drawnOf(l) ?? []);
   }
 
   private reconstructionLayers(): ReconstructionLayer[] {
@@ -2895,17 +2849,11 @@ export class Viewer {
     return this.drawnLayers().filter((l): l is AssetLayer => l.kind === "asset");
   }
 
-  /** Steps in the longest point-track asset; 0 when the scene holds none. */
-  private trackSteps(): number {
-    return this.assetLayers().reduce((max, l) => Math.max(max, l.trackSteps), 0);
-  }
-
   /** Scene bounds in root space: each layer's local bounds under its own placement. */
   private recomputeBounds(): void {
     // The scene's extent is its content: a light may sit well outside it.
     const parts = this.layers.filter((l) => l.kind !== "light").map(itemBounds).filter((b): b is Bounds => b != null);
     this.bounds = unionBounds(parts);
-    this.frustumScaleMax = diagonalOf(this.bounds) * 0.16;
     const radius = Math.max(diagonalOf(this.bounds) / 2, 1e-9);
     this.lightLayers().forEach((l) => l.setSize(radius * 0.03));
     this.splats?.setSceneScale(radius);
@@ -3334,6 +3282,11 @@ export class Viewer {
       this.fpsSince = now;
     }
   };
+}
+
+/** The layer an item draws: itself, or a temporal item's frame on screen. */
+function drawnOf(item: SceneLayer): SceneLayer | undefined {
+  return item instanceof TemporalLayer ? item.drawnFrame : item;
 }
 
 /** An object's placement in the units the transform fields edit: metres and degrees. */

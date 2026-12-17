@@ -450,7 +450,7 @@ function updateStatus() {
 /** Messages about one item: sent while a model or a sequence is still being fetched (as a scene
  *  manifest does), they are held until it is in the scene. */
 const ITEM_MESSAGES = new Set<HostToWebview["type"]>([
-  "setTransform", "setItemVisible", "setItemLabel", "setMaterial", "selectItem", "setFrame",
+  "setTransform", "setItemVisible", "setItemLabel", "setMaterial", "setAppearance", "selectItem", "setFrame",
   "setPhysicsMode", "setPhysics", "physics", "resetView",
 ]);
 /** Those of them that need the item's content: a listed asset may still be loading its own. */
@@ -568,6 +568,12 @@ function handleHostMessage(msg: HostToWebview) {
     case "setMaterial": {
       const { type: _type, id, ...params } = msg;
       viewer.setMaterial(id, params, false);
+      panel.render();
+      break;
+    }
+    case "setAppearance": {
+      const { type: _type, id, ...params } = msg;
+      viewer.setAppearance(id, params, false);
       panel.render();
       break;
     }
