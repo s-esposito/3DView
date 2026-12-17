@@ -92,10 +92,10 @@ const GIZMO_MODES: Array<{ value: GizmoMode; label: string; title: string; key: 
   { value: "scale", label: "Scale", title: "Drag the gizmo's handles to resize it", key: "S" },
 ];
 /** The playback bar's click modes. */
-const CLICK_MODES: Array<{ value: ClickMode; label: string; title: string }> = [
-  { value: "select", label: "Select", title: "A click selects the item under it (Esc returns here)" },
-  { value: "shoot", label: "Shoot", title: "A click knocks out the piece it hits" },
-  { value: "blast", label: "Blast", title: "A click blows up a blast where it hits" },
+const CLICK_MODES: Array<{ value: ClickMode; label: string; title: string; hint: string }> = [
+  { value: "select", label: "Select", title: "Pick an item, to move it or change its settings (Esc returns here)", hint: "Click an item to select it" },
+  { value: "shoot", label: "Shoot", title: "Punch a hole where you click: a hard hit on one spot, away from you", hint: "Click an object to hit one spot" },
+  { value: "blast", label: "Blast", title: "Set off an explosion where you click: it breaks and throws everything near, all ways", hint: "Click an object to blow it up" },
 ];
 
 /** Button copy for the 3DGS render modes; keyed exhaustively, so adding a mode to
@@ -542,6 +542,12 @@ export class ControlPanel {
     this.physicsLines.set("", (status) => {
       line.textContent = status;
     });
+    const hint = document.createElement("span");
+    hint.className = "viewer-transport-hint";
+    hint.textContent = CLICK_MODES.find((m) => m.value === clickMode)!.hint;
+    const lines = document.createElement("div");
+    lines.className = "viewer-transport-lines";
+    lines.append(line, hint);
     const speed = document.createElement("button");
     speed.className = "viewer-scale-btn viewer-transport-speed";
     speed.textContent = `${p.speed}×`;
@@ -552,7 +558,7 @@ export class ControlPanel {
     });
     const mode = choiceRow(CLICK_MODES, clickMode, (m) => this.viewer.setClickMode(m));
     mode.setAttribute("aria-label", "Click mode");
-    bar.append(play, restore, line, speed, mode);
+    bar.append(play, restore, speed, lines, mode);
     return bar;
   }
 

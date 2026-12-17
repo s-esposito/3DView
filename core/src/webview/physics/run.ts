@@ -26,6 +26,26 @@ const DROP_TILT = 0.3;
  *  slower kick-offs, so its shots punch through without a chain reaction (the prototype's tuning). */
 const SHATTER_SPEED = 3;
 const VOLLEY_SHATTER_SPEED = 6;
+/** A click's blast: how far it reaches (m) and how fast it throws (m/s). Enough to burst an object of
+ *  about a metre, where a shot only punches a hole. */
+const BLAST = { radius: 0.6, speed: 5 };
+/** A click's shot: every piece this close (m) to its line goes with it, a hole one can see. */
+const PIERCE = 0.13;
+/** Seconds (of the simulation) a bullet takes to what it is fired at, whatever the scene's size, and
+ *  how far it flies on when nothing stops it, in times that way. */
+const FLIGHT = 0.25;
+const FLIGHT_END = 4;
+const UP = new THREE.Vector3(0, 1, 0);
+
+/** A bullet in flight in a pane, in world space: at ``from`` + ``flown`` x the way to ``to``, which is
+ *  where it lands (``land``: whether it flies on). */
+export interface Shot {
+  pane: number;
+  from: THREE.Vector3;
+  to: THREE.Vector3;
+  flown: number;
+  land(): boolean;
+}
 /** Box3D can keep a welded piece creeping for ever (mm/s, measured after the sloth's blast), so a
  *  second of sim time in which no chunk moved this far or turned this much puts it all to sleep. */
 const CREEP_WINDOW = 1;
@@ -60,6 +80,8 @@ export class PhysicsRuntime {
   private worlds: World[] = [];
   private panes = 1;
   private preparing?: Promise<World>;
+  /** The bullets in flight. */
+  shots: Shot[] = [];
   private carry = 0;
   private lastTick = 0;
   /** Sim time since the clock started, and the time of the last creep check. */
@@ -75,6 +97,7 @@ export class PhysicsRuntime {
     run.dispose();
     const i = this.runs.indexOf(run);
     if (i >= 0) this.runs.splice(i, 1);
+    this.shots = []; // its own need it
   }
 
   /** The Worlds with every run in them: each not yet in calibrates first (in turn, with progress),
@@ -107,6 +130,8 @@ export class PhysicsRuntime {
   closePane(pane: number): void {
     if (this.worlds.length <= pane) return;
     for (const run of this.runs) run.leave(pane);
+    this.shots = this.shots.filter((s) => s.pane !== pane);
+    for (const shot of this.shots) if (shot.pane > pane) shot.pane--;
     this.worlds.splice(pane, 1)[0].dispose();
   }
 
@@ -137,6 +162,7 @@ export class PhysicsRuntime {
   /** Every object back to rest, whole; the clock stops. */
   resetAll(): void {
     for (const run of this.runs) run.reset();
+    this.shots = [];
     this.setRunning(false);
   }
 
@@ -159,6 +185,7 @@ export class PhysicsRuntime {
     if (this.worlds.length > 0) {
       for (const run of this.runs) run.dispose();
       for (const world of this.worlds.splice(0)) world.dispose();
+      this.shots = [];
       this.setRunning(false);
       void this.prepared();
     }
@@ -193,6 +220,7 @@ export class PhysicsRuntime {
     this.carry = Math.min(this.carry + elapsed, MAX_STEPS_PER_FRAME * dt);
     let stepped = false;
     while (this.carry >= dt) {
+      this.fly(dt);
       for (const world of worlds) if (world.awake > 0) world.step();
       this.carry -= dt;
       this.simTime += dt;
@@ -214,8 +242,17 @@ export class PhysicsRuntime {
     return this.awake;
   }
 
+  /** Each bullet on by one step; those that arrive hit. */
+  private fly(dt: number): void {
+    this.shots = this.shots.filter((shot) => {
+      const arrives = shot.flown < 1 && shot.flown + dt / FLIGHT >= 1;
+      shot.flown += dt / FLIGHT;
+      return arrives ? shot.land() : shot.flown < FLIGHT_END;
+    });
+  }
+
   private get awake(): boolean {
-    return this.worlds.some((world) => world.awake > 0);
+    return this.shots.length > 0 || this.worlds.some((world) => world.awake > 0);
   }
 
   /** The playback bar's line. */
@@ -420,24 +457,45 @@ export class PhysicsRun {
     this.changed();
   }
 
-  /** A shot along a world-space ray in a pane: knocks out the first chunk it meets there (of any
-   *  object). Whether it hit one. */
-  async shoot(ray: THREE.Ray, pane = 0): Promise<boolean> {
+  /** Fire along a world-space ray in a pane: the bullet flies to what it meets there first (of any
+   *  object), and knocks it out on its arrival (``onHit``: where, in world space). Whether there is an
+   *  object in its way now; without, it flies past. ``through``: it pierces a breakable object
+   *  (World.shoot). */
+  async shoot(ray: THREE.Ray, pane = 0, { speed = 8, through = true, onHit = undefined as ((point: THREE.Vector3) => void) | undefined } = {}): Promise<boolean> {
     await this.prepared();
-    const hit = this.sims[pane]?.world.shoot(...this.toWorldFrame(ray));
-    if (hit) this.start();
-    return !!hit;
+    const world = this.sims[pane]?.world;
+    if (!world) return false;
+    const seen = world.look(...this.toWorldFrame(ray));
+    const to = seen ? this.fromWorldFrame(seen.point) : ray.at(ray.origin.distanceTo(this.middleWorld()), new THREE.Vector3());
+    // From below and beside the eye: along its own line of sight a bullet would be a dot standing still.
+    const far = ray.origin.distanceTo(to);
+    const side = ray.direction.clone().cross(UP);
+    if (side.lengthSq() < 1e-6) side.set(1, 0, 0);
+    side.normalize();
+    const from = ray.at(0.15 * far, new THREE.Vector3()).addScaledVector(side, 0.12 * far)
+      .addScaledVector(side.cross(ray.direction), -0.1 * far);
+    this.runtime!.shots.push({
+      pane, from, to, flown: 0,
+      land: () => {
+        // Aimed anew: what it was aimed at may have moved on.
+        const hit = world.shoot(...this.toWorldFrame(ray), { speed, through, radius: through ? PIERCE : undefined });
+        if (hit) onHit?.(this.fromWorldFrame(hit.point));
+        return hit ? through && hit.sim.scene.welds.length > 0 : !seen || !!seen.chunk;
+      },
+    });
+    this.start();
+    return !!seen?.chunk;
   }
 
-  /** A blast where a world-space ray first meets a chunk in a pane (of any object). Whether it hit
-   *  one. */
-  async blast(ray: THREE.Ray, pane = 0): Promise<boolean> {
+  /** A blast where a world-space ray first meets a chunk in a pane (of any object). Where, in
+   *  world space, and how far it reaches there; null: nothing. */
+  async blast(ray: THREE.Ray, pane = 0): Promise<{ point: THREE.Vector3; radius: number } | null> {
     await this.prepared();
     const hit = this.sims[pane]?.world.cast(...this.toWorldFrame(ray));
-    if (!hit) return false;
-    hit.sim.explode(hit.point, { radius: 0.3 });
+    if (!hit) return null;
+    hit.sim.explode(hit.point, BLAST);
     this.start();
-    return true;
+    return { point: this.fromWorldFrame(hit.point), radius: BLAST.radius / hit.sim.world.unit };
   }
 
   /**
@@ -455,12 +513,13 @@ export class PhysicsRun {
     await this.prepared();
     this.reset(); // the blast's middle and the volley's aim are the rest pose's
     const middle = this.worldPoint(this.middle());
-    const rays = name === "volley" ? aim(this.middleWorld()).map((ray) => this.toWorldFrame(ray)) : [];
-    for (const sim of this.live) {
+    const rays = name === "volley" ? aim(this.middleWorld()) : [];
+    this.sims.forEach((sim, pane) => {
+      if (!sim.enabled) return;
       if (name === "explode") sim.explode(middle, { radius: 0.5 });
       else if (name === "crumble") sim.unglue();
-      for (const ray of rays) sim.world.shoot(...ray, { speed: 10 });
-    }
+      for (const ray of rays) void this.shoot(ray, pane, { speed: 10, through: false });
+    });
     this.start();
   }
 
@@ -633,6 +692,12 @@ export class PhysicsRun {
   /** A point of the group's frame in the World's. */
   private worldPoint(p: V3): V3 {
     return new THREE.Vector3(...p).applyQuaternion(this.turn).add(this.at).toArray();
+  }
+
+  /** A point of the World's frame in world space. */
+  private fromWorldFrame(p: V3): THREE.Vector3 {
+    const inGroup = new THREE.Vector3(...p).sub(this.at).applyQuaternion(this.unturn);
+    return this.group.localToWorld(inGroup.applyMatrix4(this.unscale()));
   }
 
   /** A world-space ray as an origin and a unit direction in the World's frame (the group's

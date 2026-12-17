@@ -298,7 +298,19 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                            volley/crumble, from rest at the default glue); a click shoots the
                            first chunk on the ray in the Shoot click mode, Blast blows up there
                            (CameraInteraction.onMiss -> Viewer.viewClick, which in Select
-                           picks the smallest item box the ray crosses). The layer's box follows the pieces;
+                           picks the smallest item box the ray crosses; Viewer.onClickMark ->
+                           overlays' showClickMark shows what a click did, as DOM, so never in a
+                           capture). A shot is a bullet (runtime.shots, moved by fly() on the sim's
+                           clock, so pause and Speed act on it; drawn by bullets.ts in its pane) and
+                           hits on arrival: World.shoot's `through` pierces a breakable object
+                           (Sim.pierce: every chunk near the line, the first one thrown back, each
+                           with filter joints to its old neighbours, or their voxel edges hold it).
+                           Split: a World per pane (worlds[], PhysicsRun.sims[]); the nodes are one
+                           set, so `place(pane)` puts them where that pane has them: Viewer.draw does
+                           so per pane while `apart` (they differ), and so must whatever reads their
+                           positions for a pane. A new pane follows the first (Sim.follow). Clicks act
+                           in one pane, drop / presets / restore in all that show it.
+                           The layer's box follows the pieces;
                            with Follow on the camera eases toward the median chunk of the
                            object last acted on, and snaps back to rest on its Reset/Drop/
                            preset. UI: the playback bar (controlPanel's buildTransport:
@@ -641,7 +653,8 @@ routinely carries `dense/fused.ply` and friends.
   splat's pixel size comes from the pane (`PaneSplatRenderer`). The camera's aspect is a pane's
   (`fitAspect`). The pointer acts in the pane under it: whatever turns a pointer position into a ray goes
   through `Viewer.locate` (pane + its NDC), never the window's size, and reads only that pane's items; the
-  gizmo takes its `viewport` from there too (`aimGizmo`). The lines and numbers are DOM (`buildPanes`), laid
+  gizmo takes its `viewport` from there too (`aimGizmo`). Panes are added from the rail and closed by the ✕ at their number
+  (`closePane`: the later ones move up). The lines and numbers are DOM (`buildPanes`), laid
   out by the stylesheet as `layout()` does: change both together. A video gives each pane the cameras' image size, keeps the
   window's layout (`rectsIn`) and the panes it began with; on WebGL2 each frame sorts every pane's splats for
   its own camera (`SplatDrawer.sortFor`).

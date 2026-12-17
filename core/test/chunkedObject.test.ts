@@ -169,6 +169,36 @@ test("a shot goes to the object whose chunk it meets first", async () => {
   runtime.dispose();
 });
 
+test("a bullet flies on the simulation's clock: it hits on arrival, and waits while paused", async () => {
+  const runtime = new PhysicsRuntime();
+  const { run, chunks } = blobAt(runtime, 0);
+  await runtime.prepared();
+  chunks[0].parent!.updateWorldMatrix(true, false);
+  const from = (y: number) => new THREE.Ray(new THREE.Vector3(-5, y, 0), new THREE.Vector3(1, 0, 0));
+  const hits: THREE.Vector3[] = [];
+  assert.equal(await run.shoot(from(-0.5), 0, { onHit: (point) => { hits.push(point); } }), true);
+  let now = 1000;
+  const frames = (n: number) => { for (let i = 0; i < n; i++) runtime.tick(now += 1000 / 60); };
+  frames(8);
+  assert.equal(runtime.shots.length, 1);
+  assert.match(run.status, /^whole/, "still on its way");
+  runtime.pause();
+  frames(60);
+  assert.ok(runtime.shots[0].flown < 1, "paused, it hangs there");
+  await runtime.play();
+  frames(20);
+  assert.equal(hits.length, 1);
+  assert.ok(Math.abs(hits[0].y + 0.5) < 0.01, "it hits where it was aimed");
+  assert.match(run.status, /pieces/);
+  frames(60);
+  assert.equal(runtime.shots.length, 0, "out of the other side and gone");
+  assert.equal(await run.shoot(from(-9)), false, "past everything");
+  assert.equal(runtime.shots.length, 1, "it flies all the same");
+  runtime.resetAll();
+  assert.equal(runtime.shots.length, 0);
+  runtime.dispose();
+});
+
 test("an object removed while it calibrates never joins the World; the next one still does", async () => {
   const runtime = new PhysicsRuntime();
   const a = blobAt(runtime), b = blobAt(runtime);

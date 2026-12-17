@@ -57,6 +57,8 @@ interface Box3dWorld {
     localFrameA: { position: Box3dVec3; rotation: Box3dQuat };
     localFrameB: { position: Box3dVec3; rotation: Box3dQuat };
   }): Box3dJoint;
+  /** The two bodies no longer collide; gone with either. */
+  createFilterJoint(a: Box3dBody, b: Box3dBody): unknown;
   step(dt: number, substeps: number): void;
   setGravity(gravity: Box3dVec3): void;
   getAwakeBodyCount(): number;

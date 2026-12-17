@@ -14,7 +14,7 @@ Try it without installing anything at the **[live web demo](https://s-esposito.g
 | **Point Clouds** | `.ply` | Auto-detected; uncolored clouds get distinct per-item palette colors. |
 | **3D Point Tracks** | `.npz`, `.npy` | Colored trajectories with trail length, opacity, density, pixel width, and smoothing sliders. |
 | **Temporal (4D) Sequences** | Multi-file / folder | Scrub or play back per-frame captures with shared FPS and **Loop / Bounce** modes. |
-| **Physics (Experimental)** | Any item + breakable `.npz` | Static/Dynamic rigid bodies and breakable 3DGS chunks via Box3D WASM (**Select / Shoot / Blast**). |
+| **Physics (Experimental)** | Any item + breakable `.npz` | Static/Dynamic rigid bodies and breakable 3DGS chunks via Box3D WASM (**Shoot** a hole in them, **Blast** them apart). |
 | **Environment / HDRI** | `.hdr`, `.exr` | Scene items (**+** → *Environment*, or drag-and-drop): procedural presets (*Room*, *Studio*, *Day*, *Sunset*) or custom HDRI maps, with rotation and **Show skybox**. |
 | **Scene Manifests** | `scene.json` | Export from **Capture → Scene manifest** or drag-and-drop back onto the viewer to reload. |
 

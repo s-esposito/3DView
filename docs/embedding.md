@@ -145,6 +145,8 @@ holds messages until then for you.
   `show.lightMarkers` used to default to `true`. A page or manifest that shows lit meshes, material
   splats or lights must now ask for it: `"show": { "shaded": true }`, plus `"studio": true` if it
   relied on the built-in lights. Values a page already sets are kept, and both work on older 2.x too.
+- **One change in 2.7.0, in the experimental physics:** in a split view each pane simulates its own copy,
+  where all panes used to share one. Without a split nothing changes.
 - **A default does not change within a major**, except as listed here.
 - **The panel has no head start.** What a person can do in the viewer, a page can do through the API
   from the same release on (but undo, and the pointer's own tools: gizmo modes, walking).
@@ -164,7 +166,7 @@ holds messages until then for you.
 | 2 | 2.4 | `environment`, `envRotation`, `show.skybox` |
 | 2 | 2.5 | `castShadow` |
 | 3 | 2.6 | a split view ([configuration](#configuration): `split`, `ui.paneLabels`; [`setItemPanes`](#setitempanes), and `panes` on the messages that add items); [configuration](#configuration): `linkTimelines`; environments as items ([`addEnvironment`](#addenvironment), [`setEnvironment`](#setenvironment)); [configuration](#configuration): `adaptivePointSize`, `camera`, `physics`; messages: [`setAppearance`](#setappearance), [`setStandardView`](#setstandardview), [`resetView`](#resetview), [`setPhysics`](#setphysics), [`physics`](#physics) on one item, [`renderVideo`](#rendervideo), [`cancelVideo`](#cancelvideo), [`exportManifest`](#exportmanifest) |
-| 4 | 2.7 | [`closePane`](#closepane) |
+| 4 | 2.7 | [`closePane`](#closepane); in a split view, the physics is simulated per pane |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -418,7 +420,9 @@ for when there are that many; without a split, everything shows in the one view.
 A light lights the panes it is in, and what is in a pane casts its shadows there. A pane has one
 [environment](#addenvironment): an environment item replaces the one each of its panes has, and one
 replaced everywhere, or given no pane, is out of use (`visible: false`). A pane left with none has the
-built-in `room`. The physics is one world, whichever panes show it.
+built-in `room`. Each pane simulates its own copy of the
+physics (API 4; before, one world for all): a click shoots or blasts in the pane it is in, while the
+[`physics`](#physics) actions act in every pane that shows the item.
 
 #### `closePane`
 
@@ -644,8 +648,9 @@ person can turn it off in the Physics panel.
 ```
 
 `"play"` runs the simulation, `"pause"` stops it, `"restoreAll"` puts every object back where it
-started. Optional `clickMode` (`"select"` | `"shoot"` | `"blast"`) activates that click tool once
-a physics object is ready.
+started. Optional `clickMode` activates a click tool once a physics object is ready: `"select"` picks
+the item clicked, `"shoot"` fires a bullet that punches a hole through a breakable object (and shoves a
+solid one), `"blast"` sets off an explosion that blows it apart.
 
 With an `id`, an action on one item in the physics (API 3), and the simulation runs:
 

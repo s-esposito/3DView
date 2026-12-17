@@ -118,7 +118,17 @@ body:has(.viewer-transport) .viewer-panes span{bottom:calc(58px + env(safe-area-
 .viewer-transport{position:fixed;left:50%;bottom:calc(12px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:10;display:flex;align-items:center;gap:6px;max-width:calc(100vw - 24px);box-sizing:border-box;padding:5px 6px 5px 8px;font:12px var(--vscode-font-family,sans-serif);color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 80%,transparent);backdrop-filter:var(--viewer-blur);-webkit-backdrop-filter:var(--viewer-blur);border:1px solid color-mix(in srgb,var(--vscode-widget-border,#ffffff) 55%,transparent);border-radius:99em;box-shadow:var(--glass-shadow);user-select:none;touch-action:manipulation}
 .viewer-transport .viewer-iconbtn{width:28px;height:28px;justify-content:center}
 .viewer-transport .viewer-iconbtn:disabled{opacity:.4;cursor:default}
-.viewer-transport-line{flex:0 1 auto;min-width:0;width:10em;padding:0 4px;color:var(--vscode-descriptionForeground,#999);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.viewer-transport-lines{flex:0 1 auto;min-width:0;width:16em;padding:0 4px;display:flex;flex-direction:column;line-height:1.3}
+.viewer-transport-line,.viewer-transport-hint{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.viewer-transport-line{font-size:11px;color:var(--vscode-descriptionForeground,#999)}
+/* What a click in the view did: the box and name of what it selected, or the hit and its reach. */
+.viewer-click-mark{position:fixed;z-index:2;pointer-events:none;box-sizing:border-box;border:2px solid var(--vscode-focusBorder,#0e639c);animation:viewer-mark 1.1s ease-out forwards}
+.viewer-click-mark.select{border-radius:8px}
+.viewer-click-mark span{position:absolute;left:-2px;bottom:100%;margin-bottom:4px;max-width:20em;padding:2px 7px;border-radius:5px;font:600 11px/16px var(--vscode-font-family,sans-serif);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 85%,transparent)}
+.viewer-click-mark.shoot,.viewer-click-mark.blast{border-radius:50%;border-color:#ff8a1f;animation:viewer-burst .45s ease-out forwards}
+.viewer-click-mark.blast{background:radial-gradient(circle,rgba(255,190,90,.55),rgba(255,120,20,.12) 70%);animation-duration:.6s}
+@keyframes viewer-mark{0%,60%{opacity:1}100%{opacity:0}}
+@keyframes viewer-burst{0%{transform:scale(.15);opacity:1}100%{transform:scale(1);opacity:0}}
 .viewer-transport .viewer-scale-row{flex:none;width:auto}
 .viewer-transport .viewer-scale-btn{flex:none;padding:4px 7px;border-radius:99em}
 .viewer-transport-speed{min-width:3.6em}

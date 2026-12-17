@@ -56,6 +56,7 @@ import { HistoryStack } from "./history";
 import { SunShadows } from "./shadows";
 import { SPLAT_RENDER_MODES, sameSplatLayout } from "./splats";
 import type { SplatCloud, SplatRenderMode } from "./splats";
+import { Bullets } from "./physics/bullets";
 import { PhysicsRun, PhysicsRuntime, type PhysicsPreset } from "./physics/run";
 import { geometryShape, mountRigid, unmountRigid } from "./physics/rigidObject";
 import { ASSET_KIND_EXTS, extOf } from "../shared/messages";
@@ -117,6 +118,12 @@ export type TemporalFrame =
 /** What a click in the view does: select the item under it, or (with a physics object in the
  *  scene) shoot the piece it hits / blow up a blast there. */
 export type ClickMode = "select" | "shoot" | "blast";
+
+/** Where a click took effect, in CSS pixels: the box of the item it selected, or the point it hit and
+ *  how far around it. */
+export type ClickMark =
+  | { mode: "select"; label: string; box: PaneRect }
+  | { mode: "shoot" | "blast"; x: number; y: number; radius: number };
 
 export type { ItemType, PhysicsMode } from "../shared/messages";
 
@@ -329,6 +336,8 @@ export class Viewer {
   /** Fired when the configuration asks for a panel to be opened (ViewerConfig.ui.open, null: none):
    *  once, then the rail is the person's. */
   onOpenPanel?: (panel: PanelName | null) => void;
+  /** Called with what a click in the view did, to show it there. */
+  onClickMark?: (mark: ClickMark) => void;
   /** Fired with a rendered file (viewpoint PNG, camera-path video) as a data URL, to save (main.ts: via the host, or an in-page download). */
   onSaveFile?: (data: string, suggestedName: string) => void;
 
@@ -418,6 +427,7 @@ export class Viewer {
   private readonly playDirs = new WeakMap<TemporalLayer, 1 | -1>();
   /** The scene's physics: every physics object's run, in one World. */
   private readonly physics = new PhysicsRuntime();
+  private readonly bullets = new Bullets();
   /** Whether something moved in the last frame (advancePhysics). */
   private physicsMoving = false;
   /** Frames drawn since ``fpsSince`` (ms), for onFps. */
@@ -507,6 +517,7 @@ export class Viewer {
     this.scene.add(this.root);
 
     this.scene.add(this.lighting.studioGroup);
+    this.scene.add(this.bullets.object);
 
     this.camera = new THREE.PerspectiveCamera(
       DEFAULT_FOV,
@@ -1589,18 +1600,58 @@ export class Viewer {
         .applyMatrix4(frame.matrixWorld);
       if (!ray.intersectsBox(box)) return [];
       const size = box.getSize(new THREE.Vector3());
-      return [{ layer: l, volume: size.x * size.y * size.z }];
+      return [{ layer: l, box, volume: size.x * size.y * size.z }];
     }).sort((a, b) => a.volume - b.volume);
     if (this.clickMode === "select") {
-      if (this.allowed.select) this.selectItem(hits[0]?.layer.id ?? null, this.split > 1 ? pane : undefined);
+      if (!this.allowed.select) return;
+      const hit = hits[0];
+      if (hit && hit.layer.id === this.selectedId) this.onOpenPanel?.("scene"); // its Inspector, were it closed
+      this.selectItem(hit?.layer.id ?? null, this.split > 1 ? pane : undefined);
+      if (hit) this.onClickMark?.({ mode: "select", label: hit.layer.label, box: this.boxOnScreen(hit.box, pane) });
       return;
     }
-    const run = hits.map((h) => this.runOf(h.layer)).find((r) => r !== undefined);
-    if (run) {
-      this.followRun = run;
+    const hit = hits.map((h) => this.runOf(h.layer)).find((r) => r !== undefined);
+    if (hit) {
+      this.followRun = hit;
       this.followPane = pane;
-      void (this.clickMode === "blast" ? run.blast(ray, pane) : run.shoot(ray, pane));
     }
+    // A bullet can be fired past everything.
+    const run = hit ?? (this.clickMode === "shoot" ? this.physics.runs[0] : undefined);
+    if (run) {
+      if (this.clickMode === "blast") {
+        void run.blast(ray, pane).then((hit) => {
+          if (!hit) return;
+          const at = this.onScreen(hit.point, pane);
+          const up = new THREE.Vector3().setFromMatrixColumn(this.activeCamera.matrixWorld, 1);
+          const edge = this.onScreen(hit.point.clone().addScaledVector(up, hit.radius * this.root.matrixWorld.getMaxScaleOnAxis()), pane);
+          this.onClickMark?.({ mode: "blast", x: at.x, y: at.y, radius: at.distanceTo(edge) });
+        });
+      } else {
+        void run.shoot(ray, pane, { onHit: (point) => {
+          const at = this.onScreen(point, pane);
+          this.onClickMark?.({ mode: "shoot", x: at.x, y: at.y, radius: 14 });
+        } });
+      }
+    }
+  }
+
+  /** A world-space point in a pane, in CSS pixels. */
+  private onScreen(point: THREE.Vector3, pane: number): THREE.Vector2 {
+    const p = point.clone().project(this.activeCamera), r = this.paneRects()[pane];
+    return new THREE.Vector2(r.x + ((p.x + 1) / 2) * r.width, r.y + ((1 - p.y) / 2) * r.height);
+  }
+
+  /** The rectangle around a world-space box in a pane, as far as the pane shows it. */
+  private boxOnScreen(box: THREE.Box3, pane: number): PaneRect {
+    const r = this.paneRects()[pane];
+    const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((k) => new THREE.Vector3(
+      k & 1 ? box.max.x : box.min.x, k & 2 ? box.max.y : box.min.y, k & 4 ? box.max.z : box.min.z));
+    // A corner behind the eye projects to nonsense: the item then surrounds the view.
+    const eye = this.activeCamera.matrixWorldInverse;
+    if (corners.some((c) => c.clone().applyMatrix4(eye).z > 0)) return r;
+    const on = new THREE.Box2().setFromPoints(corners.map((c) => this.onScreen(c, pane)));
+    on.intersect(new THREE.Box2(new THREE.Vector2(r.x, r.y), new THREE.Vector2(r.x + r.width, r.y + r.height)));
+    return { x: on.min.x, y: on.min.y, width: on.max.x - on.min.x, height: on.max.y - on.min.y };
   }
 
   /** The physics moved or changed: every object's box and line, and the simulation's line, in
@@ -3410,6 +3461,7 @@ export class Viewer {
       // Never in a capture.
       this.gizmo.getHelper().visible = live && this.gizmo.object !== undefined && !!selected && this.inPane(selected, pane);
       const here = lights.filter((l) => this.inPane(l, pane));
+      this.bullets.show(live ? this.physics.shots.filter((shot) => shot.pane === pane) : []);
       this.lighting.update(lights, center, live && this.lightMarkers, (l) => here.includes(l));
       splats?.show(pane);
       if (this.shadows) {
