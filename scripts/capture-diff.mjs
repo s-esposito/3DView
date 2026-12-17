@@ -18,7 +18,7 @@ import zlib from "node:zlib";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const VIEWPORT = { width: 512, height: 512 };
-const SH_C0 = 0.28209479177387814;
+export const SH_C0 = 0.28209479177387814;
 
 // --- Synthetic deterministic fixtures ---------------------------------------
 
@@ -557,8 +557,8 @@ window.runProgressTest = (embedSrc, slowUrl) => new Promise((resolve, reject) =>
 </body>
 </html>`;
 
-function startServer(distDir) {
-  const fixtures = buildFixtures();
+export function startServer(distDir, extraFixtures = []) {
+  const fixtures = new Map([...buildFixtures(), ...extraFixtures]);
   const server = http.createServer((req, res) => {
     const urlPath = new URL(req.url, "http://127.0.0.1").pathname;
     res.setHeader("Access-Control-Allow-Origin", "*");
@@ -630,7 +630,8 @@ function findChrome() {
   throw new Error("No Chrome/Chromium binary found (set CHROME_BIN)");
 }
 
-async function launchChrome(gpu) {
+/** `gpuArgs` replaces the default flags (a software GL) to run on the real GPU. */
+export async function launchChrome(gpu, gpuArgs) {
   const bin = findChrome();
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "3dview-cdp-"));
   const args = [
@@ -642,9 +643,9 @@ async function launchChrome(gpu) {
     "--remote-debugging-port=0",
     "--no-first-run",
     "--no-default-browser-check",
-    ...(gpu === "webgpu"
+    ...(gpuArgs ?? (gpu === "webgpu"
       ? ["--enable-unsafe-webgpu"]
-      : ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]),
+      : ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])),
     "about:blank",
   ];
   const proc = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"] });
@@ -973,7 +974,9 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

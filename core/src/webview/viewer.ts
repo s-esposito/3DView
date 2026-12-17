@@ -44,6 +44,7 @@ import { fetchBytesWithProgress, type ProgressUpdate } from "./loadingTracker";
 import { MAX_LIGHTS, SceneLighting, threeToneMapping } from "./lighting";
 import { DEFAULT_LIGHT, LightLayer, mergeLight, type LightSettings } from "./lightLayer";
 import { HistoryStack } from "./history";
+import { probeFrames, SHADOW_SPIKE, SunShadows, type ShadowMode } from "./shadows";
 import { SPLAT_RENDER_MODES, sameSplatLayout } from "./splats";
 import type { SplatCloud, SplatRenderMode } from "./splats";
 import { PhysicsRun, PhysicsRuntime, type PhysicsPreset } from "./physics/run";
@@ -345,6 +346,8 @@ export class Viewer {
   private splats?: SplatDrawer;
   /** Unified scene lighting: built-in Studio rig + point light items for meshes and material splats. */
   private readonly lighting = new SceneLighting();
+  /** SPIKE (shadows.ts): set only with `?shadows` in the page URL. */
+  private readonly shadows = SHADOW_SPIKE ? new SunShadows() : undefined;
   /** Bounded undo/redo stack for reversible scene edits (transforms, lights, materials, visibility, rename). */
   private readonly history = new HistoryStack();
   private dragBefore: ItemTransform | null = null;
@@ -685,6 +688,17 @@ export class Viewer {
     }
     this.syncSplats(); // a splat may have arrived before the renderer did
     this.animate();
+    if (this.shadows) {
+      const shadows = this.shadows;
+      Object.assign(window, {
+        __shadowProbe: (mode: ShadowMode, mapSize: number, frames: number) => {
+          shadows.mode = mode;
+          shadows.mapSize = mapSize;
+          for (const l of this.lightLayers()) l.directionalLight.shadow.needsUpdate = true;
+          return probeFrames(renderer, () => this.draw(this.activeCamera), frames);
+        },
+      });
+    }
     this.onChange?.(); // the panel shows which backend came up
   }
 
@@ -2308,6 +2322,7 @@ export class Viewer {
     }
     const { center } = this.sceneSphere();
     this.lighting.update(lights, center, live && this.lightMarkers);
+    this.shadows?.update(this.renderer!, this.root, lights, this.sceneSphere());
   }
 
   /** Current scene lights in replayable form (for hosts with syncsLights, e.g. VS Code). */
