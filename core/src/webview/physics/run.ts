@@ -44,7 +44,7 @@ export interface Shot {
   from: THREE.Vector3;
   to: THREE.Vector3;
   flown: number;
-  land(): boolean;
+  land(pane: number): boolean;
 }
 /** Box3D can keep a welded piece creeping for ever (mm/s, measured after the sloth's blast), so a
  *  second of sim time in which no chunk moved this far or turned this much puts it all to sleep. */
@@ -247,7 +247,7 @@ export class PhysicsRuntime {
     this.shots = this.shots.filter((shot) => {
       const arrives = shot.flown < 1 && shot.flown + dt / FLIGHT >= 1;
       shot.flown += dt / FLIGHT;
-      return arrives ? shot.land() : shot.flown < FLIGHT_END;
+      return arrives ? shot.land(shot.pane) : shot.flown < FLIGHT_END;
     });
   }
 
@@ -458,10 +458,13 @@ export class PhysicsRun {
   }
 
   /** Fire along a world-space ray in a pane: the bullet flies to what it meets there first (of any
-   *  object), and knocks it out on its arrival (``onHit``: where, in world space). Whether there is an
+   *  object), and knocks it out on its arrival (``onHit``: where, in world space, and the
+   *  pane's place by then). Whether there is an
    *  object in its way now; without, it flies past. ``through``: it pierces a breakable object
    *  (World.shoot). */
-  async shoot(ray: THREE.Ray, pane = 0, { speed = 8, through = true, onHit = undefined as ((point: THREE.Vector3) => void) | undefined } = {}): Promise<boolean> {
+  async shoot(ray: THREE.Ray, pane = 0, { speed = 8, through = true, onHit }: {
+    speed?: number; through?: boolean; onHit?: (point: THREE.Vector3, pane: number) => void;
+  } = {}): Promise<boolean> {
     await this.prepared();
     const world = this.sims[pane]?.world;
     if (!world) return false;
@@ -476,10 +479,10 @@ export class PhysicsRun {
       .addScaledVector(side.cross(ray.direction), -0.1 * far);
     this.runtime!.shots.push({
       pane, from, to, flown: 0,
-      land: () => {
+      land: (at) => {
         // Aimed anew: what it was aimed at may have moved on.
         const hit = world.shoot(...this.toWorldFrame(ray), { speed, through, radius: through ? PIERCE : undefined });
-        if (hit) onHit?.(this.fromWorldFrame(hit.point));
+        if (hit) onHit?.(this.fromWorldFrame(hit.point), at);
         return hit ? through && hit.sim.scene.welds.length > 0 : !seen || !!seen.chunk;
       },
     });

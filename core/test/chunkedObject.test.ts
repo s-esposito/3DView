@@ -199,6 +199,23 @@ test("a bullet flies on the simulation's clock: it hits on arrival, and waits wh
   runtime.dispose();
 });
 
+test("a bullet in flight stays with its pane when another closes, and goes with its own", async () => {
+  const runtime = new PhysicsRuntime();
+  const { run, chunks } = blobAt(runtime, 0);
+  runtime.setPanes(3);
+  await runtime.prepared();
+  chunks[0].parent!.updateWorldMatrix(true, false);
+  const ray = new THREE.Ray(new THREE.Vector3(-5, -0.5, 0), new THREE.Vector3(1, 0, 0));
+  const hits: string[] = [];
+  for (const pane of [1, 2]) await run.shoot(ray, pane, { onHit: (_, at) => { hits.push(`${pane} now ${at}`); } });
+  runtime.closePane(1);
+  runtime.setPanes(2);
+  settle(runtime);
+  assert.deepEqual(hits, ["2 now 1"]);
+  assert.match(run.status, /1: whole; 2: \d+ pieces/);
+  runtime.dispose();
+});
+
 test("an object removed while it calibrates never joins the World; the next one still does", async () => {
   const runtime = new PhysicsRuntime();
   const a = blobAt(runtime), b = blobAt(runtime);

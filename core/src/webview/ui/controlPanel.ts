@@ -161,7 +161,8 @@ export class ControlPanel {
     this.physicsLines.clear(); // the lines built below re-register
     this.playheads.clear();
     const s = this.viewer.getState();
-    if (s.split > 1) document.body.appendChild(buildPanes(s.split, s.ui.paneLabels, (n) => this.viewer.closePane(n)));
+    if (s.split > 1) document.body.appendChild(buildPanes(s.split, s.ui.paneLabels,
+      splittable(s) ? (n) => this.viewer.closePane(n) : null));
 
     if (s.selected !== this.selected) {
       this.selected = s.selected;
@@ -182,7 +183,7 @@ export class ControlPanel {
       dock.append(this.buildPanel(this.open, s));
     }
     if (panels.length) {
-      dock.append(this.buildRail(panels));
+      dock.append(this.buildRail(panels, s));
     }
     const ui = document.createElement("div");
     ui.id = "viewer-ui";
@@ -217,8 +218,9 @@ export class ControlPanel {
     }
   }
 
-  /** The rail: one button per panel; a click opens it (closing the other), or closes it. */
-  private buildRail(panels: typeof PANELS): HTMLElement {
+  /** The rail: one button per panel; a click opens it (closing the other), or closes it. Below them,
+   *  one that adds a pane. */
+  private buildRail(panels: typeof PANELS, s: ViewerState): HTMLElement {
     const rail = document.createElement("div");
     rail.className = "viewer-rail";
     rail.setAttribute("role", "toolbar");
@@ -238,16 +240,17 @@ export class ControlPanel {
       });
       rail.append(btn);
     }
-    const split = this.viewer.getState().split;
-    const add = document.createElement("button");
-    add.type = "button";
-    add.className = "viewer-rail-btn viewer-add-pane";
-    add.innerHTML = ICON_ADD_PANE;
-    add.title = split < MAX_PANES ? "Add a pane beside this view" : `${MAX_PANES} panes at most`;
-    add.setAttribute("aria-label", "Add a pane");
-    add.disabled = split === MAX_PANES;
-    add.addEventListener("click", () => this.viewer.setSplit(split + 1));
-    rail.append(add);
+    if (splittable(s)) {
+      const add = document.createElement("button");
+      add.type = "button";
+      add.className = "viewer-rail-btn viewer-add-pane";
+      add.innerHTML = ICON_ADD_PANE;
+      add.title = s.split < MAX_PANES ? "Add a pane beside this view" : `${MAX_PANES} panes at most`;
+      add.setAttribute("aria-label", "Add a pane");
+      add.disabled = s.split === MAX_PANES;
+      add.addEventListener("click", () => this.viewer.setSplit(s.split + 1));
+      rail.append(add);
+    }
     return rail;
   }
 
@@ -484,8 +487,8 @@ export class ControlPanel {
 
   /**
    * The Physics panel, while the scene holds a chunked object (an .npz from
-   * GenerativeReconstruction's export_chunks.py): the World every object shares (they are in
-   * one world, so they collide). Its clock is the playback bar; each object's own controls
+   * GenerativeReconstruction's export_chunks.py): the World every object shares (so they
+   * collide; a split view has one per pane). Its clock is the playback bar; each object's own controls
    * are in its Inspector (Scene).
    */
   private buildPhysicsBody(p: PhysicsView): HTMLElement {
@@ -1304,9 +1307,14 @@ export class ControlPanel {
   }
 }
 
-/** The lines between the panes of a split view, and their numbers, each with a button to close it: over the canvas, so never in a
- *  capture. The stylesheet lays them out as split.ts does. */
-function buildPanes(count: number, labels: boolean, close: (pane: number) => void): HTMLElement {
+/** Whether panes can be added and closed here: where the Split switch is (Display). An embedding page
+ *  without that panel decides on the split itself. */
+const splittable = (s: ViewerState): boolean => s.ui.panels.includes("display");
+
+/** The lines between the panes of a split view, and their numbers, each with a button to close it
+ *  (``close`` null: none): over the canvas, so never in a capture. The stylesheet lays them out as
+ *  split.ts does. */
+function buildPanes(count: number, labels: boolean, close: ((pane: number) => void) | null): HTMLElement {
   const panes = document.createElement("div");
   panes.id = "viewer-panes";
   panes.className = "viewer-panes";
@@ -1315,9 +1323,12 @@ function buildPanes(count: number, labels: boolean, close: (pane: number) => voi
     const pane = document.createElement("div");
     if (labels) {
       const label = document.createElement("span");
-      const x = iconButton("✕", `Close pane ${n}`, () => close(n));
-      x.setAttribute("aria-label", `Close pane ${n}`);
-      label.append(String(n), x);
+      label.textContent = String(n);
+      if (close) {
+        const x = iconButton("✕", `Close pane ${n}`, () => close(n));
+        x.setAttribute("aria-label", `Close pane ${n}`);
+        label.append(x);
+      }
       pane.append(label);
     }
     panes.append(pane);

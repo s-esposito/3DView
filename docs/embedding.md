@@ -317,7 +317,7 @@ its range is brought to the nearest end of it.
 | `ui.themeSwitcher` | boolean | `true` | the theme switcher in the footer |
 | `ui.help` | boolean | `true` | the "?" shortcuts overlay |
 | `ui.keyboard` | boolean | `true` | keyboard shortcuts; off, keys do nothing in the viewer |
-| `ui.paneLabels` | boolean | `true` | the number in each pane of a split view (API 3) |
+| `ui.paneLabels` | boolean | `true` | the number in each pane of a split view (API 3); where the `display` panel is offered, with a button that closes the pane (2.7) |
 | `interaction.select` | boolean | `true` | a click selects an item (in the view or the Scene list) and opens its Inspector |
 | `interaction.edit` | boolean | `true` | the scene can be changed: gizmo, placement fields, rename, remove, "+" add menu, file drops |
 | `interaction.physics` | boolean | `true` | physics: the Physics panel, the playback bar, Shoot / Blast, an item's physics mode |

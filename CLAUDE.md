@@ -654,7 +654,7 @@ routinely carries `dense/fused.ply` and friends.
   (`fitAspect`). The pointer acts in the pane under it: whatever turns a pointer position into a ray goes
   through `Viewer.locate` (pane + its NDC), never the window's size, and reads only that pane's items; the
   gizmo takes its `viewport` from there too (`aimGizmo`). Panes are added from the rail and closed by the ✕ at their number
-  (`closePane`: the later ones move up). The lines and numbers are DOM (`buildPanes`), laid
+  (`closePane`: the later ones move up); both only where the Display panel is offered). The lines and numbers are DOM (`buildPanes`), laid
   out by the stylesheet as `layout()` does: change both together. A video gives each pane the cameras' image size, keeps the
   window's layout (`rectsIn`) and the panes it began with; on WebGL2 each frame sorts every pane's splats for
   its own camera (`SplatDrawer.sortFor`).
@@ -722,6 +722,8 @@ routinely carries `dense/fused.ply` and friends.
   writes each node's matrix as S⁻¹·(its pose) — bodies move in metres, content keeps its scale —
   and geometryShape scales the geometry first. A breakable object's scale is locked while its
   physics is on (its welds are calibrated to its size).
+- **The status message** (empty-scene hint, loading, errors) is styled by `.viewer-status` in `styles.ts`, as a
+  panel; a host's page only places its `#status`.
 - **One panel at a time, scrolling in its body and nowhere else.** Every host sets
   `html,body{overflow:hidden}`, so anything a panel pushes past the viewport is
   unreachable. The rail opens one panel (`ControlPanel.open`); the column runs from top

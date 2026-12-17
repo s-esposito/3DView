@@ -425,7 +425,7 @@ export class Viewer {
   // `animate` costs one Set size check per frame.
   private readonly playingLayers = new Set<TemporalLayer>();
   private readonly playDirs = new WeakMap<TemporalLayer, 1 | -1>();
-  /** The scene's physics: every physics object's run, in one World. */
+  /** The scene's physics: every physics object's run, in a World per pane. */
   private readonly physics = new PhysicsRuntime();
   private readonly bullets = new Bullets();
   /** Whether something moved in the last frame (advancePhysics). */
@@ -1584,7 +1584,7 @@ export class Viewer {
    * A click in the view that hit no camera. Select: the item whose box it crosses (the smallest,
    * so an object inside a room's reconstruction wins over the room; a chunked object by its
    * pieces' current extent), or none. Shoot / Blast: the first chunk on the ray, if the ray
-   * crosses a physics object's box — a click on empty space does nothing.
+   * crosses a physics object's box — of one on empty space, only the bullet is seen.
    */
   private viewClick(ray: THREE.Ray, pane: number): void {
     if (this.physics.apart) this.physics.place(pane);
@@ -1620,14 +1620,14 @@ export class Viewer {
     if (run) {
       if (this.clickMode === "blast") {
         void run.blast(ray, pane).then((hit) => {
-          if (!hit) return;
+          if (!hit || pane >= this.split) return; // closed while the physics got ready
           const at = this.onScreen(hit.point, pane);
           const up = new THREE.Vector3().setFromMatrixColumn(this.activeCamera.matrixWorld, 1);
           const edge = this.onScreen(hit.point.clone().addScaledVector(up, hit.radius * this.root.matrixWorld.getMaxScaleOnAxis()), pane);
           this.onClickMark?.({ mode: "blast", x: at.x, y: at.y, radius: at.distanceTo(edge) });
         });
       } else {
-        void run.shoot(ray, pane, { onHit: (point) => {
+        void run.shoot(ray, pane, { onHit: (point, pane) => {
           const at = this.onScreen(point, pane);
           this.onClickMark?.({ mode: "shoot", x: at.x, y: at.y, radius: 14 });
         } });
@@ -1718,6 +1718,7 @@ export class Viewer {
     if (count === 1 || !Number.isInteger(number) || number < 1 || number > count || this.videoRender) return;
     const undo = this.keepPanes();
     this.physics.closePane(number - 1);
+    this.followPane = 0;
     for (const [id, set] of this.panes) {
       const left = withoutPane(set, number - 1);
       const layer = this.byId.get(id);

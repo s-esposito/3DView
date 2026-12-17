@@ -99,6 +99,7 @@ body[data-viewer-theme="dim"]{--vscode-editor-background:#152433;--vscode-editor
 @media (min-aspect-ratio:1/1){.viewer-panes:not([data-count="4"]){grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}}
 .viewer-panes>div{position:relative;outline:1px solid color-mix(in srgb,var(--vscode-widget-border,#ffffff) 35%,var(--vscode-editor-background,#1e1e1e))}
 .viewer-panes span{position:absolute;left:10px;bottom:10px;display:flex;align-items:center;gap:1px;height:20px;padding-left:7px;border-radius:5px;pointer-events:auto;font:600 11px/20px var(--vscode-font-family,sans-serif);color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 70%,transparent)}
+.viewer-panes span:not(:has(button)){padding-right:7px}
 .viewer-panes .viewer-iconbtn{width:20px;height:20px;padding:0;justify-content:center;font-size:10px;opacity:.55}
 .viewer-panes .viewer-iconbtn:hover,.viewer-panes .viewer-iconbtn:focus-visible{opacity:1}
 /* Above the playback bar, which would cover the number of a pane in the middle. */
@@ -243,9 +244,11 @@ body:has(.viewer-transport) .viewer-panes span{bottom:calc(58px + env(safe-area-
 @keyframes viewer-squish{0%{scale:1 1}45%{scale:1.32 1}100%{scale:1 1}}
 @keyframes viewer-seg-squish{0%{scale:1 1}45%{scale:1.12 1}100%{scale:1 1}}
 #status{z-index:20}
-#status:has(.viewer-status.busy){padding:0;background:transparent;border:none;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
-.viewer-status{display:inline-flex;flex-direction:column;align-items:stretch;gap:7px}
-.viewer-status.busy{min-width:240px;max-width:min(420px,calc(100vw - 48px));padding:10px 14px;border-radius:10px;background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 82%,transparent);border:1px solid color-mix(in srgb,var(--vscode-foreground,#ddd) 14%,transparent);box-shadow:0 8px 28px rgba(0,0,0,.35);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);color:var(--vscode-foreground,#e6e6e6);font-size:12.5px}
+/* The host places #status; what it looks like is the message's own, as a panel's. */
+#status:has(.viewer-status){padding:0;background:transparent;border:none;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
+.viewer-status{display:inline-flex;flex-direction:column;align-items:stretch;gap:7px;max-width:min(480px,calc(100vw - 48px));box-sizing:border-box;padding:9px 14px;font:12px/1.45 var(--vscode-font-family,sans-serif);color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 80%,transparent);backdrop-filter:var(--viewer-blur);-webkit-backdrop-filter:var(--viewer-blur);border:1px solid color-mix(in srgb,var(--vscode-widget-border,#ffffff) 55%,transparent);border-radius:12px;box-shadow:var(--glass-shadow)}
+.viewer-status.busy{min-width:240px}
+.viewer-status:not(.busy) .viewer-status-text{white-space:normal}
 .viewer-status-row{display:flex;align-items:center;gap:9px;min-width:0}
 .viewer-status-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
 .viewer-spinner{flex:none;width:14px;height:14px;border-radius:50%;border:2px solid color-mix(in srgb,currentColor 25%,transparent);border-top-color:currentColor;animation:viewer-spin .8s linear infinite}
@@ -284,7 +287,7 @@ body:has(.viewer-transport) .viewer-panes span{bottom:calc(58px + env(safe-area-
 /* While the playback bar is up, the column ends above it (on a narrow window they would meet). */
 body:has(#viewer-transport) .viewer-ui{bottom:calc(64px + env(safe-area-inset-bottom,0px))}
 .viewer-popup{left:calc(12px + env(safe-area-inset-left,0px));bottom:calc(12px + env(safe-area-inset-bottom,0px))}
-.viewer-status-cancel{pointer-events:auto;flex:none;padding:5px 12px;cursor:pointer;color:inherit;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.2);border-radius:99em;font:inherit}
+.viewer-status-cancel{pointer-events:auto;flex:none;padding:5px 12px;cursor:pointer;color:inherit;background:color-mix(in srgb,currentColor 14%,transparent);border:1px solid color-mix(in srgb,currentColor 20%,transparent);border-radius:99em;font:inherit}
 /* Touch browsers keep :hover on the last element tapped, which would leave a header
    or row lit up after the tap; only a real hover lights them. */
 @media (hover:none){.viewer-scene-item:hover,.viewer-modal-row:hover,.viewer-menu-item:hover{background:transparent}}
