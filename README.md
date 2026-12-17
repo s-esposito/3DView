@@ -110,6 +110,7 @@ Press **`?`** anywhere in the viewer (or click **`?`** in the footer) for the li
 | Toggle Shaded / Wireframe / Bounding Box | **Shift+S** / **W** / **B** |
 | Toggle Points / Frustums / Images | **P** / **F** / **I** |
 | Toggle Grid / Axes / Upright (Y-up) | **Shift+G** / **A** / **U** |
+| Split view (off → 2 → 3 → 4 panes) | **V** |
 | Type exact slider value / Reset slider to default | double-click value / double-click label |
 
 ---

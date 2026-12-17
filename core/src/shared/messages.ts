@@ -302,6 +302,8 @@ export interface ViewerConfig {
     help?: boolean;
     /** Keyboard shortcuts (off: keys do nothing in the viewer). */
     keyboard?: boolean;
+    /** The number in each pane of a split view. */
+    paneLabels?: boolean;
   };
   /** What a person may do. */
   interaction?: {

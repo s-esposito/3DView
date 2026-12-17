@@ -16,6 +16,7 @@ export interface UiConfig {
   themeSwitcher: boolean;
   help: boolean;
   keyboard: boolean;
+  paneLabels: boolean;
 }
 
 export interface InteractionConfig {
@@ -27,6 +28,7 @@ export interface InteractionConfig {
 /** Everything, as in VS Code: what a viewer with no configuration has. */
 export const FULL_UI: UiConfig = {
   panels: [...ALL_PANELS], footer: true, fps: true, themeSwitcher: true, help: true, keyboard: true,
+  paneLabels: true,
 };
 export const FULL_INTERACTION: InteractionConfig = { select: true, edit: true, physics: true };
 

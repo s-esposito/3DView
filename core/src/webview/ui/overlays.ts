@@ -69,6 +69,7 @@ export function showShortcuts(): void {
       ["Ctrl+Z · Ctrl+Shift+Z", "Undo · redo scene edits (transforms, lights, materials, visibility)"],
       ["P · F · I", "Points · frustums · images"], ["B · Shift+G · A", "Box · grid · axes"],
       ["Shift+S · W", "Shaded (meshes & lit splats) · wireframe"], ["E", "Next Gaussian mode"], ["U", "Upright Y-up"],
+      ["V", "Split view: off, 2, 3, 4 panes"],
       ["Hold L", "Move the selected light (else the first) to the pointer"],
       ["Esc", "Back to Select; leave a camera's view; cancel a render"], ["?", "This list"],
     ]);

@@ -153,6 +153,8 @@ export interface SceneItem {
    *  sequence). Off by default, but for a breakable object. */
   physics: { mode: PhysicsMode; modes: PhysicsMode[]; shape: boolean } | null;
   visible: boolean;
+  /** The panes of a split view it is in, by number; an environment out of use is in none. */
+  panes: number[];
   /** Source location (e.g. asset file URI) for the hover tooltip; undefined when unknown. */
   source?: string;
   transform: ItemTransform;
@@ -217,6 +219,8 @@ export interface ViewerState {
   fov: number;
   /** Camera projection: perspective or orthographic (Numpad 5). */
   projection: ProjectionMode;
+  /** How many panes the view is split into; 1 is no split. */
+  split: number;
   /** Camera roll (tilt) about the view axis, in degrees. */
   roll: number;
   /** Whether renders (viewpoint PNG, camera-path video) size points by the cloud's
@@ -721,6 +725,7 @@ export class Viewer {
       theme: this.themeName,
       fov: this.camera.fov,
       projection: this.projection,
+      split: this.split,
       roll: this.rollDeg,
       adaptivePointSize: this.adaptivePointSize,
       hasPoints: recon.some((l) => l.pointCount > 0),
@@ -771,6 +776,7 @@ export class Viewer {
           type: itemType(l),
           physics: this.physicsModes(l),
           visible: l.visible,
+          panes: l instanceof EnvironmentLayer && !l.visible ? [] : paneNumbers(this.panesOf(l.id)),
           source: l.source,
           transform: readTransform(l.object),
           frameCount: l instanceof TemporalLayer ? l.frameCount : 0,

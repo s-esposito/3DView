@@ -46,6 +46,7 @@ Press **`?`** in the viewer for the live shortcut sheet.
 | Toggle Shaded / Wireframe / Bounding Box | **Shift+S** / **W** / **B** |
 | Toggle Points / Frustums / Images | **P** / **F** / **I** |
 | Toggle Grid / Axes / Upright (Y-up) | **Shift+G** / **A** / **U** |
+| Split view (off → 2 → 3 → 4 panes) | **V** |
 
 ## Elsewhere
 

@@ -28,7 +28,7 @@ function baseSnapshot(overrides: Partial<ViewerSnapshot> = {}): ViewerSnapshot {
       upright: true,
       splatMode: "splatting",
       playbackFps: 24,
-      ui: { panels: ["scene", "display"], footer: true, fps: true, themeSwitcher: true, help: true, keyboard: true },
+      ui: { panels: ["scene", "display"], footer: true, fps: true, themeSwitcher: true, help: true, keyboard: true, paneLabels: true },
       interaction: { select: true, edit: true, physics: true },
     },
     physics: null,

@@ -9,7 +9,7 @@ import type {
   GroupingChoice,
   RenderVideoMsg,
 } from "../shared/messages";
-import { API_VERSION } from "../shared/messages";
+import { API_VERSION, MAX_PANES } from "../shared/messages";
 import { VIDEO_DEFAULTS } from "../shared/configDefaults";
 import { getHostBridge } from "../shared/hostBridge";
 import { Viewer, GlobalToggle } from "./viewer";
@@ -334,6 +334,10 @@ window.addEventListener("keydown", (e) => {
   if (key === "e") {
     viewer.cycleSplatMode(); // 3DGS: splatting -> ellipsoids -> points
     panel.render();
+    return;
+  }
+  if (key === "v") {
+    viewer.setSplit((viewer.getState().split % MAX_PANES) + 1); // off -> 2 -> 3 -> 4 panes
     return;
   }
   // Held, L moves a light (the selected one, else the first) to the pointer.

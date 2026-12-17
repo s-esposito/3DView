@@ -154,9 +154,11 @@ export class ControlPanel {
     }
     document.getElementById("viewer-ui")?.remove();
     document.getElementById("viewer-transport")?.remove();
+    document.getElementById("viewer-panes")?.remove();
     this.physicsLines.clear(); // the lines built below re-register
     this.playheads.clear();
     const s = this.viewer.getState();
+    if (s.split > 1) document.body.appendChild(buildPanes(s.split, s.ui.paneLabels));
 
     if (s.selected !== this.selected) {
       this.selected = s.selected;
@@ -405,6 +407,15 @@ export class ControlPanel {
         "Flips COLMAP's +Y-down world frame 180° around X so scenes stand upright."
       ), "U"),
     ];
+    view.push(withKey(actionRow(
+      "Split",
+      choiceRow(
+        [1, 2, 3, 4].map((n) => ({ value: String(n), label: n === 1 ? "Off" : String(n), title: n === 1 ? "One view" : `${n} panes` })),
+        String(s.split),
+        (n) => this.viewer.setSplit(Number(n))
+      ),
+      "Panes side by side under one camera. Every item starts in all of them: the numbers beside it in the Scene list say which panes show it."
+    ), "V"));
     if (s.physics) {
       const follow = checkbox(
         "Follow the pieces",
@@ -854,7 +865,15 @@ export class ControlPanel {
         row.classList.add("static"); // nothing to select: no pointer, no highlight
       }
 
-      row.append(this.visibilityToggle(item), label, kind);
+      row.append(this.visibilityToggle(item));
+      if (s.split > 1) {
+        row.append(this.paneChips(item, s.split));
+        if (!item.panes.some((n) => n <= s.split)) {
+          row.classList.add("nowhere");
+          label.title += "\nIn no pane: click a number to show it there";
+        }
+      }
+      row.append(label, kind);
       if (item.lightDimmed) {
         const dimmed = document.createElement("span");
         dimmed.className = "kind temporal";
@@ -1203,6 +1222,29 @@ export class ControlPanel {
     return btn;
   }
 
+  /** Which panes show an item: a number each, to click on and off. */
+  private paneChips(item: SceneItem, split: number): HTMLElement {
+    const chips = document.createElement("span");
+    chips.className = "viewer-chips";
+    chips.setAttribute("role", "group");
+    chips.setAttribute("aria-label", `Panes showing ${item.label}`);
+    for (let n = 1; n <= split; n++) {
+      const on = item.panes.includes(n);
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "viewer-chip";
+      chip.textContent = String(n);
+      chip.title = `${on ? "Shown" : "Not shown"} in pane ${n} (Shift-click: only there)`;
+      chip.setAttribute("aria-label", `Pane ${n}`);
+      chip.setAttribute("aria-pressed", String(on));
+      chip.addEventListener("click", (e) => {
+        this.viewer.setItemPanes(item.id, e.shiftKey ? [n] : on ? item.panes.filter((p) => p !== n) : [...item.panes, n]);
+      });
+      chips.append(chip);
+    }
+    return chips;
+  }
+
   /** Replace a scene item's label with an inline text field; commit on Enter/blur, cancel on Esc. */
   private startRename(label: HTMLElement, item: SceneItem): void {
     const input = document.createElement("input");
@@ -1236,6 +1278,25 @@ export class ControlPanel {
     input.focus();
     input.select();
   }
+}
+
+/** The lines between the panes of a split view, and their numbers: over the canvas, so never in a
+ *  capture. The stylesheet lays them out as split.ts does. */
+function buildPanes(count: number, labels: boolean): HTMLElement {
+  const panes = document.createElement("div");
+  panes.id = "viewer-panes";
+  panes.className = "viewer-panes";
+  panes.dataset.count = String(count);
+  for (let n = 1; n <= count; n++) {
+    const pane = document.createElement("div");
+    if (labels) {
+      const label = document.createElement("span");
+      label.textContent = String(n);
+      pane.append(label);
+    }
+    panes.append(pane);
+  }
+  return panes;
 }
 
 /** A glue multiple as the slider reads it: "0.5", "3", "30". */

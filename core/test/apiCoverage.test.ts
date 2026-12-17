@@ -45,6 +45,7 @@ const API: Record<string, string> = {
   removeItem: "removeItem",
   renameItem: "setItemLabel",
   setItemVisible: "setItemVisible",
+  setSplit: "configure.split",
   setItemPanes: "setItemPanes",
   setItemMatrix: "setTransform",
   setItemTransform: "setTransform",

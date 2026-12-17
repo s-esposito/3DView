@@ -83,6 +83,19 @@ body[data-viewer-theme="dim"]{--vscode-editor-background:#152433;--vscode-editor
 .viewer-scene-item:hover .viewer-scene-actions,.viewer-scene-item:focus-within .viewer-scene-actions,.viewer-scene-item.selected .viewer-scene-actions{opacity:1}
 @media (hover:none){.viewer-scene-actions{opacity:1}}
 .viewer-scene-item .kind{display:inline-flex;opacity:.55;font-size:10px;letter-spacing:.4px}
+/* Which panes of a split view show the item. */
+.viewer-chips{display:inline-flex;flex:none;gap:2px}
+.viewer-chip{width:16px;height:16px;padding:0;border:none;border-radius:4px;cursor:pointer;font:10px/16px var(--vscode-font-family,sans-serif);color:var(--vscode-descriptionForeground,#999);background:color-mix(in srgb,var(--vscode-input-background,rgba(255,255,255,0.14)) 55%,transparent);transition:background .12s ease}
+.viewer-chip:hover{background:var(--vscode-toolbar-hoverBackground,rgba(255,255,255,0.16))}
+.viewer-chip[aria-pressed="true"]{background:var(--vscode-button-background,#0e639c);color:var(--vscode-button-foreground,#fff)}
+.viewer-chip:focus-visible{outline:2px solid var(--vscode-focusBorder,#0e639c);outline-offset:1px}
+.viewer-scene-item.nowhere .label,.viewer-scene-item.nowhere .kind{opacity:.45}
+/* The split view's lines and numbers: split.ts's layout(), in CSS. */
+.viewer-panes{position:fixed;inset:0;z-index:1;display:grid;gap:2px;overflow:hidden;pointer-events:none;grid-auto-flow:row;grid-auto-rows:minmax(0,1fr)}
+.viewer-panes[data-count="4"]{grid-template-columns:1fr 1fr}
+@media (min-aspect-ratio:1/1){.viewer-panes:not([data-count="4"]){grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}}
+.viewer-panes>div{position:relative;outline:1px solid color-mix(in srgb,var(--vscode-widget-border,#ffffff) 35%,var(--vscode-editor-background,#1e1e1e))}
+.viewer-panes span{position:absolute;left:10px;bottom:10px;min-width:18px;height:18px;border-radius:5px;text-align:center;font:600 11px/18px var(--vscode-font-family,sans-serif);color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 70%,transparent)}
 .viewer-scene-empty{color:var(--vscode-descriptionForeground,#999);font-style:italic;margin-top:6px}
 .viewer-foot{flex:none;align-self:flex-end;display:flex;align-items:center;gap:6px}
 .viewer-fps{font:11px var(--vscode-font-family,sans-serif);color:var(--vscode-descriptionForeground,#999);opacity:.7;font-variant-numeric:tabular-nums;min-width:3.6em;text-align:right;cursor:default}
@@ -266,6 +279,7 @@ body:has(#viewer-transport) .viewer-ui{bottom:calc(64px + env(safe-area-inset-bo
 .viewer-transport .viewer-iconbtn{width:36px;height:36px}
 .viewer-iconbtn{min-width:32px;min-height:32px}
 .viewer-menu-item{padding:12px 14px}
+.viewer-chip{width:28px;height:28px}
 .viewer-rename,.viewer-xform-num{font-size:16px;padding:4px 5px}
 .viewer-xform-step{display:none}
 .viewer-slider input{height:28px}
