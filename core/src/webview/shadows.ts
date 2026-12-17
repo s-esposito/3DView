@@ -38,10 +38,9 @@ const GLOW_DEPTH = 0.1;
 /** A map's width and height. */
 const MAP_SIZE = 2048;
 
-/** What suns light: glTF and PLY meshes (Standard), OBJ ones (Phong) and splat ellipsoids (Lambert);
- *  helpers, light markers, frustums and unlit twins are none of these. */
-const isLit = (m: THREE.Material) =>
-  ["isMeshStandardMaterial", "isMeshPhongMaterial", "isMeshLambertMaterial"].some((flag) => flag in m);
+/** What suns light: meshes and splat ellipsoids; helpers, light markers, frustums and unlit twins
+ *  have other materials. */
+const isLit = (m: THREE.Material) => "isMeshStandardMaterial" in m;
 const isSeeThrough = (m: THREE.Material) => m.transparent || ((m as THREE.MeshPhysicalMaterial).transmission ?? 0) > 0;
 
 export class SunShadows {

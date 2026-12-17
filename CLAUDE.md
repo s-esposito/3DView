@@ -612,6 +612,9 @@ routinely carries `dense/fused.ply` and friends.
   `roughnessMap`) reflects the environment and renders black without it. Only
   `MeshStandard`/`Physical` sample `environment`; unlit points/lines/image planes
   and the albedo `MeshBasic` twins ignore it. Don't drop it to "simplify lighting."
+- **Everything lit is `MeshStandardMaterial`**, splat ellipsoids and .obj meshes included (`matte` in
+  `assetLayer.ts` converts OBJLoader's Phong): Lambert and Phong take no light from `scene.environment`, so
+  the Ambient slider and the environment would not touch them. `shadows.ts isLit` relies on it too.
 - **Every lighting switch is off by default** (Shaded, Studio, Light markers, Skybox, Relight, Cast
   shadows): a scene opens unlit. Set in `Viewer` / `SceneLighting` / `AssetLayer`, mirrored by the
   demo's `RESET_CONFIG`; a lit demo example sets `show.shaded` in its `scene.json`.
