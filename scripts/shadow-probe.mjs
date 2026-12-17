@@ -2,8 +2,13 @@
 // SPIKE (exp/shadows, TODO.md v2.5.0): frame times with shadows off / live / cached, on the real
 // GPU, over generated scenes. Saves a screenshot per scene and mode.
 //
-//   node scripts/shadow-probe.mjs [--gpu webgpu,webgpu-gl] [--only mesh,ellipsoids,material,plain]
-//                                 [--count 1000000] [--sizes 2048] [--frames 300] [--out dir]
+//   npm run build && node scripts/shadow-probe.mjs [--gpu webgpu,webgpu-gl] [--only <scene>,...]
+//                                 [--count 1000000] [--frames 300] [--out dir]
+//                                 [--file capture.ply [--add '[<message>, ...]']]
+//
+// Scenes: those of scenes() and DEMOS below. A scene with `steps` is not timed: each step is a
+// message sent while shadows are live, and captured half a second later. `--file` is a splat
+// capture of one's own, `--add` what else to send (a setView, say).
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -49,7 +54,7 @@ function makeBoxesGltf(boxes) {
 }
 
 /** `count` splats: a sphere's surface (radius 0.6, at the origin), and half of them a ground slab at y = 1. */
-function makeScenePly(count, material, ground = true, shift = 0) {
+function makeScenePly({ count, material = false, ground = true, shift = 0, floaters = 0 }) {
   const props = ["x", "y", "z", "nx", "ny", "nz", "f_dc_0", "f_dc_1", "f_dc_2", "opacity", "scale_0", "scale_1", "scale_2",
     "rot_0", "rot_1", "rot_2", "rot_3", ...(material ? ["roughness", "metallic", "sss"] : [])];
   const header = Buffer.from(["ply", "format binary_little_endian 1.0", `element vertex ${count}`,
@@ -77,7 +82,13 @@ function makeScenePly(count, material, ground = true, shift = 0) {
       c = [0.75, 0.75, 0.75];
       s = [slabScale, slabScale - 2, slabScale]; // flat, thinnest along its normal
     }
-    rows.set([...p, ...n, ...c.map((x) => (x - 0.5) / SH_C0), 4, ...s, 1, 0, 0, 0, ...(material ? [0.8, 0, 0] : [])], i * props.length);
+    let alpha = 4;
+    if (i < floaters) { // stray, faint, several times the size of the rest
+      p = [Math.cos(golden * i) * 1.6, -0.2 - 0.6 * ((i * 0.37) % 1), Math.sin(golden * i) * 1.6];
+      s = s.map((x) => x + Math.log(7));
+      alpha = -0.4;
+    }
+    rows.set([...p, ...n, ...c.map((x) => (x - 0.5) / SH_C0), alpha, ...s, 1, 0, 0, 0, ...(material ? [0.8, 0, 0] : [])], i * props.length);
   }
   return Buffer.concat([header, Buffer.from(rows.buffer)]);
 }
@@ -112,10 +123,38 @@ function scenes(baseUrl) {
     shown: { type: "setItemVisible", id: "seq", visible: true },
     removed: { type: "removeItem", id: "seq" },
   };
+  // A ball dropped on the floor: captured in the air, then at rest.
+  const falling = of("ball-small.ply", "floor.gltf");
+  falling.messages.push({ type: "setTransform", id: "ball-small.ply", matrix: [1, 0, 0, 0, 0, 1, 0, -1.2, 0, 0, 1, 0, 0, 0, 0, 1] });
+  const play = { type: "physics", action: "play" };
+  falling.steps = {
+    placed: { type: "setPhysicsMode", id: "floor.gltf", mode: "static" },
+    ready: { type: "setPhysicsMode", id: "ball-small.ply", mode: "dynamic" },
+    falling: play, landing: play, rest: play,
+  };
+  const suns = of("skin.ply", "box.gltf");
+  suns.messages.push({ type: "addLight", id: "sun2", label: "Sun 2", kind: "directional", position: [0, 0, 0], rotation: [-35, -60, 0], color: "#88aaff", intensity: 1 });
   const relit = of("plain-big.ply", "box.gltf");
   relit.messages.push({ type: "setMaterial", id: "plain-big.ply", relight: true });
-  return { dynamic, ellipsoids, relit, "splats-only": of("material-big.ply"), "cast-plain": of("ball-plain.ply", "floor.gltf"), "cast-material": of("ball-material.ply", "floor.gltf"),
-    "placed-splats": placed("splatting"), "placed-ellipsoids": placed("ellipsoids"), mesh: of("room.gltf"), material: of("material-big.ply", "box.gltf"), plain: of("plain-big.ply", "box.gltf") };
+  const translucent = of("skin.ply", "box.gltf");
+  translucent.messages.push({ type: "setMaterial", id: "skin.ply", wrap: 0.9 });
+  return {
+    mesh: of("room.gltf"),
+    ellipsoids,
+    material: of("material-big.ply", "box.gltf"),
+    plain: of("plain-big.ply", "box.gltf"),
+    relit,
+    "splats-only": of("material-big.ply"),
+    "cast-plain": of("ball-plain.ply", "floor.gltf"),
+    "cast-material": of("ball-material.ply", "floor.gltf"),
+    "placed-splats": placed("splatting"),
+    "placed-ellipsoids": placed("ellipsoids"),
+    floaters: of("floaters.ply"),
+    translucent,
+    suns,
+    dynamic,
+    falling,
+  };
 }
 
 /** The public demos (demo/src/examples.ts), their own lights replaced by one sun. */
@@ -128,9 +167,12 @@ const DEMOS = {
 };
 async function demoScene(name, baseUrl) {
   const { sun, floor, relight } = DEMOS[name];
-  const manifest = `${BUCKET}/${name}/scene.json`;
+  const manifest = name === "file" ? `${baseUrl}/fixtures/` : `${BUCKET}/${name}/scene.json`;
   const at = (uri) => new URL(uri, manifest).href;
-  const messages = (await (await fetch(manifest)).json()).sources
+  const sources = name === "file"
+    ? [{ type: "addAsset", id: "file", label: "file", asset: { uri: `${baseUrl}/fixtures/file.ply`, name: "file.ply" } }, ...JSON.parse(opts.add)]
+    : (await (await fetch(manifest)).json()).sources;
+  const messages = sources
     .filter((m) => m.type !== "addLight" && m.type !== "physics" && m.type !== "setPlaying")
     .map((m) => JSON.parse(JSON.stringify(m), (key, value) => (key === "uri" || (key === "environment" && /\./.test(value)) ? at(value) : value)));
   const ids = messages.filter((m) => /^add/.test(m.type)).map((m) => m.id);
@@ -179,7 +221,7 @@ const CAPTURE = `new Promise((resolve, reject) => {
 
 const quantile = (xs, q) => xs.toSorted((a, b) => a - b)[Math.floor(xs.length * q)];
 
-const opts = { gpu: "webgpu,webgpu-gl", only: "mesh,ellipsoids,material,plain", count: "1000000", sizes: "2048", frames: "300", query: "", out: path.join(os.tmpdir(), "3dview-shadow-probe") };
+const opts = { gpu: "webgpu,webgpu-gl", only: "mesh,ellipsoids,material,plain", count: "1000000", file: "", add: "[]", frames: "300", out: path.join(os.tmpdir(), "3dview-shadow-probe") };
 for (let i = 2; i < process.argv.length; i += 2) {
   const key = process.argv[i].replace(/^--/, "");
   if (!(key in opts)) throw new Error(`Unknown option: ${process.argv[i]}`);
@@ -188,20 +230,26 @@ for (let i = 2; i < process.argv.length; i += 2) {
 fs.mkdirSync(opts.out, { recursive: true });
 
 const FLOOR = [[0, 1.05, 0], [2, 0.05, 2], [0.75, 0.75, 0.75]];
-const only = opts.only.split(",");
+if (opts.file) DEMOS.file = { sun: [-50, 35, 0] };
+const only = opts.file ? ["file"] : opts.only.split(",");
 const gltf = (boxes) => ({ body: makeBoxesGltf(boxes), type: "model/gltf+json" });
-const ply = (material, count = Number(opts.count), ground = true, shift = 0) => ({ body: makeScenePly(count, material, ground, shift), type: "application/octet-stream" });
+const ply = (options) => ({ body: makeScenePly({ count: 20000, ...options }), type: "application/octet-stream" });
+const big = { count: Number(opts.count) };
+const uses = (...names) => names.some((name) => only.includes(name)); // the big ones take a while
 const fixtures = [
   ["/fixtures/room.gltf", gltf([FLOOR, [[0, 0.6, 0], [0.4, 0.4, 0.4], [0.85, 0.45, 0.3]], [[0, -0.3, 0], [0.15, 0.15, 0.8], [0.3, 0.5, 0.85]]])],
   ["/fixtures/box.gltf", gltf([[[1.1, 0.6, 0], [0.25, 0.4, 0.25], [0.3, 0.5, 0.85]]])],
-  ["/fixtures/plain-small.ply", ply(false, 20000)],
-  ["/fixtures/ball-small.ply", ply(false, 20000, false)],
-  ...[0, -0.5, -1].map((shift, i) => [`/fixtures/frame${i}.ply`, ply(false, 20000, false, shift)]),
   ["/fixtures/floor.gltf", gltf([FLOOR])],
-  ...(only.includes("cast-plain") ? [["/fixtures/ball-plain.ply", ply(false, Number(opts.count), false)]] : []),
-  ...(only.includes("cast-material") ? [["/fixtures/ball-material.ply", ply(true, Number(opts.count), false)]] : []),
-  ...(only.includes("material") || only.includes("splats-only") ? [["/fixtures/material-big.ply", ply(true)]] : []),
-  ...(only.includes("plain") || only.includes("relit") ? [["/fixtures/plain-big.ply", ply(false)]] : []),
+  ["/fixtures/plain-small.ply", ply({})],
+  ["/fixtures/floaters.ply", ply({ floaters: 60 })],
+  ["/fixtures/skin.ply", ply({ material: true })],
+  ["/fixtures/ball-small.ply", ply({ ground: false })],
+  ...[0, -0.5, -1].map((shift, i) => [`/fixtures/frame${i}.ply`, ply({ ground: false, shift })]),
+  ...(uses("cast-plain") ? [["/fixtures/ball-plain.ply", ply({ ...big, ground: false })]] : []),
+  ...(uses("cast-material") ? [["/fixtures/ball-material.ply", ply({ ...big, material: true, ground: false })]] : []),
+  ...(uses("material", "splats-only") ? [["/fixtures/material-big.ply", ply({ ...big, material: true })]] : []),
+  ...(uses("plain", "relit") ? [["/fixtures/plain-big.ply", ply(big)]] : []),
+  ...(opts.file ? [["/fixtures/file.ply", { body: fs.readFileSync(opts.file), type: "application/octet-stream" }]] : []),
 ];
 
 const { server, baseUrl } = await startServer(path.join(ROOT, "demo"), fixtures);
@@ -218,42 +266,44 @@ try {
       await chrome.send("Emulation.setDeviceMetricsOverride", { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
       await chrome.send("Page.navigate", { url: `${baseUrl}/harness.html` });
       await new Promise((r) => setTimeout(r, 300));
+      const send = (m) => evaluate(`document.querySelector("iframe").contentWindow.postMessage(${JSON.stringify(m)}, "*")`);
+      const probe = (mode, frames) => evaluate(`document.querySelector("iframe").contentWindow.__shadowProbe("${mode}", ${frames})`);
+      const save = async (label) => {
+        const png = await evaluate(CAPTURE);
+        fs.writeFileSync(path.join(opts.out, `${label}.png`), Buffer.from(png.split(",")[1], "base64"));
+      };
       for (const name of only) {
         const { ids, messages, steps, after = [] } = name in DEMOS ? await demoScene(name, baseUrl) : scenes(baseUrl)[name];
-        await evaluate(`(${LOAD})(${JSON.stringify(`${baseUrl}/embed.html?gpu=${gpu}&shadows=0&${opts.query}`)}, ${JSON.stringify(messages)}, ${JSON.stringify(ids)})`);
-        for (const m of after) await evaluate(`document.querySelector("iframe").contentWindow.postMessage(${JSON.stringify(m)}, "*")`);
+        await evaluate(`(${LOAD})(${JSON.stringify(`${baseUrl}/embed.html?gpu=${gpu}&shadows=0`)}, ${JSON.stringify(messages)}, ${JSON.stringify(ids)})`);
+        for (const m of after) await send(m);
         if (steps) {
-          await evaluate(`document.querySelector("iframe").contentWindow.__shadowProbe("live", 2048, 1)`);
+          const { backend } = await probe("live", 1);
           for (const [step, message] of Object.entries(steps)) {
-            await evaluate(`document.querySelector("iframe").contentWindow.postMessage(${JSON.stringify(message)}, "*")`);
+            await send(message);
             await new Promise((r) => setTimeout(r, 500));
-            const png = await evaluate(CAPTURE);
-            fs.writeFileSync(path.join(opts.out, `${name}-${step}-${gpu}.png`), Buffer.from(png.split(",")[1], "base64"));
+            await save(`${name}-${backend}-${step}`);
           }
           continue;
         }
-        const runs = [["off", 2048], ...opts.sizes.split(",").flatMap((s) => [["live", Number(s)], ["cached", Number(s)]])];
+        const runs = ["off", "live", "cached"];
         // Round-robin: the GPU's clocks drift by more than a shadow costs, so modes timed one
         // after another are not comparable. The spread of the rounds' medians is the noise.
         const ROUNDS = 6;
         const rounds = runs.map(() => []);
         let info;
         for (let round = 0; round < ROUNDS; round++) {
-          for (const [i, [mode, size]] of runs.entries()) {
-            info = await evaluate(`document.querySelector("iframe").contentWindow.__shadowProbe("${mode}", ${size}, ${Math.ceil(Number(opts.frames) / ROUNDS)})`);
+          for (const [i, mode] of runs.entries()) {
+            info = await probe(mode, Math.ceil(Number(opts.frames) / ROUNDS));
             rounds[i].push(info.times);
-            if (round === 0) {
-              const png = await evaluate(CAPTURE);
-              fs.writeFileSync(path.join(opts.out, `${name}-${info.backend}-${mode}-${size}.png`), Buffer.from(png.split(",")[1], "base64"));
-            }
+            if (round === 0) await save(`${name}-${info.backend}-${mode}`);
           }
         }
         console.log(`\n${name} — ${info.backend}, ${info.adapter}`);
         const base = quantile(rounds[0].flat(), 0.5);
-        for (const [i, [mode, size]] of runs.entries()) {
+        for (const [i, mode] of runs.entries()) {
           const median = quantile(rounds[i].flat(), 0.5);
           const medians = rounds[i].map((t) => quantile(t, 0.5));
-          console.log(`  ${mode.padEnd(6)} ${i ? size : "    "}  median ${median.toFixed(2)} ms  rounds ${Math.min(...medians).toFixed(2)}-${Math.max(...medians).toFixed(2)}  ${i ? `${(median - base).toFixed(2)} vs off` : ""}`);
+          console.log(`  ${mode.padEnd(6)} median ${median.toFixed(2)} ms  rounds ${Math.min(...medians).toFixed(2)}-${Math.max(...medians).toFixed(2)}  ${i ? `${(median - base).toFixed(2)} vs off` : ""}`);
         }
       }
       if (chrome.consoleErrors.length) {

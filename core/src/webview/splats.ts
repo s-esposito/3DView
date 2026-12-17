@@ -372,6 +372,48 @@ export function buildSplatObject(cloud: SplatCloud, mode: SplatRenderMode): THRE
   return mode === "ellipsoids" ? buildSplatEllipsoids(cloud) : buildSplatPoints(cloud);
 }
 
+/** How many splats a splatExtent is measured on. */
+const EXTENT_SAMPLES = 1024;
+
+const quantile = (sorted: number[], q: number) => sorted[Math.round(q * (sorted.length - 1))];
+
+/**
+ * The box the bulk of some centres fill, given their x, y and z (sorted here). Real captures trail
+ * a few far splats (a room of ±2 with bounds of 60), and a shadow map stretched over those has no
+ * detail left, so it is the middle 90% of each axis, grown by half its length each way: all of a
+ * compact object, and a scene's centre.
+ */
+function bulkBox(axes: number[][]): THREE.Box3 {
+  const box = new THREE.Box3();
+  if (axes[0].length === 0) {
+    return box;
+  }
+  axes.forEach((values, axis) => {
+    values.sort((a, b) => a - b);
+    const [lo, hi] = [quantile(values, 0.05), quantile(values, 0.95)];
+    const grow = (hi - lo) / 2;
+    const margin = grow / 10; // a sample misses the very ends
+    box.min.setComponent(axis, Math.max(lo - grow, quantile(values, 0) - margin));
+    box.max.setComponent(axis, Math.min(hi + grow, quantile(values, 1) + margin));
+  });
+  return box;
+}
+
+/** bulkBox of a splat object's visible splats, in its own frame, measured on a sample. */
+export function splatExtent(data: ArrayData): THREE.Box3 {
+  const { bundle } = Splats.get(data);
+  const splat = Splats.makeSplat();
+  const axes: number[][] = [[], [], []];
+  const stride = Math.max(1, Math.floor(data.count / EXTENT_SAMPLES));
+  for (let i = 0; i < data.count; i += stride) {
+    const { center: c, opacity } = Splats.load(bundle, i, splat);
+    if (opacity > 0 && Number.isFinite(c.x + c.y + c.z)) {
+      [c.x, c.y, c.z].forEach((v, axis) => axes[axis].push(v));
+    }
+  }
+  return bulkBox(axes);
+}
+
 /**
  * The real thing: a splat object, drawn by the Viewer's Radix renderer (see
  * `splatDrawer.ts`) with a per-viewpoint sort and proper alpha falloff.
@@ -414,6 +456,16 @@ export class SplatObject extends THREE.Object3D {
       data: { packed: packed as Uint32Array<ArrayBuffer> },
       meta: { encoding: radixEncoding(encoding!) },
     });
+  }
+
+  private measured?: { box: THREE.Box3; version: number };
+
+  /** Where the bulk of its splats is, of the frame it holds now. */
+  get extent(): THREE.Box3 {
+    if (this.measured?.version !== this.version) {
+      this.measured = { box: splatExtent(this.data), version: this.version };
+    }
+    return this.measured!.box;
   }
 
   /** The packed buffer the drawer uploads. */
@@ -532,6 +584,8 @@ function buildSplatEllipsoids(cloud: SplatCloud): THREE.InstancedMesh {
   // Preset from the centers' AABB (grown by the largest ellipsoid) so Three doesn't
   // rescan every instance matrix on first render.
   mesh.boundingSphere = sphereFromBounds(cloud.bounds, maxRadius);
+  const sample = Array.from({ length: Math.min(n, EXTENT_SAMPLES) }, (_, k) => indices[Math.floor((k * n) / Math.min(n, EXTENT_SAMPLES))]);
+  mesh.userData.extent = bulkBox([0, 1, 2].map((axis) => sample.map((i) => unpacked.centers[3 * i + axis]))); // for shadow maps
   return mesh;
 }
 

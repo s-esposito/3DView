@@ -44,7 +44,8 @@ import { fetchBytesWithProgress, type ProgressUpdate } from "./loadingTracker";
 import { MAX_LIGHTS, SceneLighting, threeToneMapping } from "./lighting";
 import { DEFAULT_LIGHT, LightLayer, mergeLight, type LightSettings } from "./lightLayer";
 import { HistoryStack } from "./history";
-import { probeFrames, SHADOW_SPIKE, SunShadows, type ShadowMode } from "./shadows";
+import { SHADOW_SPIKE, SunShadows, type ShadowMode } from "./shadows";
+import { probeFrames } from "./shadowProbe";
 import { SPLAT_RENDER_MODES, sameSplatLayout } from "./splats";
 import type { SplatCloud, SplatRenderMode } from "./splats";
 import { PhysicsRun, PhysicsRuntime, type PhysicsPreset } from "./physics/run";
@@ -693,9 +694,8 @@ export class Viewer {
     if (this.shadows) {
       const shadows = this.shadows;
       Object.assign(window, {
-        __shadowProbe: (mode: ShadowMode, mapSize: number, frames: number) => {
+        __shadowProbe: (mode: ShadowMode, frames: number) => {
           shadows.mode = mode;
-          shadows.mapSize = mapSize;
           for (const l of this.lightLayers()) l.directionalLight.shadow.needsUpdate = true;
           return probeFrames(renderer, () => this.draw(this.activeCamera), frames);
         },
@@ -2324,7 +2324,6 @@ export class Viewer {
     }
     const { center } = this.sceneSphere();
     this.lighting.update(lights, center, live && this.lightMarkers);
-    this.shadows?.update(this.renderer!, this.root, lights, this.sceneSphere());
   }
 
   /** Current scene lights in replayable form (for hosts with syncsLights, e.g. VS Code). */
@@ -2985,8 +2984,9 @@ export class Viewer {
     this.updateLights(live);
     this.splats?.gather(this.root);
     if (this.shadows) {
-      this.shadows.render(this.renderer!, this.scratchLights);
-      this.lighting.bindShadows(this.scratchLights);
+      const lights = this.shaded ? this.scratchLights : []; // unlit, nothing has a shadow
+      this.shadows.update(this.renderer!, this.root, lights, this.splats?.visible ?? new Map());
+      this.lighting.bindShadows(lights);
     }
     this.renderer!.render(this.scene, camera);
   }

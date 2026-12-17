@@ -201,6 +201,15 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          so Radix's sRGBTransferEOTF round-trips linear HDR into Three's
                          framebuffer for unified tone mapping). show.shaded (Shift+S)
                          toggles lit ↔ unlit albedo on lit/relit splats too
+    shadows.ts           (exp/shadows, only with `?shadows` in the page URL) the suns' shadows:
+                         three's own DirectionalLight map, plus SplatCaster (a disc per
+                         Gaussian drawn into it from Radix's GPU arrays, no sort) and
+                         SplatReceiver (lighting.ts reads it at each Gaussian's centre);
+                         SunShadows draws due maps with a "primer" render before Radix
+                         shades, and fits them to splatExtent (the bulk of a capture, not its
+                         far strays). Never set castShadow back to false: off is
+                         shadow.intensity 0. shadowProbe.ts times frames for
+                         scripts/shadow-probe.mjs
     lightLayer.ts        LightLayer (SceneLayer): a point or directional (sun) light as a scene
                          item (gizmo, setTransform, hide, rename, remove, Inspector, hold L to
                          place/aim at pointer). Holds both a three.js PointLight and
@@ -326,7 +335,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          sss decode), lights.test.ts (light param merge + defaults),
                          tracks.test.ts (NumPy reader + track polylines),
                          naming.test.ts, uriList.test.ts, temporal.test.ts,
-                         cameraPath.test.ts, config.test.ts, embed.test.ts,
+                         cameraPath.test.ts, shadows.test.ts, config.test.ts, embed.test.ts,
                          embeddingDocs.test.ts, physics.test.ts, voxelize.test.ts,
                          rigid.test.ts, chunkedObject.test.ts
   scripts/check-boundaries.mjs   boundary guard (run by core's build)

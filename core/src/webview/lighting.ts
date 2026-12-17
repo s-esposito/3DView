@@ -8,7 +8,7 @@
 // The shading is per Gaussian (not per pixel), with no shadows.
 import * as THREE from "three";
 import {
-  Fn, If, abs, clamp, dot, exp2, float, floor, fract, log2, max, min, mix, normalize, reflect, select,
+  Fn, If, abs, clamp, cross, dot, exp2, float, floor, fract, log2, max, min, mix, normalize, reflect, select,
   sqrt, sRGBTransferEOTF, step, texture as sampleTexture, uniform, vec2, vec3, vec4,
 } from "three/tsl";
 import { GpuArrayReader, GpuSplatReader, GpuSplats } from "@sparkjsdev/radix";
@@ -94,7 +94,21 @@ class LightUniforms {
   readonly shadow = SHADOW_SPIKE ? new SplatReceiver() : undefined;
 }
 
-export type LitSplatData = StoredSplats & { wrap?: () => number };
+/** A Gaussian's extent (σ) along the world direction `N`, in world units. */
+const extentAlong = (splat: SplatNode, N: TslNode, toWorld: TslNode): TslNode => {
+  const q = normalize(vec4(splat.get("quaternion")));
+  const s = vec3(splat.get("scales"));
+  const along = (axis: TslNode) => {
+    const turned = axis.add(cross(q.xyz, cross(q.xyz, axis).add(axis.mul(q.w))).mul(2));
+    return dot(toWorld.mul(vec4(turned, 0)).xyz, N);
+  };
+  return s.mul(vec3(along(vec3(1, 0, 0)), along(vec3(0, 1, 0)), along(vec3(0, 0, 1)))).length();
+};
+
+/** The Studio rig's light on an average surface, in a light item's intensity units. */
+const STUDIO_SHARE = 0.7;
+
+export type LitSplatData = StoredSplats & { wrap?: () => number; glow?: () => number };
 
 export class SceneLighting {
   /** Built-in Studio lights in world space (added directly to `scene`, not `root`). */
@@ -109,6 +123,8 @@ export class SceneLighting {
   readonly ambientUniform = uniform(DEFAULT_AMBIENT);
   /** Per-object diffuse wrap (translucency), bound before each lit splat object's projection. */
   readonly objectWrap = uniform(0);
+  /** SPIKE: the world length over which light through the object fades (shadows.ts). */
+  readonly objectGlow = uniform(0);
   /** PMREM environment map shared with meshes (set once Viewer.initRenderer builds it). */
   private readonly envTexNode = sampleTexture(emptyEnvTexture());
   private readonly envOn = uniform(0);
@@ -124,6 +140,8 @@ export class SceneLighting {
   readonly generator: SplatGenerator<LitSplatData>;
   /** Opt-in relit source for plain packed 3DGS: derives normal from each Gaussian's thinnest axis. */
   readonly packedGenerator: SplatGenerator<LitSplatData>;
+  /** SPIKE: plain 3DGS, its baked colours dimmed where a sun is blocked. */
+  readonly bakedGenerator: SplatGenerator<StoredSplats>;
 
   /** SPIKE: the backend, set before any splat is shaded. */
   webgpu = false;
@@ -168,10 +186,11 @@ export class SceneLighting {
           splat.get("index")
         );
       },
-      bind: ({ splats, wrap }) => {
+      bind: ({ splats, wrap, glow }) => {
         reader.bind(splats);
         subsurface.bind(splats, "subsurface");
         this.objectWrap.value = wrap ? wrap() : 0;
+        this.objectGlow.value = glow ? glow() : 0;
       },
     };
 
@@ -199,9 +218,28 @@ export class SceneLighting {
           splat.get("index")
         );
       },
-      bind: ({ splats, wrap }) => {
+      bind: ({ splats, wrap, glow }) => {
         packedReader.bind(splats, "splats");
         this.objectWrap.value = wrap ? wrap() : 0;
+        this.objectGlow.value = glow ? glow() : 0;
+      },
+    };
+
+    const bakedReader = GpuSplatReader.for("packedSplats");
+    this.bakedGenerator = {
+      generateSplat: (index, context) => {
+        const splat = bakedReader.loadSplat(index);
+        return GpuSplats.Splat(
+          splat.get("center"),
+          splat.get("scales"),
+          splat.get("quaternion"),
+          this.shadowed(splat, context!),
+          splat.get("opacity"),
+          splat.get("index")
+        );
+      },
+      bind: ({ splats }) => {
+        bakedReader.bind(splats, "splats");
       },
     };
   }
@@ -313,8 +351,30 @@ export class SceneLighting {
 
   /** SPIKE: point each slot at its light's shadow map. `layers` as given to `update`, after the maps are drawn. */
   bindShadows(layers: readonly LightLayer[]): void {
-    const shining = layers.filter((l) => l.visible);
-    this.lights.forEach((u, i) => u.shadow?.bind(shining[i]?.directionalLight));
+    const shining = layers.filter((l) => l.visible).slice(0, MAX_LIGHTS);
+    const total = this._ambient + (this._studio ? STUDIO_SHARE : 0) + shining.reduce((sum, l) => sum + l.settings.intensity, 0);
+    this.lights.forEach((u, i) => {
+      u.shadow?.bind(shining[i]?.directionalLight);
+      if (u.shadow) u.shadow.share.value = total > 0 ? (shining[i]?.settings.intensity ?? 0) / total : 0;
+    });
+  }
+
+  /** A baked colour under the suns' shadows: dimmed, in linear light, by the share each one blocks. */
+  private shadowed(splat: SplatNode, context: SplatGeneratorContext): TslNode {
+    return Fn(() => {
+      const toWorld = context.objectToWorld;
+      const P = toWorld.mul(vec4(splat.get("center"), 1)).xyz.toVar();
+      const n = normalize(vec3(toWorld.mul(vec4(GpuSplats.normalOf(splat), 0)).xyz)).toVar();
+      const lift = extentAlong(splat, n, toWorld).toVar();
+      const left = float(1).toVar();
+      for (const { shadow, position } of this.lights) {
+        // The thinnest axis has no sign: take the side the sun is on.
+        const N = select(dot(n, position).lessThan(0), n.negate(), n);
+        const reach = shadow!.visibility(P, N, lift, float(0), this.webgpu).x;
+        left.subAssign(float(reach).oneMinus().mul(shadow!.share));
+      }
+      return vec3(splat.get("rgb")).mul(max(left, float(0)).pow(1 / 2.2));
+    })();
   }
 
   /** The splat's colour under the Studio rig and point lights, shaded in world space. */
@@ -360,7 +420,8 @@ export class SceneLighting {
           const scattered = albedo.mul(vec3(...SUBSURFACE_TINT)).mul(SUBSURFACE_STRENGTH).mul(sss).mul(oneMinusMetallic).mul(invPi).toVar();
 
           // Shared GGX + Lambert direct light evaluation for a given light direction L, irradiance E, and diffuse wrap.
-          const evalDirect = (L: TslNode, irradiance: TslNode, wrap: TslNode) => {
+          // `reach`: the share of it that arrives on the surface (x) and through it (y).
+          const evalDirect = (L: TslNode, irradiance: TslNode, wrap: TslNode, reach: TslNode = vec2(1)) => {
             const hv = vec3(L).add(V);
             const H = hv.div(sqrt(max(dot(hv, hv), float(1e-12))));
             const ndlRaw = dot(N, L);
@@ -376,9 +437,10 @@ export class SceneLighting {
             const F = F0.add(oneMinusF0.mul(omv2.mul(omv2).mul(omv)));
             const specular = F.mul(D.mul(G).div(max(ndl, float(1e-3)).mul(ndv).mul(4)));
             const diffuse = vec3(1).sub(F).mul(diffuseBase);
-            const direct = diffuse.mul(ndlWrap).add(specular.mul(ndl)).mul(irradiance);
             const glow = max(ndlRaw.add(SUBSURFACE_WRAP), float(0)).div(1 + SUBSURFACE_WRAP);
-            return direct.add(scattered.mul(glow).mul(irradiance));
+            // What wrap adds to Lambert came through the surface, as the subsurface glow did.
+            const through = diffuse.mul(ndlWrap.sub(ndl)).add(scattered.mul(glow));
+            return diffuse.add(specular).mul(ndl).mul(reach.x).add(through.mul(reach.y)).mul(irradiance);
           };
 
           const lit = vec3(0).toVar();
@@ -491,6 +553,8 @@ export class SceneLighting {
           // Scene light items: point lights (E = π · radiance · reach / d²) and directional sun lights
           // (E = π · radiance along unit vector L stored in light.position). Each slot uses warp-uniform
           // branches so unused slots and inactive light kinds execute zero ALU.
+          const lift = SHADOW_SPIKE ? extentAlong(splat, N, toWorld).toVar() : undefined;
+          const glowDepth = select(this.objectWrap.greaterThan(0).or(sss.greaterThan(0)), this.objectGlow, float(0));
           for (const light of this.lights) {
             If(light.on.greaterThan(0.5), () => {
               // Branch-free point/directional select: a directional light stores unit L in
@@ -500,13 +564,9 @@ export class SceneLighting {
               const d2 = max(dot(toLight, toLight), float(1e-12));
               const L = select(isDir, vec3(light.position), toLight.div(sqrt(d2)));
               const falloff = select(isDir, float(1), light.reach.div(d2));
-              let irradiance: TslNode = light.radiance.mul(falloff).mul(Math.PI);
-              if (light.shadow) {
-                const scales = vec3(splat.get("scales"));
-                const size = max(scales.x, max(scales.y, scales.z)).mul(toWorld.mul(vec4(1, 0, 0, 0)).xyz.length());
-                irradiance = irradiance.mul(light.shadow.visibility(P, N, size, this.webgpu));
-              }
-              lit.addAssign(evalDirect(L, irradiance, this.objectWrap));
+              const irradiance = light.radiance.mul(falloff).mul(Math.PI);
+              const reach = light.shadow?.visibility(P, N, lift, glowDepth, this.webgpu).toVar();
+              lit.addAssign(evalDirect(L, irradiance, this.objectWrap, reach));
             });
           }
 

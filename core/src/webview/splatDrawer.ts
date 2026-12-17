@@ -10,7 +10,7 @@ import { GpuArrays, SplatCollection, SplatRenderer } from "@sparkjsdev/radix";
 import type { AnySplatObject } from "@sparkjsdev/radix";
 import { SplatObject } from "./splats";
 import type { SceneLighting } from "./lighting";
-import { SHADOW_SPIKE, SplatCaster } from "./shadows";
+import { glowLength, SHADOW_SPIKE } from "./shadows";
 
 /** A splat object as Radix holds it: uploaded once, re-uploaded when it changes. */
 interface Uploaded {
@@ -28,8 +28,6 @@ export class SplatDrawer {
   private readonly uploaded = new Map<SplatObject, Uploaded>();
   private readonly scratchVisible: SplatObject[] = [];
   private drawn: SplatObject[] = [];
-  /** SPIKE (shadows.ts): what each visible object casts shadows with, beside the mesh in the scene. */
-  private readonly casters = new Map<SplatObject, SplatCaster>();
   private sortLanded?: () => void;
 
   /** `onDirty` fires when a sort lands after the frame it was for (the WebGL2
@@ -143,27 +141,11 @@ export class SplatDrawer {
     // An empty collection does not stop Radix drawing what it last sorted: with every splat
     // object hidden (the scene's only one, say), the mesh itself must go.
     this.mesh.visible = visible.length > 0;
-    if (SHADOW_SPIKE) {
-      this.syncCasters(visible);
-    }
   }
 
-  private syncCasters(visible: readonly SplatObject[]): void {
-    for (const [object, caster] of this.casters) {
-      if (!visible.includes(object)) {
-        caster.dispose();
-        this.casters.delete(object);
-      }
-    }
-    for (const object of visible) {
-      let caster = this.casters.get(object);
-      if (!caster) {
-        caster = new SplatCaster(object, object.lit ? "extSplats" : "packedSplats");
-        this.casters.set(object, caster);
-        this.mesh.parent?.add(caster.mesh);
-      }
-      caster.sync(this.uploaded.get(object)!.arrays);
-    }
+  /** What was last gathered, with the GPU arrays each object is drawn from. */
+  get visible(): ReadonlyMap<SplatObject, GpuArrays> {
+    return new Map(this.drawn.map((object) => [object, this.uploaded.get(object)!.arrays]));
   }
 
   private upload(object: SplatObject): Uploaded {
@@ -190,11 +172,12 @@ export class SplatDrawer {
         }
       },
     };
+    const glow = SHADOW_SPIKE ? () => glowLength(object) : undefined;
     if (object.lit) {
       return SplatCollection.object({
         count: arrays.count,
         generator: this.lighting.generator,
-        data: { splats: arrays, wrap: () => object.wrap },
+        data: { splats: arrays, wrap: () => object.wrap, glow },
         ...placement,
       });
     }
@@ -202,16 +185,19 @@ export class SplatDrawer {
       return SplatCollection.object({
         count: arrays.count,
         generator: this.lighting.packedGenerator,
-        data: { splats: arrays, wrap: () => object.wrap },
+        data: { splats: arrays, wrap: () => object.wrap, glow },
         ...placement,
+      });
+    }
+    if (SHADOW_SPIKE) {
+      return SplatCollection.object({
+        count: arrays.count, generator: this.lighting.bakedGenerator, data: { splats: arrays }, ...placement,
       });
     }
     return SplatCollection.arrays(arrays, placement);
   }
 
   dispose(): void {
-    for (const caster of this.casters.values()) caster.dispose();
-    this.casters.clear();
     this.mesh.removeFromParent();
     this.mesh.dispose();
     this.uploaded.clear();
