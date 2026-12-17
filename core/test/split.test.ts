@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ALL_PANES, gridOf, layout, paneAt, paneNumbers, paneSet } from "../src/webview/split";
+import { ALL_PANES, gridOf, layout, paneAt, paneNumbers, paneSet, withoutPane } from "../src/webview/split";
 
 test("one pane is the whole view", () => {
   assert.deepEqual(layout(1, 1280, 720, 2), [{ x: 0, y: 0, width: 1280, height: 720 }]);
@@ -34,6 +34,15 @@ test("a point is in the pane under it, or in none", () => {
   const panes = layout(4, 802, 602, 2);
   assert.deepEqual([[0, 0], [402, 0], [0, 302], [801, 601]].map(([x, y]) => paneAt(panes, x, y)), [0, 1, 2, 3]);
   assert.deepEqual([[400, 10], [-1, 0], [802, 0]].map(([x, y]) => paneAt(panes, x, y)), [-1, -1, -1]);
+});
+
+test("closing a pane moves those after it up, and keeps what is everywhere everywhere", () => {
+  const closed = (panes: number[], pane: number) => paneNumbers(withoutPane(paneSet(panes), pane - 1));
+  assert.deepEqual(closed([1, 2, 3, 4], 2), [1, 2, 3, 4]);
+  assert.deepEqual(closed([1], 1), []);
+  assert.deepEqual(closed([2], 1), [1]);
+  assert.deepEqual(closed([1, 3], 2), [1, 2]);
+  assert.deepEqual(closed([4], 4), [4]); // drawn no more, kept for a pane added later
 });
 
 test("pane sets read and write as numbers from 1", () => {

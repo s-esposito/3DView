@@ -47,7 +47,7 @@ import {
 import { AssetLayer, loadSplatCloud } from "./assetLayer";
 import { TemporalLayer } from "./temporalLayer";
 import { SplatDrawer, splatsIn } from "./splatDrawer";
-import { ALL_PANES, gridOf, layout, paneAt, paneNumbers, paneSet, type PaneRect, type PaneSet } from "./split";
+import { ALL_PANES, gridOf, layout, paneAt, paneNumbers, paneSet, withoutPane, type PaneRect, type PaneSet } from "./split";
 import { PaneEnvironments, SKY_BLUR } from "./paneEnvironments";
 import { fetchBytesWithProgress, type ProgressUpdate } from "./loadingTracker";
 import { MAX_LIGHTS, SceneLighting, threeToneMapping } from "./lighting";
@@ -56,6 +56,7 @@ import { HistoryStack } from "./history";
 import { SunShadows } from "./shadows";
 import { SPLAT_RENDER_MODES, sameSplatLayout } from "./splats";
 import type { SplatCloud, SplatRenderMode } from "./splats";
+import { Bullets } from "./physics/bullets";
 import { PhysicsRun, PhysicsRuntime, type PhysicsPreset } from "./physics/run";
 import { geometryShape, mountRigid, unmountRigid } from "./physics/rigidObject";
 import { ASSET_KIND_EXTS, extOf } from "../shared/messages";
@@ -117,6 +118,12 @@ export type TemporalFrame =
 /** What a click in the view does: select the item under it, or (with a physics object in the
  *  scene) shoot the piece it hits / blow up a blast there. */
 export type ClickMode = "select" | "shoot" | "blast";
+
+/** Where a click took effect, in CSS pixels: the box of the item it selected, or the point it hit and
+ *  how far around it. */
+export type ClickMark =
+  | { mode: "select"; label: string; box: PaneRect }
+  | { mode: "shoot" | "blast"; x: number; y: number; radius: number };
 
 export type { ItemType, PhysicsMode } from "../shared/messages";
 
@@ -329,6 +336,8 @@ export class Viewer {
   /** Fired when the configuration asks for a panel to be opened (ViewerConfig.ui.open, null: none):
    *  once, then the rail is the person's. */
   onOpenPanel?: (panel: PanelName | null) => void;
+  /** Called with what a click in the view did, to show it there. */
+  onClickMark?: (mark: ClickMark) => void;
   /** Fired with a rendered file (viewpoint PNG, camera-path video) as a data URL, to save (main.ts: via the host, or an in-page download). */
   onSaveFile?: (data: string, suggestedName: string) => void;
 
@@ -416,8 +425,9 @@ export class Viewer {
   // `animate` costs one Set size check per frame.
   private readonly playingLayers = new Set<TemporalLayer>();
   private readonly playDirs = new WeakMap<TemporalLayer, 1 | -1>();
-  /** The scene's physics: every physics object's run, in one World. */
+  /** The scene's physics: every physics object's run, in a World per pane. */
   private readonly physics = new PhysicsRuntime();
+  private readonly bullets = new Bullets();
   /** Whether something moved in the last frame (advancePhysics). */
   private physicsMoving = false;
   /** Frames drawn since ``fpsSince`` (ms), for onFps. */
@@ -428,6 +438,8 @@ export class Viewer {
   /** Whether the camera follows ``followRun`` (the object last acted on) while its pieces move. */
   private followPhysics = true;
   private followRun?: PhysicsRun;
+  /** The pane it is followed in: where it was last acted on. */
+  private followPane = 0;
   /** Whether the physics has a floor (at the scene's bottom: placeFloor). */
   private floorOn = true;
   /** The Scene item the Inspector shows. */
@@ -505,6 +517,7 @@ export class Viewer {
     this.scene.add(this.root);
 
     this.scene.add(this.lighting.studioGroup);
+    this.scene.add(this.bullets.object);
 
     this.camera = new THREE.PerspectiveCamera(
       DEFAULT_FOV,
@@ -664,6 +677,10 @@ export class Viewer {
       ignoreClick: () => this.gizmoPressed || this.walk.active,
     });
     this.physics.onChange = () => this.physicsChanged();
+    this.physics.shows = (run, pane) => {
+      const layer = this.layers.find((l) => this.runOf(l) === run);
+      return !layer || this.inPane(layer, pane);
+    };
 
     window.addEventListener("resize", () => this.onResize());
 
@@ -1195,6 +1212,7 @@ export class Viewer {
       return;
     }
     this.followRun = run;
+    this.followPane = 0;
     this.recentre(run); // the pieces go back to rest
     if (action === "reset") run.reset();
     else void run.drop(height);
@@ -1374,6 +1392,7 @@ export class Viewer {
       return;
     }
     this.followRun = run;
+    this.followPane = 0;
     this.recentre(run); // a preset starts from rest
     void run.preset(name, (middle) => {
       const cam = this.activeCamera;
@@ -1565,9 +1584,10 @@ export class Viewer {
    * A click in the view that hit no camera. Select: the item whose box it crosses (the smallest,
    * so an object inside a room's reconstruction wins over the room; a chunked object by its
    * pieces' current extent), or none. Shoot / Blast: the first chunk on the ray, if the ray
-   * crosses a physics object's box — a click on empty space does nothing.
+   * crosses a physics object's box — of one on empty space, only the bullet is seen.
    */
   private viewClick(ray: THREE.Ray, pane: number): void {
+    if (this.physics.apart) this.physics.place(pane);
     const hits = this.layers.flatMap((l) => {
       const chunked = l instanceof AssetLayer && l.physics ? l.physics : undefined;
       const local = chunked ? chunked.extent() : l.bounds();
@@ -1580,32 +1600,68 @@ export class Viewer {
         .applyMatrix4(frame.matrixWorld);
       if (!ray.intersectsBox(box)) return [];
       const size = box.getSize(new THREE.Vector3());
-      return [{ layer: l, volume: size.x * size.y * size.z }];
+      return [{ layer: l, box, volume: size.x * size.y * size.z }];
     }).sort((a, b) => a.volume - b.volume);
     if (this.clickMode === "select") {
-      if (this.allowed.select) this.selectItem(hits[0]?.layer.id ?? null, this.split > 1 ? pane : undefined);
+      if (!this.allowed.select) return;
+      const hit = hits[0];
+      if (hit && hit.layer.id === this.selectedId) this.onOpenPanel?.("scene"); // its Inspector, were it closed
+      this.selectItem(hit?.layer.id ?? null, this.split > 1 ? pane : undefined);
+      if (hit) this.onClickMark?.({ mode: "select", label: hit.layer.label, box: this.boxOnScreen(hit.box, pane) });
       return;
     }
-    const run = hits.map((h) => this.runOf(h.layer)).find((r) => r !== undefined);
-    const here = this.layers.flatMap((l) => (this.inPane(l, pane) ? this.runOf(l) ?? [] : []));
-    if (run) {
-      this.followRun = run;
-      void (this.clickMode === "blast" ? run.blast(ray, here) : run.shoot(ray, here));
+    const hit = hits.map((h) => this.runOf(h.layer)).find((r) => r !== undefined);
+    if (hit) {
+      this.followRun = hit;
+      this.followPane = pane;
     }
+    // A bullet can be fired past everything.
+    const run = hit ?? (this.clickMode === "shoot" ? this.physics.runs[0] : undefined);
+    if (run) {
+      if (this.clickMode === "blast") {
+        void run.blast(ray, pane).then((hit) => {
+          if (!hit || pane >= this.split) return; // closed while the physics got ready
+          const at = this.onScreen(hit.point, pane);
+          const up = new THREE.Vector3().setFromMatrixColumn(this.activeCamera.matrixWorld, 1);
+          const edge = this.onScreen(hit.point.clone().addScaledVector(up, hit.radius * this.root.matrixWorld.getMaxScaleOnAxis()), pane);
+          this.onClickMark?.({ mode: "blast", x: at.x, y: at.y, radius: at.distanceTo(edge) });
+        });
+      } else {
+        void run.shoot(ray, pane, { onHit: (point, pane) => {
+          const at = this.onScreen(point, pane);
+          this.onClickMark?.({ mode: "shoot", x: at.x, y: at.y, radius: 14 });
+        } });
+      }
+    }
+  }
+
+  /** A world-space point in a pane, in CSS pixels. */
+  private onScreen(point: THREE.Vector3, pane: number): THREE.Vector2 {
+    const p = point.clone().project(this.activeCamera), r = this.paneRects()[pane];
+    return new THREE.Vector2(r.x + ((p.x + 1) / 2) * r.width, r.y + ((1 - p.y) / 2) * r.height);
+  }
+
+  /** The rectangle around a world-space box in a pane, as far as the pane shows it. */
+  private boxOnScreen(box: THREE.Box3, pane: number): PaneRect {
+    const r = this.paneRects()[pane];
+    const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((k) => new THREE.Vector3(
+      k & 1 ? box.max.x : box.min.x, k & 2 ? box.max.y : box.min.y, k & 4 ? box.max.z : box.min.z));
+    // A corner behind the eye projects to nonsense: the item then surrounds the view.
+    const eye = this.activeCamera.matrixWorldInverse;
+    if (corners.some((c) => c.clone().applyMatrix4(eye).z > 0)) return r;
+    const on = new THREE.Box2().setFromPoints(corners.map((c) => this.onScreen(c, pane)));
+    on.intersect(new THREE.Box2(new THREE.Vector2(r.x, r.y), new THREE.Vector2(r.x + r.width, r.y + r.height)));
+    return { x: on.min.x, y: on.min.y, width: on.max.x - on.min.x, height: on.max.y - on.min.y };
   }
 
   /** The physics moved or changed: every object's box and line, and the simulation's line, in
    *  place; the panel itself is rebuilt only when what it is built from changes (the clock
    *  starting or stopping, a calibration starting or ending). */
   private physicsChanged(): void {
+    this.boxPhysics();
     for (const layer of this.layers) {
       const run = this.runOf(layer);
-      if (run) {
-        if (layer instanceof AssetLayer && layer.physics === run) {
-          layer.setBoxBounds(run.extent()); // a rigid item's box rides on its body instead
-        }
-        this.onPhysics?.(layer.id, run.status);
-      }
+      if (run) this.onPhysics?.(layer.id, run.status);
     }
     this.onPhysics?.(null, this.physics.status);
     const shown = `${this.physics.running} ${this.physics.runs.map((r) => r.calibrating).join()}`;
@@ -1614,6 +1670,19 @@ export class Viewer {
       this.onChange?.();
     }
     this.requestRender();
+  }
+
+  /** Put every physics object where it is in a pane. */
+  private placePhysics(pane: number): void {
+    this.physics.place(pane);
+    this.boxPhysics();
+  }
+
+  /** Each breakable object's box around its pieces (a rigid item's rides on its body). */
+  private boxPhysics(): void {
+    for (const layer of this.layers) {
+      if (layer instanceof AssetLayer && layer.physics && this.runOf(layer)) layer.setBoxBounds(layer.physics.extent());
+    }
   }
 
   /** How fast temporal items play back, in frames per second (shared by all of them). */
@@ -1632,8 +1701,6 @@ export class Viewer {
     const before = this.split;
     if (count === before) return;
     this.split = count;
-    this.fitAspect();
-    this.applyEnvironment(); // the first pane's may be another
     if (record) {
       this.history.push({
         label: "Split view",
@@ -1641,6 +1708,61 @@ export class Viewer {
         redo: () => this.setSplit(count, false),
       });
     }
+    this.splitChanged();
+  }
+
+  /** Close a pane (by number) of a split view: those after it move up, with what each shows. What is
+   *  left when one pane is left is what it showed: the items that were not in it are hidden. */
+  closePane(number: number, record = true): void {
+    const count = this.split;
+    if (count === 1 || !Number.isInteger(number) || number < 1 || number > count || this.videoRender) return;
+    const undo = this.keepPanes();
+    this.physics.closePane(number - 1);
+    this.followPane = 0;
+    for (const [id, set] of this.panes) {
+      const left = withoutPane(set, number - 1);
+      const layer = this.byId.get(id);
+      if (layer instanceof EnvironmentLayer && !left) {
+        layer.setVisible(false); // its only pane: out of use
+        this.panes.delete(id);
+      } else this.panes.set(id, left);
+    }
+    this.split = count - 1;
+    if (this.split === 1) {
+      for (const l of this.layers) {
+        if (!l.visible || this.panesOf(l.id) & 1) continue;
+        if (l instanceof EnvironmentLayer) l.setVisible(false);
+        else this.setItemVisible(l.id, false, false);
+        this.panes.delete(l.id); // shown again, it is everywhere
+      }
+    }
+    this.splitChanged();
+    if (record) this.history.push({ label: `Close pane ${number}`, undo, redo: () => this.closePane(number, false) });
+  }
+
+  /** How the view is split and what is in which pane now, to go back to. */
+  private keepPanes(): () => void {
+    const split = this.split, panes = new Map(this.panes);
+    const visible = this.layers.map((l) => [l.id, l.visible] as const);
+    return () => {
+      this.split = split;
+      for (const [id, was] of visible) {
+        const layer = this.byId.get(id);
+        if (!layer) continue;
+        const set = panes.get(id);
+        if (set === undefined) this.panes.delete(id);
+        else this.panes.set(id, set);
+        if (layer instanceof EnvironmentLayer) layer.setVisible(was);
+        else if (layer.visible !== was) this.setItemVisible(id, was, false);
+      }
+      this.splitChanged();
+    };
+  }
+
+  private splitChanged(): void {
+    this.physics.setPanes(this.split);
+    this.fitAspect();
+    this.applyEnvironment(); // the first pane's may be another
     this.onChange?.();
   }
 
@@ -1657,6 +1779,7 @@ export class Viewer {
     }
     if (panes === before) return;
     this.panes.set(id, panes);
+    this.physics.refresh();
     if (record) {
       this.history.push({
         label: `Panes of ${layer.label}`,
@@ -2134,13 +2257,19 @@ export class Viewer {
   }
 
   private applyBackground(): void {
-    if (this.showSkybox && this.bakedEnv) {
+    if (this.bakedEnv && this.showsSky(this.environmentInUse())) {
       this.scene.background = this.bakedEnv.background;
       this.scene.backgroundBlurriness = this.bakedEnv.isPmremBackground ? SKY_BLUR : 0;
     } else {
       this.scene.background = this.backgroundColor();
       this.scene.backgroundBlurriness = 0;
     }
+  }
+
+  /** Whether the backdrop shows an environment where this one is in use. With none in use it is the plain
+   *  background (the room that then lights it is no item); the room, if the scene has no environment at all. */
+  private showsSky(layer: EnvironmentLayer | undefined): boolean {
+    return this.showSkybox && (layer !== undefined || this.environmentLayers().length === 0);
   }
 
   private backgroundColor(): THREE.Color {
@@ -3297,7 +3426,9 @@ export class Viewer {
     const renderer = this.renderer!;
     const count = this.paneCount;
     const panes = [...Array(count).keys()];
+    const apart = this.physics.apart;
     const enter = (pane: number) => {
+      if (apart) this.placePhysics(pane);
       // But a light: in another pane, it is there at no strength (SceneLighting.update).
       for (const l of this.layers) if (l.kind !== "light") l.object.visible = l.visible && this.inPane(l, pane);
     };
@@ -3310,7 +3441,7 @@ export class Viewer {
     const mixed = this.mixEnvironments(environments);
     const maps = mixed ? environments.map((e) => this.bakedOf(e)) : [];
     const splats = this.splats; // what every pane shows first: they share the GPU arrays
-    splats?.gather(panes.map((pane) => (enter(pane), splatsIn(this.root))), casting);
+    splats?.gather(panes.map((pane) => (enter(pane), splatsIn(this.root))), casting, apart);
     if (casting) this.shadows ??= new SunShadows(this.scene);
     const { center } = this.sceneSphere();
     const { x: width, y: height } = renderer.getSize(new THREE.Vector2());
@@ -3322,6 +3453,8 @@ export class Viewer {
       renderer.setClearColor(this.backgroundColor(), 1);
       renderer.clear();
     }
+    const background = this.scene.background;
+    if (mixed && background !== null) this.scene.background = this.backgroundColor(); // where no sky is shown
     for (const pane of panes) {
       if (count > 1) {
         const r = rects[pane];
@@ -3331,12 +3464,14 @@ export class Viewer {
         enter(pane);
       }
       if (mixed) {
-        this.paneEnvironments!.show(maps[pane]);
+        // A transparent capture has no backdrop.
+        this.paneEnvironments!.show(this.scene, maps[pane], background !== null && this.showsSky(environments[pane]));
         this.turnEnvironment(maps[pane], environments[pane]);
       }
       // Never in a capture.
       this.gizmo.getHelper().visible = live && this.gizmo.object !== undefined && !!selected && this.inPane(selected, pane);
       const here = lights.filter((l) => this.inPane(l, pane));
+      this.bullets.show(live ? this.physics.shots.filter((shot) => shot.pane === pane) : []);
       this.lighting.update(lights, center, live && this.lightMarkers, (l) => here.includes(l));
       splats?.show(pane);
       if (this.shadows) {
@@ -3346,8 +3481,10 @@ export class Viewer {
       }
       renderer.render(this.scene, camera);
     }
+    this.scene.background = background;
     if (count > 1) {
       for (const l of this.layers) l.object.visible = l.visible;
+      if (apart) this.placePhysics(0);
       renderer.setScissorTest(false);
       renderer.setViewport(0, 0, width, height);
     }
@@ -3358,8 +3495,7 @@ export class Viewer {
     const mixed = environments.some((e) => e !== environments[0]);
     if (mixed) {
       this.paneEnvironments ??= new PaneEnvironments(this.bakedEnv!);
-      // A transparent capture has no backdrop.
-      this.paneEnvironments.bind(this.scene, this.root, this.showSkybox && this.scene.background !== null);
+      this.paneEnvironments.bind(this.root);
     } else if (this.paneEnvironments) {
       this.paneEnvironments.release(this.scene);
       this.paneEnvironments = undefined;
@@ -3376,7 +3512,12 @@ export class Viewer {
   private async renderSettled(camera: THREE.PerspectiveCamera): Promise<void> {
     this.draw(camera);
     if (this.splats?.sortsLater) {
-      await this.splats.sortFor(camera);
+      await this.splats.sortFor(camera, (pane) => {
+        if (!this.physics.apart) return;
+        this.placePhysics(pane);
+        this.root.updateMatrixWorld();
+      });
+      if (this.physics.apart) this.placePhysics(0);
       this.draw(camera);
     }
   }
@@ -3499,6 +3640,7 @@ export class Viewer {
       this.physicsMoving = true;
       this.physicsChanged();
       if (this.followPhysics && this.followRun) {
+        if (this.physics.apart) this.physics.place(this.followPane);
         // Ease the view toward its median piece, keeping the camera's offset (the prototype's).
         this.shiftView(this.followRun.middleWorld().sub(this.controls.target).multiplyScalar(0.05));
       }

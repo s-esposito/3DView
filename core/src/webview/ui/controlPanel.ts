@@ -7,7 +7,7 @@
 // Viewer owns all state.
 import type { Viewer, ViewerState, SceneItem, ShownAppearance, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
 import type { AppearanceParams, EnvironmentParams, EnvironmentPreset, LightKind, LightParams, PanelName, PlaybackMode, ToneMappingMode } from "../../shared/messages";
-import { ENVIRONMENT_PRESETS, isEnvironmentPreset } from "../../shared/messages";
+import { ENVIRONMENT_PRESETS, isEnvironmentPreset, MAX_PANES } from "../../shared/messages";
 import { VIDEO_DEFAULTS } from "../../shared/configDefaults";
 import { hexColor } from "../config";
 import { PRESET_NAMES, type EnvironmentSettings } from "../environmentLayer";
@@ -74,6 +74,8 @@ const TYPE_ICONS: Record<ItemType, string> = {
 const ICON_PLAY = `<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>`;
 const ICON_PAUSE = `<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>`;
 
+const ICON_ADD_PANE = `<svg ${RAIL_SVG}><rect x="3" y="4" width="8" height="16" rx="1.5"/><path d="M14 4h5.5A1.5 1.5 0 0 1 21 5.5V8M14 20h5.5a1.5 1.5 0 0 0 1.5-1.5V16M17.5 9v6M14.5 12h6"/></svg>`;
+
 /** The rail, in order: which panels exist, and when. */
 const PANELS: Array<{ id: PanelName; label: string; icon: string; shown: (s: ViewerState) => boolean }> = [
   { id: "scene", label: "Scene", icon: ICON_SCENE, shown: () => true },
@@ -90,10 +92,10 @@ const GIZMO_MODES: Array<{ value: GizmoMode; label: string; title: string; key: 
   { value: "scale", label: "Scale", title: "Drag the gizmo's handles to resize it", key: "S" },
 ];
 /** The playback bar's click modes. */
-const CLICK_MODES: Array<{ value: ClickMode; label: string; title: string }> = [
-  { value: "select", label: "Select", title: "A click selects the item under it (Esc returns here)" },
-  { value: "shoot", label: "Shoot", title: "A click knocks out the piece it hits" },
-  { value: "blast", label: "Blast", title: "A click blows up a blast where it hits" },
+const CLICK_MODES: Array<{ value: ClickMode; label: string; title: string; hint: string }> = [
+  { value: "select", label: "Select", title: "Pick an item, to move it or change its settings (Esc returns here)", hint: "Click an item to select it" },
+  { value: "shoot", label: "Shoot", title: "Punch a hole where you click: a hard hit on one spot, away from you", hint: "Click an object to hit one spot" },
+  { value: "blast", label: "Blast", title: "Set off an explosion where you click: it breaks and throws everything near, all ways", hint: "Click an object to blow it up" },
 ];
 
 /** Button copy for the 3DGS render modes; keyed exhaustively, so adding a mode to
@@ -159,7 +161,8 @@ export class ControlPanel {
     this.physicsLines.clear(); // the lines built below re-register
     this.playheads.clear();
     const s = this.viewer.getState();
-    if (s.split > 1) document.body.appendChild(buildPanes(s.split, s.ui.paneLabels));
+    if (s.split > 1) document.body.appendChild(buildPanes(s.split, s.ui.paneLabels,
+      splittable(s) ? (n) => this.viewer.closePane(n) : null));
 
     if (s.selected !== this.selected) {
       this.selected = s.selected;
@@ -180,7 +183,7 @@ export class ControlPanel {
       dock.append(this.buildPanel(this.open, s));
     }
     if (panels.length) {
-      dock.append(this.buildRail(panels));
+      dock.append(this.buildRail(panels, s));
     }
     const ui = document.createElement("div");
     ui.id = "viewer-ui";
@@ -215,8 +218,9 @@ export class ControlPanel {
     }
   }
 
-  /** The rail: one button per panel; a click opens it (closing the other), or closes it. */
-  private buildRail(panels: typeof PANELS): HTMLElement {
+  /** The rail: one button per panel; a click opens it (closing the other), or closes it. Below them,
+   *  one that adds a pane. */
+  private buildRail(panels: typeof PANELS, s: ViewerState): HTMLElement {
     const rail = document.createElement("div");
     rail.className = "viewer-rail";
     rail.setAttribute("role", "toolbar");
@@ -235,6 +239,17 @@ export class ControlPanel {
         this.render();
       });
       rail.append(btn);
+    }
+    if (splittable(s)) {
+      const add = document.createElement("button");
+      add.type = "button";
+      add.className = "viewer-rail-btn viewer-add-pane";
+      add.innerHTML = ICON_ADD_PANE;
+      add.title = s.split < MAX_PANES ? "Add a pane beside this view" : `${MAX_PANES} panes at most`;
+      add.setAttribute("aria-label", "Add a pane");
+      add.disabled = s.split === MAX_PANES;
+      add.addEventListener("click", () => this.viewer.setSplit(s.split + 1));
+      rail.append(add);
     }
     return rail;
   }
@@ -348,7 +363,7 @@ export class ControlPanel {
       "Show skybox",
       s.skybox,
       (v) => this.viewer.setGlobal("skybox", v),
-      "Show the environment map behind the scene, instead of a solid color. Add one with + in the Scene panel; with none, it is a plain room."
+      "Show the environment map behind the scene, instead of a solid color. Add one with + in the Scene panel; with none in the scene, it is a plain room."
     );
     lighting.append(skyboxCb);
 
@@ -472,8 +487,8 @@ export class ControlPanel {
 
   /**
    * The Physics panel, while the scene holds a chunked object (an .npz from
-   * GenerativeReconstruction's export_chunks.py): the World every object shares (they are in
-   * one world, so they collide). Its clock is the playback bar; each object's own controls
+   * GenerativeReconstruction's export_chunks.py): the World every object shares (so they
+   * collide; a split view has one per pane). Its clock is the playback bar; each object's own controls
    * are in its Inspector (Scene).
    */
   private buildPhysicsBody(p: PhysicsView): HTMLElement {
@@ -530,6 +545,12 @@ export class ControlPanel {
     this.physicsLines.set("", (status) => {
       line.textContent = status;
     });
+    const hint = document.createElement("span");
+    hint.className = "viewer-transport-hint";
+    hint.textContent = CLICK_MODES.find((m) => m.value === clickMode)!.hint;
+    const lines = document.createElement("div");
+    lines.className = "viewer-transport-lines";
+    lines.append(line, hint);
     const speed = document.createElement("button");
     speed.className = "viewer-scale-btn viewer-transport-speed";
     speed.textContent = `${p.speed}×`;
@@ -540,7 +561,7 @@ export class ControlPanel {
     });
     const mode = choiceRow(CLICK_MODES, clickMode, (m) => this.viewer.setClickMode(m));
     mode.setAttribute("aria-label", "Click mode");
-    bar.append(play, restore, line, speed, mode);
+    bar.append(play, restore, speed, lines, mode);
     return bar;
   }
 
@@ -1286,9 +1307,14 @@ export class ControlPanel {
   }
 }
 
-/** The lines between the panes of a split view, and their numbers: over the canvas, so never in a
- *  capture. The stylesheet lays them out as split.ts does. */
-function buildPanes(count: number, labels: boolean): HTMLElement {
+/** Whether panes can be added and closed here: where the Split switch is (Display). An embedding page
+ *  without that panel decides on the split itself. */
+const splittable = (s: ViewerState): boolean => s.ui.panels.includes("display");
+
+/** The lines between the panes of a split view, and their numbers, each with a button to close it
+ *  (``close`` null: none): over the canvas, so never in a capture. The stylesheet lays them out as
+ *  split.ts does. */
+function buildPanes(count: number, labels: boolean, close: ((pane: number) => void) | null): HTMLElement {
   const panes = document.createElement("div");
   panes.id = "viewer-panes";
   panes.className = "viewer-panes";
@@ -1298,6 +1324,11 @@ function buildPanes(count: number, labels: boolean): HTMLElement {
     if (labels) {
       const label = document.createElement("span");
       label.textContent = String(n);
+      if (close) {
+        const x = iconButton("✕", `Close pane ${n}`, () => close(n));
+        x.setAttribute("aria-label", `Close pane ${n}`);
+        label.append(x);
+      }
       pane.append(label);
     }
     panes.append(pane);

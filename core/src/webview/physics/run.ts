@@ -1,6 +1,9 @@
 // The scene's physics in the viewer. One PhysicsRuntime (the Viewer's) owns the World — one box3d
 // world, one ground at the scene's y = 0, one clock — and every physics object's PhysicsRun joins
-// it, so the objects collide. A breakable object calibrates its welds once, alone in a world of
+// it, so the objects collide. In a split view each pane has a World of its own, with a Sim of every
+// object and only those it shows taking part: what happens in one pane changes nothing in another.
+// They share the clock, the settings and the nodes, which are placed for a pane before it is drawn
+// (PhysicsRuntime.place). A breakable object calibrates its welds once, alone in a world of
 // its own, before it joins; then its Sim moves its nodes (a chunked object's chunk SplatObjects,
 // a rigid asset's one pivot — rigidObject.ts). The nodes live under a group (the turn into the
 // scene's data frame — chunkedObject.ts — under the item's own
@@ -23,6 +26,26 @@ const DROP_TILT = 0.3;
  *  slower kick-offs, so its shots punch through without a chain reaction (the prototype's tuning). */
 const SHATTER_SPEED = 3;
 const VOLLEY_SHATTER_SPEED = 6;
+/** A click's blast: how far it reaches (m) and how fast it throws (m/s). Enough to burst an object of
+ *  about a metre, where a shot only punches a hole. */
+const BLAST = { radius: 0.6, speed: 5 };
+/** A click's shot: every piece this close (m) to its line goes with it, a hole one can see. */
+const PIERCE = 0.13;
+/** Seconds (of the simulation) a bullet takes to what it is fired at, whatever the scene's size, and
+ *  how far it flies on when nothing stops it, in times that way. */
+const FLIGHT = 0.25;
+const FLIGHT_END = 4;
+const UP = new THREE.Vector3(0, 1, 0);
+
+/** A bullet in flight in a pane, in world space: at ``from`` + ``flown`` x the way to ``to``, which is
+ *  where it lands (``land``: whether it flies on). */
+export interface Shot {
+  pane: number;
+  from: THREE.Vector3;
+  to: THREE.Vector3;
+  flown: number;
+  land(pane: number): boolean;
+}
 /** Box3D can keep a welded piece creeping for ever (mm/s, measured after the sloth's blast), so a
  *  second of sim time in which no chunk moved this far or turned this much puts it all to sleep. */
 const CREEP_WINDOW = 1;
@@ -47,8 +70,18 @@ export class PhysicsRuntime {
   /** Called when the clock starts or stops, or a run's state, settings or progress move. */
   onChange: () => void = () => {};
 
-  private world?: World;
+  /** Whether a run takes part in a pane's World (its item is shown there); the Viewer's to say. */
+  shows: (run: PhysicsRun, pane: number) => boolean = () => true;
+  /** Whether some object is not in every pane's World as it is in the first's: the nodes then need
+   *  placing for each pane. */
+  apart = false;
+
+  /** A World per pane, once anything was prepared. */
+  private worlds: World[] = [];
+  private panes = 1;
   private preparing?: Promise<World>;
+  /** The bullets in flight. */
+  shots: Shot[] = [];
   private carry = 0;
   private lastTick = 0;
   /** Sim time since the clock started, and the time of the last creep check. */
@@ -64,21 +97,57 @@ export class PhysicsRuntime {
     run.dispose();
     const i = this.runs.indexOf(run);
     if (i >= 0) this.runs.splice(i, 1);
+    this.shots = []; // its own need it
   }
 
-  /** The World with every run in it: each not yet in calibrates first (in turn, with progress),
+  /** The Worlds with every run in them: each not yet in calibrates first (in turn, with progress),
    *  so nothing falls through an object that was never touched. Calls queue behind each other;
-   *  one that failed does not stop the next from trying again. */
+   *  one that failed does not stop the next from trying again. The first pane's. */
   prepared(): Promise<World> {
     const prepare = async (): Promise<World> => {
       const b3 = await loadBox3d();
-      const world = (this.world ??= new World(b3, { gravity: this.gravity, unit: this.unit, floor: this.floor }));
-      // One World for all: setUnit may replace it meanwhile, and the prepare it queues joins them anew.
-      for (const run of [...this.runs]) await run.join(b3, world); // a run may go meanwhile
-      return world;
+      while (this.worlds.length < this.panes) {
+        this.worlds.push(new World(b3, { gravity: this.gravity, unit: this.unit, floor: this.floor }));
+      }
+      // setUnit may replace them meanwhile, and the prepare it queues joins the runs anew.
+      for (const run of [...this.runs]) await run.join(b3, this.worlds); // a run may go meanwhile
+      this.refresh();
+      return this.worlds[0];
     };
     this.preparing = (this.preparing?.catch(() => undefined) ?? Promise.resolve()).then(prepare);
     return this.preparing;
+  }
+
+  /** Split into ``count`` panes. A new one goes on from what the first shows now. */
+  setPanes(count: number): void {
+    this.panes = count;
+    while (this.worlds.length > count) this.closePane(this.worlds.length - 1);
+    if (this.worlds.length > 0 && this.worlds.length < count) void this.prepared();
+    this.refresh();
+  }
+
+  /** The pane's World goes; those after it move up. */
+  closePane(pane: number): void {
+    if (this.worlds.length <= pane) return;
+    for (const run of this.runs) run.leave(pane);
+    this.shots = this.shots.filter((s) => s.pane !== pane);
+    for (const shot of this.shots) if (shot.pane > pane) shot.pane--;
+    this.worlds.splice(pane, 1)[0].dispose();
+  }
+
+  /** Every run in the Worlds of the panes that show it, and out of the others. */
+  refresh(): void {
+    for (const run of this.runs) run.takePart();
+    this.compare();
+  }
+
+  /** Put every object's nodes where they are in a pane. */
+  place(pane: number): void {
+    for (const run of this.runs) run.place(pane);
+  }
+
+  private compare(): void {
+    this.apart = this.worlds.length > 1 && this.runs.some((run) => run.apart());
   }
 
   async play(): Promise<void> {
@@ -93,6 +162,7 @@ export class PhysicsRuntime {
   /** Every object back to rest, whole; the clock stops. */
   resetAll(): void {
     for (const run of this.runs) run.reset();
+    this.shots = [];
     this.setRunning(false);
   }
 
@@ -104,18 +174,18 @@ export class PhysicsRuntime {
   /** Move the floor (World y, scene units) or take it away (null). */
   setFloor(y: number | null): void {
     this.floor = y;
-    this.world?.setFloor(y);
+    for (const world of this.worlds) world.setFloor(y);
     this.onChange();
   }
 
-  /** Metres per scene unit. The World is built again in the new units and every object joins it
+  /** Metres per scene unit. The Worlds are built again in the new units and every object joins them
    *  anew, back at rest — a breakable one calibrated again, as its welds' loads are in units. */
   setUnit(metres: number): void {
     this.unit = metres;
-    if (this.world) {
+    if (this.worlds.length > 0) {
       for (const run of this.runs) run.dispose();
-      this.world.dispose();
-      this.world = undefined;
+      for (const world of this.worlds.splice(0)) world.dispose();
+      this.shots = [];
       this.setRunning(false);
       void this.prepared();
     }
@@ -124,7 +194,7 @@ export class PhysicsRuntime {
 
   setGravity(g: number): void {
     this.gravity = g;
-    this.world?.setGravity(g);
+    for (const world of this.worlds) world.setGravity(g);
     this.onChange();
   }
 
@@ -139,31 +209,50 @@ export class PhysicsRuntime {
    * too short for a step does not mean it came to rest.
    */
   tick(now: number): boolean {
-    const world = this.world;
-    if (!world || !this.running) {
+    const worlds = this.worlds;
+    if (worlds.length === 0 || !this.running) {
       this.lastTick = 0;
       return false;
     }
-    const elapsed = this.speed * (this.lastTick ? (now - this.lastTick) / 1000 : world.dt);
+    const { dt } = worlds[0];
+    const elapsed = this.speed * (this.lastTick ? (now - this.lastTick) / 1000 : dt);
     this.lastTick = now;
-    this.carry = Math.min(this.carry + elapsed, MAX_STEPS_PER_FRAME * world.dt);
+    this.carry = Math.min(this.carry + elapsed, MAX_STEPS_PER_FRAME * dt);
     let stepped = false;
-    while (this.carry >= world.dt) {
-      world.step();
-      this.carry -= world.dt;
-      this.simTime += world.dt;
+    while (this.carry >= dt) {
+      this.fly(dt);
+      for (const world of worlds) if (world.awake > 0) world.step();
+      this.carry -= dt;
+      this.simTime += dt;
       stepped = true;
     }
     if (stepped) {
-      for (const run of this.runs) run.place();
+      for (const run of this.runs) run.read();
+      this.compare();
+      this.place(0);
       if (this.simTime - this.markTime >= CREEP_WINDOW) {
-        // Every run compares and re-marks, so map before every().
-        const still = this.runs.map((run) => run.still()).every(Boolean);
-        if (still && this.markTime > 0) world.sleep();
+        worlds.forEach((world, pane) => {
+          // Every run compares and re-marks, so map before every().
+          const still = this.runs.map((run) => run.still(pane)).every(Boolean);
+          if (still && this.markTime > 0) world.sleep();
+        });
         this.markTime = this.simTime;
       }
     }
-    return world.awake > 0;
+    return this.awake;
+  }
+
+  /** Each bullet on by one step; those that arrive hit. */
+  private fly(dt: number): void {
+    this.shots = this.shots.filter((shot) => {
+      const arrives = shot.flown < 1 && shot.flown + dt / FLIGHT >= 1;
+      shot.flown += dt / FLIGHT;
+      return arrives ? shot.land(shot.pane) : shot.flown < FLIGHT_END;
+    });
+  }
+
+  private get awake(): boolean {
+    return this.shots.length > 0 || this.worlds.some((world) => world.awake > 0);
   }
 
   /** The playback bar's line. */
@@ -171,13 +260,12 @@ export class PhysicsRuntime {
     const n = this.runs.length;
     const objects = `${n} object${n === 1 ? "" : "s"}`;
     if (!this.running) return `${objects}, paused`;
-    return `${objects}, ${(this.world?.awake ?? 0) > 0 ? "moving" : "at rest"}`;
+    return `${objects}, ${this.awake ? "moving" : "at rest"}`;
   }
 
   dispose(): void {
     for (const run of this.runs) run.dispose();
-    this.world?.dispose();
-    this.world = undefined;
+    for (const world of this.worlds.splice(0)) world.dispose();
   }
 
   private setRunning(running: boolean): void {
@@ -189,7 +277,8 @@ export class PhysicsRuntime {
   }
 }
 
-/** One object's physics: its Sim in the runtime's World, and its nodes (one per body) on screen. */
+/** One object's physics: its Sim in each of the runtime's Worlds, and its nodes (one per body) on
+ *  screen. */
 export class PhysicsRun {
   /** Set by PhysicsRuntime.add. */
   runtime?: PhysicsRuntime;
@@ -197,14 +286,18 @@ export class PhysicsRun {
   calibrating = false;
   /** Calibration progress, 0..1. */
   progress = 0;
-  /** In the World (its item shown) or out of it (hidden): nothing collides with a hidden one. */
+  /** In the Worlds (its item shown) or out of them (hidden): nothing collides with a hidden one. */
   enabled = true;
   /** Glue: each weld breaks at this x the load it carries at rest (Sim.setStrength). */
   strength = DEFAULTS.strength;
   /** Shatter on impact: a chunk hit faster than this (m/s) comes loose; Infinity = off. */
   shatterSpeed = Number.POSITIVE_INFINITY;
 
-  private sim?: Sim;
+  /** By pane. */
+  private readonly sims: Sim[] = [];
+  /** Each Sim's transforms, as last read, and at the last creep check. */
+  private xf: Float32Array[] = [];
+  private marks: Float32Array[] = [];
 
   /** A chunked object (welds to break) rather than a rigid one. */
   get breakable(): boolean {
@@ -219,9 +312,6 @@ export class PhysicsRun {
   private readonly at = new THREE.Vector3();
   private readonly turn = new THREE.Quaternion();
   private readonly unturn = new THREE.Quaternion();
-  private readonly xf: Float32Array;
-  /** The transforms at the last creep check. */
-  private readonly mark: Float32Array;
   /** Each chunk's reach from its body's origin (its farthest box corner), for the extent. */
   private readonly reach: number[];
   /** The median chunk at rest (the group's frame). */
@@ -232,28 +322,45 @@ export class PhysicsRun {
    *  ``body``: dynamic, or static (an environment: it only stops others). */
   constructor(private readonly scene: PhysicsScene, private readonly nodes: THREE.Object3D[],
     private readonly body: "dynamic" | "static" = "dynamic") {
-    this.xf = new Float32Array(7 * nodes.length);
-    this.mark = new Float32Array(7 * nodes.length);
     this.reach = scene.chunks.map((c) => Math.max(...c.boxes.map(([x, y, z, hx, hy, hz]) =>
       Math.hypot(Math.abs(x) + hx, Math.abs(y) + hy, Math.abs(z) + hz))));
     this.restMiddle = this.median(); // the nodes are built at rest
   }
 
-  /** Calibrate alone (in slices, with progress; only welds need it), then join ``world`` where its
-   *  item is placed. A no-op once joined, and once removed from its runtime (it may be, between
-   *  two slices). */
-  async join(b3: Box3dModule, world: World): Promise<void> {
-    if (this.sim || !this.runtime?.runs.includes(this) || world.disposed) return; // joined, removed, stale
-    if (!this.breakable) {
-      this.sim = new Sim(b3, this.scene, { body: this.body }, world);
-      this.sim.setEnabled(this.enabled);
-      this.reset();
-      return;
+  /** Calibrate alone (in slices, with progress; only welds need it, once), then join each of
+   *  ``worlds`` it is not in: the first where its item is placed, the others as it is in the first.
+   *  Not once removed from its runtime (it may be, between two slices). */
+  async join(b3: Box3dModule, worlds: readonly World[]): Promise<void> {
+    if (!this.runtime?.runs.includes(this)) return;
+    const unit = worlds[0]?.unit;
+    if (unit === undefined || this.sims.length >= worlds.length) return;
+    const base = this.sims[0]?.base ?? (this.breakable ? await this.calibrate(b3, unit) : null);
+    if (this.breakable && !base) return; // removed, or the Worlds built anew, meanwhile
+    for (let pane = this.sims.length; pane < worlds.length; pane++) {
+      const sim = new Sim(b3, this.scene, { body: this.body, shatterSpeed: this.shatterSpeed }, worlds[pane]);
+      if (base) {
+        sim.base = base;
+        sim.setStrength(this.strength);
+      }
+      this.sims.push(sim);
+      if (pane > 0) {
+        sim.follow(this.sims[0]);
+      } else {
+        this.repose();
+        sim.reset();
+      }
     }
+    this.read();
+    this.place();
+    this.changed();
+  }
+
+  /** The base loads of its welds, in a World of its own in the scene's ``unit``. */
+  private async calibrate(b3: Box3dModule, unit: number): Promise<Float32Array | null> {
     this.calibrating = true;
     this.changed();
-    const probeWorld = new World(b3, { unit: world.unit }); // calibrated in the scene's units
-    const probe = new Sim(b3, this.scene, {}, probeWorld);
+    const world = new World(b3, { unit });
+    const probe = new Sim(b3, this.scene, {}, world);
     try {
       const run = probe.calibrating();
       for (let done = false; !done;) {
@@ -265,18 +372,13 @@ export class PhysicsRun {
         }
         this.changed();
         await new Promise((resolve) => setTimeout(resolve, 0));
-        // Removed meanwhile, or its World rebuilt (a new scene unit; the runtime joins it anew).
-        if (!this.runtime?.runs.includes(this) || world.disposed) return;
+        if (!this.runtime?.runs.includes(this) || this.runtime.unit !== unit) return null;
       }
-      this.sim = new Sim(b3, this.scene, { shatterSpeed: this.shatterSpeed }, world);
-      this.sim.base = probe.base;
-      this.sim.setStrength(this.strength);
-      this.sim.setEnabled(this.enabled);
+      return probe.base;
     } finally {
-      probeWorld.dispose();
+      world.dispose();
       this.calibrating = false;
     }
-    this.reset();
   }
 
   /** Whether its collision shape is drawn (setShapeVisible). */
@@ -302,59 +404,101 @@ export class PhysicsRun {
     for (const lines of this.shapes) lines.visible = on;
   }
 
-  /** In or out of the World (its item shown or hidden). */
+  /** In or out of the Worlds (its item shown or hidden). */
   setEnabled(on: boolean): void {
     this.enabled = on;
-    this.sim?.setEnabled(on);
+    this.takePart();
+  }
+
+  /** In the World of each pane that shows it, out of the others'. */
+  takePart(): void {
+    this.sims.forEach((sim, pane) => sim.setEnabled(this.enabled && (this.runtime?.shows(this, pane) ?? true)));
+  }
+
+  /** A pane closed: its Sim goes. */
+  leave(pane: number): void {
+    this.sims.splice(pane, 1)[0]?.dispose();
+    this.xf.splice(pane, 1);
+    this.marks.splice(pane, 1);
+  }
+
+  /** The Sims of the panes that show it. */
+  private get live(): Sim[] {
+    return this.sims.filter((sim) => sim.enabled);
   }
 
   /** Lift the object ``height`` metres, tilted, and let it fall. */
   async drop(height: number): Promise<void> {
-    const sim = await this.prepared();
-    this.repose(sim);
-    sim.reset({ lift: height, tilt: DROP_TILT });
+    await this.prepared();
+    this.repose();
+    for (const sim of this.sims) sim.reset({ lift: height, tilt: DROP_TILT });
     this.start();
   }
 
   /** Back to rest, whole, where its item is placed (the clock runs on for the others). */
   reset(): void {
-    if (!this.sim) return;
-    this.repose(this.sim);
-    this.sim.reset();
+    if (this.sims.length === 0) return;
+    this.repose();
+    for (const sim of this.sims) sim.reset();
+    this.read();
     this.place();
     this.changed();
   }
 
   setStrength(k: number): void {
     this.strength = k;
-    this.sim?.setStrength(k);
+    for (const sim of this.sims) sim.setStrength(k);
     this.changed();
   }
 
   setShatterSpeed(speed: number): void {
     this.shatterSpeed = speed;
-    if (this.sim) this.sim.o.shatterSpeed = speed;
+    for (const sim of this.sims) sim.o.shatterSpeed = speed;
     this.changed();
   }
 
-  /** A shot along a world-space ray: knocks out the first chunk it meets, of any object in
-   *  ``among``. Whether it hit one. */
-  async shoot(ray: THREE.Ray, among = this.runtime?.runs): Promise<boolean> {
-    const sim = await this.prepared();
-    const hit = sim.world.shoot(...this.toWorldFrame(ray), { among: (s) => !!among?.some((run) => run.sim === s) }) !== null;
-    if (hit) this.start();
-    return hit;
+  /** Fire along a world-space ray in a pane: the bullet flies to what it meets there first (of any
+   *  object), and knocks it out on its arrival (``onHit``: where, in world space, and the
+   *  pane's place by then). Whether there is an
+   *  object in its way now; without, it flies past. ``through``: it pierces a breakable object
+   *  (World.shoot). */
+  async shoot(ray: THREE.Ray, pane = 0, { speed = 8, through = true, onHit }: {
+    speed?: number; through?: boolean; onHit?: (point: THREE.Vector3, pane: number) => void;
+  } = {}): Promise<boolean> {
+    await this.prepared();
+    const world = this.sims[pane]?.world;
+    if (!world) return false;
+    const seen = world.look(...this.toWorldFrame(ray));
+    const to = seen ? this.fromWorldFrame(seen.point) : ray.at(ray.origin.distanceTo(this.middleWorld()), new THREE.Vector3());
+    // From below and beside the eye: along its own line of sight a bullet would be a dot standing still.
+    const far = ray.origin.distanceTo(to);
+    const side = ray.direction.clone().cross(UP);
+    if (side.lengthSq() < 1e-6) side.set(1, 0, 0);
+    side.normalize();
+    const from = ray.at(0.15 * far, new THREE.Vector3()).addScaledVector(side, 0.12 * far)
+      .addScaledVector(side.cross(ray.direction), -0.1 * far);
+    this.runtime!.shots.push({
+      pane, from, to, flown: 0,
+      land: (at) => {
+        // Aimed anew: what it was aimed at may have moved on.
+        const hit = world.shoot(...this.toWorldFrame(ray), { speed, through, radius: through ? PIERCE : undefined });
+        if (hit) onHit?.(this.fromWorldFrame(hit.point), at);
+        return hit ? through && hit.sim.scene.welds.length > 0 : !seen || !!seen.chunk;
+      },
+    });
+    this.start();
+    return !!seen?.chunk;
   }
 
-  /** A blast where a world-space ray first meets a chunk, of any object in ``among``. Whether it
-   *  hit one. */
-  async blast(ray: THREE.Ray, among = this.runtime?.runs): Promise<boolean> {
-    const sim = await this.prepared();
-    const hit = sim.world.cast(...this.toWorldFrame(ray), undefined, (s) => !!among?.some((run) => run.sim === s));
-    if (!hit) return false;
-    hit.sim.explode(hit.point, { radius: 0.3 });
+  /** A blast where a world-space ray first meets a chunk in a pane (of any object). Where, in
+   *  world space, and how far it reaches there; null: nothing. */
+  async blast(ray: THREE.Ray, pane = 0): Promise<{ point: THREE.Vector3; radius: number } | null> {
+    await this.prepared();
+    const hit = this.sims[pane]?.world.cast(...this.toWorldFrame(ray));
+    if (!hit) return null;
+    hit.sim.explode(hit.point, BLAST);
     this.start();
-    return true;
+    return { point: this.fromWorldFrame(hit.point), radius: BLAST.radius / hit.sim.world.unit };
   }
 
   /**
@@ -369,25 +513,36 @@ export class PhysicsRun {
     this.setShatterSpeed(name === "shatter" ? SHATTER_SPEED
       : name === "volley" ? VOLLEY_SHATTER_SPEED : Number.POSITIVE_INFINITY);
     if (name === "shatter") return this.drop(3);
-    const sim = await this.prepared();
+    await this.prepared();
     this.reset(); // the blast's middle and the volley's aim are the rest pose's
-    if (name === "explode") sim.explode(this.worldPoint(this.middle()), { radius: 0.5 });
-    else if (name === "crumble") sim.unglue();
-    else for (const ray of aim(this.middleWorld())) sim.world.shoot(...this.toWorldFrame(ray), { speed: 10 });
+    const middle = this.worldPoint(this.middle());
+    const rays = name === "volley" ? aim(this.middleWorld()) : [];
+    this.sims.forEach((sim, pane) => {
+      if (!sim.enabled) return;
+      if (name === "explode") sim.explode(middle, { radius: 0.5 });
+      else if (name === "crumble") sim.unglue();
+      for (const ray of rays) void this.shoot(ray, pane, { speed: 10, through: false });
+    });
     this.start();
   }
 
-  /** Its panel line: the pieces once anything broke, and whether it still moves. */
+  /** Its panel line: the pieces once anything broke (in each pane, where they differ), and whether it
+   *  still moves. */
   get status(): string {
     if (this.calibrating) return `calibrating ${Math.round(100 * this.progress)}%`;
-    if (!this.sim) return "whole, at rest";
-    if (this.sim.lost.size === this.nodes.length) return "fell out of the scene (Restore brings it back)";
-    const sizes = this.sim.pieceSizes();
-    const pieces = sizes.length === 1
-      ? "whole"
-      : `${sizes.length} pieces, largest ${Math.round((100 * sizes[0]) / this.nodes.length)}%`;
-    const motion = !this.runtime?.running ? "paused" : this.sim.awake > 0 ? "moving" : "at rest";
-    return `${pieces}, ${motion}`;
+    if (this.sims.length === 0) return "whole, at rest";
+    const shown = this.sims.flatMap((sim, pane) => (sim.enabled ? [{ pane, state: this.stateIn(sim) }] : []));
+    if (shown.length === 0) return "in no pane";
+    const states = shown.every((s) => s.state === shown[0].state) ? shown[0].state
+      : shown.map((s) => `${s.pane + 1}: ${s.state}`).join("; ");
+    const motion = !this.runtime?.running ? "paused" : this.live.some((sim) => sim.awake > 0) ? "moving" : "at rest";
+    return this.live.every((sim) => sim.lost.size === this.nodes.length) ? states : `${states}, ${motion}`;
+  }
+
+  private stateIn(sim: Sim): string {
+    if (sim.lost.size === this.nodes.length) return "fell out of the scene (Restore brings it back)";
+    const sizes = sim.pieceSizes();
+    return sizes.length === 1 ? "whole" : `${sizes.length} pieces, largest ${Math.round((100 * sizes[0]) / this.nodes.length)}%`;
   }
 
   /** Where the chunks are now, in the scene's data frame (the chunked object's parent's): the
@@ -413,18 +568,34 @@ export class PhysicsRun {
     return this.group.localToWorld(middle);
   }
 
-  /** Copy the bodies' transforms onto the chunks, out of the World's frame into the group's; a
-   *  chunk that fell off the ground is hidden. */
-  place(): void {
-    const sim = this.sim;
-    if (!sim) return;
-    sim.transforms(this.xf);
+  /** Read the bodies' transforms, in every pane's World. */
+  read(): void {
+    this.xf = this.sims.map((sim, pane) => sim.transforms(this.xf[pane]));
+  }
+
+  /** Whether the panes that show it have it in different places. */
+  apart(): boolean {
+    const shown = this.sims.flatMap((sim, pane) => (sim.enabled ? [pane] : []));
+    return shown.some((pane) => pane > 0 && (pane !== shown[0] || shown[0] > 0) && this.differs(0, pane));
+  }
+
+  private differs(a: number, b: number): boolean {
+    const x = this.xf[a], y = this.xf[b];
+    return !!x && !!y && (x.some((v, i) => v !== y[i]) || this.sims[a].lost.size !== this.sims[b].lost.size);
+  }
+
+  /** Copy the bodies' transforms in a pane, as last read, onto the chunks, out of the World's frame
+   *  into the group's; a chunk that fell off the ground is hidden. */
+  place(pane = 0): void {
+    const at = this.sims[pane] ? pane : 0; // a pane just added: as in the first until it is ready
+    const sim = this.sims[at], x = this.xf[at];
+    if (!sim || !x) return;
     const p = new THREE.Vector3(), q = new THREE.Quaternion();
     // The item's scale sits above the group: undo it on each node, so a body moves in metres
     // whatever the item's scale (exact per axis: the group's turn is diagonal, as a scale is).
     const unscale = this.unscale();
     this.nodes.forEach((node, i) => {
-      const x = this.xf, k = 7 * i;
+      const k = 7 * i;
       node.visible = !sim.lost.has(i);
       node.position.copy(p.set(x[k], x[k + 1], x[k + 2]).sub(this.at).applyQuaternion(this.unturn));
       node.quaternion.copy(this.unturn).multiply(q.set(x[k + 3], x[k + 4], x[k + 5], x[k + 6]));
@@ -440,15 +611,16 @@ export class PhysicsRun {
     return new THREE.Matrix4().makeScale(1 / s.x, 1 / s.y, 1 / s.z);
   }
 
-  /** Whether no chunk moved visibly since the last call (CREEP_*); re-marks. */
-  still(): boolean {
-    if (!this.sim) return true;
-    const a = this.mark, b = this.xf;
+  /** Whether no chunk moved visibly in a pane since the last call (CREEP_*); re-marks. */
+  still(pane: number): boolean {
+    const sim = this.sims[pane], b = this.xf[pane];
+    if (!sim?.enabled) return true;
+    const a = (this.marks[pane] ??= new Float32Array(b.length));
     let still = true;
     for (let k = 0; still && k < b.length; k += 7) {
       const turn = 2 * Math.acos(Math.min(1, Math.abs(
         a[k + 3] * b[k + 3] + a[k + 4] * b[k + 4] + a[k + 5] * b[k + 5] + a[k + 6] * b[k + 6])));
-      still = Math.hypot(b[k] - a[k], b[k + 1] - a[k + 1], b[k + 2] - a[k + 2]) < CREEP_DISTANCE / this.sim.world.unit
+      still = Math.hypot(b[k] - a[k], b[k + 1] - a[k + 1], b[k + 2] - a[k + 2]) < CREEP_DISTANCE / sim.world.unit
         && turn < CREEP_ANGLE;
     }
     a.set(b);
@@ -456,8 +628,9 @@ export class PhysicsRun {
   }
 
   dispose(): void {
-    this.sim?.dispose();
-    this.sim = undefined;
+    for (const sim of this.sims.splice(0)) sim.dispose();
+    this.xf = [];
+    this.marks = [];
     for (const lines of this.shapes ?? []) {
       lines.removeFromParent();
       lines.geometry.dispose();
@@ -472,12 +645,13 @@ export class PhysicsRun {
     return this.nodes[0].parent!;
   }
 
-  private prepared(): Promise<Sim> {
+  private prepared(): Promise<World> {
     if (!this.runtime) throw new Error("PhysicsRun: not added to a PhysicsRuntime");
-    return this.runtime.prepared().then(() => this.sim!);
+    return this.runtime.prepared();
   }
 
   private start(): void {
+    this.read();
     this.place();
     this.runtime?.start();
   }
@@ -488,14 +662,14 @@ export class PhysicsRun {
 
   /** Take the item's placement as the pose in the World: the group's turn T conjugating the
    *  item's matrix M (T⁻¹ M T). Its scale is not simulated. */
-  private repose(sim: Sim): void {
+  private repose(): void {
     const group = this.group, item = group.parent!;
     group.updateMatrix();
     item.updateMatrix();
     const pose = group.matrix.clone().invert().multiply(item.matrix).multiply(group.matrix);
     pose.decompose(this.at, this.turn, new THREE.Vector3());
     this.unturn.copy(this.turn).invert();
-    sim.pose = { position: this.at.toArray(), rotation: [this.turn.x, this.turn.y, this.turn.z, this.turn.w] };
+    for (const sim of this.sims) sim.pose = { position: this.at.toArray(), rotation: [this.turn.x, this.turn.y, this.turn.z, this.turn.w] };
   }
 
   /** The median chunk position, per axis, in the group's frame. */
@@ -521,6 +695,12 @@ export class PhysicsRun {
   /** A point of the group's frame in the World's. */
   private worldPoint(p: V3): V3 {
     return new THREE.Vector3(...p).applyQuaternion(this.turn).add(this.at).toArray();
+  }
+
+  /** A point of the World's frame in world space. */
+  private fromWorldFrame(p: V3): THREE.Vector3 {
+    const inGroup = new THREE.Vector3(...p).sub(this.at).applyQuaternion(this.unturn);
+    return this.group.localToWorld(inGroup.applyMatrix4(this.unscale()));
   }
 
   /** A world-space ray as an origin and a unit direction in the World's frame (the group's

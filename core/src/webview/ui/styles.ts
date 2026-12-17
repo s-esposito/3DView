@@ -25,6 +25,9 @@ body[data-viewer-theme="dim"]{--vscode-editor-background:#152433;--vscode-editor
 .viewer-rail{flex:none;display:flex;flex-direction:column;gap:4px;padding:5px;background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 80%,transparent);backdrop-filter:var(--viewer-blur);-webkit-backdrop-filter:var(--viewer-blur);border:1px solid color-mix(in srgb,var(--vscode-widget-border,#ffffff) 55%,transparent);border-radius:12px;box-shadow:var(--glass-shadow)}
 .viewer-rail-btn{display:grid;place-items:center;width:32px;height:32px;padding:0;border:none;border-radius:8px;background:transparent;color:var(--vscode-foreground,#ddd);opacity:.7;cursor:pointer;transition:background .15s ease,opacity .15s ease}
 .viewer-rail-btn:hover{opacity:1;background:var(--vscode-toolbar-hoverBackground,rgba(255,255,255,.13))}
+.viewer-rail-btn:disabled{opacity:.25;cursor:default;background:transparent}
+.viewer-add-pane{position:relative;margin-top:7px}
+.viewer-add-pane::before{content:"";position:absolute;left:4px;right:4px;top:-6px;border-top:1px solid color-mix(in srgb,var(--vscode-widget-border,#ffffff) 35%,transparent)}
 .viewer-rail-btn[aria-pressed="true"]{opacity:1;color:var(--vscode-focusBorder,#0e639c);background:color-mix(in srgb,var(--vscode-focusBorder,#0e639c) 18%,transparent)}
 .viewer-rail-btn:focus-visible{outline:2px solid var(--vscode-focusBorder,#0e639c);outline-offset:1px}
 .viewer-panel{display:flex;flex-direction:column;max-height:100%;width:272px;--viewer-label-w:116px;font:12px var(--vscode-font-family,sans-serif);color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 80%,transparent);backdrop-filter:var(--viewer-blur);-webkit-backdrop-filter:var(--viewer-blur);border:1px solid color-mix(in srgb,var(--vscode-widget-border,#ffffff) 55%,transparent);border-radius:12px;box-shadow:var(--glass-shadow);user-select:none}
@@ -95,12 +98,15 @@ body[data-viewer-theme="dim"]{--vscode-editor-background:#152433;--vscode-editor
 .viewer-panes[data-count="4"]{grid-template-columns:1fr 1fr}
 @media (min-aspect-ratio:1/1){.viewer-panes:not([data-count="4"]){grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}}
 .viewer-panes>div{position:relative;outline:1px solid color-mix(in srgb,var(--vscode-widget-border,#ffffff) 35%,var(--vscode-editor-background,#1e1e1e))}
-.viewer-panes span{position:absolute;left:10px;bottom:10px;min-width:18px;height:18px;border-radius:5px;text-align:center;font:600 11px/18px var(--vscode-font-family,sans-serif);color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 70%,transparent)}
+.viewer-panes span{position:absolute;left:10px;bottom:10px;display:flex;align-items:center;gap:1px;height:20px;padding-left:7px;border-radius:5px;pointer-events:auto;font:600 11px/20px var(--vscode-font-family,sans-serif);color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 70%,transparent)}
+.viewer-panes span:not(:has(button)){padding-right:7px}
+.viewer-panes .viewer-iconbtn{width:20px;height:20px;padding:0;justify-content:center;font-size:10px;opacity:.55}
+.viewer-panes .viewer-iconbtn:hover,.viewer-panes .viewer-iconbtn:focus-visible{opacity:1}
 /* Above the playback bar, which would cover the number of a pane in the middle. */
 body:has(.viewer-transport) .viewer-panes span{bottom:calc(58px + env(safe-area-inset-bottom,0px))}
 .viewer-scene-empty{color:var(--vscode-descriptionForeground,#999);font-style:italic;margin-top:6px}
-.viewer-foot{flex:none;align-self:flex-end;display:flex;align-items:center;gap:6px}
-.viewer-fps{font:11px var(--vscode-font-family,sans-serif);color:var(--vscode-descriptionForeground,#999);opacity:.7;font-variant-numeric:tabular-nums;min-width:3.6em;text-align:right;cursor:default}
+.viewer-foot{flex:none;align-self:flex-end;display:flex;align-items:center;gap:6px;min-height:22px;padding:4px 5px 4px 10px;background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 80%,transparent);backdrop-filter:var(--viewer-blur);-webkit-backdrop-filter:var(--viewer-blur);border-radius:99em}
+.viewer-fps{font:11px var(--vscode-font-family,sans-serif);color:var(--vscode-descriptionForeground,#999);font-variant-numeric:tabular-nums;min-width:3.6em;text-align:right;cursor:default}
 .viewer-help{width:22px;height:22px;padding:0;border:none;border-radius:50%;cursor:pointer;font:600 12px var(--vscode-font-family,sans-serif);color:var(--vscode-descriptionForeground,#999);background:color-mix(in srgb,var(--vscode-input-background,rgba(255,255,255,0.14)) 55%,transparent)}
 .viewer-help:hover{color:var(--vscode-foreground,#ddd)}
 .viewer-shortcuts{display:flex;flex-direction:column;gap:6px;padding:4px 14px 14px}
@@ -113,15 +119,25 @@ body:has(.viewer-transport) .viewer-panes span{bottom:calc(58px + env(safe-area-
 .viewer-transport{position:fixed;left:50%;bottom:calc(12px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:10;display:flex;align-items:center;gap:6px;max-width:calc(100vw - 24px);box-sizing:border-box;padding:5px 6px 5px 8px;font:12px var(--vscode-font-family,sans-serif);color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 80%,transparent);backdrop-filter:var(--viewer-blur);-webkit-backdrop-filter:var(--viewer-blur);border:1px solid color-mix(in srgb,var(--vscode-widget-border,#ffffff) 55%,transparent);border-radius:99em;box-shadow:var(--glass-shadow);user-select:none;touch-action:manipulation}
 .viewer-transport .viewer-iconbtn{width:28px;height:28px;justify-content:center}
 .viewer-transport .viewer-iconbtn:disabled{opacity:.4;cursor:default}
-.viewer-transport-line{flex:0 1 auto;min-width:0;width:10em;padding:0 4px;color:var(--vscode-descriptionForeground,#999);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.viewer-transport-lines{flex:0 1 auto;min-width:0;width:16em;padding:0 4px;display:flex;flex-direction:column;line-height:1.3}
+.viewer-transport-line,.viewer-transport-hint{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.viewer-transport-line{font-size:11px;color:var(--vscode-descriptionForeground,#999)}
+/* What a click in the view did: the box and name of what it selected, or the hit and its reach. */
+.viewer-click-mark{position:fixed;z-index:2;pointer-events:none;box-sizing:border-box;border:2px solid var(--vscode-focusBorder,#0e639c);animation:viewer-mark 1.1s ease-out forwards}
+.viewer-click-mark.select{border-radius:8px}
+.viewer-click-mark span{position:absolute;left:-2px;bottom:100%;margin-bottom:4px;max-width:20em;padding:2px 7px;border-radius:5px;font:600 11px/16px var(--vscode-font-family,sans-serif);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 85%,transparent)}
+.viewer-click-mark.shoot,.viewer-click-mark.blast{border-radius:50%;border-color:#ff8a1f;animation:viewer-burst .45s ease-out forwards}
+.viewer-click-mark.blast{background:radial-gradient(circle,rgba(255,190,90,.55),rgba(255,120,20,.12) 70%);animation-duration:.6s}
+@keyframes viewer-mark{0%,60%{opacity:1}100%{opacity:0}}
+@keyframes viewer-burst{0%{transform:scale(.15);opacity:1}100%{transform:scale(1);opacity:0}}
 .viewer-transport .viewer-scale-row{flex:none;width:auto}
 .viewer-transport .viewer-scale-btn{flex:none;padding:4px 7px;border-radius:99em}
 .viewer-transport-speed{min-width:3.6em}
-.viewer-backend{display:inline-flex;align-items:center;gap:4px;font:11px var(--vscode-font-family,sans-serif);color:var(--vscode-descriptionForeground,#999);opacity:.7;cursor:default}
+.viewer-backend{display:inline-flex;align-items:center;gap:4px;font:11px var(--vscode-font-family,sans-serif);color:var(--vscode-descriptionForeground,#999);cursor:default}
 .viewer-backend::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--vscode-descriptionForeground,#999)}
 .viewer-backend[data-backend="WebGPU"]::before{background:var(--vscode-focusBorder,#03d5ff)}
-.viewer-version{padding:0 4px;font:11px var(--vscode-font-family,sans-serif);color:var(--vscode-descriptionForeground,#999);opacity:.7;font-variant-numeric:tabular-nums;user-select:text;text-decoration:none}
-.viewer-version:hover{opacity:1;text-decoration:underline}
+.viewer-version{padding:0 4px;font:11px var(--vscode-font-family,sans-serif);color:var(--vscode-descriptionForeground,#999);font-variant-numeric:tabular-nums;user-select:text;text-decoration:none}
+.viewer-version:hover{color:var(--vscode-foreground,#ddd);text-decoration:underline}
 .viewer-xform{display:flex;flex-direction:column;gap:4px;padding:6px 6px 7px;border-radius:7px;background:color-mix(in srgb,var(--vscode-input-background,rgba(255,255,255,.14)) 45%,transparent);box-shadow:var(--glass-shadow-sm)}
 .viewer-scene-item .kind.temporal{opacity:.7;letter-spacing:0}
 .viewer-timeline{display:flex;align-items:center;gap:6px;margin:2px 0 6px 22px}
@@ -228,9 +244,11 @@ body:has(.viewer-transport) .viewer-panes span{bottom:calc(58px + env(safe-area-
 @keyframes viewer-squish{0%{scale:1 1}45%{scale:1.32 1}100%{scale:1 1}}
 @keyframes viewer-seg-squish{0%{scale:1 1}45%{scale:1.12 1}100%{scale:1 1}}
 #status{z-index:20}
-#status:has(.viewer-status.busy){padding:0;background:transparent;border:none;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
-.viewer-status{display:inline-flex;flex-direction:column;align-items:stretch;gap:7px}
-.viewer-status.busy{min-width:240px;max-width:min(420px,calc(100vw - 48px));padding:10px 14px;border-radius:10px;background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 82%,transparent);border:1px solid color-mix(in srgb,var(--vscode-foreground,#ddd) 14%,transparent);box-shadow:0 8px 28px rgba(0,0,0,.35);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);color:var(--vscode-foreground,#e6e6e6);font-size:12.5px}
+/* The host places #status; what it looks like is the message's own, as a panel's. */
+#status:has(.viewer-status){padding:0;background:transparent;border:none;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
+.viewer-status{display:inline-flex;flex-direction:column;align-items:stretch;gap:7px;max-width:min(480px,calc(100vw - 48px));box-sizing:border-box;padding:9px 14px;font:12px/1.45 var(--vscode-font-family,sans-serif);color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 80%,transparent);backdrop-filter:var(--viewer-blur);-webkit-backdrop-filter:var(--viewer-blur);border:1px solid color-mix(in srgb,var(--vscode-widget-border,#ffffff) 55%,transparent);border-radius:12px;box-shadow:var(--glass-shadow)}
+.viewer-status.busy{min-width:240px}
+.viewer-status:not(.busy) .viewer-status-text{white-space:normal}
 .viewer-status-row{display:flex;align-items:center;gap:9px;min-width:0}
 .viewer-status-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
 .viewer-spinner{flex:none;width:14px;height:14px;border-radius:50%;border:2px solid color-mix(in srgb,currentColor 25%,transparent);border-top-color:currentColor;animation:viewer-spin .8s linear infinite}
@@ -269,7 +287,7 @@ body:has(.viewer-transport) .viewer-panes span{bottom:calc(58px + env(safe-area-
 /* While the playback bar is up, the column ends above it (on a narrow window they would meet). */
 body:has(#viewer-transport) .viewer-ui{bottom:calc(64px + env(safe-area-inset-bottom,0px))}
 .viewer-popup{left:calc(12px + env(safe-area-inset-left,0px));bottom:calc(12px + env(safe-area-inset-bottom,0px))}
-.viewer-status-cancel{pointer-events:auto;flex:none;padding:5px 12px;cursor:pointer;color:inherit;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.2);border-radius:99em;font:inherit}
+.viewer-status-cancel{pointer-events:auto;flex:none;padding:5px 12px;cursor:pointer;color:inherit;background:color-mix(in srgb,currentColor 14%,transparent);border:1px solid color-mix(in srgb,currentColor 20%,transparent);border-radius:99em;font:inherit}
 /* Touch browsers keep :hover on the last element tapped, which would leave a header
    or row lit up after the tap; only a real hover lights them. */
 @media (hover:none){.viewer-scene-item:hover,.viewer-modal-row:hover,.viewer-menu-item:hover{background:transparent}}

@@ -145,6 +145,8 @@ holds messages until then for you.
   `show.lightMarkers` used to default to `true`. A page or manifest that shows lit meshes, material
   splats or lights must now ask for it: `"show": { "shaded": true }`, plus `"studio": true` if it
   relied on the built-in lights. Values a page already sets are kept, and both work on older 2.x too.
+- **One change in 2.7.0, in the experimental physics:** in a split view each pane simulates its own copy,
+  where all panes used to share one. Without a split nothing changes.
 - **A default does not change within a major**, except as listed here.
 - **The panel has no head start.** What a person can do in the viewer, a page can do through the API
   from the same release on (but undo, and the pointer's own tools: gizmo modes, walking).
@@ -164,6 +166,7 @@ holds messages until then for you.
 | 2 | 2.4 | `environment`, `envRotation`, `show.skybox` |
 | 2 | 2.5 | `castShadow` |
 | 3 | 2.6 | a split view ([configuration](#configuration): `split`, `ui.paneLabels`; [`setItemPanes`](#setitempanes), and `panes` on the messages that add items); [configuration](#configuration): `linkTimelines`; environments as items ([`addEnvironment`](#addenvironment), [`setEnvironment`](#setenvironment)); [configuration](#configuration): `adaptivePointSize`, `camera`, `physics`; messages: [`setAppearance`](#setappearance), [`setStandardView`](#setstandardview), [`resetView`](#resetview), [`setPhysics`](#setphysics), [`physics`](#physics) on one item, [`renderVideo`](#rendervideo), [`cancelVideo`](#cancelvideo), [`exportManifest`](#exportmanifest) |
+| 4 | 2.7 | [`closePane`](#closepane); in a split view, the physics is simulated per pane |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -249,6 +252,7 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `resetView(id?)` | back to the home view, or frames an item (API 3) |
 | `setTransform(id, matrix, node?)` | places an item (or a named node of a glTF) |
 | `setItemVisible(id, visible)` | shows / hides an item |
+| `closePane(pane)` | closes one pane of a split view ([`closePane`](#closepane), API 4) |
 | `setItemPanes(id, panes)` | which panes of a split view an item is in ([`setItemPanes`](#setitempanes), API 3) |
 | `setItemLabel(id, label)` | renames an item |
 | `addLight(id, light?)`, `setLight(id, params)` | add a point light, change its parameters (API 2) |
@@ -313,7 +317,7 @@ its range is brought to the nearest end of it.
 | `ui.themeSwitcher` | boolean | `true` | the theme switcher in the footer |
 | `ui.help` | boolean | `true` | the "?" shortcuts overlay |
 | `ui.keyboard` | boolean | `true` | keyboard shortcuts; off, keys do nothing in the viewer |
-| `ui.paneLabels` | boolean | `true` | the number in each pane of a split view (API 3) |
+| `ui.paneLabels` | boolean | `true` | the number in each pane of a split view (API 3); where the `display` panel is offered, with a button that closes the pane (2.7) |
 | `interaction.select` | boolean | `true` | a click selects an item (in the view or the Scene list) and opens its Inspector |
 | `interaction.edit` | boolean | `true` | the scene can be changed: gizmo, placement fields, rename, remove, "+" add menu, file drops |
 | `interaction.physics` | boolean | `true` | physics: the Physics panel, the playback bar, Shoot / Blast, an item's physics mode |
@@ -416,7 +420,19 @@ for when there are that many; without a split, everything shows in the one view.
 A light lights the panes it is in, and what is in a pane casts its shadows there. A pane has one
 [environment](#addenvironment): an environment item replaces the one each of its panes has, and one
 replaced everywhere, or given no pane, is out of use (`visible: false`). A pane left with none has the
-built-in `room`. The physics is one world, whichever panes show it.
+built-in `room`. Each pane simulates its own copy of the
+physics (API 4; before, one world for all): a click shoots or blasts in the pane it is in, while the
+[`physics`](#physics) actions act in every pane that shows the item.
+
+#### `closePane`
+
+```json
+{ "type": "closePane", "pane": 2 }
+```
+
+API 4. Close one pane of a split view, by number. The panes after it move up by one, each with what it
+shows. With one pane left, the view is what that pane showed: the items that were not in it are hidden
+(`visible: false`). To add a pane, raise [`configure`](#configure)'s `split`.
 
 #### `setItemLabel`
 
@@ -469,10 +485,11 @@ API 2. Change a light's parameters: the fields given merge in. Not a light: igno
 ```
 
 API 3. An environment map, as a scene item: what meshes and material splats reflect (with
-`show.shaded`), and the backdrop (with `show.skybox`). One is in use at a time
+`show.shaded`), and the backdrop (with `show.skybox`; a pane
+without one keeps the plain background). One is in use at a time
 (one in each pane of a [split view](#setitempanes)): adding one puts it in use, and so does showing it
-(`setItemVisible`), which hides the others. With none in use, the scene has
-the built-in `room`. It has no place in the scene: `setTransform` does nothing to it.
+(`setItemVisible`), which hides the others. With none in use, the
+built-in `room` lights the scene. It has no place in the scene: `setTransform` does nothing to it.
 
 | Field | Default | |
 |-------|---------|-|
@@ -632,8 +649,9 @@ person can turn it off in the Physics panel.
 ```
 
 `"play"` runs the simulation, `"pause"` stops it, `"restoreAll"` puts every object back where it
-started. Optional `clickMode` (`"select"` | `"shoot"` | `"blast"`) activates that click tool once
-a physics object is ready.
+started. Optional `clickMode` activates a click tool once a physics object is ready: `"select"` picks
+the item clicked, `"shoot"` fires a bullet that punches a hole through a breakable object (and shoves a
+solid one), `"blast"` sets off an explosion that blows it apart.
 
 With an `id`, an action on one item in the physics (API 3), and the simulation runs:
 

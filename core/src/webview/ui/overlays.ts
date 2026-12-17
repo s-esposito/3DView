@@ -2,6 +2,7 @@
 // modal model chooser (multiple COLMAP models in one drop / picked folder).
 import type { CameraView } from "../../shared/messages";
 import type { ProjectionMode, StandardView } from "../blenderCamera";
+import type { ClickMark } from "../viewer";
 import { hint, isTouchOnly, keyValue } from "./components";
 
 /** Build the shared popup/modal header (title + ✕ close button); the caller wires
@@ -45,14 +46,14 @@ export function showShortcuts(): void {
   };
   group(isTouchOnly() ? "Gestures" : "Mouse", isTouchOnly()
     ? [["One finger", "Orbit"], ["Two fingers", "Zoom and pan"], ["Tap a frustum", "View from that camera"],
-      ["Tap an item", "Select it (Select mode)"], ["Tap a piece", "Shoot / Blast (those modes)"]]
+      ["Tap an item", "Select it (Select mode)"], ["Tap a piece", "Shoot: hit that spot. Blast: blow it up (buttons in the playback bar)"]]
     : [
       ["MMB / LMB drag", "Orbit (hold Alt to snap to nearest axis)"],
       ["Shift+MMB / RMB drag", "Pan"],
       ["Ctrl+MMB / Wheel", "Zoom"],
       ["Click a frustum", "View from that camera"],
       ["Click an item", "Select it (Select mode)"],
-      ["Click a piece", "Shoot / Blast (those modes)"],
+      ["Click a piece", "Shoot: hit that spot. Blast: blow it up (buttons in the playback bar)"],
     ]);
   if (!isTouchOnly()) {
     group("Camera (Blender)", [
@@ -418,4 +419,22 @@ export function askTemporalGrouping(
     backdrop.append(box);
     document.body.append(backdrop);
   });
+}
+
+/** Show for a moment what a click in the view did. */
+export function showClickMark(mark: ClickMark): void {
+  const el = document.createElement("div");
+  el.className = `viewer-click-mark ${mark.mode}`;
+  const { x, y, width, height } = mark.mode === "select" ? mark.box
+    : { x: mark.x - mark.radius, y: mark.y - mark.radius, width: 2 * mark.radius, height: 2 * mark.radius };
+  Object.assign(el.style, { left: `${x}px`, top: `${y}px`, width: `${width}px`, height: `${height}px` });
+  if (mark.mode === "select") {
+    const name = document.createElement("span");
+    name.textContent = mark.label;
+    if (y < 30) Object.assign(name.style, { bottom: "auto", top: "4px", left: "4px" }); // no room above it
+    el.append(name);
+  }
+  el.addEventListener("animationend", () => el.remove());
+  document.querySelectorAll(".viewer-click-mark").forEach((old) => old.remove());
+  document.body.append(el);
 }

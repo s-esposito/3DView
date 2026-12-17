@@ -128,19 +128,6 @@ test("a scaled item's body is its scaled shape, moves in metres and is drawn whe
   runtime.dispose();
 });
 
-test("a shot passes the objects it is not for", () => {
-  const world = new World(b3);
-  const body = (x: number) => new Sim(b3, mountRigid(new THREE.Group(), shapeOf(boxMesh(0.4, 0.4, [x, -0.2, 0]))).scene, {}, world);
-  const near = body(0), far = body(1);
-  const shot = (among?: (sim: Sim) => boolean) => world.cast([-3, 0.2, 0], [1, 0, 0], 100, among);
-  assert.equal(shot()?.sim, near);
-  const hit = shot((sim) => sim === far);
-  assert.equal(hit?.sim, far);
-  assert.ok(Math.abs(hit!.point[0] - 0.8) < 0.05, `its near face, ${hit!.point[0]}`);
-  assert.equal(shot(() => false), null);
-  world.dispose();
-});
-
 test("a shot at a scaled item goes where the ray points (at the default unit, 1 m)", async () => {
   // A 0.4 m cube scaled 2x, 2 m to the side, resting on the ground: a shot level with its centre
   // (0.4 m up) hits it; one at 0.9 m up, above it (it is 0.8 m tall), misses.
@@ -240,7 +227,7 @@ test("a new scene unit mid-calibration: the object joins the new World, not the 
   runtime.setUnit(0.5); // while it calibrates in the first World
   await assert.doesNotReject(first, "the calibration went on into the destroyed World");
   const world = await runtime.prepared();
-  const sim = (run as unknown as { sim?: Sim }).sim;
+  const sim = (run as unknown as { sims: Sim[] }).sims[0];
   assert.ok(sim && sim.world === world && !world.disposed, "joined a destroyed World");
   assert.ok(!run.calibrating && /^whole/.test(run.status), run.status);
   runtime.dispose();

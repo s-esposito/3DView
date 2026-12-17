@@ -18,6 +18,14 @@ export function paneNumbers(set: PaneSet): number[] {
   return Array.from({ length: MAX_PANES }, (_, i) => i + 1).filter((n) => set & (1 << (n - 1)));
 }
 
+/** The set once `pane` (0-based) is closed: those after it move up by one. The last place, which that
+ *  leaves free, stays as it was: an item in all panes is still in all. */
+export function withoutPane(set: PaneSet, pane: number): PaneSet {
+  const before = set & ((1 << pane) - 1);
+  const after = (set >> (pane + 1)) << pane;
+  return before | after | (set & (1 << (MAX_PANES - 1)));
+}
+
 /** A pane's rectangle, from the top left. */
 export interface PaneRect {
   x: number;

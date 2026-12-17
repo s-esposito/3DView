@@ -648,7 +648,7 @@ const api3 = async (base, gpu, at) => {
   };
   const lookOf = (state) => Object.fromEntries(Object.keys(want).map((k) => [k, state.config[k]]));
   const viewer = await ThreeDView.mount(box, { src, config: look });
-  expect("apiVersion", viewer.apiVersion, 3);
+  expect("apiVersion", viewer.apiVersion, 4);
   expect("config at startup", lookOf(await viewer.getState()), want);
 
   at("load");
@@ -748,6 +748,10 @@ const api3 = async (base, gpu, at) => {
   expect("reopened split", [second.config.split, second.config.linkTimelines, panesIn(second)], [2, true, split]);
   check("reopened", second);
   expect("reopened camera", second.camera.position.map((v) => v.toFixed(3)), first.camera.position.map((v) => v.toFixed(3)));
+  // Closed, the first pane leaves the second, and what only that one showed (API 4).
+  copy.closePane(1);
+  const left = await copy.getState();
+  expect("a pane closed", [left.config.split, panesIn(left).map(([id]) => id)], [1, ["dusk", "model"]]);
   copy.destroy();
 
   at("view");

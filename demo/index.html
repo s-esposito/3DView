@@ -45,43 +45,24 @@
         left: 0;
       }
 
-      /* Status overlay the viewer writes into (it looks up #status by id).
-         A centered frosted pill matching the viewer's panels (whose styles the
-         bundle injects); the bundle toggles display:flex / display:none. */
+      /* Where the viewer's status message goes (it looks up #status by id, styles the
+         message, and toggles display:flex / display:none). */
       #status {
         position: fixed;
         left: 50%;
         bottom: calc(24px + env(safe-area-inset-bottom, 0px));
         transform: translateX(-50%);
-        max-width: min(560px, calc(100vw - 32px));
+        width: max-content;
         display: flex;
         align-items: center;
         justify-content: center;
-        text-align: center;
-        padding: 12px 18px;
-        color: #e6e6e6;
-        background: rgba(20, 20, 22, 0.72);
-        -webkit-backdrop-filter: blur(12px) saturate(1.3);
-        backdrop-filter: blur(12px) saturate(1.3);
-        border: 1px solid rgba(255, 255, 255, 0.12);
-        border-radius: 12px;
-        box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
-        font-size: 13px;
-        line-height: 1.5;
         z-index: 100;
         pointer-events: none;
-      }
-
-      #status code {
-        background: rgba(255, 255, 255, 0.1);
-        padding: 1px 5px;
-        border-radius: 4px;
-        font-size: 12px;
       }
     </style>
   </head>
   <body>
-    <div id="status">Click <strong>+</strong> in the Scene panel to load a COLMAP folder (the project dir with <code>sparse/</code> and <code>images/</code>) or an asset file — a mesh, a point cloud, a 3DGS splat or 3D point tracks.</div>
+    <div id="status" style="display: none"></div>
 
     <!-- The demo host bridge installs window.__viewerHost and then injects the
          viewer bundle (dist/webview.js) — see src/main.ts for why the bundle is

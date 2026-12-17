@@ -169,6 +169,53 @@ test("a shot goes to the object whose chunk it meets first", async () => {
   runtime.dispose();
 });
 
+test("a bullet flies on the simulation's clock: it hits on arrival, and waits while paused", async () => {
+  const runtime = new PhysicsRuntime();
+  const { run, chunks } = blobAt(runtime, 0);
+  await runtime.prepared();
+  chunks[0].parent!.updateWorldMatrix(true, false);
+  const from = (y: number) => new THREE.Ray(new THREE.Vector3(-5, y, 0), new THREE.Vector3(1, 0, 0));
+  const hits: THREE.Vector3[] = [];
+  assert.equal(await run.shoot(from(-0.5), 0, { onHit: (point) => { hits.push(point); } }), true);
+  let now = 1000;
+  const frames = (n: number) => { for (let i = 0; i < n; i++) runtime.tick(now += 1000 / 60); };
+  frames(8);
+  assert.equal(runtime.shots.length, 1);
+  assert.match(run.status, /^whole/, "still on its way");
+  runtime.pause();
+  frames(60);
+  assert.ok(runtime.shots[0].flown < 1, "paused, it hangs there");
+  await runtime.play();
+  frames(20);
+  assert.equal(hits.length, 1);
+  assert.ok(Math.abs(hits[0].y + 0.5) < 0.01, "it hits where it was aimed");
+  assert.match(run.status, /pieces/);
+  frames(60);
+  assert.equal(runtime.shots.length, 0, "out of the other side and gone");
+  assert.equal(await run.shoot(from(-9)), false, "past everything");
+  assert.equal(runtime.shots.length, 1, "it flies all the same");
+  runtime.resetAll();
+  assert.equal(runtime.shots.length, 0);
+  runtime.dispose();
+});
+
+test("a bullet in flight stays with its pane when another closes, and goes with its own", async () => {
+  const runtime = new PhysicsRuntime();
+  const { run, chunks } = blobAt(runtime, 0);
+  runtime.setPanes(3);
+  await runtime.prepared();
+  chunks[0].parent!.updateWorldMatrix(true, false);
+  const ray = new THREE.Ray(new THREE.Vector3(-5, -0.5, 0), new THREE.Vector3(1, 0, 0));
+  const hits: string[] = [];
+  for (const pane of [1, 2]) await run.shoot(ray, pane, { onHit: (_, at) => { hits.push(`${pane} now ${at}`); } });
+  runtime.closePane(1);
+  runtime.setPanes(2);
+  settle(runtime);
+  assert.deepEqual(hits, ["2 now 1"]);
+  assert.match(run.status, /1: whole; 2: \d+ pieces/);
+  runtime.dispose();
+});
+
 test("an object removed while it calibrates never joins the World; the next one still does", async () => {
   const runtime = new PhysicsRuntime();
   const a = blobAt(runtime), b = blobAt(runtime);
@@ -180,5 +227,48 @@ test("an object removed while it calibrates never joins the World; the next one 
   const world = await ready;
   assert.equal(world.objects.length, 1, "only b's bodies are in the World");
   assert.ok(!b.run.calibrating && /^whole/.test(b.run.status), b.run.status);
+  runtime.dispose();
+});
+
+test("each pane has its own World: what happens in one changes nothing in another", async () => {
+  const runtime = new PhysicsRuntime();
+  const near = blobAt(runtime, 0), far = blobAt(runtime, 3);
+  runtime.setPanes(2);
+  await runtime.prepared();
+  const at = (o: typeof near, pane: number) => {
+    runtime.place(pane);
+    return o.chunks.map((c) => c.position.toArray());
+  };
+  assert.ok(!runtime.apart, "alike at first");
+  const rest = at(near, 1);
+  near.chunks[0].parent!.updateWorldMatrix(true, false);
+  const ray = new THREE.Ray(new THREE.Vector3(-5, -0.5, 0), new THREE.Vector3(1, 0, 0));
+  assert.ok(await near.run.shoot(ray, 0));
+  settle(runtime);
+  assert.ok(runtime.apart);
+  assert.match(near.run.status, /1: \d+ pieces.*; 2: whole/);
+  const broken = at(near, 0);
+  assert.notDeepEqual(broken, rest);
+  // It may settle by a hair as it stands on the ground.
+  at(near, 1).forEach((p, i) => p.forEach((v, k) => assert.ok(Math.abs(v - rest[i][k]) < 0.01, "the other pane's stands")));
+
+  // A pane added goes on from the first; one closed takes its World along.
+  runtime.setPanes(3);
+  await runtime.prepared();
+  at(near, 2).forEach((p, i) => p.forEach((v, k) => assert.ok(Math.abs(v - broken[i][k]) < 1e-5, "as in the first")));
+  const before = near.run.status.match(/1: (\d+) pieces/)![1];
+  assert.match(near.run.status, new RegExp(`3: ${before} pieces`));
+  runtime.closePane(0);
+  runtime.setPanes(2);
+  assert.match(near.run.status, /1: whole; 2: \d+ pieces/);
+
+  // Shown in one pane only, it is in no one's way in the other: the shot goes on to the far one.
+  runtime.shows = (run, pane) => run !== near.run || pane === 1;
+  runtime.refresh();
+  assert.ok(await far.run.shoot(ray, 0));
+  settle(runtime);
+  assert.match(far.run.status, /1: \d+ pieces.*; 2: whole/);
+  runtime.setPanes(1);
+  assert.ok(!runtime.apart);
   runtime.dispose();
 });

@@ -30,6 +30,8 @@ interface Box3dBody {
   getRotation(): Box3dQuat;
   getLinearVelocity(): Box3dVec3;
   setLinearVelocity(v: Box3dVec3): void;
+  getAngularVelocity(): Box3dVec3;
+  setAngularVelocity(v: Box3dVec3): void;
   applyLinearImpulse(impulse: Box3dVec3, point: Box3dVec3, wake: boolean): void;
   getWorldPoint(local: Box3dVec3): Box3dVec3;
   getMass(): number;
@@ -55,6 +57,8 @@ interface Box3dWorld {
     localFrameA: { position: Box3dVec3; rotation: Box3dQuat };
     localFrameB: { position: Box3dVec3; rotation: Box3dQuat };
   }): Box3dJoint;
+  /** The two bodies no longer collide; gone with either. */
+  createFilterJoint(a: Box3dBody, b: Box3dBody): unknown;
   step(dt: number, substeps: number): void;
   setGravity(gravity: Box3dVec3): void;
   getAwakeBodyCount(): number;

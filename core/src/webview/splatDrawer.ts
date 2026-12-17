@@ -92,11 +92,12 @@ export class SplatDrawer {
   }
 
   /** Sort what each pane shows as `camera` sees it, now, where sorts land later: the next draw has
-   *  these orders. Call after a draw (which gathers), and `endVideo` once done with the camera. */
-  async sortFor(camera: THREE.Camera): Promise<void> {
-    const keys = new Set(this.panes.map((p) => p.view || camera));
-    await Promise.all([...keys].map(async (key) => {
-      const view = this.mesh.viewFor(key, { autoSort: false });
+   *  these orders. `enter` puts what moves where a pane has it. Call after a draw (which gathers), and `endVideo` once done with the camera. */
+  async sortFor(camera: THREE.Camera, enter: (pane: number) => void): Promise<void> {
+    await Promise.all(this.panes.map(async (pane, i) => {
+      if (pane.view !== i) return; // sorted with the pane it shares its order with
+      enter(i);
+      const view = this.mesh.viewFor(pane.view || camera, { autoSort: false });
       view.apply(await view.sort(camera));
     }));
   }
@@ -124,9 +125,10 @@ export class SplatDrawer {
    * rather than the new splats drawn in the old order (a flicker on every frame).
    * An object that drops out (hidden, removed, an undrawn frame) is forgotten here;
    * Radix releases it — and its GPU arrays with it — once no pending sort needs it.
-   * `shadows`: whether a sun casts any, which plain splats' baked colours then receive.
+   * `shadows`: whether a sun casts any, which plain splats' baked colours then receive. `apart`: the
+   * panes have objects in different places (physics), so none can draw in another's order.
    */
-  gather(panes: SplatObject[][], shadows: boolean): void {
+  gather(panes: SplatObject[][], shadows: boolean, apart: boolean): void {
     this.shadows = shadows;
     const all = new Set(panes.flat());
     for (const object of all) {
@@ -156,7 +158,7 @@ export class SplatDrawer {
     let kept: SplatView | undefined;
     panes.forEach((objects, i) => {
       const records = objects.map((o) => this.uploaded.get(o)!.record);
-      const twin = this.panes.find((p) => same(p.records, records));
+      const twin = apart ? undefined : this.panes.find((p) => same(p.records, records));
       this.panes.push({ objects, records, view: twin ? twin.view : i });
       const was = before[i];
       if (twin || (was?.view === i && same(was.records, records))) return;
