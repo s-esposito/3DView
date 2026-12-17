@@ -156,6 +156,7 @@ export function buildSceneManifest(
         position: roundVec3([item.matrix[3], item.matrix[7], item.matrix[11]]),
         color: item.light.color,
         intensity: round(item.light.intensity),
+        ...(item.light.castShadow ? { castShadow: true } : {}),
       });
       if (isDir && !isIdentity(item.matrix)) {
         out.push({ type: "setTransform", id: item.id, matrix: item.matrix.map(round) });

@@ -1,7 +1,7 @@
-// SPIKE (exp/shadows, TODO.md v2.5.0): the suns' shadows, off unless the page URL has `?shadows=1`.
-// three draws and filters each sun's map; this adds the splats to it. `SplatCaster` draws them
-// into the map, `SplatReceiver` reads it where they are shaded (lighting.ts), and `SunShadows`
-// decides when a map is drawn and what it covers.
+// Shadows of directional (sun) lights, for the light items whose `castShadow` is on. three draws
+// and filters each sun's map; this adds the splats to it. `SplatCaster` draws them into the map,
+// `SplatReceiver` reads it where they are shaded (lighting.ts), and `SunShadows` decides when a
+// map is drawn and what it covers.
 import * as THREE from "three";
 import { MeshBasicNodeMaterial, MeshLambertNodeMaterial, type WebGPURenderer } from "three/webgpu";
 import {
@@ -12,10 +12,6 @@ import { GpuSplatReader } from "@sparkjsdev/radix";
 import type { AnyGpuSplatReader, GpuArrays, TslNode } from "@sparkjsdev/radix";
 import type { LightLayer } from "./lightLayer";
 import type { SplatObject } from "./splats";
-
-const param = new URLSearchParams(globalThis.location?.search ?? "").get("shadows");
-/** `?shadows=0` keeps shadows off but installs the probe, for a baseline. */
-export const SHADOW_SPIKE = param !== null;
 
 /** The layer splat casters are on: only a sun's shadow camera sees it. */
 const CASTER_LAYER = 1;
@@ -42,10 +38,6 @@ const GLOW_DEPTH = 0.1;
 /** A map's width and height. */
 const MAP_SIZE = 2048;
 
-/** off; live: the maps redrawn every frame; cached: drawn once, then only sampled (for timing:
- *  a change to the scene does not redraw them). */
-export type ShadowMode = "off" | "live" | "cached";
-
 /** What suns light: glTF and PLY meshes (Standard), OBJ ones (Phong) and splat ellipsoids (Lambert);
  *  helpers, light markers, frustums and unlit twins are none of these. */
 const isLit = (m: THREE.Material) =>
@@ -53,7 +45,10 @@ const isLit = (m: THREE.Material) =>
 const isSeeThrough = (m: THREE.Material) => m.transparent || ((m as THREE.MeshPhysicalMaterial).transmission ?? 0) > 0;
 
 export class SunShadows {
-  mode: ShadowMode = param === "1" ? "live" : "off";
+  /** What the maps were last drawn of, as numbers (see `note`). */
+  private readonly drawn: number[] = [];
+  private noted = 0;
+  private changed = false;
   private readonly casters = new Map<SplatObject, SplatCaster>();
   /** Casters whose object went (hidden, removed, a sequence's last frame), for the next one. */
   private readonly spare: SplatCaster[] = [];
@@ -75,29 +70,52 @@ export class SunShadows {
     scene.add(this.primer);
   }
 
-  /** Before each render: bring the suns' maps up to date with what `root` shows, splats included. */
-  update(renderer: WebGPURenderer, root: THREE.Object3D, lights: readonly LightLayer[], splats: ReadonlyMap<SplatObject, GpuArrays>): void {
-    const on = this.mode !== "off";
-    // One way, like each light's castShadow. Turned off again, three disposes the light's shadow
-    // node, and a mesh not drawn meanwhile (a hidden item, the primer) keeps a shader compiled
-    // around it, which throws when next drawn. So off is an intensity of 0.
-    renderer.shadowMap.enabled ||= on;
-    for (const { directionalLight: sun } of lights) {
+  /**
+   * Before each render: bring the maps of the `casting` ones of `lights` up to date with what
+   * `root` shows, splats included. They are redrawn only when that, or a sun, changed.
+   */
+  update(
+    renderer: WebGPURenderer, root: THREE.Object3D, lights: readonly LightLayer[], casting: readonly LightLayer[],
+    splats: ReadonlyMap<SplatObject, GpuArrays>
+  ): void {
+    for (const light of lights) {
+      const { directionalLight: sun } = light;
+      const on = casting.includes(light);
+      // One way. Turned off again, three disposes the light's shadow node, and a mesh not drawn
+      // meanwhile (a hidden item, the primer) keeps a shader compiled around it, which throws
+      // when next drawn. So off is an intensity of 0.
       sun.castShadow ||= on;
       sun.shadow.intensity = on ? 1 : 0;
       sun.shadow.autoUpdate = false;
     }
     this.dropCasters(splats);
-    const suns = lights.map((l) => l.directionalLight).filter((sun) => on && sun.visible);
-    if (suns.length === 0) {
+    if (casting.length === 0) {
       return;
     }
+    renderer.shadowMap.enabled = true;
     root.updateMatrixWorld();
+    this.noted = 0;
+    this.changed = casting.some((l) => !l.directionalLight.shadow.map);
+    for (const light of casting) {
+      this.note(light.directionalLight.id, ...light.object.matrixWorld.elements);
+    }
     this.syncCasters(splats);
     this.measure(root);
-    suns.forEach((sun) => this.fit(renderer, sun));
-    if (suns.some((sun) => sun.shadow.needsUpdate)) {
+    if (this.changed || this.noted !== this.drawn.length) {
+      this.drawn.length = this.noted;
+      casting.forEach((light) => this.fit(renderer, light.directionalLight));
       this.drawMaps(renderer);
+    }
+  }
+
+  /** Compare what the maps show with what they were last drawn of, value by value, in order. */
+  private note(...values: number[]): void {
+    for (const value of values) {
+      if (this.drawn[this.noted] !== value) {
+        this.drawn[this.noted] = value;
+        this.changed = true;
+      }
+      this.noted += 1;
     }
   }
 
@@ -126,6 +144,7 @@ export class SunShadows {
         this.scene.add(caster.mesh);
       }
       caster.sync(object, arrays);
+      this.note(object.id, object.version, ...object.matrixWorld.elements);
     }
   }
 
@@ -139,6 +158,7 @@ export class SunShadows {
       }
       mesh.castShadow = ![mesh.material].flat().some(isSeeThrough); // a map knows no half shadow
       mesh.receiveShadow = true;
+      this.note(mesh.id, mesh.geometry.id, mesh.castShadow ? 1 : 0, ...mesh.matrixWorld.elements);
       let box = mesh.userData.extent as THREE.Box3 | undefined; // splat ellipsoids bring their own
       if (!box) {
         if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
@@ -159,7 +179,7 @@ export class SunShadows {
     const { camera } = shadow;
     sun.layers.enable(PRIMER_LAYER);
     shadow.mapSize.set(MAP_SIZE, MAP_SIZE);
-    shadow.needsUpdate ||= this.mode === "live" || !shadow.map;
+    shadow.needsUpdate = true;
     camera.coordinateSystem = renderer.coordinateSystem; // else only known after its first render
     shadow.updateMatrices(sun); // places the camera
     const c = this.center.copy(this.sphere.center).applyMatrix4(camera.matrixWorldInverse);

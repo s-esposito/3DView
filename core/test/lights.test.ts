@@ -39,11 +39,13 @@ test("replayLightMessages reproduces saved lights and their hidden state across 
   const msgs = replayLightMessages([
     { id: "light-1", label: "Key", position: [1, 2, 3], color: "#ffc98b", intensity: 2.5, visible: true },
     { id: "light-2", label: "Fill", position: [-1, 0, 1], color: "#88aaff", intensity: 0.8, visible: false },
+    { id: "sun", label: "Sun", kind: "directional", position: [0, 0, 0], color: "#ffffff", intensity: 1, castShadow: true, visible: true },
   ]);
   assert.deepEqual(msgs, [
     { type: "addLight", id: "light-1", label: "Key", position: [1, 2, 3], color: "#ffc98b", intensity: 2.5 },
     { type: "addLight", id: "light-2", label: "Fill", position: [-1, 0, 1], color: "#88aaff", intensity: 0.8 },
     { type: "setItemVisible", id: "light-2", visible: false },
+    { type: "addLight", id: "sun", label: "Sun", kind: "directional", position: [0, 0, 0], color: "#ffffff", intensity: 1, castShadow: true },
   ]);
 });
 
@@ -59,20 +61,24 @@ test("PointLight intensity gives the splat shader's irradiance at the scene cent
 
 test("SceneLighting toggles Studio and Shaded, and syncs PointLights + uniforms up to MAX_LIGHTS", () => {
   const lighting = new SceneLighting();
+  // Every lighting switch is off until asked for.
+  assert.equal(lighting.studio, false);
+  assert.equal(lighting.hemisphere.visible, false);
+  assert.equal(lighting.key.visible, false);
+  assert.equal(lighting.studioOn.value, 0);
+  assert.equal(lighting.shaded, false);
+  assert.equal(lighting.shadedOn.value, 0);
+  assert.equal(DEFAULT_LIGHT.castShadow, false);
+
+  lighting.setStudio(true);
   assert.equal(lighting.studio, true);
   assert.equal(lighting.hemisphere.visible, true);
   assert.equal(lighting.key.visible, true);
   assert.equal(lighting.studioOn.value, 1);
 
-  lighting.setStudio(false);
-  assert.equal(lighting.studio, false);
-  assert.equal(lighting.hemisphere.visible, false);
-  assert.equal(lighting.key.visible, false);
-  assert.equal(lighting.studioOn.value, 0);
-
-  lighting.setShaded(false);
-  assert.equal(lighting.shaded, false);
-  assert.equal(lighting.shadedOn.value, 0);
+  lighting.setShaded(true);
+  assert.equal(lighting.shaded, true);
+  assert.equal(lighting.shadedOn.value, 1);
 
   const root = new THREE.Group();
   const layers = Array.from({ length: MAX_LIGHTS + 2 }, (_, i) => {
@@ -135,7 +141,7 @@ test("SceneLighting toggles Studio and Shaded, and syncs PointLights + uniforms 
 test("SceneLighting syncs directional (Sun) lights and matches Three.js DirectionalLight irradiance", () => {
   const lighting = new SceneLighting();
   const root = new THREE.Group();
-  const sun = new LightLayer("sun", "Sun 1", { kind: "directional", color: 0xffe0b2, intensity: 2.5 }, 0.2);
+  const sun = new LightLayer("sun", "Sun 1", { ...DEFAULT_LIGHT, kind: "directional", color: 0xffe0b2, intensity: 2.5 }, 0.2);
   root.add(sun.object);
   root.updateMatrixWorld(true);
 

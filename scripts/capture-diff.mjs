@@ -18,7 +18,7 @@ import zlib from "node:zlib";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const VIEWPORT = { width: 512, height: 512 };
-export const SH_C0 = 0.28209479177387814;
+const SH_C0 = 0.28209479177387814;
 
 // --- Synthetic deterministic fixtures ---------------------------------------
 
@@ -238,7 +238,7 @@ function buildFixtures() {
 const BASE_CONFIG = {
   preset: "presentation",
   theme: "dark",
-  show: { grid: false, axes: false, box: false },
+  show: { grid: false, axes: false, box: false, shaded: true, studio: true }, // lighting is off by default
   ui: { panels: false, footer: false },
 };
 
@@ -297,6 +297,21 @@ function buildScenes(baseUrl) {
         { type: "addAsset", id: "mat-1", label: "material.ply", asset: { uri: `${baseUrl}/fixtures/material.ply`, name: "material.ply" } },
         { type: "setTransform", id: "mesh-1", matrix: [1,0,0,-1.3, 0,1,0,0, 0,0,1,0, 0,0,0,1] },
         { type: "setTransform", id: "mat-1", matrix: [1,0,0,1.3, 0,1,0,0, 0,0,1,0, 0,0,0,1] },
+      ],
+    },
+    // A sun's shadows: a plain and a material splat ball over a mesh floor, the one shading the other.
+    shadows: {
+      waitIds: ["floor-1", "mat-1", "splat-1", "sun-1"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG, show: { ...BASE_CONFIG.show, studio: false }, ambient: 0.4 },
+        { type: "setView", position: [0.5, -2.6, -4.6], target: [0.2, 0.3, 0] },
+        { type: "addLight", id: "sun-1", label: "Sun", kind: "directional", position: [0, 0, 0], rotation: [-35, 75, 0], color: "#fff2d6", intensity: 0.8, castShadow: true },
+        { type: "addAsset", id: "floor-1", label: "floor", asset: { uri: `${baseUrl}/fixtures/lambert-sphere.gltf`, name: "lambert-sphere.gltf" } },
+        { type: "addAsset", id: "mat-1", label: "material.ply", asset: { uri: `${baseUrl}/fixtures/lambert-splat.ply`, name: "lambert-splat.ply" } },
+        { type: "addAsset", id: "splat-1", label: "plain.ply", asset: { uri: `${baseUrl}/fixtures/plain.ply`, name: "plain.ply" } },
+        { type: "setTransform", id: "floor-1", matrix: [2.4,0,0,0.4, 0,0.04,0,1, 0,0,2.4,0, 0,0,0,1] },
+        { type: "setTransform", id: "mat-1", matrix: [0.5,0,0,-0.9, 0,0.5,0,0, 0,0,0.5,0, 0,0,0,1] },
+        { type: "setTransform", id: "splat-1", matrix: [0.5,0,0,0.6, 0,0.5,0,0.35, 0,0,0.5,0.1, 0,0,0,1] },
       ],
     },
     "pair-studio-off": {
@@ -557,8 +572,8 @@ window.runProgressTest = (embedSrc, slowUrl) => new Promise((resolve, reject) =>
 </body>
 </html>`;
 
-export function startServer(distDir, extraFixtures = []) {
-  const fixtures = new Map([...buildFixtures(), ...extraFixtures]);
+function startServer(distDir) {
+  const fixtures = buildFixtures();
   const server = http.createServer((req, res) => {
     const urlPath = new URL(req.url, "http://127.0.0.1").pathname;
     res.setHeader("Access-Control-Allow-Origin", "*");
@@ -630,8 +645,7 @@ function findChrome() {
   throw new Error("No Chrome/Chromium binary found (set CHROME_BIN)");
 }
 
-/** `gpuArgs` replaces the default flags (a software GL) to run on the real GPU. */
-export async function launchChrome(gpu, gpuArgs) {
+async function launchChrome(gpu) {
   const bin = findChrome();
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "3dview-cdp-"));
   const args = [
@@ -643,9 +657,9 @@ export async function launchChrome(gpu, gpuArgs) {
     "--remote-debugging-port=0",
     "--no-first-run",
     "--no-default-browser-check",
-    ...(gpuArgs ?? (gpu === "webgpu"
+    ...(gpu === "webgpu"
       ? ["--enable-unsafe-webgpu"]
-      : ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])),
+      : ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]),
     "about:blank",
   ];
   const proc = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"] });
@@ -974,9 +988,7 @@ async function main() {
   }
 }
 
-if (fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main().catch((err) => {
-    console.error(err);
-    process.exit(1);
-  });
-}
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

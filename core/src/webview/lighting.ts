@@ -5,7 +5,7 @@
 //
 // Each material splat's colour is computed on the GPU from its normal and material as Radix
 // projects it, every frame, so moving a light or the camera needs no re-upload and no re-sort.
-// The shading is per Gaussian (not per pixel), with no shadows.
+// The shading is per Gaussian (not per pixel), as are the shadows it receives (shadows.ts).
 import * as THREE from "three";
 import {
   Fn, If, abs, clamp, cross, dot, exp2, float, floor, fract, log2, max, min, mix, normalize, reflect, select,
@@ -16,7 +16,7 @@ import type { SplatGenerator, SplatGeneratorContext, SplatNode, StoredSplats, Ts
 import type { ToneMappingMode } from "../shared/messages";
 import type { LightLayer } from "./lightLayer";
 import { SUBSURFACE } from "./splats";
-import { SHADOW_SPIKE, SplatReceiver } from "./shadows";
+import { SplatReceiver } from "./shadows";
 
 /** The subsurface term: its tint (what is left of white light scattered back out), strength
  *  and wrap, as BananaGauss's reference shading (tools/preview.py there) has them. */
@@ -90,8 +90,8 @@ class LightUniforms {
   readonly radiance = uniform(new THREE.Vector3());
   /** Point light's squared distance to the scene's centre: intensity is what falls there. */
   readonly reach = uniform(1);
-  /** SPIKE (shadows.ts). */
-  readonly shadow = SHADOW_SPIKE ? new SplatReceiver() : undefined;
+  /** Its shadow, where it casts one. */
+  readonly shadow = new SplatReceiver();
 }
 
 /** A Gaussian's extent (σ) along the world direction `N`, in world units. */
@@ -117,13 +117,13 @@ export class SceneLighting {
   readonly key: THREE.DirectionalLight;
 
   readonly lights = Array.from({ length: MAX_LIGHTS }, () => new LightUniforms());
-  readonly studioOn = uniform(1);
-  readonly shadedOn = uniform(1);
+  readonly studioOn = uniform(0);
+  readonly shadedOn = uniform(0);
   /** Scene-wide ambient strength (mirrors scene.environmentIntensity for meshes). */
   readonly ambientUniform = uniform(DEFAULT_AMBIENT);
   /** Per-object diffuse wrap (translucency), bound before each lit splat object's projection. */
   readonly objectWrap = uniform(0);
-  /** SPIKE: the world length over which light through the object fades (shadows.ts). */
+  /** The world length over which light through the object fades (shadows.ts). */
   readonly objectGlow = uniform(0);
   /** PMREM environment map shared with meshes (set once Viewer.initRenderer builds it). */
   private readonly envTexNode = sampleTexture(emptyEnvTexture());
@@ -140,13 +140,13 @@ export class SceneLighting {
   readonly generator: SplatGenerator<LitSplatData>;
   /** Opt-in relit source for plain packed 3DGS: derives normal from each Gaussian's thinnest axis. */
   readonly packedGenerator: SplatGenerator<LitSplatData>;
-  /** SPIKE: plain 3DGS, its baked colours dimmed where a sun is blocked. */
+  /** Plain 3DGS while a sun casts shadows: its baked colours dimmed where a sun is blocked. */
   readonly bakedGenerator: SplatGenerator<StoredSplats>;
 
-  /** SPIKE: the backend, set before any splat is shaded. */
+  /** The renderer's backend, set before any splat is shaded. */
   webgpu = false;
-  private _studio = true;
-  private _shaded = true;
+  private _studio = false;
+  private _shaded = false;
   private _ambient = DEFAULT_AMBIENT;
   private _toneMapping: ToneMappingMode = DEFAULT_TONE_MAPPING;
   private readonly tmpPos = new THREE.Vector3();
@@ -157,6 +157,7 @@ export class SceneLighting {
     this.key = new THREE.DirectionalLight(STUDIO_KEY_COLOR, STUDIO_KEY_INTENSITY);
     this.key.position.set(...STUDIO_KEY_POSITION);
     this.studioGroup.add(this.hemisphere, this.key);
+    this.setStudio(this._studio);
 
     const reader = GpuSplatReader.for("extSplats");
     const subsurface = new GpuArrayReader(SUBSURFACE);
@@ -349,13 +350,13 @@ export class SceneLighting {
     }
   }
 
-  /** SPIKE: point each slot at its light's shadow map. `layers` as given to `update`, after the maps are drawn. */
+  /** Point each slot at its light's shadow map. `layers` as given to `update`, after the maps are drawn. */
   bindShadows(layers: readonly LightLayer[]): void {
     const shining = layers.filter((l) => l.visible).slice(0, MAX_LIGHTS);
     const total = this._ambient + (this._studio ? STUDIO_SHARE : 0) + shining.reduce((sum, l) => sum + l.settings.intensity, 0);
     this.lights.forEach((u, i) => {
-      u.shadow?.bind(shining[i]?.directionalLight);
-      if (u.shadow) u.shadow.share.value = total > 0 ? (shining[i]?.settings.intensity ?? 0) / total : 0;
+      u.shadow.bind(shining[i]?.directionalLight);
+      u.shadow.share.value = total > 0 ? (shining[i]?.settings.intensity ?? 0) / total : 0;
     });
   }
 
@@ -370,8 +371,8 @@ export class SceneLighting {
       for (const { shadow, position } of this.lights) {
         // The thinnest axis has no sign: take the side the sun is on.
         const N = select(dot(n, position).lessThan(0), n.negate(), n);
-        const reach = shadow!.visibility(P, N, lift, float(0), this.webgpu).x;
-        left.subAssign(float(reach).oneMinus().mul(shadow!.share));
+        const reach = shadow.visibility(P, N, lift, float(0), this.webgpu).x;
+        left.subAssign(float(reach).oneMinus().mul(shadow.share));
       }
       return vec3(splat.get("rgb")).mul(max(left, float(0)).pow(1 / 2.2));
     })();
@@ -553,7 +554,7 @@ export class SceneLighting {
           // Scene light items: point lights (E = π · radiance · reach / d²) and directional sun lights
           // (E = π · radiance along unit vector L stored in light.position). Each slot uses warp-uniform
           // branches so unused slots and inactive light kinds execute zero ALU.
-          const lift = SHADOW_SPIKE ? extentAlong(splat, N, toWorld).toVar() : undefined;
+          const lift = extentAlong(splat, N, toWorld).toVar();
           const glowDepth = select(this.objectWrap.greaterThan(0).or(sss.greaterThan(0)), this.objectGlow, float(0));
           for (const light of this.lights) {
             If(light.on.greaterThan(0.5), () => {
@@ -565,7 +566,7 @@ export class SceneLighting {
               const L = select(isDir, vec3(light.position), toLight.div(sqrt(d2)));
               const falloff = select(isDir, float(1), light.reach.div(d2));
               const irradiance = light.radiance.mul(falloff).mul(Math.PI);
-              const reach = light.shadow?.visibility(P, N, lift, glowDepth, this.webgpu).toVar();
+              const reach = light.shadow.visibility(P, N, lift, glowDepth, this.webgpu).toVar();
               lit.addAssign(evalDirect(L, irradiance, this.objectWrap, reach));
             });
           }

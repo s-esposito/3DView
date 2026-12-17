@@ -8,6 +8,8 @@ export interface DemoExample {
   readonly title: string;
   readonly tag: string;
   readonly manifest: string;
+  /** Shown under its lights: Shaded, which is off by default, is switched on for it. */
+  readonly shaded?: boolean;
 }
 
 const BUCKET = "https://storage.googleapis.com/3dview-examples-public";
@@ -18,6 +20,7 @@ export const DEMO_EXAMPLES: readonly DemoExample[] = [
     title: "Relit Marble Bust",
     tag: "Material 3DGS · SSS · 20 MB",
     manifest: `${BUCKET}/bust/scene.json`,
+    shaded: true,
   },
   {
     id: "garden",
@@ -42,6 +45,7 @@ export const DEMO_EXAMPLES: readonly DemoExample[] = [
     title: "Damaged Helmet (HDRI)",
     tag: "PBR Mesh · .hdr Skybox · Sun · 5 MB",
     manifest: `${BUCKET}/helmet/scene.json`,
+    shaded: true,
   },
 ];
 
@@ -81,7 +85,7 @@ export interface ExamplesController {
 }
 
 /** Reset scene-level lighting/display settings to defaults before applying an example manifest
- *  so one example's dark/ACES/Studio-off setup doesn't leak into the next. */
+ *  so one example's dark/ACES/shaded setup doesn't leak into the next. */
 const RESET_CONFIG: HostToWebview = {
   type: "configure",
   background: null,
@@ -92,10 +96,10 @@ const RESET_CONFIG: HostToWebview = {
     points: true,
     frustums: true,
     images: true,
-    shaded: true,
+    shaded: false,
     wireframe: false,
-    studio: true,
-    lightMarkers: true,
+    studio: false,
+    lightMarkers: false,
     skybox: false,
   },
   ambient: 0.6,
@@ -241,7 +245,7 @@ export function createExamplesController(send: (msg: HostToWebview) => void): Ex
     activeIds.clear();
   }
 
-  async function loadManifestUrl(url: string, label: string): Promise<void> {
+  async function loadManifestUrl(url: string, label: string, shaded = false): Promise<void> {
     const seq = ++loadSeq;
     setOpen(false);
     clearScene();
@@ -255,6 +259,7 @@ export function createExamplesController(send: (msg: HostToWebview) => void): Ex
       if (seq !== loadSeq) return; // superseded by another click
       const msgs = parseManifest(json, res.url || url);
       send(RESET_CONFIG);
+      if (shaded) send({ type: "configure", show: { shaded: true } });
       for (const m of msgs) {
         if (
           m.type === "addAsset" ||
@@ -283,7 +288,7 @@ export function createExamplesController(send: (msg: HostToWebview) => void): Ex
     } catch {
       // Ignore history errors on file:// or sandboxed origins.
     }
-    await loadManifestUrl(ex.manifest, ex.title);
+    await loadManifestUrl(ex.manifest, ex.title, ex.shaded);
   }
 
   return {

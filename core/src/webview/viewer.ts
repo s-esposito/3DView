@@ -44,8 +44,7 @@ import { fetchBytesWithProgress, type ProgressUpdate } from "./loadingTracker";
 import { MAX_LIGHTS, SceneLighting, threeToneMapping } from "./lighting";
 import { DEFAULT_LIGHT, LightLayer, mergeLight, type LightSettings } from "./lightLayer";
 import { HistoryStack } from "./history";
-import { SHADOW_SPIKE, SunShadows, type ShadowMode } from "./shadows";
-import { probeFrames } from "./shadowProbe";
+import { SunShadows } from "./shadows";
 import { SPLAT_RENDER_MODES, sameSplatLayout } from "./splats";
 import type { SplatCloud, SplatRenderMode } from "./splats";
 import { PhysicsRun, PhysicsRuntime, type PhysicsPreset } from "./physics/run";
@@ -347,8 +346,8 @@ export class Viewer {
   private splats?: SplatDrawer;
   /** Unified scene lighting: built-in Studio rig + point light items for meshes and material splats. */
   private readonly lighting = new SceneLighting();
-  /** SPIKE (shadows.ts): set only with `?shadows` in the page URL. */
-  private readonly shadows?: SunShadows;
+  /** Created with the first light that casts shadows. */
+  private shadows?: SunShadows;
   /** Bounded undo/redo stack for reversible scene edits (transforms, lights, materials, visibility, rename). */
   private readonly history = new HistoryStack();
   private dragBefore: ItemTransform | null = null;
@@ -380,10 +379,10 @@ export class Viewer {
   private showGrid = true;
   private showAxes = true;
   private wireframe = false;
-  // Meshes are lit/shaded by default (GLB PBR, etc.); turning "Shaded" off shows
+  // Lighting is off by default, as every lighting switch is: "Shaded" off shows
   // unlit albedo (base color + texture only).
-  private shaded = true;
-  private lightMarkers = true;
+  private shaded = false;
+  private lightMarkers = false;
   private showSkybox = false;
   private environment: string = "room";
   private environmentLabel = "Room";
@@ -482,7 +481,6 @@ export class Viewer {
     this.canvas = canvas;
 
     this.scene = new THREE.Scene();
-    this.shadows = SHADOW_SPIKE ? new SunShadows(this.scene) : undefined;
     this.scene.background = themeColor("--vscode-editor-background", 0x1e1e1e);
     this.root = new THREE.Group();
     this.scene.add(this.root);
@@ -691,16 +689,6 @@ export class Viewer {
     }
     this.syncSplats(); // a splat may have arrived before the renderer did
     this.animate();
-    if (this.shadows) {
-      const shadows = this.shadows;
-      Object.assign(window, {
-        __shadowProbe: (mode: ShadowMode, frames: number) => {
-          shadows.mode = mode;
-          for (const l of this.lightLayers()) l.directionalLight.shadow.needsUpdate = true;
-          return probeFrames(renderer, () => this.draw(this.activeCamera), frames);
-        },
-      });
-    }
     this.onChange?.(); // the panel shows which backend came up
   }
 
@@ -2181,17 +2169,16 @@ export class Viewer {
       before &&
       (before.kind !== layer.settings.kind ||
         before.color !== layer.settings.color ||
-        before.intensity !== layer.settings.intensity)
+        before.intensity !== layer.settings.intensity ||
+        before.castShadow !== layer.settings.castShadow)
     ) {
       const after = { ...layer.settings };
       const hex = (c: number) => `#${(c & 0xffffff).toString(16).padStart(6, "0")}`;
       this.history.push({
-        key: kindChanged ? undefined : `light:${id}`,
+        key: kindChanged || before.castShadow !== after.castShadow ? undefined : `light:${id}`,
         label: `Edit ${layer.label}`,
-        undo: () =>
-          this.setLight(id, { kind: before.kind, color: hex(before.color), intensity: before.intensity }, false),
-        redo: () =>
-          this.setLight(id, { kind: after.kind, color: hex(after.color), intensity: after.intensity }, false),
+        undo: () => this.setLight(id, { ...before, color: hex(before.color) }, false),
+        redo: () => this.setLight(id, { ...after, color: hex(after.color) }, false),
       });
     }
     if (kindChanged) {
@@ -2336,6 +2323,7 @@ export class Viewer {
       ...(l.settings.kind === "directional" ? { rotation: readTransform(l.object).rotation } : {}),
       color: `#${l.settings.color.toString(16).padStart(6, "0")}`,
       intensity: l.settings.intensity,
+      ...(l.settings.castShadow ? { castShadow: true } : {}),
       visible: l.visible,
     }));
   }
@@ -2368,6 +2356,7 @@ export class Viewer {
               ...(l.settings.kind !== "point" ? { kind: l.settings.kind } : {}),
               color: `#${l.settings.color.toString(16).padStart(6, "0")}`,
               intensity: l.settings.intensity,
+              ...(l.settings.castShadow ? { castShadow: true } : {}),
             },
           }),
           ...(() => {
@@ -2982,10 +2971,13 @@ export class Viewer {
   private draw(camera: THREE.Camera, live = false): void {
     this.gizmo.getHelper().visible = live && this.gizmo.object !== undefined; // never in a capture
     this.updateLights(live);
-    this.splats?.gather(this.root);
+    const lights = this.scratchLights;
+    // Unlit, nothing has a shadow.
+    const casting = this.shaded ? lights.filter((l) => l.settings.castShadow && l.directionalLight.visible) : [];
+    this.splats?.gather(this.root, casting.length > 0);
+    if (casting.length > 0) this.shadows ??= new SunShadows(this.scene);
     if (this.shadows) {
-      const lights = this.shaded ? this.scratchLights : []; // unlit, nothing has a shadow
-      this.shadows.update(this.renderer!, this.root, lights, this.splats?.visible ?? new Map());
+      this.shadows.update(this.renderer!, this.root, lights, casting, this.splats?.visible ?? new Map());
       this.lighting.bindShadows(lights);
     }
     this.renderer!.render(this.scene, camera);

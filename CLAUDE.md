@@ -131,7 +131,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          mesh, neither → point cloud (see the palette invariant).
                          Each mesh keeps its loaded (lit PBR, incl. GLB textures)
                          material + a derived unlit-albedo twin; "Shaded" swaps
-                         between them (shaded is the default), "Wireframe" sets both
+                         between them (unlit is the default), "Wireframe" sets both
     temporalLayer.ts     TemporalLayer (SceneLayer): N frames — timesteps of one
                          capture — under one container, drawing one at a time, so
                          the Scene list holds one row with a timeline. Frames are
@@ -201,15 +201,17 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          so Radix's sRGBTransferEOTF round-trips linear HDR into Three's
                          framebuffer for unified tone mapping). show.shaded (Shift+S)
                          toggles lit ↔ unlit albedo on lit/relit splats too
-    shadows.ts           (exp/shadows, only with `?shadows` in the page URL) the suns' shadows:
-                         three's own DirectionalLight map, plus SplatCaster (a disc per
-                         Gaussian drawn into it from Radix's GPU arrays, no sort) and
-                         SplatReceiver (lighting.ts reads it at each Gaussian's centre);
-                         SunShadows draws due maps with a "primer" render before Radix
-                         shades, and fits them to splatExtent (the bulk of a capture, not its
-                         far strays). Never set castShadow back to false: off is
-                         shadow.intensity 0. shadowProbe.ts times frames for
-                         scripts/shadow-probe.mjs
+    shadows.ts           shadows of suns whose `castShadow` is on: three's own
+                         DirectionalLight map, plus SplatCaster (a disc per Gaussian drawn
+                         into it from Radix's GPU arrays, no sort) and SplatReceiver
+                         (lighting.ts reads it at each Gaussian's centre; plain 3DGS goes
+                         through bakedGenerator only while a sun casts). SunShadows (created
+                         with the first casting sun) redraws the maps only when `note` finds a
+                         sun, mesh or splat object changed, with a "primer" render before Radix
+                         shades, fitted to splatExtent (the bulk of a capture, not its far
+                         strays). Anything new that changes a silhouette without changing a
+                         matrix, geometry or SplatObject.version must be `note`d there. Never
+                         set light.castShadow back to false: off is shadow.intensity 0
     lightLayer.ts        LightLayer (SceneLayer): a point or directional (sun) light as a scene
                          item (gizmo, setTransform, hide, rename, remove, Inspector, hold L to
                          place/aim at pointer). Holds both a three.js PointLight and
@@ -590,6 +592,9 @@ routinely carries `dense/fused.ply` and friends.
   `roughnessMap`) reflects the environment and renders black without it. Only
   `MeshStandard`/`Physical` sample `environment`; unlit points/lines/image planes
   and the albedo `MeshBasic` twins ignore it. Don't drop it to "simplify lighting."
+- **Every lighting switch is off by default** (Shaded, Studio, Light markers, Skybox, Relight, Cast
+  shadows): a scene opens unlit. Set in `Viewer` / `SceneLighting` / `AssetLayer`, mirrored by the
+  demo's `RESET_CONFIG`; a lit demo example sets `shaded: true` in `DEMO_EXAMPLES`.
 - **Lights stay out of scene bounds.** `LightLayer` items (`kind === "light"`) may
   sit well outside the geometry they illuminate, so `Viewer.recomputeBounds` skips
   them — scene extent, grid, fit-to-view, and physics floor follow content only.
@@ -829,7 +834,7 @@ Step-by-step playbook for cutting a release `vX.Y.Z` from `dev` to `main`.
 1. **Pre-flight on `dev`** — ensure working tree is clean and all checks pass:
    ```bash
    npm run lint && npm run check && npm run build && npm test
-   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat --max-diff 1
+   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows --max-diff 1
    node scripts/capture-diff.mjs verify-embed
    ```
    (For a **major** bump, also freeze the outgoing major in `.github/workflows/deploy-demo.yml`'s `MAJORS` table and bump `API_VERSION` in `core/src/shared/messages.ts` if breaking.)
