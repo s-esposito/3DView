@@ -24,6 +24,7 @@ Try it without installing anything at the **[live web demo](https://s-esposito.g
 - Use the Scene panel's **+** button (including **Point light** and **Sun light**) or right-click files/folders in the VS Code Explorer → **Open in 3DView**.
 - **Drag & drop** works from your OS file manager or from VS Code's Explorer (**hold Shift** while dropping from Explorer so VS Code routes the drop to the viewer).
 - **Open Asset Folder** opens every asset directly inside a directory in one go — ideal for 4D sequences and Remote-SSH windows.
+- **Split view** (**V**): up to four panes under one camera. The numbers beside each item in the Scene list say which panes show it.
 - **Capture** saves transparent **1× / 2× / 4× PNGs**, **Camera fly-through videos** (MP4 / WebM), and replayable **`scene.json`** manifests.
 
 ## Controls & Shortcuts

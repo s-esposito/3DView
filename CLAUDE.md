@@ -176,8 +176,8 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          visible samples only) do rebuild
     splatDrawer.ts       SplatDrawer: the one Radix SplatRenderer (sortBits: 16 for 2-pass
                          GPU / 1-pass CPU sorting, scale-invariant WebGL2 autoSort via
-                         setSceneScale, explicit prepareVideoView/disposeView for video
-                         renders), fed before each frame with root's visible SplatObjects
+                         setSceneScale, sortFor/endVideo: exact orders for a video
+                         frame), fed before each frame with root's visible SplatObjects
                          (uploaded on first draw, re-uploaded in place on sequence swaps —
                          including variable-count 4DGS sequences padded to maxCount with
                          zero-opacity tails); lit SplatObjects bind SceneLighting.generator,
@@ -407,7 +407,7 @@ tracks) under a single
 `root` group; helpers (grid/axes) and fit-to-view union over all layers. The UI
 (`webview/ui/`) talks to the scene ONLY through the Viewer API (`addReconstruction`,
 `addAsset`, `removeItem`,
-`renameItem`, `setItemVisible`, `setItemTransform`/`resetItemTransform`, `setItemMatrix`,
+`renameItem`, `setItemVisible`, `setSplit`/`setItemPanes`, `setItemTransform`/`resetItemTransform`, `setItemMatrix`,
 `setGlobal`/`toggleGlobal`, `setAppearance`, `setSplatMode`/`toggleSplatMode`, `setFov`/`setRoll`/`resetCamera`,
 `setOrientation`, `setTheme`, `resetView`, `setHomeView`, `exitPov`, `saveViewpoint`, `renderCameraPath`/`cancelVideo`, `setAdaptivePointSize`, `getState`,
 `addTemporal`/`setItemFrame`/`setItemPlaying`/`setPlaybackFps`/`setPlaybackMode`, +
@@ -903,7 +903,7 @@ Step-by-step playbook for cutting a release `vX.Y.Z` from `dev` to `main`.
 1. **Pre-flight on `dev`** — ensure working tree is clean and all checks pass:
    ```bash
    npm run lint && npm run check && npm run build && npm test
-   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,environment,environment-hdr --max-diff 1
+   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,environment,environment-hdr,split --max-diff 1
    node scripts/capture-diff.mjs verify-embed
    ```
    (For a **major** bump, also freeze the outgoing major in `.github/workflows/deploy-demo.yml`'s `MAJORS` table and bump `API_VERSION` in `core/src/shared/messages.ts` if breaking.)

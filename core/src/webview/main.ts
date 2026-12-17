@@ -474,6 +474,7 @@ function waitsForItem(msg: HostToWebview): boolean {
 // the same host-shaped messages from dropped files). Both converge here.
 function handleHostMessage(msg: HostToWebview) {
   if (waitsForItem(msg)) return;
+  if ("panes" in msg && msg.panes && msg.type !== "setItemPanes") viewer.startInPanes(msg.id, msg.panes);
   switch (msg.type) {
     case "loading":
       loading.start("host", "", msg.message, null);
@@ -496,7 +497,7 @@ function handleHostMessage(msg: HostToWebview) {
     case "addGroup":
       loading.done("host");
       // Several items from one user action — ask once what they are.
-      void addItems(msg.id, msg.label, msg.members, msg.grouping);
+      void addItems(msg.id, msg.label, msg.members.map((m) => ({ panes: msg.panes, ...m })), msg.grouping);
       break;
     case "chooseColmap":
       loading.done("host");
@@ -552,7 +553,7 @@ function handleHostMessage(msg: HostToWebview) {
       viewer.renameItem(msg.id, msg.label);
       break;
     case "addLight": {
-      const { type: _type, ...light } = msg;
+      const { type: _type, panes: _panes, ...light } = msg;
       viewer.addLight(light);
       break;
     }
@@ -563,7 +564,7 @@ function handleHostMessage(msg: HostToWebview) {
       break;
     }
     case "addEnvironment": {
-      const { type: _type, ...environment } = msg;
+      const { type: _type, panes: _panes, ...environment } = msg;
       viewer.addEnvironment(environment);
       break;
     }

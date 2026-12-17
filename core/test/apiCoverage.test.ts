@@ -43,6 +43,7 @@ const API: Record<string, string> = {
   addReconstruction: "addReconstruction",
   addTemporal: "addGroup",
   addLight: "addLight",
+  startInPanes: "setItemPanes", // `panes` on the add messages
   removeItem: "removeItem",
   renameItem: "setItemLabel",
   setItemVisible: "setItemVisible",

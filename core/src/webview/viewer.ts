@@ -843,6 +843,7 @@ export class Viewer {
    *  person sees ``message``. */
   fail(id: string, message: string): void {
     this.settleLoad(id, false);
+    if (!this.byId.has(id)) this.panes.delete(id);
     if (this.landed(id)) this.onEvent?.({ type: "itemFailed", id, message });
     this.onError?.(message);
   }
@@ -1666,6 +1667,11 @@ export class Viewer {
     this.onChange?.();
   }
 
+  /** The panes an item about to be added starts in. */
+  startInPanes(id: string, numbers: readonly number[]): void {
+    if (!this.byId.has(id)) this.panes.set(id, paneSet(numbers));
+  }
+
   private panesOf(id: string): PaneSet {
     return this.panes.get(id) ?? ALL_PANES;
   }
@@ -1861,6 +1867,7 @@ export class Viewer {
     this.models.delete(id);
     if (!layer) {
       this.pendingPlaying.delete(id);
+      this.panes.delete(id);
       if (this.pending.delete(id)) {
         this.cancelled.add(id); // still on its way: it will not enter the scene
         this.onEvent?.({ type: "removed", id });
@@ -2183,7 +2190,7 @@ export class Viewer {
     for (let n = 1; id === undefined; n++) if (!this.byId.has(`environment-${n}`)) id = `environment-${n}`;
     if (this.byId.has(id)) return;
     const layer = new EnvironmentLayer(id, label, mergeEnvironment(DEFAULT_ENVIRONMENT, params));
-    this.environmentLayers().forEach((l) => l.setVisible(false));
+    this.takePanes(layer, this.panesOf(id));
     this.loading.add(id);
     this.attach(layer);
     void this.loadEnvironment(layer);
@@ -2232,17 +2239,22 @@ export class Viewer {
   private useEnvironment(layer: EnvironmentLayer, panes: PaneSet, record: boolean, taken = panes): void {
     const undo = this.keepEnvironments();
     const label = `${!panes ? "Hide" : layer.visible ? "Panes of" : "Show"} ${layer.label}`;
+    if (panes) this.panes.set(layer.id, panes);
+    layer.setVisible(panes !== 0);
+    this.takePanes(layer, taken);
+    this.applyEnvironment();
+    if (record) this.history.push({ label, undo, redo: this.keepEnvironments() });
+    this.onChange?.();
+  }
+
+  /** The environments in use in the panes `layer` takes give those up. */
+  private takePanes(layer: EnvironmentLayer, taken: PaneSet): void {
     for (const other of this.environmentLayers()) {
       if (other === layer || !other.visible) continue;
       const left = this.panesOf(other.id) & ~taken;
       if (left) this.panes.set(other.id, left);
       else other.setVisible(false);
     }
-    if (panes) this.panes.set(layer.id, panes);
-    layer.setVisible(panes !== 0);
-    this.applyEnvironment();
-    if (record) this.history.push({ label, undo, redo: this.keepEnvironments() });
-    this.onChange?.();
   }
 
   /** Where each environment is in use now, to go back to. */

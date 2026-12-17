@@ -342,6 +342,19 @@ function buildScenes(baseUrl) {
     // The environment map, set through `configure`: reflections on a metal mesh and splats, and the skybox.
     environment: environmentScene("sunset"),
     "environment-hdr": environmentScene(`${baseUrl}/fixtures/env.hdr`),
+    // Four panes: a mesh and splats in some of them, a light and an environment in one each.
+    split: {
+      waitIds: ["mesh-1", "mat-1", "splat-1", "key-1", "dusk-1"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG, split: 4 },
+        { type: "setView", position: [0, -0.4, -3.4], target: [0, 0, 0] },
+        { type: "addLight", id: "key-1", label: "Key", position: [-1.8, -1.4, -2.2], color: "#ffffff", intensity: 2.2, panes: [2] },
+        { type: "addEnvironment", id: "dusk-1", label: "Dusk", source: "sunset", panes: [4] },
+        { type: "addAsset", id: "mesh-1", label: "metal", asset: { uri: `${baseUrl}/fixtures/metal-sphere.gltf`, name: "metal-sphere.gltf" }, panes: [1, 4] },
+        { type: "addAsset", id: "mat-1", label: "material.ply", asset: { uri: `${baseUrl}/fixtures/material.ply`, name: "material.ply" }, panes: [2] },
+        { type: "addAsset", id: "splat-1", label: "plain.ply", asset: { uri: `${baseUrl}/fixtures/plain.ply`, name: "plain.ply" }, panes: [3] },
+      ],
+    },
     "pair-studio-off": {
       waitIds: ["mesh-1", "mat-1", "key-1"],
       messages: [
@@ -694,6 +707,19 @@ const api3 = async (base, gpu, at) => {
   viewer.configure((await viewer.getState()).config);
   expect("the state's own config", await envs(), [["sky", true, 90], ["day", false, 0], "env.hdr", 90]);
 
+  // A split view: an item may start in some panes; an environment there leaves the others theirs.
+  at("split");
+  const panesIn = (state) => state.items.filter((i) => i.visible).map((i) => [i.id, i.panes]).sort();
+  const panes = async () => panesIn(await viewer.getState());
+  viewer.configure({ split: 2, linkTimelines: true });
+  viewer.addEnvironment("dusk", { source: "sunset", panes: [2] });
+  viewer.setItemPanes("ball", [1]);
+  const split = [["ball", [1]], ["dusk", [2]], ["model", [1, 2, 3, 4]], ["sky", [1, 3, 4]]];
+  expect("panes", await panes(), split);
+  expect("added to a pane", await viewer.add({ url: base + "/fixtures/sphere.gltf", id: "extra", panes: [2] }), "extra");
+  expect("its panes", (await panes()).find(([id]) => id === "extra"), ["extra", [2]]);
+  viewer.removeItem("extra");
+
   // Saved while running, and opened again.
   viewer.physics("play");
   const manifest = await viewer.exportManifest();
@@ -702,7 +728,8 @@ const api3 = async (base, gpu, at) => {
   const copy = await ThreeDView.mount(again, { src, manifest: url });
   await loaded(copy, ["model", "ball", "sky"]);
   const second = await copy.getState();
-  expect("reopened environments", second.items.filter((i) => i.environment).map((i) => [i.id, i.visible]), [["sky", true], ["day", false]]);
+  expect("reopened environments", second.items.filter((i) => i.environment).map((i) => [i.id, i.visible]), [["sky", true], ["day", false], ["dusk", true]]);
+  expect("reopened split", [second.config.split, second.config.linkTimelines, panesIn(second)], [2, true, split]);
   check("reopened", second);
   expect("reopened camera", second.camera.position.map((v) => v.toFixed(3)), first.camera.position.map((v) => v.toFixed(3)));
   copy.destroy();

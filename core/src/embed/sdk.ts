@@ -3,7 +3,7 @@
 // over the same messages and events the IDE hosts use (messages.ts), nothing of its own. Each
 // method is named after the message it sends. A plain script that defines the global `ThreeDView`.
 import type {
-  AppearanceParams, CaptureMsg, EnvironmentParams, HostToWebview, LightParams, MaterialParams, PhysicsMode, PhysicsMsg, PhysicsParams,
+  AddOptions, AppearanceParams, CaptureMsg, EnvironmentParams, HostToWebview, LightParams, MaterialParams, PhysicsMode, PhysicsMsg, PhysicsParams,
   SceneManifest, SetViewMsg, StandardView, VideoOptions, ViewerConfig, ViewerSnapshot, WebviewToHost,
 } from "../shared/messages";
 import { isEnvironmentPreset } from "../shared/messages";
@@ -123,7 +123,7 @@ export class EmbeddedViewer {
   /** Add a light (an item); `position` and `rotation` in the scene frame, else above the scene. */
   addLight(
     id: string,
-    light: LightParams & { label?: string; position?: [number, number, number]; rotation?: [number, number, number] } = {}
+    light: LightParams & AddOptions & { label?: string; position?: [number, number, number]; rotation?: [number, number, number] } = {}
   ): void {
     this.send({ type: "addLight", id, ...light });
   }
@@ -132,7 +132,7 @@ export class EmbeddedViewer {
     this.send({ type: "setLight", id, ...params });
   }
   /** Add an environment map (an item), and put it in use; a relative URL resolves against the page. */
-  addEnvironment(id: string, environment: EnvironmentParams & { label?: string } = {}): void {
+  addEnvironment(id: string, environment: EnvironmentParams & AddOptions & { label?: string } = {}): void {
     this.send({ type: "addEnvironment", id, ...this.resolved(environment) });
   }
   /** Change an environment map (the fields given). */

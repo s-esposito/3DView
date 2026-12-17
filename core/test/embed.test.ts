@@ -46,6 +46,14 @@ test("a sequence: one temporal group, members numbered under its id; one file is
   assert.equal(itemMessage({ sequence: ["a.ply"] }, "s", PAGE).type, "addAsset");
 });
 
+test("panes: carried by whatever message adds the item", () => {
+  const panes = [2];
+  for (const item of [{ url: "a.ply", panes }, { colmap: "c", panes }, { sequence: ["a.ply", "b.ply"], panes }]) {
+    assert.deepEqual(itemMessage(item, "i", PAGE).panes, panes);
+  }
+  assert.ok(!("panes" in itemMessage({ url: "a.ply" }, "i", PAGE)));
+});
+
 test("URL parameters: items in their order, the view first, config with its shorthands", () => {
   const items = JSON.stringify([{ url: "https://x.org/b.glb", id: "b" }]);
   const { config, messages } = parseEmbedParams(

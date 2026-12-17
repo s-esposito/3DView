@@ -19,7 +19,7 @@ message and event is listed here (a test fails if one is missing).
 5. [Configuration](#configuration): how it looks, the UI, what a person may do
 6. [Messages](#messages): page → viewer
 7. [Events and replies](#events-and-replies): viewer → page
-8. [Recipes](#recipes): a gallery, a demo scene as a manifest, live poses, thumbnails, clicks
+8. [Recipes](#recipes): a gallery, two versions side by side, a demo scene as a manifest, live poses, thumbnails, clicks
 9. [Migrating from 1.x](#migrating-from-1x)
 
 ## Quick start
@@ -163,7 +163,7 @@ holds messages until then for you.
 | 2 | 2.3 | directional lights (`kind`, `rotation`) |
 | 2 | 2.4 | `environment`, `envRotation`, `show.skybox` |
 | 2 | 2.5 | `castShadow` |
-| 3 | 2.6 | a split view ([configuration](#configuration): `split`, and [`setItemPanes`](#setitempanes)); environments as items ([`addEnvironment`](#addenvironment), [`setEnvironment`](#setenvironment)); [configuration](#configuration): `adaptivePointSize`, `camera`, `physics`; messages: [`setAppearance`](#setappearance), [`setStandardView`](#setstandardview), [`resetView`](#resetview), [`setPhysics`](#setphysics), [`physics`](#physics) on one item, [`renderVideo`](#rendervideo), [`cancelVideo`](#cancelvideo), [`exportManifest`](#exportmanifest) |
+| 3 | 2.6 | a split view ([configuration](#configuration): `split`, `ui.paneLabels`; [`setItemPanes`](#setitempanes), and `panes` on the messages that add items); [configuration](#configuration): `linkTimelines`; environments as items ([`addEnvironment`](#addenvironment), [`setEnvironment`](#setenvironment)); [configuration](#configuration): `adaptivePointSize`, `camera`, `physics`; messages: [`setAppearance`](#setappearance), [`setStandardView`](#setstandardview), [`resetView`](#resetview), [`setPhysics`](#setphysics), [`physics`](#physics) on one item, [`renderVideo`](#rendervideo), [`cancelVideo`](#cancelvideo), [`exportManifest`](#exportmanifest) |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -226,11 +226,13 @@ resolves when the viewer is ready.
 The object `add()`, `items` and the `items` URL parameter take. One of:
 
 ```ts
-{ url: string, id?: string, label?: string }                          // one file
-{ colmap: string, format?: "bin" | "txt", images?: string, id?: string, label?: string }
-                                                                      // a COLMAP model folder; images: its photos' folder
-{ sequence: string[], id?: string, label?: string }                   // files as one item with a timeline
+{ url: string }                                                 // one file
+{ colmap: string, format?: "bin" | "txt", images?: string }     // a COLMAP model folder; images: its photos' folder
+{ sequence: string[] }                                          // files as one item with a timeline
 ```
+
+Each can also have an `id`, a `label`, and (API 3) `panes`: the panes of a
+[split view](#setitempanes) it is in, all of them when left out.
 
 ### `EmbeddedViewer`
 
@@ -329,6 +331,9 @@ fetched missed it), so a page can add an item and place it in one go.
 
 ### Adding items
 
+Each message that adds an item (`addLight` and `addEnvironment` too) can have `panes` (API 3): the panes
+of a split view it starts in, as [`setItemPanes`](#setitempanes) takes them.
+
 #### `addAsset`
 
 ```json
@@ -398,12 +403,10 @@ A hidden physics item also leaves the simulation.
 #### `setItemPanes`
 
 API 3. Which panes of a split view ([`configure`](#configure)'s `split`) an item is in. To compare two
-reconstructions side by side:
+reconstructions side by side, see the [recipe](#two-versions-side-by-side).
 
 ```json
-{ "type": "configure", "split": 2 }
 { "type": "setItemPanes", "id": "ours", "panes": [1] }
-{ "type": "setItemPanes", "id": "baseline", "panes": [2] }
 ```
 
 `panes` are numbers from 1 to 4, in reading order. An item is in all of them until told otherwise, so in
@@ -871,6 +874,21 @@ async function show(url, view) {
   if (view) viewer.setView(view.position, view.target);
   current = await viewer.add({ url });
 }
+```
+
+### Two versions side by side
+
+One camera, two panes, a version in each. What both should show, such as a ground truth mesh, gets no
+`panes`. Two captures over time stay on the same frame with `linkTimelines`.
+
+```js
+const viewer = await ThreeDView.mount("#viewer", {
+  config: { split: 2, linkTimelines: true },
+  items: [
+    { sequence: ["ours/000.ply", "ours/001.ply"], label: "Ours", panes: [1] },
+    { sequence: ["baseline/000.ply", "baseline/001.ply"], label: "Baseline", panes: [2] },
+  ],
+});
 ```
 
 ### A demo scene as a manifest

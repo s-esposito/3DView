@@ -105,6 +105,12 @@ export const ASSET_KIND_LABELS: Record<AssetKind, string> = {
   tracks: "3D point tracks",
 };
 
+/** What every message that adds an item may say. */
+export interface AddOptions {
+  /** The panes of a split view it starts in (setItemPanes); left out: all of them. */
+  panes?: number[];
+}
+
 /**
  * One COLMAP model the webview can fetch + parse from URLs — the `loadColmap`
  * payload minus its message `type`. Reused by `chooseColmap` so a host can offer
@@ -130,7 +136,7 @@ export interface ColmapModelRef {
  * tooltip (the host knows it; the webview only has parsed data). Falls back to
  * `label` when absent.
  */
-export interface AddReconstructionMsg {
+export interface AddReconstructionMsg extends AddOptions {
   type: "addReconstruction";
   id: string;
   label: string;
@@ -143,10 +149,10 @@ export interface AddReconstructionMsg {
  * URLs the host serves (so the host need not parse or ship a big ModelData). The
  * PyCharm/JCEF host + drag-drop use this.
  */
-export type LoadColmapMsg = { type: "loadColmap" } & ColmapModelRef;
+export type LoadColmapMsg = { type: "loadColmap" } & ColmapModelRef & AddOptions;
 
 /** A mesh / point cloud / 3DGS splat / point-track file for the webview to load. */
-export interface AddAssetMsg {
+export interface AddAssetMsg extends AddOptions {
   type: "addAsset";
   id: string;
   label: string;
@@ -164,7 +170,7 @@ export type AddItem = AddReconstructionMsg | LoadColmapMsg | AddAssetMsg;
  * that temporal item takes (members keep their own ids when loaded separately), and
  * is what `removed` reports so the host can forget the whole group.
  */
-export interface AddGroupMsg {
+export interface AddGroupMsg extends AddOptions {
   type: "addGroup";
   id: string;
   label: string;
@@ -432,7 +438,7 @@ export interface EnvironmentParams {
 
 /** Add an environment map, as an item. The scene has one in use at a time: the one added last, or
  *  shown last (`setItemVisible`); with none, the built-in "room". */
-export type AddEnvironmentMsg = { type: "addEnvironment"; id: string; label?: string } & EnvironmentParams;
+export type AddEnvironmentMsg = { type: "addEnvironment"; id: string; label?: string } & EnvironmentParams & AddOptions;
 
 /** Change an environment item: the fields given merge in. */
 export type SetEnvironmentMsg = { type: "setEnvironment"; id: string } & EnvironmentParams;
@@ -479,7 +485,7 @@ export type AddLightMsg = {
   label?: string;
   position?: [number, number, number];
   rotation?: [number, number, number];
-} & LightParams;
+} & LightParams & AddOptions;
 
 /** Change a light's parameters: the fields given merge in. An unknown id is ignored. */
 export type SetLightMsg = { type: "setLight"; id: string } & LightParams;

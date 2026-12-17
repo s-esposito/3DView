@@ -21,6 +21,7 @@ Click any scene below to open it live in the browser (no install required):
   </tr>
   <tr>
     <td width="50%" align="center"><a href="https://s-esposito.github.io/3DView/?example=basketball"><img src="docs/teasers/basketball.jpg" alt="4D Basketball"></a><br><a href="https://s-esposito.github.io/3DView/?example=basketball">4D Basketball</a> — Dynamic 4DGS <code>.spz</code> sequence with bounce playback &amp; moving shadows</td>
+    <td width="50%" align="center"><a href="https://s-esposito.github.io/3DView/?example=skies"><img src="docs/teasers/skies.jpg" alt="Helmet, Four Skies"></a><br><a href="https://s-esposito.github.io/3DView/?example=skies">Helmet, Four Skies</a> — Split view: one mesh under four environments, one camera</td>
   </tr>
 </table>
 
@@ -66,7 +67,7 @@ Or drive the viewer programmatically with the JS SDK (`/v2/dist/embed.js`: `Thre
 | **Point Clouds** | `.ply` (without faces/SH) | Auto-detected; uncolored clouds get distinct palette colors per scene item, and each has its own **Point size**. |
 | **3D Point Tracks** | `.npz`, `.npy` | `(steps, tracks, 3)` positions + optional `(steps, tracks)` visibility mask; sliders for trail length, opacity, density, pixel width, and temporal smoothing. |
 | **Breakable 3DGS Physics** | `.npz` (`physics_scene` + `physics_splats`) | Voxel-chunked rigid-body splats simulated in [Box3D](https://github.com/erincatto/box3d) WASM (Drop, Shoot, Blast, Shatter, Crumble). |
-| **Environment / HDRI** | `.hdr`, `.exr` | Equirectangular environment maps as scene items (drag-and-drop, or **+** → *Environment* → **Load .hdr / .exr…**) plus built-in procedural presets (*Room*, *Studio*, *Day*, *Sunset*), rotation, and **Show skybox**. A scene can hold several and use one at a time. |
+| **Environment / HDRI** | `.hdr`, `.exr` | Equirectangular environment maps as scene items (drag-and-drop, or **+** → *Environment* → **Load .hdr / .exr…**) plus built-in procedural presets (*Room*, *Studio*, *Day*, *Sunset*), rotation, and **Show skybox**. A scene can hold several and use one at a time, or one in each pane of a split view. |
 | **Scene Manifests** | `scene.json` | Exported from **Capture → Scene manifest**; drag-and-drop back onto the viewport (alone for remote URLs, or alongside sibling files) to reload the full setup. |
 
 ---
@@ -75,6 +76,7 @@ Or drive the viewer programmatically with the JS SDK (`/v2/dist/embed.js`: `Thre
 
 - **Unified Relighting, Environments & Tone Mapping** — Meshes, ellipsoids, material 3DGS, and opt-in **Relight** plain 3DGS/4DGS share one lighting pipeline: built-in **Studio lights** (hemisphere + key), up to 4 movable **Point** and **Directional / Sun** lights (**+** → *Point light* / *Sun light*, **R** to aim sun rays, hold **L** to place/aim at pointer, **Cast shadows** for suns, optional **Light markers** toggle), **Environments** (**+** → *Environment*: the presets *Room*, *Studio*, *Day*, *Sunset* or custom **`.hdr` / `.exr`** maps) with rotation & **Show skybox**, scene-wide **Ambient** IBL, per-asset **Translucency** (`wrap`), and **None / ACES** tone mapping. Lighting is off by default: turn on **Shaded** (**Shift+S**).
 - **4D Temporal Sequences** — Load a multi-file selection or folder as a single timeline item (`⏱ N`) to scrub or play back reconstructions, meshes, clouds, or fast-swapping 3DGS frames with shared **Playback FPS** and **Loop / Bounce** modes.
+- **Split View** — Compare up to four panes under one camera (**V**, or **Display → Split**). The numbers beside each item in the Scene list say which panes show it (**Shift**-click: only that one), lights and environments included; **Link timelines** keeps sequences on the same frame. Captures and videos show the split.
 - **Multi-Source Scene Composition** — Combine reconstructions, splats, meshes, tracks, and lights in one scene. Each item has visibility, rename, remove, Inspector controls, and a Blender-style transform gizmo (**G** / **R** / **S**) to align sources across coordinate frames.
 - **Interactive Physics (Experimental)** — Any mesh, point cloud, splat, or reconstruction can join the shared Box3D physics world as **Static** or **Dynamic** (voxelized into boxes automatically), alongside breakable `.npz` 3DGS objects with **Select / Shoot / Blast** click tools, gravity, floor, and scene-unit controls.
 - **Capture & Export** — Save transparent **1× / 2× / 4× PNGs** (with adaptive **Fill point gaps**), render **Camera fly-through videos** (MP4 / WebM) along COLMAP poses, or export a replayable **`scene.json` manifest**.

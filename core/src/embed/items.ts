@@ -13,12 +13,14 @@ import { isEnvironmentPreset } from "../shared/messages";
  *   `images`, the folder of its photos, shows them in the camera frustums.
  * - `{ sequence }`: several files as ONE item with a timeline (a capture's timesteps).
  * `id` names it in later messages and events (default: one is made up); `label` is what the Scene
- * list shows (default: the file or folder name).
+ * list shows (default: the file or folder name); `panes`, the panes of a split view it is in
+ * (default: all).
  */
-export type EmbedItem =
-  | { url: string; id?: string; label?: string }
-  | { colmap: string; format?: "bin" | "txt"; images?: string; id?: string; label?: string }
-  | { sequence: string[]; id?: string; label?: string };
+export type EmbedItem = (
+  | { url: string }
+  | { colmap: string; format?: "bin" | "txt"; images?: string }
+  | { sequence: string[] }
+) & { id?: string; label?: string; panes?: number[] };
 
 /** The last path segment of ``url``, decoded ("model.glb"); a numbered folder keeps its parent
  *  ("sparse/0"), which alone would say nothing. */
@@ -35,6 +37,11 @@ function asset(url: string, id: string, label?: string): AddAssetMsg {
 
 /** The message that adds ``item`` as ``id`` (its own id wins), its URLs resolved against ``base``. */
 export function itemMessage(item: EmbedItem, id: string, base: string): AddAssetMsg | LoadColmapMsg | AddGroupMsg {
+  const msg = addMessage(item, id, base);
+  return item.panes ? { ...msg, panes: item.panes } : msg;
+}
+
+function addMessage(item: EmbedItem, id: string, base: string): AddAssetMsg | LoadColmapMsg | AddGroupMsg {
   id = item.id ?? id;
   const abs = (u: string) => new URL(u, base).href;
   const folder = (u: string) => abs(u.endsWith("/") ? u : `${u}/`);
