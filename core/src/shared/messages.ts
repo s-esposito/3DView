@@ -214,8 +214,8 @@ export interface SetTransformMsg {
   matrix: number[];
 }
 
-/** The panels the icon rail can open. */
-export type PanelName = "scene" | "display" | "physics" | "capture";
+/** The panels the icon rail can open. Where "split" (API 5) is not offered, "display" has its switch. */
+export type PanelName = "scene" | "display" | "split" | "physics" | "capture";
 
 /** Built-in procedural environment presets (0 KB bundle overhead, works offline). */
 export const ENVIRONMENT_PRESETS = ["room", "studio", "outdoor", "sunset"] as const;
@@ -379,7 +379,7 @@ export interface ViewerSnapshot {
 
 /** The embedding API's version, in `ready`: raised whenever a message, event or field is added
  *  (additions only; an embedder feature-detects with it). */
-export const API_VERSION = 4;
+export const API_VERSION = 5;
 
 /** Remove an item from the scene, or one still loading (it never appears); answered by `removed`. */
 export interface RemoveItemMsg {

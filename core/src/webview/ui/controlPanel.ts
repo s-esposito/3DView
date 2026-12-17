@@ -74,12 +74,13 @@ const TYPE_ICONS: Record<ItemType, string> = {
 const ICON_PLAY = `<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>`;
 const ICON_PAUSE = `<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>`;
 
-const ICON_ADD_PANE = `<svg ${RAIL_SVG}><rect x="3" y="4" width="8" height="16" rx="1.5"/><path d="M14 4h5.5A1.5 1.5 0 0 1 21 5.5V8M14 20h5.5a1.5 1.5 0 0 0 1.5-1.5V16M17.5 9v6M14.5 12h6"/></svg>`;
+const ICON_SPLIT = `<svg ${RAIL_SVG}><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg>`;
 
 /** The rail, in order: which panels exist, and when. */
 const PANELS: Array<{ id: PanelName; label: string; icon: string; shown: (s: ViewerState) => boolean }> = [
   { id: "scene", label: "Scene", icon: ICON_SCENE, shown: () => true },
   { id: "display", label: "Display", icon: ICON_DISPLAY, shown: () => true },
+  { id: "split", label: "Split view", icon: ICON_SPLIT, shown: () => true },
   { id: "physics", label: "Physics", icon: ICON_PHYSICS, shown: (s) => s.physics !== null },
   { id: "capture", label: "Capture", icon: ICON_CAPTURE, shown: (s) => s.items.length > 0 },
 ];
@@ -183,7 +184,7 @@ export class ControlPanel {
       dock.append(this.buildPanel(this.open, s));
     }
     if (panels.length) {
-      dock.append(this.buildRail(panels, s));
+      dock.append(this.buildRail(panels));
     }
     const ui = document.createElement("div");
     ui.id = "viewer-ui";
@@ -211,6 +212,8 @@ export class ControlPanel {
           s.interaction.edit ? this.buildAddMenu() : undefined);
       case "display":
         return this.panelFrame(id, "Display", null, this.buildDisplayBody(s));
+      case "split":
+        return this.panelFrame(id, "Split view", null, this.buildSplitBody(s));
       case "physics":
         return this.panelFrame(id, "Physics", null, this.buildPhysicsBody(s.physics!));
       case "capture":
@@ -218,9 +221,8 @@ export class ControlPanel {
     }
   }
 
-  /** The rail: one button per panel; a click opens it (closing the other), or closes it. Below them,
-   *  one that adds a pane. */
-  private buildRail(panels: typeof PANELS, s: ViewerState): HTMLElement {
+  /** The rail: one button per panel; a click opens it (closing the other), or closes it. */
+  private buildRail(panels: typeof PANELS): HTMLElement {
     const rail = document.createElement("div");
     rail.className = "viewer-rail";
     rail.setAttribute("role", "toolbar");
@@ -239,17 +241,6 @@ export class ControlPanel {
         this.render();
       });
       rail.append(btn);
-    }
-    if (splittable(s)) {
-      const add = document.createElement("button");
-      add.type = "button";
-      add.className = "viewer-rail-btn viewer-add-pane";
-      add.innerHTML = ICON_ADD_PANE;
-      add.title = s.split < MAX_PANES ? "Add a pane beside this view" : `${MAX_PANES} panes at most`;
-      add.setAttribute("aria-label", "Add a pane");
-      add.disabled = s.split === MAX_PANES;
-      add.addEventListener("click", () => this.viewer.setSplit(s.split + 1));
-      rail.append(add);
     }
     return rail;
   }
@@ -306,6 +297,47 @@ export class ControlPanel {
   /** Move a temporal item's playhead (the Viewer's onFrame, during playback). */
   setPlayhead(id: string, frame: number): void {
     this.playheads.get(id)?.(frame);
+  }
+
+  /** How many panes. */
+  private buildSplitRow(s: ViewerState): HTMLElement {
+    return withKey(actionRow(
+      "Split",
+      choiceRow(
+        Array.from({ length: MAX_PANES }, (_, i) => i + 1)
+          .map((n) => ({ value: String(n), label: n === 1 ? "Off" : String(n), title: n === 1 ? "One view" : `${n} panes` })),
+        String(s.split),
+        (n) => this.viewer.setSplit(Number(n))
+      ),
+      "Panes side by side under one camera. Every item starts in all of them: the numbers beside it in the Scene list say which panes show it."
+    ), "V");
+  }
+
+  /** The Split view panel: how many panes, and what each shows. */
+  private buildSplitBody(s: ViewerState): HTMLElement {
+    const body = document.createElement("div");
+    body.className = "viewer-body";
+    body.append(section("Panes", [this.buildSplitRow(s)]));
+    if (s.split === 1) {
+      body.append(hint("Compare items side by side, in up to four panes under one camera."));
+      return body;
+    }
+    const rows = Array.from({ length: s.split }, (_, i) => i + 1).map((n) => {
+      const row = document.createElement("div");
+      row.className = "viewer-pane-row";
+      const number = document.createElement("b");
+      number.textContent = String(n);
+      const shown = document.createElement("span");
+      shown.textContent = s.items.filter((i) => i.visible && i.panes.includes(n)).map((i) => i.label).join(", ") || "Empty";
+      shown.title = shown.textContent;
+      row.append(number, shown, iconButton("✕", `Close pane ${n}`, () => this.viewer.closePane(n)));
+      return row;
+    });
+    body.append(section("Shown in each", rows));
+    if (s.items.length > 0) {
+      body.append(hint("Choose the panes of an item with the numbers beside it in the Scene list. Shift-click: only that one."));
+    }
+    return body;
   }
 
   private buildDisplayBody(s: ViewerState): HTMLElement {
@@ -429,15 +461,7 @@ export class ControlPanel {
         "Flips COLMAP's +Y-down world frame 180° around X so scenes stand upright."
       ), "U"),
     ];
-    view.push(withKey(actionRow(
-      "Split",
-      choiceRow(
-        [1, 2, 3, 4].map((n) => ({ value: String(n), label: n === 1 ? "Off" : String(n), title: n === 1 ? "One view" : `${n} panes` })),
-        String(s.split),
-        (n) => this.viewer.setSplit(Number(n))
-      ),
-      "Panes side by side under one camera. Every item starts in all of them: the numbers beside it in the Scene list say which panes show it."
-    ), "V"));
+    if (!s.ui.panels.includes("split")) view.push(this.buildSplitRow(s)); // a page from before that panel
     if (s.physics) {
       const follow = checkbox(
         "Follow the pieces",
@@ -1307,9 +1331,9 @@ export class ControlPanel {
   }
 }
 
-/** Whether panes can be added and closed here: where the Split switch is (Display). An embedding page
- *  without that panel decides on the split itself. */
-const splittable = (s: ViewerState): boolean => s.ui.panels.includes("display");
+/** Whether a person can change the split here: an embedding page that offers neither panel with its
+ *  switch decides on it itself. */
+const splittable = (s: ViewerState): boolean => s.ui.panels.some((p) => p === "split" || p === "display");
 
 /** The lines between the panes of a split view, and their numbers, each with a button to close it
  *  (``close`` null: none): over the canvas, so never in a capture. The stylesheet lays them out as

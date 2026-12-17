@@ -6,7 +6,7 @@ import { MAX_PANES, type AppearanceParams, type PanelName, type ViewerConfig } f
 import type { Appearance } from "./sceneLayer";
 
 /** Every panel, in the rail's order. */
-export const ALL_PANELS: readonly PanelName[] = ["scene", "display", "physics", "capture"];
+export const ALL_PANELS: readonly PanelName[] = ["scene", "display", "split", "physics", "capture"];
 
 /** The chrome as configured (ViewerConfig.ui; `open` is an ask, not state: Viewer.onOpenPanel). */
 export interface UiConfig {

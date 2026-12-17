@@ -25,9 +25,6 @@ body[data-viewer-theme="dim"]{--vscode-editor-background:#152433;--vscode-editor
 .viewer-rail{flex:none;display:flex;flex-direction:column;gap:4px;padding:5px;background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 80%,transparent);backdrop-filter:var(--viewer-blur);-webkit-backdrop-filter:var(--viewer-blur);border:1px solid color-mix(in srgb,var(--vscode-widget-border,#ffffff) 55%,transparent);border-radius:12px;box-shadow:var(--glass-shadow)}
 .viewer-rail-btn{display:grid;place-items:center;width:32px;height:32px;padding:0;border:none;border-radius:8px;background:transparent;color:var(--vscode-foreground,#ddd);opacity:.7;cursor:pointer;transition:background .15s ease,opacity .15s ease}
 .viewer-rail-btn:hover{opacity:1;background:var(--vscode-toolbar-hoverBackground,rgba(255,255,255,.13))}
-.viewer-rail-btn:disabled{opacity:.25;cursor:default;background:transparent}
-.viewer-add-pane{position:relative;margin-top:7px}
-.viewer-add-pane::before{content:"";position:absolute;left:4px;right:4px;top:-6px;border-top:1px solid color-mix(in srgb,var(--vscode-widget-border,#ffffff) 35%,transparent)}
 .viewer-rail-btn[aria-pressed="true"]{opacity:1;color:var(--vscode-focusBorder,#0e639c);background:color-mix(in srgb,var(--vscode-focusBorder,#0e639c) 18%,transparent)}
 .viewer-rail-btn:focus-visible{outline:2px solid var(--vscode-focusBorder,#0e639c);outline-offset:1px}
 .viewer-panel{display:flex;flex-direction:column;max-height:100%;width:272px;--viewer-label-w:116px;font:12px var(--vscode-font-family,sans-serif);color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 80%,transparent);backdrop-filter:var(--viewer-blur);-webkit-backdrop-filter:var(--viewer-blur);border:1px solid color-mix(in srgb,var(--vscode-widget-border,#ffffff) 55%,transparent);border-radius:12px;box-shadow:var(--glass-shadow);user-select:none}
@@ -94,6 +91,9 @@ body[data-viewer-theme="dim"]{--vscode-editor-background:#152433;--vscode-editor
 .viewer-chip:focus-visible{outline:2px solid var(--vscode-focusBorder,#0e639c);outline-offset:1px}
 .viewer-scene-item.nowhere .label,.viewer-scene-item.nowhere .kind{opacity:.45}
 /* The split view's lines and numbers: split.ts's layout(), in CSS. */
+.viewer-pane-row{display:flex;align-items:center;gap:8px;min-height:24px}
+.viewer-pane-row b{flex:none;width:18px;height:18px;border-radius:5px;text-align:center;font:600 11px/18px var(--vscode-font-family,sans-serif);background:color-mix(in srgb,var(--vscode-foreground,#ddd) 14%,transparent)}
+.viewer-pane-row span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .viewer-panes{position:fixed;inset:0;z-index:1;display:grid;gap:2px;overflow:hidden;pointer-events:none;grid-auto-flow:row;grid-auto-rows:minmax(0,1fr)}
 .viewer-panes[data-count="4"]{grid-template-columns:1fr 1fr}
 @media (min-aspect-ratio:1/1){.viewer-panes:not([data-count="4"]){grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}}

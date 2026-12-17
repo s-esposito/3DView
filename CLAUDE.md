@@ -654,8 +654,8 @@ routinely carries `dense/fused.ply` and friends.
   splat's pixel size comes from the pane (`PaneSplatRenderer`). The camera's aspect is a pane's
   (`fitAspect`). The pointer acts in the pane under it: whatever turns a pointer position into a ray goes
   through `Viewer.locate` (pane + its NDC), never the window's size, and reads only that pane's items; the
-  gizmo takes its `viewport` from there too (`aimGizmo`). Panes are added from the rail and closed by the ✕ at their number
-  (`closePane`: the later ones move up; both only where the Display panel is offered). The lines and numbers are DOM (`buildPanes`), laid
+  gizmo takes its `viewport` from there too (`aimGizmo`). The Split view panel sets their number (a page whose `ui.panels` lacks `split` has the switch in Display), and the ✕ at a pane's number closes it
+  (`closePane`: the later ones move up; only where one of those panels is offered). The lines and numbers are DOM (`buildPanes`), laid
   out by the stylesheet as `layout()` does: change both together. A video gives each pane the cameras' image size, keeps the
   window's layout (`rectsIn`) and the panes it began with; on WebGL2 each frame sorts every pane's splats for
   its own camera (`SplatDrawer.sortFor`).
