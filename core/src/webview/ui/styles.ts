@@ -96,6 +96,8 @@ body[data-viewer-theme="dim"]{--vscode-editor-background:#152433;--vscode-editor
 @media (min-aspect-ratio:1/1){.viewer-panes:not([data-count="4"]){grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}}
 .viewer-panes>div{position:relative;outline:1px solid color-mix(in srgb,var(--vscode-widget-border,#ffffff) 35%,var(--vscode-editor-background,#1e1e1e))}
 .viewer-panes span{position:absolute;left:10px;bottom:10px;min-width:18px;height:18px;border-radius:5px;text-align:center;font:600 11px/18px var(--vscode-font-family,sans-serif);color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 70%,transparent)}
+/* Above the playback bar, which would cover the number of a pane in the middle. */
+body:has(.viewer-transport) .viewer-panes span{bottom:calc(58px + env(safe-area-inset-bottom,0px))}
 .viewer-scene-empty{color:var(--vscode-descriptionForeground,#999);font-style:italic;margin-top:6px}
 .viewer-foot{flex:none;align-self:flex-end;display:flex;align-items:center;gap:6px}
 .viewer-fps{font:11px var(--vscode-font-family,sans-serif);color:var(--vscode-descriptionForeground,#999);opacity:.7;font-variant-numeric:tabular-nums;min-width:3.6em;text-align:right;cursor:default}
