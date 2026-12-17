@@ -88,7 +88,7 @@ test("buildSceneManifest emits valid scene.json that round-trips through parseMa
         frame: 0,
         playing: false,
         physics: null,
-        light: { kind: "directional", color: "#fff2d6", intensity: 1.8 },
+        light: { kind: "directional", color: "#fff2d6", intensity: 1.8, castShadow: true },
       },
       {
         id: "bb",
@@ -129,7 +129,7 @@ test("buildSceneManifest emits valid scene.json that round-trips through parseMa
   assert.ok(parsed.some((m) => m.type === "setMaterial" && m.id === "bust" && m.wrap === 0.3));
   assert.ok(parsed.some((m) => m.type === "setMaterial" && m.id === "splat-relit" && m.relight === true));
   assert.ok(parsed.some((m) => m.type === "addLight" && m.id === "key" && m.position?.[1] === -2));
-  assert.ok(parsed.some((m) => m.type === "addLight" && m.id === "sun" && m.kind === "directional"));
+  assert.ok(parsed.some((m) => m.type === "addLight" && m.id === "sun" && m.kind === "directional" && m.castShadow === true));
   assert.ok(parsed.some((m) => m.type === "setTransform" && m.id === "sun" && m.matrix[6] === -1));
   assert.ok(parsed.some((m) => m.type === "addGroup" && m.id === "bb" && m.members.length === 2));
   assert.ok(parsed.some((m) => m.type === "setPlaying" && m.id === "bb" && m.playing === true));

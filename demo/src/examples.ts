@@ -81,7 +81,7 @@ export interface ExamplesController {
 }
 
 /** Reset scene-level lighting/display settings to defaults before applying an example manifest
- *  so one example's dark/ACES/Studio-off setup doesn't leak into the next. */
+ *  so one example's dark/ACES/shaded setup doesn't leak into the next. */
 const RESET_CONFIG: HostToWebview = {
   type: "configure",
   background: null,
@@ -92,10 +92,10 @@ const RESET_CONFIG: HostToWebview = {
     points: true,
     frustums: true,
     images: true,
-    shaded: true,
+    shaded: false,
     wireframe: false,
-    studio: true,
-    lightMarkers: true,
+    studio: false,
+    lightMarkers: false,
     skybox: false,
   },
   ambient: 0.6,

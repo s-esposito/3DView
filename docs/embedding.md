@@ -6,7 +6,7 @@ This page is the complete reference for that API: every URL parameter, configura
 message and event is listed here (a test fails if one is missing).
 
 - **Base URL:** `https://s-esposito.github.io/3DView/v2/`. The `/v2/` pins the major version:
-  everything below works the same for every 2.x release.
+  everything below works the same for every 2.x release, with one exception: see [Versions](#versions).
 - **API version:** `2.0.0` ships API version `1`. It goes up whenever something is added; see
   [Versions](#versions).
 
@@ -141,6 +141,10 @@ holds messages until then for you.
   release and will break a page at the next major.
 - **Within a major, the API only grows.** New messages, events, fields and parameters may appear;
   none are removed or change meaning.
+- **One exception, in 2.5.0: lighting is off by default.** `show.shaded`, `show.studio` and
+  `show.lightMarkers` used to default to `true`. A page or manifest that shows lit meshes, material
+  splats or lights must now ask for it: `"show": { "shaded": true }`, plus `"studio": true` if it
+  relied on the built-in lights. Values a page already sets are kept, and both work on older 2.x too.
 - **Unknown things are ignored.** The viewer ignores message types and fields it does not know;
   a page should ignore event types and fields it does not know.
 - **Feature-detect with `apiVersion`.** The `ready` event (and the SDK's `viewer.apiVersion`)
@@ -252,7 +256,7 @@ field left out keeps its value; at startup that is the preset's, else the full U
 | `preset` | `"full"` \| `"presentation"` | `"full"` | applied first, then the other fields. `full`: every panel and control, as in VS Code. `presentation`: a showcase: only the Scene panel, no footer; selecting, editing and physics off; grid, axes and box hidden |
 | `theme` | `"light"` \| `"dark"` \| `"dim"` | `"dark"` | the UI's and viewport's colours |
 | `background` | CSS colour \| `null` | `null` | the viewport's background; `null` = the theme's |
-| `show` | `{ grid, axes, box, points, frustums, images, shaded, wireframe, studio, lightMarkers, skybox }`, each boolean | all on but `wireframe` and `skybox` | helpers and display switches |
+| `show` | `{ grid, axes, box, points, frustums, images, shaded, wireframe, studio, lightMarkers, skybox }`, each boolean | the helpers and contents on (`grid`, `axes`, `box`, `points`, `frustums`, `images`); `wireframe` and the lighting switches off (`shaded`, `studio`, `lightMarkers`, `skybox`) | helpers and display switches. Lights, the environment and shadows show only with `shaded` on |
 | `ambient` | number | `0.6` | scene-wide ambient lighting strength (mesh environment intensity & material splat ambient) |
 | `toneMapping` | `"none"` \| `"aces"` | `"none"` | scene-wide tone mapping applied identically to meshes and material splats |
 | `environment` | `"room"` \| `"studio"` \| `"outdoor"` \| `"sunset"` \| `.hdr`/`.exr` URL | `"room"` | procedural IBL preset or equirectangular HDR/EXR environment map (relative URLs in manifests resolve against the manifest URL) |
@@ -363,9 +367,9 @@ and splats whose file carries a material: a PLY that declares `roughness` or `me
 Gaussian, beside its normal `nx ny nz` (in `"splatting"` mode), and optionally a subsurface weight
 `sss` (0 to 1: a warm glow that wraps past the shadow line, as in marble, wax or skin; none on
 metals). Material splats take their file colours as albedo, shaded by their normal, roughness and
-metallic (GGX), per Gaussian and without shadows; the built-in Studio lights (`show.studio`, on by
-default) illuminate meshes and material splats alike, and scene light items add on top. Up to four
-lights shine at once.
+metallic (GGX), per Gaussian; the built-in Studio lights (`show.studio`) illuminate meshes and
+material splats alike, and scene light items add on top. Up to four lights shine at once. Lighting is
+off by default: send `configure` with `"show": { "shaded": true }` for lights to have an effect.
 
 ```json
 { "type": "addLight", "id": "key", "label": "Key", "position": [-0.2, -0.1, -0.5],
@@ -379,6 +383,7 @@ lights shine at once.
 | `rotation` | aimed at scene center (sun) / `[0,0,0]` | Euler XYZ degrees in the scene's frame (for `"directional"` sun lights) |
 | `color` | `"#ffffff"` | any CSS colour |
 | `intensity` | `3` | how much light it casts on the scene's centre, whatever the scene's units |
+| `castShadow` | `false` | whether a `"directional"` light casts shadows: from and onto meshes and splats (plain 3DGS gets them on its baked colours). See-through materials cast none; stray floaters in a capture do cast |
 
 A person adds one from the Scene panel's "+" menu (**Point light** or **Sun light**), edits it in
 its Inspector, rotates a sun light with **R**, and holds **L** to move a point light (or aim a sun
@@ -594,7 +599,7 @@ The reply to `getState`.
 - `camera`: in the [scene's frame](#the-scenes-frame), as `setView` takes it.
 - `physics`: `{ "running": boolean }`, or `null` while no item is in the physics.
 
-`items[]` also carries `light: { color, intensity }` on `"light"` items and `material: { wrap }`
+`items[]` also carries `light: { color, intensity, kind?, castShadow? }` on `"light"` items and `material: { wrap }`
 on lit splat items (API 2). `config` includes `show.studio`, `ambient` and `toneMapping`.
 
 #### `captured`
@@ -648,7 +653,7 @@ or play it yourself one message at a time:
 {
   "sources": [
     { "type": "configure", "id": "look", "theme": "dark", "background": "#000000",
-      "show": { "studio": false }, "ambient": 0.1, "toneMapping": "aces" },
+      "show": { "shaded": true }, "ambient": 0.1, "toneMapping": "aces" },
     { "type": "setView", "id": "view", "position": [0, 0, -1.05], "target": [0, 0, -0.15] },
     { "type": "addAsset", "id": "marble", "label": "Marble",
       "asset": { "uri": "marble.ply", "name": "marble.ply" } },

@@ -13,9 +13,11 @@ export interface LightSettings {
   kind: LightKind;
   color: number;
   intensity: number;
+  /** A directional light only (kept, without effect, on a point light). */
+  castShadow: boolean;
 }
 
-export const DEFAULT_LIGHT: LightSettings = { kind: "point", color: 0xffffff, intensity: 3 };
+export const DEFAULT_LIGHT: LightSettings = { kind: "point", color: 0xffffff, intensity: 3, castShadow: false };
 
 /** `params` over `base`: a CSS colour becomes 0xRRGGBB. */
 export function mergeLight(base: LightSettings, params: LightParams): LightSettings {

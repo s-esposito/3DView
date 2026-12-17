@@ -10,6 +10,7 @@ import { GpuArrays, SplatCollection, SplatRenderer } from "@sparkjsdev/radix";
 import type { AnySplatObject } from "@sparkjsdev/radix";
 import { SplatObject } from "./splats";
 import type { SceneLighting } from "./lighting";
+import { glowLength } from "./shadows";
 
 /** A splat object as Radix holds it: uploaded once, re-uploaded when it changes. */
 interface Uploaded {
@@ -17,6 +18,7 @@ interface Uploaded {
   arrays: GpuArrays;
   version: number;
   relight: boolean;
+  shadowed: boolean;
   refs: number;
 }
 
@@ -27,6 +29,7 @@ export class SplatDrawer {
   private readonly uploaded = new Map<SplatObject, Uploaded>();
   private readonly scratchVisible: SplatObject[] = [];
   private drawn: SplatObject[] = [];
+  private shadows = false;
   private sortLanded?: () => void;
 
   /** `onDirty` fires when a sort lands after the frame it was for (the WebGL2
@@ -98,8 +101,10 @@ export class SplatDrawer {
    * rather than the new splats drawn in the old order (a flicker on every frame).
    * An object that drops out (hidden, removed, an undrawn frame) is forgotten here;
    * Radix releases it — and its GPU arrays with it — once no pending sort needs it.
+   * `shadows`: whether a sun casts any, which plain splats' baked colours then receive.
    */
-  gather(root: THREE.Object3D): void {
+  gather(root: THREE.Object3D, shadows: boolean): void {
+    this.shadows = shadows;
     const visible = this.scratchVisible;
     visible.length = 0;
     root.traverseVisible((object) => {
@@ -121,10 +126,11 @@ export class SplatDrawer {
           known.version = object.version;
         }
         this.mesh.requestSort();
-      } else if (!object.lit && known.relight !== object.relight) {
-        // Rebind plain 3DGS between unlit arrays and packedGenerator without re-uploading GPU buffers.
-        known.record = this.makeRecord(object, known);
+      } else if (!object.lit && (known.relight !== object.relight || known.shadowed !== shadows)) {
+        // Rebind plain 3DGS between its arrays as they are, shadowed and relit, without re-uploading them.
         known.relight = object.relight;
+        known.shadowed = shadows;
+        known.record = this.makeRecord(object, known);
         replaced = true;
       }
     }
@@ -142,6 +148,11 @@ export class SplatDrawer {
     this.mesh.visible = visible.length > 0;
   }
 
+  /** What was last gathered, with the GPU arrays each object is drawn from. */
+  get visible(): ReadonlyMap<SplatObject, GpuArrays> {
+    return new Map(this.drawn.map((object) => [object, this.uploaded.get(object)!.arrays]));
+  }
+
   private upload(object: SplatObject): Uploaded {
     const arrays = GpuArrays.fromData(this.renderer, object.data);
     const uploaded: Uploaded = {
@@ -149,6 +160,7 @@ export class SplatDrawer {
       arrays,
       version: object.version,
       relight: object.relight,
+      shadowed: this.shadows,
       refs: 0,
     };
     uploaded.record = this.makeRecord(object, uploaded);
@@ -166,11 +178,12 @@ export class SplatDrawer {
         }
       },
     };
+    const glow = () => glowLength(object);
     if (object.lit) {
       return SplatCollection.object({
         count: arrays.count,
         generator: this.lighting.generator,
-        data: { splats: arrays, wrap: () => object.wrap },
+        data: { splats: arrays, wrap: () => object.wrap, glow },
         ...placement,
       });
     }
@@ -178,7 +191,15 @@ export class SplatDrawer {
       return SplatCollection.object({
         count: arrays.count,
         generator: this.lighting.packedGenerator,
-        data: { splats: arrays, wrap: () => object.wrap },
+        data: { splats: arrays, wrap: () => object.wrap, glow },
+        ...placement,
+      });
+    }
+    if (uploaded.shadowed) {
+      return SplatCollection.object({
+        count: arrays.count,
+        generator: this.lighting.bakedGenerator,
+        data: { splats: arrays },
         ...placement,
       });
     }

@@ -101,6 +101,9 @@ const SPLAT_MODE_COPY: Record<SplatRenderMode, { label: string; title: string }>
   points: { label: "Points", title: "Each Gaussian's center as a point, fastest (E cycles)" },
 };
 
+/** Where lights are edited while nothing shows them. */
+const UNSHADED_HINT = "Lights have no effect until Shaded is on (Display, Lighting).";
+
 export class ControlPanel {
   /** The panel the rail has open (one at a time; none = the rail alone). Scene to begin with:
    *  its "+" is what a first visit needs. */
@@ -1011,7 +1014,7 @@ export class ControlPanel {
       wrap.append(section("Placement", [gizmo, this.buildTransformEditor(item, s.positionStep, s.rotateLocked, s.scaleLocked)]));
     }
     if (item.light && s.interaction.edit) {
-      wrap.append(this.buildLightSection(item.id, item.light));
+      wrap.append(this.buildLightSection(item.id, item.light, s.shaded));
     }
     if (item.material && s.interaction.edit) {
       const matRows: HTMLElement[] = [];
@@ -1023,6 +1026,9 @@ export class ControlPanel {
           "Shade plain 3DGS against Studio lights, Ambient IBL, and scene lights using each Gaussian's thinnest axis as its normal."
         );
         matRows.push(relightCb);
+        if (item.material.relight && !s.shaded) {
+          matRows.push(hint(UNSHADED_HINT));
+        }
       }
       if (item.material.native || item.material.relight) {
         const wrapSlider = slider(
@@ -1048,7 +1054,7 @@ export class ControlPanel {
   }
 
   /** A light's own parameters (lightLayer.ts); hold L to place/aim it with the pointer. */
-  private buildLightSection(id: string, light: LightSettings): HTMLElement {
+  private buildLightSection(id: string, light: LightSettings, shaded: boolean): HTMLElement {
     const set = (params: LightParams) => this.viewer.setLight(id, params);
     const hex = (n: number) => "#" + n.toString(16).padStart(6, "0");
     const kindOpts: Array<{ value: LightKind; label: string; title: string }> = [
@@ -1067,6 +1073,19 @@ export class ControlPanel {
       info: "Irradiance delivered at the scene center (calibrated to match meshes, ellipsoids, and material splats).",
     });
     const rows: HTMLElement[] = [kindRow, color, intensity];
+    if (light.kind === "directional") {
+      rows.push(
+        checkbox(
+          "Cast shadows",
+          light.castShadow,
+          (castShadow) => set({ castShadow }),
+          "Shadows of this sun, from and onto meshes and splats."
+        )
+      );
+    }
+    if (!shaded) {
+      rows.push(hint(UNSHADED_HINT));
+    }
     if (!isTouchOnly()) {
       rows.push(
         hint(

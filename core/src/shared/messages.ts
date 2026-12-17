@@ -309,8 +309,8 @@ export interface ItemState {
   playing: boolean;
   /** Its physics mode, and the modes it can take; null when it cannot take part. */
   physics: { mode: PhysicsMode; modes: PhysicsMode[] } | null;
-  /** A light item's parameters (`kind`, `color` as "#rrggbb", `intensity`); undefined for anything else. */
-  light?: { kind?: LightKind; color: string; intensity: number };
+  /** A light item's parameters (`kind`, `color` as "#rrggbb", `intensity`, `castShadow`); undefined for anything else. */
+  light?: { kind?: LightKind; color: string; intensity: number; castShadow?: boolean };
   /** A lit or relit splat item's material parameters (`wrap`, optional `relight`); undefined for anything else. */
   material?: { wrap: number; relight?: boolean };
 }
@@ -351,7 +351,7 @@ export type LightKind = "point" | "directional";
 /**
  * A scene light's parameters. Lights shade meshes, splat ellipsoids, and splats whose file
  * carries a material (a PLY with `roughness` or `metallic` per Gaussian, beside its normal
- * `nx ny nz`), their colours taken as albedo. Per Gaussian, without shadows.
+ * `nx ny nz`), their colours taken as albedo, per Gaussian. They show while `show.shaded` is on.
  */
 export interface LightParams {
   /** "point" (default) or "directional" (sun light whose rotation steers parallel rays). */
@@ -361,6 +361,8 @@ export interface LightParams {
   /** How much light it casts on the scene's centre (whatever the scene's units): at 1, a white
    *  surface facing it shows about its albedo before tone mapping. */
   intensity?: number;
+  /** Whether it casts shadows (default false; a directional light only), on meshes and splats alike. */
+  castShadow?: boolean;
 }
 
 /** Per-asset material controls for a material splat or a plain 3DGS item. */
@@ -520,6 +522,7 @@ export interface SavedLight {
   rotation?: [number, number, number];
   color: string;
   intensity: number;
+  castShadow?: boolean;
   visible: boolean;
 }
 
@@ -536,6 +539,7 @@ export function replayLightMessages(lights: readonly SavedLight[]): HostToWebvie
       ...(l.rotation ? { rotation: l.rotation } : {}),
       color: l.color,
       intensity: l.intensity,
+      ...(l.castShadow ? { castShadow: true } : {}),
     });
     if (!l.visible) {
       out.push({ type: "setItemVisible", id: l.id, visible: false });

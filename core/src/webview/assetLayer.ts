@@ -9,7 +9,7 @@
 //
 // Mesh shading: each mesh keeps its loaded material (lit PBR, incl. GLB
 // textures) plus a derived unlit "albedo" material (base-color texture + color,
-// no lighting). The "Shaded" toggle swaps between them; shaded is the default.
+// no lighting). The "Shaded" toggle swaps between them; unlit is the default.
 // Splat ellipsoids are lit meshes too, so they pick this up for free.
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
@@ -94,7 +94,7 @@ export class AssetLayer implements FrameSource {
   // Mirrors of the scene-wide shading state, so a rebuilt splat object comes back
   // in the same state the Viewer last set (its materials are new objects).
   private wireframe = false;
-  private shaded = true;
+  private shaded = false;
   /** Per-asset translucency (diffuse wrap) for lit/relit splats; applied to SplatObject on attach. */
   private _wrap = 0;
   /** Opt-in relighting for plain 3DGS assets (thinnest-axis normal); applied to SplatObject on attach. */

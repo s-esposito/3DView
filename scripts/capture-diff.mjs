@@ -238,7 +238,7 @@ function buildFixtures() {
 const BASE_CONFIG = {
   preset: "presentation",
   theme: "dark",
-  show: { grid: false, axes: false, box: false },
+  show: { grid: false, axes: false, box: false, shaded: true, studio: true }, // lighting is off by default
   ui: { panels: false, footer: false },
 };
 
@@ -297,6 +297,21 @@ function buildScenes(baseUrl) {
         { type: "addAsset", id: "mat-1", label: "material.ply", asset: { uri: `${baseUrl}/fixtures/material.ply`, name: "material.ply" } },
         { type: "setTransform", id: "mesh-1", matrix: [1,0,0,-1.3, 0,1,0,0, 0,0,1,0, 0,0,0,1] },
         { type: "setTransform", id: "mat-1", matrix: [1,0,0,1.3, 0,1,0,0, 0,0,1,0, 0,0,0,1] },
+      ],
+    },
+    // A sun's shadows: a plain and a material splat ball over a mesh floor, the one shading the other.
+    shadows: {
+      waitIds: ["floor-1", "mat-1", "splat-1", "sun-1"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG, show: { ...BASE_CONFIG.show, studio: false }, ambient: 0.4 },
+        { type: "setView", position: [0.5, -2.6, -4.6], target: [0.2, 0.3, 0] },
+        { type: "addLight", id: "sun-1", label: "Sun", kind: "directional", position: [0, 0, 0], rotation: [-35, 75, 0], color: "#fff2d6", intensity: 0.8, castShadow: true },
+        { type: "addAsset", id: "floor-1", label: "floor", asset: { uri: `${baseUrl}/fixtures/lambert-sphere.gltf`, name: "lambert-sphere.gltf" } },
+        { type: "addAsset", id: "mat-1", label: "material.ply", asset: { uri: `${baseUrl}/fixtures/lambert-splat.ply`, name: "lambert-splat.ply" } },
+        { type: "addAsset", id: "splat-1", label: "plain.ply", asset: { uri: `${baseUrl}/fixtures/plain.ply`, name: "plain.ply" } },
+        { type: "setTransform", id: "floor-1", matrix: [2.4,0,0,0.4, 0,0.04,0,1, 0,0,2.4,0, 0,0,0,1] },
+        { type: "setTransform", id: "mat-1", matrix: [0.5,0,0,-0.9, 0,0.5,0,0, 0,0,0.5,0, 0,0,0,1] },
+        { type: "setTransform", id: "splat-1", matrix: [0.5,0,0,0.6, 0,0.5,0,0.35, 0,0,0.5,0.1, 0,0,0,1] },
       ],
     },
     "pair-studio-off": {
