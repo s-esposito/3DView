@@ -10,10 +10,10 @@ An interactive **WebGPU / WebGL2** 3D viewer for **COLMAP reconstructions**, **3
 
 Click any scene below to open it live in the browser (no install required):
 
-| [![Relit Marble Bust](docs/teasers/bust.jpg)](https://s-esposito.github.io/3DView/?example=bust)<br>**[Relit Marble Bust](https://s-esposito.github.io/3DView/?example=bust)** — Material 3DGS (`roughness` + `sss`), ACES, movable warm/cool lights | [![Damaged Helmet (HDRI)](docs/teasers/helmet.jpg)](https://s-esposito.github.io/3DView/?example=helmet)<br>**[Damaged Helmet (HDRI)](https://s-esposito.github.io/3DView/?example=helmet)** — PBR `.glb` mesh, `.hdr` skybox + IBL, Directional Sun light, ACES |
+| [![Relit Marble Bust](docs/teasers/bust.jpg)](https://s-esposito.github.io/3DView/?example=bust)<br>**[Relit Marble Bust](https://s-esposito.github.io/3DView/?example=bust)** — Material 3DGS (`roughness` + `sss`), ACES, movable warm/cool lights, sun shadows | [![Damaged Helmet (HDRI)](docs/teasers/helmet.jpg)](https://s-esposito.github.io/3DView/?example=helmet)<br>**[Damaged Helmet (HDRI)](https://s-esposito.github.io/3DView/?example=helmet)** — PBR `.glb` mesh, `.hdr` skybox + IBL, shadow-casting Sun light, ACES |
 | :---: | :---: |
-| [![Garden (COLMAP)](docs/teasers/garden.jpg)](https://s-esposito.github.io/3DView/?example=garden)<br>**[Garden (COLMAP)](https://s-esposito.github.io/3DView/?example=garden)** — 185 SfM camera frustums, sparse cloud, click-frustum POV | [![Breakable Sloth](docs/teasers/sloth.jpg)](https://s-esposito.github.io/3DView/?example=sloth)<br>**[Breakable Sloth](https://s-esposito.github.io/3DView/?example=sloth)** — Interactive 3DGS physics (Shoot, Blast, Drop) |
-| [![4D Basketball](docs/teasers/basketball.jpg)](https://s-esposito.github.io/3DView/?example=basketball)<br>**[4D Basketball](https://s-esposito.github.io/3DView/?example=basketball)** — Dynamic 4DGS `.spz` sequence with bounce playback & opt-in relighting | |
+| [![Garden (COLMAP)](docs/teasers/garden.jpg)](https://s-esposito.github.io/3DView/?example=garden)<br>**[Garden (COLMAP)](https://s-esposito.github.io/3DView/?example=garden)** — 185 SfM camera frustums, sparse cloud, click-frustum POV | [![Breakable Sloth](docs/teasers/sloth.jpg)](https://s-esposito.github.io/3DView/?example=sloth)<br>**[Breakable Sloth](https://s-esposito.github.io/3DView/?example=sloth)** — Interactive 3DGS physics (Shoot, Blast, Drop) with live shadows |
+| [![4D Basketball](docs/teasers/basketball.jpg)](https://s-esposito.github.io/3DView/?example=basketball)<br>**[4D Basketball](https://s-esposito.github.io/3DView/?example=basketball)** — Dynamic 4DGS `.spz` sequence with bounce playback & moving shadows | |
 
 ---
 
