@@ -15,7 +15,8 @@ const CASTER_LAYER = 1;
 /** The layer of the suns and the primer (see SunShadows.render). */
 const PRIMER_LAYER = 2;
 
-const param = new URLSearchParams(globalThis.location?.search ?? "").get("shadows");
+const query = new URLSearchParams(globalThis.location?.search ?? "");
+const param = query.get("shadows");
 /** `?shadows=0` keeps shadows off but installs the probe, for a baseline. */
 export const SHADOW_SPIKE = param !== null;
 
@@ -167,8 +168,11 @@ export async function probeFrames(renderer: WebGPURenderer, draw: () => void, fr
   };
 }
 
-/** Opacity a ray must meet in one Gaussian for it to stop the light (S4 tunes it). */
-const CASTER_OPACITY = 0.3;
+/** Where a disc ends: the opacity below which a Gaussian stops no light. Higher, captures made of
+ *  many faint Gaussians get holes in their shadow (0.3 did); lower, discs outgrow RECEIVER_LIFT
+ *  and shade their own neighbours (0.02 did). Keeping texels by chance, so that faint ones add up
+ *  as on screen, was tried: it speckles. */
+const CASTER_OPACITY = Number(query.get("cut") ?? 0.1);
 /** Quads per instance: instancing a lone quad is slow on many GPUs. */
 const BATCH = 128;
 
@@ -265,7 +269,7 @@ export class SplatCaster {
 
 /** How far a Gaussian's centre is lifted along its normal before it is looked up, in units of its
  *  largest scale: its neighbours' discs stand off the surface by about that much. */
-const RECEIVER_LIFT = 1;
+const RECEIVER_LIFT = Number(query.get("lift") ?? 1);
 
 /** One light slot's shadow map as the splat shading reads it, at each Gaussian's centre. */
 export class SplatReceiver {

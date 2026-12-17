@@ -121,10 +121,10 @@ function scenes(baseUrl) {
 /** The public demos (demo/src/examples.ts), their own lights replaced by one sun. */
 const BUCKET = "https://storage.googleapis.com/3dview-examples-public";
 const DEMOS = {
-  bust: { sun: [35, -147, 0] },
+  bust: { sun: [-40, 40, 0] },
   helmet: { sun: [35, 215, 0] },
   sloth: { sun: [-50, 35, 0], floor: 0 },
-  basketball: { sun: [-50, 35, 0], relight: true },
+  basketball: { sun: [-50, 35, 0], floor: 0.03, relight: true },
 };
 async function demoScene(name, baseUrl) {
   const { sun, floor, relight } = DEMOS[name];
@@ -137,13 +137,14 @@ async function demoScene(name, baseUrl) {
   messages.unshift({ type: "configure", preset: "presentation", ui: { panels: false, footer: false } });
   messages.push({ type: "configure", show: { studio: false, grid: false, lightMarkers: false }, ambient: 0.4 });
   messages.push({ type: "addLight", id: "sun", label: "Sun", kind: "directional", position: [0, 0, 0], rotation: sun, intensity: 2 });
-  if (relight) messages.push({ type: "setMaterial", id: ids[0], relight: true });
+  // A sequence joins the scene once fetched, and ignores what is sent before.
+  const after = relight ? [{ type: "setMaterial", id: ids[0], relight: true }] : [];
   if (floor !== undefined) {
     ids.push("floor");
     messages.push({ type: "addAsset", id: "floor", label: "floor", asset: { uri: `${baseUrl}/fixtures/floor.gltf`, name: "floor.gltf" } });
     messages.push({ type: "setTransform", id: "floor", matrix: [1, 0, 0, 0, 0, 1, 0, floor - 1, 0, 0, 1, 0, 0, 0, 0, 1] });
   }
-  return { ids, messages };
+  return { ids, messages, after };
 }
 
 /** Runs in the page: the scene in an iframe, resolved once its items are loaded. */
@@ -178,7 +179,7 @@ const CAPTURE = `new Promise((resolve, reject) => {
 
 const quantile = (xs, q) => xs.toSorted((a, b) => a - b)[Math.floor(xs.length * q)];
 
-const opts = { gpu: "webgpu,webgpu-gl", only: "mesh,ellipsoids,material,plain", count: "1000000", sizes: "2048", frames: "300", out: path.join(os.tmpdir(), "3dview-shadow-probe") };
+const opts = { gpu: "webgpu,webgpu-gl", only: "mesh,ellipsoids,material,plain", count: "1000000", sizes: "2048", frames: "300", query: "", out: path.join(os.tmpdir(), "3dview-shadow-probe") };
 for (let i = 2; i < process.argv.length; i += 2) {
   const key = process.argv[i].replace(/^--/, "");
   if (!(key in opts)) throw new Error(`Unknown option: ${process.argv[i]}`);
@@ -218,8 +219,9 @@ try {
       await chrome.send("Page.navigate", { url: `${baseUrl}/harness.html` });
       await new Promise((r) => setTimeout(r, 300));
       for (const name of only) {
-        const { ids, messages, steps } = name in DEMOS ? await demoScene(name, baseUrl) : scenes(baseUrl)[name];
-        await evaluate(`(${LOAD})(${JSON.stringify(`${baseUrl}/embed.html?gpu=${gpu}&shadows=0`)}, ${JSON.stringify(messages)}, ${JSON.stringify(ids)})`);
+        const { ids, messages, steps, after = [] } = name in DEMOS ? await demoScene(name, baseUrl) : scenes(baseUrl)[name];
+        await evaluate(`(${LOAD})(${JSON.stringify(`${baseUrl}/embed.html?gpu=${gpu}&shadows=0&${opts.query}`)}, ${JSON.stringify(messages)}, ${JSON.stringify(ids)})`);
+        for (const m of after) await evaluate(`document.querySelector("iframe").contentWindow.postMessage(${JSON.stringify(m)}, "*")`);
         if (steps) {
           await evaluate(`document.querySelector("iframe").contentWindow.__shadowProbe("live", 2048, 1)`);
           for (const [step, message] of Object.entries(steps)) {
