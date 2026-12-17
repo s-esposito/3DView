@@ -147,8 +147,29 @@ test("environments are saved as items, the one in use last or said so", () => {
   const b = { type: "addEnvironment", id: "b", label: "b", source: "https://x.org/b.hdr", rotation: 120 };
   assert.deepEqual(saved(env("a", "sunset", false), env("b", "https://x.org/b.hdr", true)), [a, b]);
   assert.deepEqual(saved(env("a", "sunset", true), env("b", "https://x.org/b.hdr", false)),
-    [a, b, { type: "setItemVisible", id: "a", visible: true }]);
+    [a, b, { type: "setItemVisible", id: "b", visible: false }, { type: "setItemPanes", id: "a", panes: [1, 2, 3, 4] }]);
   assert.deepEqual(saved(env("a", "sunset", false)), [a, { type: "setItemVisible", id: "a", visible: false }]);
+});
+
+test("the panes of a split are saved, and the environment of each", () => {
+  const item = (id: string, over: Partial<ViewerSnapshot["items"][number]>): ViewerSnapshot["items"][number] => ({
+    id, label: id, type: "environment", visible: true, panes: [1, 2, 3, 4], matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+    bounds: null, frameCount: 0, frame: 0, playing: false, physics: null, environment: { source: "sunset", rotation: 0 }, ...over,
+  });
+  const saved = (...items: ViewerSnapshot["items"]) => {
+    const { sources } = buildSceneManifest(baseSnapshot({ config: { ...baseSnapshot().config, split: 2 }, items }));
+    assert.deepEqual(sources.find((m) => m.type === "configure" && m.split === 2) === undefined, false);
+    parseManifest({ version: 2, sources }, "https://example.org/scene.json"); // allowed
+    return sources.filter((m) => m.type === "setItemPanes" || m.type === "setItemVisible");
+  };
+  const panes = (id: string, list: number[]) => ({ type: "setItemPanes", id, panes: list });
+  const shown = (id: string, visible: boolean) => ({ type: "setItemVisible", id, visible });
+  assert.deepEqual(saved(item("mug", { type: "mesh", environment: undefined, panes: [2] })), [panes("mug", [2])]);
+  assert.deepEqual(saved(item("a", { panes: [1] }), item("b", { panes: [2, 3, 4] })), [panes("a", [1]), panes("b", [2, 3, 4])]);
+  // The last one added is in use until something says otherwise: pane 2 has the Room.
+  assert.deepEqual(saved(item("a", { panes: [1] }), item("b", { visible: false })), [shown("b", false), panes("a", [1])]);
+  assert.deepEqual(saved(item("a", {}), item("b", { visible: false, panes: [2] })), [panes("b", [2]), shown("b", false), panes("a", [1, 2, 3, 4])]);
+  assert.deepEqual(saved(item("a", { visible: false, panes: [2] }), item("b", {})), [panes("a", [2]), shown("a", false), panes("b", [1, 2, 3, 4])]);
 });
 
 test("a COLMAP model fetched from URLs is asked for again as it was", () => {

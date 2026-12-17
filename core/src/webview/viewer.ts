@@ -46,7 +46,9 @@ import {
 } from "./sceneLayer";
 import { AssetLayer, loadSplatCloud } from "./assetLayer";
 import { TemporalLayer } from "./temporalLayer";
-import { SplatDrawer } from "./splatDrawer";
+import { SplatDrawer, splatsIn } from "./splatDrawer";
+import { ALL_PANES, layout, paneNumbers, paneSet, type PaneSet } from "./split";
+import { PaneEnvironments, SKY_BLUR } from "./paneEnvironments";
 import { fetchBytesWithProgress, type ProgressUpdate } from "./loadingTracker";
 import { MAX_LIGHTS, SceneLighting, threeToneMapping } from "./lighting";
 import { DEFAULT_LIGHT, LightLayer, mergeLight, type LightSettings } from "./lightLayer";
@@ -78,6 +80,8 @@ import { CONFIG_DEFAULTS } from "../shared/configDefaults";
 // Cap render resolution: above this, HiDPI fill/memory cost (∝ ratio²) isn't
 // worth the marginal sharpness for point clouds. Never below 1.
 const MAX_PIXEL_RATIO = 1.5;
+/** Between the panes of a split view, in CSS pixels. */
+const PANE_GAP = 2;
 
 /** Scene-wide toggles the control panel exposes (the configuration's `show`). */
 export type GlobalToggle = ShowName;
@@ -361,7 +365,6 @@ export class Viewer {
   private readonly scratchLo = new THREE.Vector3();
   private readonly scratchHi = new THREE.Vector3();
   private readonly scratchCenter = new THREE.Vector3();
-  private readonly scratchLights: LightLayer[] = [];
   private bounds: Bounds = { min: [-1, -1, -1], max: [1, 1, 1] };
   /** The host's starting viewpoint (see SetViewMsg), in the scene's own frame;
    *  null fits the camera to the scene's bounds instead. */
@@ -385,6 +388,12 @@ export class Viewer {
   /** The environment lighting the scene, and the built-in one it has with none in use. */
   private bakedEnv: BakedEnvironment | null = null;
   private room?: BakedEnvironment;
+  /** How many panes the view is split into (1: no split), and the panes each item is in, by its id;
+   *  one never changed is not in it: it is in all of them. Kept while there are fewer panes. */
+  private split: number = CONFIG_DEFAULTS.split;
+  private readonly panes = new Map<string, PaneSet>();
+  /** While the panes have different environments. */
+  private paneEnvironments?: PaneEnvironments;
   private splatMode: SplatRenderMode = "splatting";
   /** How each item is drawn, by its id; one never changed is not in it. */
   private readonly looks = new Map<string, Appearance>();
@@ -1573,11 +1582,68 @@ export class Viewer {
     this.onChange?.();
   }
 
+  /** Split the view into `count` panes of one camera, each showing the items in it; 1 is no split. */
+  setSplit(count: number, record = true): void {
+    const before = this.split;
+    if (count === before) return;
+    this.split = count;
+    this.fitAspect();
+    this.applyEnvironment(); // the first pane's may be another
+    if (record) {
+      this.history.push({
+        label: "Split view",
+        undo: () => this.setSplit(before, false),
+        redo: () => this.setSplit(count, false),
+      });
+    }
+    this.onChange?.();
+  }
+
+  /** The panes an item is in, by number (1 to 4); they count while the view is split that far. An
+   *  environment replaces the one each of them has. */
+  setItemPanes(id: string, numbers: readonly number[], record = true): void {
+    const layer = this.byId.get(id);
+    if (!layer) return;
+    const before = this.panesOf(id);
+    const panes = paneSet(numbers);
+    if (layer instanceof EnvironmentLayer) {
+      if (panes !== (layer.visible ? before : 0)) this.useEnvironment(layer, panes, record);
+      return;
+    }
+    if (panes === before) return;
+    this.panes.set(id, panes);
+    if (record) {
+      this.history.push({
+        label: `Panes of ${layer.label}`,
+        undo: () => this.setItemPanes(id, paneNumbers(before), false),
+        redo: () => this.setItemPanes(id, paneNumbers(panes), false),
+      });
+    }
+    this.requestRender();
+    this.onChange?.();
+  }
+
+  private panesOf(id: string): PaneSet {
+    return this.panes.get(id) ?? ALL_PANES;
+  }
+
+  /** How many panes are drawn: a video is of the whole scene. */
+  private get paneCount(): number {
+    return this.videoRender ? 1 : this.split;
+  }
+
+  /** Whether a pane (0-based) shows an item, if it is shown at all: without a split, every one. */
+  private inPane(layer: SceneLayer, pane: number): boolean {
+    return this.paneCount === 1 || (this.panesOf(layer.id) & (1 << pane)) !== 0;
+  }
+
   setItemVisible(id: string, visible: boolean, record = true): void {
     const layer = this.byId.get(id);
     if (!layer) return;
     if (layer instanceof EnvironmentLayer) {
-      if (visible !== layer.visible) this.useEnvironment(visible ? id : null, record);
+      // Without a split there is one view to light, whichever panes the others are kept for.
+      const panes = visible ? this.panesOf(id) : 0;
+      if (visible !== layer.visible) this.useEnvironment(layer, panes, record, this.split === 1 ? ALL_PANES : panes);
       return;
     }
     const prev = layer.visible;
@@ -1783,6 +1849,7 @@ export class Viewer {
     this.byId.delete(id);
     if (layer instanceof EnvironmentLayer) this.applyEnvironment();
     this.looks.delete(id);
+    this.panes.delete(id);
     this.measuredFrustums.delete(id);
     this.syncSplats(); // that may have been the scene's last splat
     this.recomputeBounds();
@@ -2017,7 +2084,7 @@ export class Viewer {
   private applyBackground(): void {
     if (this.showSkybox && this.bakedEnv) {
       this.scene.background = this.bakedEnv.background;
-      this.scene.backgroundBlurriness = this.bakedEnv.isPmremBackground ? 0.08 : 0;
+      this.scene.backgroundBlurriness = this.bakedEnv.isPmremBackground ? SKY_BLUR : 0;
     } else {
       this.scene.background = this.background ?? themeColor("--vscode-editor-background", 0x1e1e1e);
       this.scene.backgroundBlurriness = 0;
@@ -2028,27 +2095,37 @@ export class Viewer {
     return this.layers.filter((l): l is EnvironmentLayer => l instanceof EnvironmentLayer);
   }
 
-  private environmentInUse(): EnvironmentLayer | undefined {
-    return this.environmentLayers().find((l) => l.visible);
+  /** The environment in use in a pane, the first one's unless told otherwise. */
+  private environmentInUse(pane = 0): EnvironmentLayer | undefined {
+    const used = this.environmentLayers().filter((l) => l.visible);
+    return used.find((l) => this.panesOf(l.id) & (1 << pane)) ?? (this.split === 1 ? used[0] : undefined);
   }
 
-  /** Light the scene with the environment in use: the built-in Room with none, or until its file
-   *  is there. */
+  /** An environment's maps: the built-in Room's for none, or until its file is there. */
+  private bakedOf(layer: EnvironmentLayer | undefined): BakedEnvironment {
+    if (layer && !layer.baked && isEnvironmentPreset(layer.settings.source)) {
+      layer.baked = bakeEnvironment(this.renderer!, layer.settings.source);
+    }
+    return layer?.baked ?? (this.room ??= bakeEnvironment(this.renderer!, "room"));
+  }
+
+  /** Light the scene with the environment in use. */
   private applyEnvironment(): void {
     if (!this.renderer) return; // initRenderer does it
     const layer = this.environmentInUse();
-    if (layer && !layer.baked && isEnvironmentPreset(layer.settings.source)) {
-      layer.baked = bakeEnvironment(this.renderer, layer.settings.source);
-    }
-    this.bakedEnv = layer?.baked ?? (this.room ??= bakeEnvironment(this.renderer, "room"));
+    this.bakedEnv = this.bakedOf(layer);
     this.scene.environment = this.bakedEnv.envMap;
-    this.lighting.setEnvironment(this.bakedEnv.envMap);
+    this.turnEnvironment(this.bakedEnv, layer);
+    this.applyBackground();
+    this.requestRender();
+  }
+
+  private turnEnvironment({ envMap }: BakedEnvironment, layer: EnvironmentLayer | undefined): void {
     const turn = THREE.MathUtils.degToRad(layer?.settings.rotation ?? 0);
     this.scene.environmentRotation.set(0, turn, 0);
     this.scene.backgroundRotation.set(0, turn, 0);
+    this.lighting.setEnvironment(envMap);
     this.lighting.setEnvironmentRotation(turn);
-    this.applyBackground();
-    this.requestRender();
   }
 
   /** Add an environment map as a scene item (environmentLayer.ts) and put it in use. */
@@ -2102,20 +2179,36 @@ export class Viewer {
     else this.addEnvironment(params);
   }
 
-  /** Put an environment in use, in place of the one that is; null: none, so the built-in Room. */
-  private useEnvironment(id: string | null, record: boolean): void {
-    const before = this.environmentInUse()?.id ?? null;
-    if (id === before) return;
-    this.environmentLayers().forEach((l) => l.setVisible(l.id === id));
-    this.applyEnvironment();
-    if (record) {
-      this.history.push({
-        label: `${id ? "Show" : "Hide"} ${this.byId.get(id ?? before!)!.label}`,
-        undo: () => this.useEnvironment(before, false),
-        redo: () => this.useEnvironment(id, false),
-      });
+  /** Put an environment in use in `panes`; in each of `taken` it replaces the one there. One replaced
+   *  everywhere, or given no pane, is out of use, and keeps its panes for when it is back. */
+  private useEnvironment(layer: EnvironmentLayer, panes: PaneSet, record: boolean, taken = panes): void {
+    const undo = this.keepEnvironments();
+    const label = `${!panes ? "Hide" : layer.visible ? "Panes of" : "Show"} ${layer.label}`;
+    for (const other of this.environmentLayers()) {
+      if (other === layer || !other.visible) continue;
+      const left = this.panesOf(other.id) & ~taken;
+      if (left) this.panes.set(other.id, left);
+      else other.setVisible(false);
     }
+    if (panes) this.panes.set(layer.id, panes);
+    layer.setVisible(panes !== 0);
+    this.applyEnvironment();
+    if (record) this.history.push({ label, undo, redo: this.keepEnvironments() });
     this.onChange?.();
+  }
+
+  /** Where each environment is in use now, to go back to. */
+  private keepEnvironments(): () => void {
+    const kept = new Map(this.environmentLayers().map((l) => [l.id, { visible: l.visible, panes: this.panesOf(l.id) }]));
+    return () => {
+      for (const l of this.environmentLayers()) {
+        const was = kept.get(l.id);
+        l.setVisible(was?.visible ?? false);
+        if (was) this.panes.set(l.id, was.panes);
+      }
+      this.applyEnvironment();
+      this.onChange?.();
+    };
   }
 
   /** Load what an environment's source names. What it had stays until then, and for good if this
@@ -2186,6 +2279,7 @@ export class Viewer {
     if (c.ambient !== undefined) this.setAmbient(c.ambient);
     if (c.toneMapping !== undefined) this.setToneMapping(c.toneMapping);
     if (c.environment !== undefined || c.envRotation !== undefined) this.configureEnvironment(c.environment, c.envRotation);
+    whenNumber("split", c.split, (n) => this.setSplit(Math.round(n), false));
     if (c.upright !== undefined) this.setOrientation(c.upright ? "upright" : "raw");
     if (c.splatMode) this.setSplatMode(c.splatMode);
     if (c.playbackFps !== undefined) this.setPlaybackFps(c.playbackFps);
@@ -2224,7 +2318,7 @@ export class Viewer {
     if (layer && room && layer.id === "environment") this.removeItem(layer.id);
     else if (layer) this.setEnvironment(layer.id, next, false);
     else if (!room && this.byId.has("environment")) {
-      this.useEnvironment("environment", false);
+      this.setItemVisible("environment", true, false);
       this.setEnvironment("environment", next, false);
     } else if (!room) this.addEnvironment({ id: "environment", ...next });
   }
@@ -2446,17 +2540,6 @@ export class Viewer {
     return { center: this.scratchCenter, radius: Math.max(this.scratchLo.distanceTo(this.scratchHi) / 2, 1e-9) };
   }
 
-  /** Sync light markers, three.js PointLights, and the splat shader uniforms (lighting.ts). */
-  private updateLights(live: boolean): void {
-    const lights = this.scratchLights;
-    lights.length = 0;
-    for (const l of this.layers) {
-      if (l instanceof LightLayer) lights.push(l);
-    }
-    const { center } = this.sceneSphere();
-    this.lighting.update(lights, center, live && this.lightMarkers);
-  }
-
   /** Current scene lights in replayable form (for hosts with syncsLights, e.g. VS Code). */
   savedLights(): SavedLight[] {
     return this.lightLayers().map((l) => ({
@@ -2491,6 +2574,7 @@ export class Viewer {
           label: l.label,
           type: itemType(l),
           visible: l.visible,
+          panes: paneNumbers(this.panesOf(l.id)),
           matrix: l.object.matrix.clone().transpose().toArray(),
           bounds,
           frameCount: temporal ? l.frameCount : 0,
@@ -2532,6 +2616,7 @@ export class Viewer {
         toneMapping: this.lighting.toneMapping,
         environment: environment?.source ?? "room",
         envRotation: environment?.rotation ?? 0,
+        split: this.split,
         upright: this.orientation === "upright",
         splatMode: this.splatMode,
         playbackFps: this.playbackFps,
@@ -2995,7 +3080,7 @@ export class Viewer {
       this.scene.background = null;
       renderer.setClearColor(0x000000, 0);
     }
-    const points = this.adaptPoints(scale);
+    const points = this.adaptPoints(scale, layout(this.split, w, h, PANE_GAP * scale)[0].height);
     points.fit(this.camera.fov);
     this.draw(this.activeCamera);
     points.restore();
@@ -3069,7 +3154,7 @@ export class Viewer {
     const frustumsShown = frustums.map((o) => o.visible);
     const prevRatio = renderer.getPixelRatio();
     const render = (this.videoRender = { cancelled: false });
-    const points = this.adaptPoints(h / window.innerHeight);
+    const points = this.adaptPoints(h / window.innerHeight, h);
     frustums.forEach((o) => (o.visible = false));
     renderer.setPixelRatio(1);
     renderer.setSize(w, h, false);
@@ -3114,7 +3199,7 @@ export class Viewer {
    * a camera's FOV; `restore` puts the live materials back. A no-op when adaptive
    * sizing is off.
    */
-  private adaptPoints(renderScale: number): { fit(fov: number): void; restore(): void } {
+  private adaptPoints(renderScale: number, height: number): { fit(fov: number): void; restore(): void } {
     const swapped: { fit(fov: number): void; restore(): void }[] = [];
     if (this.adaptivePointSize) {
       this.root.updateMatrixWorld(true);
@@ -3130,7 +3215,7 @@ export class Viewer {
         const adaptive = object.adapt(spacing * object.matrixWorld.getMaxScaleOnAxis());
         const minPx = object.pointSize * renderScale;
         // Cap: a point at the lens at most 1/20 of the frame height.
-        const maxPx = Math.max(minPx, (window.innerHeight * renderScale) / 20);
+        const maxPx = Math.max(minPx, height / 20);
         swapped.push({ fit: (fov) => adaptive.fit(fov, minPx, maxPx), restore: adaptive.restore });
       });
     }
@@ -3140,20 +3225,75 @@ export class Viewer {
     };
   }
 
-  /** Render `camera`'s view, handing the splat renderer what the scene shows first. */
+  /** Render `camera`'s view, in each pane of a split. */
   private draw(camera: THREE.Camera, live = false): void {
-    this.gizmo.getHelper().visible = live && this.gizmo.object !== undefined; // never in a capture
-    this.updateLights(live);
-    const lights = this.scratchLights;
+    const renderer = this.renderer!;
+    const count = this.paneCount;
+    const panes = [...Array(count).keys()];
+    const enter = (pane: number) => {
+      // But a light: in another pane, it is there at no strength (SceneLighting.update).
+      for (const l of this.layers) if (l.kind !== "light") l.object.visible = l.visible && this.inPane(l, pane);
+    };
+    const lights = this.lightLayers();
     // Unlit, nothing has a shadow.
-    const casting = this.shaded ? lights.filter((l) => l.settings.castShadow && l.directionalLight.visible) : [];
-    this.splats?.gather(this.root, casting.length > 0);
-    if (casting.length > 0) this.shadows ??= new SunShadows(this.scene);
-    if (this.shadows) {
-      this.shadows.update(this.renderer!, this.root, lights, casting, this.splats?.visible ?? new Map());
-      this.lighting.bindShadows(lights);
+    const casts = (l: LightLayer) => this.shaded && l.visible && l.settings.castShadow && l.settings.kind === "directional";
+    const casting = lights.some(casts);
+
+    const environments = panes.map((pane) => this.environmentInUse(pane));
+    const mixed = this.mixEnvironments(environments);
+    const maps = mixed ? environments.map((e) => this.bakedOf(e)) : [];
+    const splats = this.splats; // what every pane shows first: they share the GPU arrays
+    splats?.gather(panes.map((pane) => (enter(pane), splatsIn(this.root))), casting);
+    if (casting) this.shadows ??= new SunShadows(this.scene);
+    const { center } = this.sceneSphere();
+    const { x: width, y: height } = renderer.getSize(new THREE.Vector2());
+    const rects = layout(count, width, height, (PANE_GAP * width) / window.innerWidth);
+    const selected = this.byId.get(this.selectedId ?? "");
+
+    for (const pane of panes) {
+      if (count > 1) {
+        const r = rects[pane];
+        renderer.setScissorTest(true);
+        renderer.setViewport(r.x, r.y, r.width, r.height);
+        renderer.setScissor(r.x, r.y, r.width, r.height);
+        enter(pane);
+      }
+      if (mixed) {
+        this.paneEnvironments!.show(maps[pane]);
+        this.turnEnvironment(maps[pane], environments[pane]);
+      }
+      // Never in a capture.
+      this.gizmo.getHelper().visible = live && this.gizmo.object !== undefined && !!selected && this.inPane(selected, pane);
+      const here = lights.filter((l) => this.inPane(l, pane));
+      this.lighting.update(lights, center, live && this.lightMarkers, (l) => here.includes(l));
+      splats?.show(pane);
+      if (this.shadows) {
+        const suns = here.filter((l) => casts(l) && l.directionalLight.visible);
+        this.shadows.update(renderer, this.root, lights, suns, splats?.visible ?? new Map(), (o) => splats?.holds(o) ?? false);
+        this.lighting.bindShadows(here);
+      }
+      renderer.render(this.scene, camera);
     }
-    this.renderer!.render(this.scene, camera);
+    if (count > 1) {
+      for (const l of this.layers) l.object.visible = l.visible;
+      renderer.setScissorTest(false);
+      renderer.setViewport(0, 0, width, height);
+    }
+  }
+
+  /** Ready the scene for panes under `environments`; whether they differ. */
+  private mixEnvironments(environments: (EnvironmentLayer | undefined)[]): boolean {
+    const mixed = environments.some((e) => e !== environments[0]);
+    if (mixed) {
+      this.paneEnvironments ??= new PaneEnvironments(this.bakedEnv!);
+      // A transparent capture has no backdrop.
+      this.paneEnvironments.bind(this.scene, this.root, this.showSkybox && this.scene.background !== null);
+    } else if (this.paneEnvironments) {
+      this.paneEnvironments.release(this.scene);
+      this.paneEnvironments = undefined;
+      this.turnEnvironment(this.bakedEnv!, environments[0]);
+    }
+    return mixed;
   }
 
   /**
@@ -3174,12 +3314,18 @@ export class Viewer {
     if (this.videoRender) {
       return; // the drawing buffer is the video's size; renderCameraPath restores it after
     }
-    const aspect = window.innerWidth / Math.max(window.innerHeight, 1);
-    this.camera.aspect = aspect;
-    this.camera.updateProjectionMatrix();
-    resizeOrthoCamera(this.orthoCamera, aspect);
+    this.fitAspect();
     this.renderer?.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
     this.renderer?.setSize(window.innerWidth, window.innerHeight);
+    this.requestRender();
+  }
+
+  /** Give the cameras the shape of a pane: of the whole view, without a split. */
+  private fitAspect(): void {
+    const [pane] = layout(this.split, window.innerWidth, Math.max(window.innerHeight, 1), PANE_GAP);
+    this.camera.aspect = pane.width / pane.height;
+    this.camera.updateProjectionMatrix();
+    resizeOrthoCamera(this.orthoCamera, this.camera.aspect);
     this.requestRender();
   }
 

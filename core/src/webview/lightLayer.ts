@@ -5,6 +5,7 @@
 // local +Z showing the travel direction for directional/sun lights). Hidden in captures or
 // when `show.lightMarkers` is off.
 import * as THREE from "three";
+import { renderGroup, uniform } from "three/tsl";
 import type { Bounds, LightKind, LightParams } from "../shared/messages";
 import type { AssetOptions, SceneLayer } from "./sceneLayer";
 
@@ -77,6 +78,13 @@ export class LightLayer implements SceneLayer {
     this.directionalTarget.position.set(0, 0, 1);
     this.directionalLight.target = this.directionalTarget;
     this.directionalLight.visible = false;
+    // three's own colour uniform is brought up to date once per browser frame, so it would give every
+    // pane of a split view the first one's: this one is, every render.
+    for (const light of [this.pointLight, this.directionalLight] as (THREE.Light & { colorNode?: unknown })[]) {
+      light.colorNode = uniform(new THREE.Color())
+        .setGroup(renderGroup)
+        .onRenderUpdate((_frame, { value }) => void value.copy(light.color).multiplyScalar(light.intensity));
+    }
 
     this.object.add(this.markerGroup, this.pointLight, this.directionalLight, this.directionalTarget);
     this.set({});

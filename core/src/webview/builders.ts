@@ -108,10 +108,10 @@ export function buildPlyPoints(
   return new PointCloud(geometry, hasColor ? null : fallbackColor);
 }
 
-/** Half the drawing buffer's height in px: what turns a world size at a depth into
+/** Half the viewport's height in px (a pane's, of a split view): what turns a world size at a depth into
  *  pixels (three keeps one like it for attenuated points, but doesn't export it). */
 const halfHeight = uniform(1).onRenderUpdate(function ({ renderer }) {
-  return 0.5 * renderer!.getSize(new THREE.Vector2()).y;
+  return 0.5 * renderer!.getViewport(new THREE.Vector4()).w;
 });
 
 /**

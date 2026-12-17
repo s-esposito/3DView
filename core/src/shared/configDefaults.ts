@@ -4,6 +4,7 @@
 import type { AppearanceParams, VideoOptions, ViewerConfig } from "./messages";
 
 export const CONFIG_DEFAULTS = {
+  split: 1,
   adaptivePointSize: true,
   camera: { fov: 60, roll: 0, projection: "perspective" as const },
   physics: { gravity: 9.81, unit: 1, floor: true, speed: 1, follow: true },

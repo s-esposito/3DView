@@ -1,10 +1,10 @@
 // Pure serializer turning a ViewerSnapshot (+ per-item source hints) into a
 // replayable `scene.json` manifest (parseManifest-compatible, embed.html?manifest=...).
 import type {
-  AddAssetMsg, AddGroupMsg, AddItem, ColmapModelRef, HostToWebview, LoadColmapMsg, SceneManifest, ViewerSnapshot,
+  AddAssetMsg, AddGroupMsg, AddItem, ColmapModelRef, HostToWebview, ItemState, LoadColmapMsg, SceneManifest, ViewerSnapshot,
 } from "./messages";
 import { APPEARANCE_DEFAULTS, CONFIG_DEFAULTS, PHYSICS_DEFAULTS } from "./configDefaults";
-import { isEnvironmentPreset } from "./messages";
+import { isEnvironmentPreset, MAX_PANES } from "./messages";
 import { parseManifest } from "../embed/items";
 
 const basename = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? "";
@@ -162,7 +162,13 @@ export function buildSceneManifest(
     target: roundVec3(snapshot.camera.target),
   });
 
+  /** What places the items in the panes of a split, once all are added. */
+  const after: HostToWebview[] = [];
+  const placed = (item: ItemState) => item.panes !== undefined && item.panes.length < MAX_PANES;
   for (const item of snapshot.items) {
+    if (item.type !== "environment" && placed(item)) {
+      after.push({ type: "setItemPanes", id: item.id, panes: item.panes! });
+    }
     const meta = sourcesById.get(item.id);
     if (item.type === "light" && item.light) {
       const isDir = item.light.kind === "directional";
@@ -277,13 +283,18 @@ export function buildSceneManifest(
     }
   }
 
-  // Each one added was put in use in its turn: say which one is, or that none is.
+  // Each environment added was put in use, everywhere, in its turn: say which ones are, and where.
   const environments = snapshot.items.filter((i) => i.type === "environment");
-  const inUse = environments.find((i) => i.visible);
   const last = environments[environments.length - 1];
-  if (last && inUse !== last) {
-    out.push({ type: "setItemVisible", id: (inUse ?? last).id, visible: inUse !== undefined });
+  if (environments.some((i) => placed(i) || i.visible !== (i === last))) {
+    const inPanes = (i: ItemState) => after.push({ type: "setItemPanes", id: i.id, panes: i.panes ?? [1, 2, 3, 4] });
+    for (const item of environments.filter((i) => !i.visible && (placed(i) || i === last))) {
+      if (placed(item)) inPanes(item);
+      after.push({ type: "setItemVisible", id: item.id, visible: false });
+    }
+    environments.filter((i) => i.visible).forEach(inPanes); // last: each takes its panes back
   }
+  out.push(...after);
 
   if (snapshot.physics?.running) {
     out.push({ type: "physics", action: "play" });

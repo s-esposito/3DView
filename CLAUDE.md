@@ -215,6 +215,10 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          strays). Anything new that changes a silhouette without changing a
                          matrix, geometry or SplatObject.version must be `note`d there. Never
                          set light.castShadow back to false: off is shadow.intensity 0
+    split.ts             the split view's pure part: pane sets (bits; numbers 1-4 in the API),
+                         layout() (pane rectangles) and paneAt()
+    paneEnvironments.ts  panes under different environments: one shared PMREM node on every lit
+                         material (and the backdrop), its texture swapped per pane
     environmentLayer.ts  EnvironmentLayer (SceneLayer): an environment map as a scene item
                          ("environment"): source (preset or .hdr/.exr URL; a dropped or picked
                          file is a blob: URL + `name`, never revoked so undo can load it again),
@@ -343,7 +347,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          math), splats.test.ts (3DGS render-mode geometry + material/
                          sss decode), lights.test.ts (light param merge + defaults),
                          tracks.test.ts (NumPy reader + track polylines),
-                         naming.test.ts, uriList.test.ts, temporal.test.ts,
+                         split.test.ts, naming.test.ts, uriList.test.ts, temporal.test.ts,
                          cameraPath.test.ts, shadows.test.ts, config.test.ts, embed.test.ts,
                          embeddingDocs.test.ts, apiCoverage.test.ts (everything the panel and the keys
                          call on the Viewer has an API counterpart, or a reason), physics.test.ts, voxelize.test.ts,
@@ -611,13 +615,23 @@ routinely carries `dense/fused.ply` and friends.
 - **Every lighting switch is off by default** (Shaded, Studio, Light markers, Skybox, Relight, Cast
   shadows): a scene opens unlit. Set in `Viewer` / `SceneLighting` / `AssetLayer`, mirrored by the
   demo's `RESET_CONFIG`; a lit demo example sets `show.shaded` in its `scene.json`.
-- **At most one environment is in use** (`Viewer.useEnvironment`, the one place `visible` changes on
+- **At most one environment is in use in a pane** (`Viewer.useEnvironment`, the one place `visible` changes on
   an `EnvironmentLayer`; `applyEnvironment` binds its maps to the scene and `SceneLighting`). With none,
   or while its file loads, the scene has the built-in Room, which is no item. Environments have no
   bounds, gizmo or placement, and do not count as the scene's first item, or one added before the
   content would take its fit-to-view (`contentCount`). `configure.environment` / `envRotation` are the
   short form (`configureEnvironment`): they change the one in use, or add / remove the item called
   `environment`.
+- **A split view is one scene drawn several times a frame** (`Viewer.draw`): per pane, viewport +
+  scissor, the items in it (`panes`, by id; absent = all four), its lights, shadows and environment. The
+  item's own `visible` never changes: `draw` sets `object.visible` for a pane and puts it back. What to
+  keep in mind: a light of another pane is drawn at intensity 0, not hidden, and a pane's environment goes
+  through `PaneEnvironments`, because another set of lights or another `scene.environment` has three rebuild
+  every lit shader; uniforms three updates once per browser FRAME (a light's colour) would show every pane
+  the first one's, so `LightLayer` has its own per-render one; splats are gathered for all panes first
+  (`SplatDrawer.gather`, then `show(pane)`), panes with the same splat objects share one sort, and the
+  splat's pixel size comes from the pane (`PaneSplatRenderer`). The camera's aspect is a pane's
+  (`fitAspect`). A video is not split yet.
 - **Lights stay out of scene bounds.** `LightLayer` items (`kind === "light"`) may
   sit well outside the geometry they illuminate, so `Viewer.recomputeBounds` skips
   them — scene extent, grid, fit-to-view, and physics floor follow content only.

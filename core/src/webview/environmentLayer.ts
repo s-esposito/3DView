@@ -1,6 +1,6 @@
 // An environment map as a scene item: what meshes and material splats reflect, and the skybox. It
 // has no place in the scene, so no gizmo, no bounds and nothing to pick; `visible` means in use,
-// and the Viewer keeps at most one in use (useEnvironment). With none, the scene has the built-in
+// and the Viewer keeps at most one in use in a pane (useEnvironment). With none, the scene has the built-in
 // Room: metallic surfaces reflect something or render black.
 import * as THREE from "three";
 import { isEnvironmentPreset, type EnvironmentParams, type EnvironmentPreset } from "../shared/messages";

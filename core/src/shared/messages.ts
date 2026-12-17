@@ -255,6 +255,9 @@ export interface ViewerConfig {
   environment?: EnvironmentPreset | string;
   /** Its turn about the vertical axis, in degrees (0–360, default 0). */
   envRotation?: number;
+  /** How many panes the view is split into, side by side under one camera: 1 (the default, no split)
+   *  to 4. Every item is in all of them until `setItemPanes`. */
+  split?: number;
   /** Show the scene Y-up (true, the default) or in its raw COLMAP frame (+y down). */
   upright?: boolean;
   /** How 3D Gaussian splats are drawn. */
@@ -327,6 +330,8 @@ export interface ItemState {
   label: string;
   type: ItemType;
   visible: boolean;
+  /** The panes it is in (setItemPanes). */
+  panes?: number[];
   /** Its placement: the 4x4 matrix row-major, in the scene's frame (as setTransform takes it). */
   matrix: number[];
   /** Its box in the scene's frame, placement included; null while it has nothing to measure. */
@@ -376,6 +381,18 @@ export interface SetItemVisibleMsg {
   type: "setItemVisible";
   id: string;
   visible: boolean;
+}
+
+/** The most panes a split view has. */
+export const MAX_PANES = 4;
+
+/** Which panes of a split view (`configure`'s `split`) an item is in. A pane has one environment: an
+ *  environment item replaces the one each of them has, and with none it is out of use. */
+export interface SetItemPanesMsg {
+  type: "setItemPanes";
+  id: string;
+  /** By number, 1 to 4: columns or rows in order, 2 x 2 in reading order. */
+  panes: number[];
 }
 
 /** Point (omnidirectional, inverse-square) or directional (sun, parallel rays steered by rotation). */
@@ -620,6 +637,7 @@ export type HostToWebview =
   | ConfigureMsg
   | RemoveItemMsg
   | SetItemVisibleMsg
+  | SetItemPanesMsg
   | SetItemLabelMsg
   | AddLightMsg
   | SetLightMsg

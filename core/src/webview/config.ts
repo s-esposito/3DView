@@ -2,7 +2,7 @@
 // of it — the chrome (UiConfig) and what a person may do (InteractionConfig). The look (theme,
 // background, helpers, upright, splat mode) goes straight to the Viewer's own setters.
 import * as THREE from "three";
-import type { AppearanceParams, PanelName, ViewerConfig } from "../shared/messages";
+import { MAX_PANES, type AppearanceParams, type PanelName, type ViewerConfig } from "../shared/messages";
 import type { Appearance } from "./sceneLayer";
 
 /** Every panel, in the rail's order. */
@@ -33,6 +33,7 @@ export const FULL_INTERACTION: InteractionConfig = { select: true, edit: true, p
 /** What a number in the configuration (or setPhysics) may be, so a page cannot ask for a view that
  *  cannot be drawn; at least what the panel's sliders offer. */
 const RANGES = {
+  split: [1, MAX_PANES],
   pointSize: [0.1, 50],
   frustumScale: [0, Infinity],
   frustumLineWidth: [0.5, 20],

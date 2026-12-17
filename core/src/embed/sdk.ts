@@ -113,6 +113,10 @@ export class EmbeddedViewer {
   setItemVisible(id: string, visible: boolean): void {
     this.send({ type: "setItemVisible", id, visible });
   }
+  /** Put an item in these panes (1 to 4) of a split view. */
+  setItemPanes(id: string, panes: number[]): void {
+    this.send({ type: "setItemPanes", id, panes });
+  }
   setItemLabel(id: string, label: string): void {
     this.send({ type: "setItemLabel", id, label });
   }

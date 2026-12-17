@@ -163,7 +163,7 @@ holds messages until then for you.
 | 2 | 2.3 | directional lights (`kind`, `rotation`) |
 | 2 | 2.4 | `environment`, `envRotation`, `show.skybox` |
 | 2 | 2.5 | `castShadow` |
-| 3 | 2.6 | environments as items ([`addEnvironment`](#addenvironment), [`setEnvironment`](#setenvironment)); [configuration](#configuration): `adaptivePointSize`, `camera`, `physics`; messages: [`setAppearance`](#setappearance), [`setStandardView`](#setstandardview), [`resetView`](#resetview), [`setPhysics`](#setphysics), [`physics`](#physics) on one item, [`renderVideo`](#rendervideo), [`cancelVideo`](#cancelvideo), [`exportManifest`](#exportmanifest) |
+| 3 | 2.6 | a split view ([configuration](#configuration): `split`, and [`setItemPanes`](#setitempanes)); environments as items ([`addEnvironment`](#addenvironment), [`setEnvironment`](#setenvironment)); [configuration](#configuration): `adaptivePointSize`, `camera`, `physics`; messages: [`setAppearance`](#setappearance), [`setStandardView`](#setstandardview), [`resetView`](#resetview), [`setPhysics`](#setphysics), [`physics`](#physics) on one item, [`renderVideo`](#rendervideo), [`cancelVideo`](#cancelvideo), [`exportManifest`](#exportmanifest) |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -247,6 +247,7 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `resetView(id?)` | back to the home view, or frames an item (API 3) |
 | `setTransform(id, matrix, node?)` | places an item (or a named node of a glTF) |
 | `setItemVisible(id, visible)` | shows / hides an item |
+| `setItemPanes(id, panes)` | which panes of a split view an item is in ([`setItemPanes`](#setitempanes), API 3) |
 | `setItemLabel(id, label)` | renames an item |
 | `addLight(id, light?)`, `setLight(id, params)` | add a point light, change its parameters (API 2) |
 | `addEnvironment(id, environment?)`, `setEnvironment(id, params)` | add an environment map, change it ([`addEnvironment`](#addenvironment), API 3) |
@@ -288,6 +289,7 @@ its range is brought to the nearest end of it.
 | `toneMapping` | `"none"` \| `"aces"` | `"none"` | scene-wide tone mapping applied identically to meshes and material splats |
 | `environment` | `"room"` \| `"studio"` \| `"outdoor"` \| `"sunset"` \| `.hdr`/`.exr` URL | `"room"` | the environment map in use: a built-in preset or an equirectangular file (relative URLs in manifests resolve against the manifest URL). The short form of an [environment item](#addenvironment): it changes the one in use, or adds one with the id `environment` |
 | `envRotation` | number (`0`–`360` degrees) | `0` | its turn about the vertical axis |
+| `split` | number (`1`–`4`) | `1` | splits the view into that many panes under one camera: columns for 2 and 3 (rows where the view is taller than wide), 2 x 2 for 4. Every item is in all of them until [`setItemPanes`](#setitempanes); everything else in this table holds for all of them (API 3) |
 | `upright` | boolean | `true` | show +y up (the scene turned 180° about x) or the raw COLMAP frame |
 | `splatMode` | `"splatting"` \| `"ellipsoids"` \| `"points"` | `"splatting"` | how Gaussian splats are drawn |
 | `playbackFps` | number (`1`–`60`) | `10` | playback frame rate for temporal sequences |
@@ -391,6 +393,26 @@ Answered by `removed`. An item still loading is removed too: it never appears.
 
 A hidden physics item also leaves the simulation.
 
+#### `setItemPanes`
+
+API 3. Which panes of a split view ([`configure`](#configure)'s `split`) an item is in. To compare two
+reconstructions side by side:
+
+```json
+{ "type": "configure", "split": 2 }
+{ "type": "setItemPanes", "id": "ours", "panes": [1] }
+{ "type": "setItemPanes", "id": "baseline", "panes": [2] }
+```
+
+`panes` are numbers from 1 to 4, in reading order. An item is in all of them until told otherwise, so in
+the panes a larger `split` adds too; with an empty list it is in none. Panes beyond the `split` are kept
+for when there are that many; without a split, everything shows in the one view.
+
+A light lights the panes it is in, and what is in a pane casts its shadows there. A pane has one
+[environment](#addenvironment): an environment item replaces the one each of its panes has, and one
+replaced everywhere, or given no pane, is out of use (`visible: false`). A pane left with none has the
+built-in `room`. The physics is one world, whichever panes show it.
+
 #### `setItemLabel`
 
 ```json
@@ -442,8 +464,9 @@ API 2. Change a light's parameters: the fields given merge in. Not a light: igno
 ```
 
 API 3. An environment map, as a scene item: what meshes and material splats reflect (with
-`show.shaded`), and the backdrop (with `show.skybox`). One is in use at a time: adding one puts it in
-use, and so does showing it (`setItemVisible`), which hides the others. With none in use, the scene has
+`show.shaded`), and the backdrop (with `show.skybox`). One is in use at a time
+(one in each pane of a [split view](#setitempanes)): adding one puts it in use, and so does showing it
+(`setItemVisible`), which hides the others. With none in use, the scene has
 the built-in `room`. It has no place in the scene: `setTransform` does nothing to it.
 
 | Field | Default | |
@@ -455,7 +478,7 @@ the built-in `room`. It has no place in the scene: `setTransform` does nothing t
 `itemLoaded` comes once it lights the scene; until then, the scene has the `room`. `label` is optional.
 
 [`configure`](#configure)'s `environment` and `envRotation` are its short form. They change the one in
-use, or add one with the id `environment`, which `"room"` with no rotation removes again.
+use (in the first pane), or add one with the id `environment`, which `"room"` with no rotation removes again.
 
 #### `setEnvironment`
 
@@ -748,7 +771,7 @@ The selection changed: by a click, by `selectItem`, or to `null` when the select
 { "type": "state", "requestId": 1, "state": {
   "version": "2.0.0", "apiVersion": 1,
   "items": [ { "id": "mug", "label": "Mug", "type": "mesh", "visible": true,
-               "matrix": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1],
+               "panes": [1,2,3,4], "matrix": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1],
                "bounds": { "min": [-0.3, -0.2, -0.5], "max": [0.3, 0.2, 0.5] },
                "frameCount": 0, "frame": 0, "playing": false,
                "physics": { "mode": "off", "modes": ["off", "static", "dynamic"] } } ],
@@ -763,6 +786,7 @@ The selection changed: by a click, by `selectItem`, or to `null` when the select
 The reply to `getState`.
 - `items[].type`: `reconstruction`, `sequence`, `mesh`, `splats`, `points`, `tracks`, `physics` (a breakable
   object), `light` or `environment`.
+- `items[].panes`: the panes it is in, as [`setItemPanes`](#setitempanes) takes them (API 3).
 - `items[].matrix`: row-major, as `setTransform` takes it.
 - `items[].appearance`: how the item is drawn, the [`setAppearance`](#setappearance) fields that apply to it (API 3).
 - `items[].physics`: `null` for an item that cannot take part.

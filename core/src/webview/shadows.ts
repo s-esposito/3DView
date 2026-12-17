@@ -72,11 +72,13 @@ export class SunShadows {
 
   /**
    * Before each render: bring the maps of the `casting` ones of `lights` up to date with what
-   * `root` shows, splats included. They are redrawn only when that, or a sun, changed.
+   * `root` shows, splats included. They are redrawn only when that, or a sun, changed; between
+   * panes that show different items, so every time. `held`: whether another pane draws a splat
+   * object, whose caster is then only hidden.
    */
   update(
     renderer: WebGPURenderer, root: THREE.Object3D, lights: readonly LightLayer[], casting: readonly LightLayer[],
-    splats: ReadonlyMap<SplatObject, GpuArrays>
+    splats: ReadonlyMap<SplatObject, GpuArrays>, held: (object: SplatObject) => boolean
   ): void {
     for (const light of lights) {
       const { directionalLight: sun } = light;
@@ -88,7 +90,7 @@ export class SunShadows {
       sun.shadow.intensity = on ? 1 : 0;
       sun.shadow.autoUpdate = false;
     }
-    this.dropCasters(splats);
+    this.dropCasters(held);
     if (casting.length === 0) {
       return;
     }
@@ -119,9 +121,9 @@ export class SunShadows {
     }
   }
 
-  private dropCasters(splats: ReadonlyMap<SplatObject, GpuArrays>): void {
+  private dropCasters(held: (object: SplatObject) => boolean): void {
     for (const [object, caster] of this.casters) {
-      if (!splats.has(object)) {
+      if (!held(object)) {
         this.casters.delete(object);
         caster.mesh.removeFromParent();
         // One spare a layout is what a sequence needs; a new one compiles a shader.
@@ -135,6 +137,7 @@ export class SunShadows {
   }
 
   private syncCasters(splats: ReadonlyMap<SplatObject, GpuArrays>): void {
+    for (const [object, caster] of this.casters) caster.mesh.visible = splats.has(object);
     for (const [object, arrays] of splats) {
       let caster = this.casters.get(object);
       if (!caster) {
@@ -166,8 +169,8 @@ export class SunShadows {
       }
       this.box.union(this.part.copy(box).applyMatrix4(mesh.matrixWorld));
     });
-    for (const object of this.casters.keys()) {
-      this.box.union(this.part.copy(object.extent).applyMatrix4(object.matrixWorld));
+    for (const [object, caster] of this.casters) {
+      if (caster.mesh.visible) this.box.union(this.part.copy(object.extent).applyMatrix4(object.matrixWorld));
     }
     this.box.getBoundingSphere(this.sphere);
     this.sphere.radius = Math.max(this.sphere.radius, 1e-6) * 1.01;
