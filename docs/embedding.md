@@ -6,7 +6,7 @@ This page is the complete reference for that API: every URL parameter, configura
 message and event is listed here (a test fails if one is missing).
 
 - **Base URL:** `https://s-esposito.github.io/3DView/v2/`. The `/v2/` pins the major version:
-  everything below works the same for every 2.x release.
+  everything below works the same for every 2.x release, with one exception: see [Versions](#versions).
 - **API version:** `2.0.0` ships API version `1`. It goes up whenever something is added; see
   [Versions](#versions).
 
@@ -141,6 +141,10 @@ holds messages until then for you.
   release and will break a page at the next major.
 - **Within a major, the API only grows.** New messages, events, fields and parameters may appear;
   none are removed or change meaning.
+- **One exception, in 2.5.0: lighting is off by default.** `show.shaded`, `show.studio` and
+  `show.lightMarkers` used to default to `true`. A page or manifest that shows lit meshes, material
+  splats or lights must now ask for it: `"show": { "shaded": true }`, plus `"studio": true` if it
+  relied on the built-in lights. Values a page already sets are kept, and both work on older 2.x too.
 - **Unknown things are ignored.** The viewer ignores message types and fields it does not know;
   a page should ignore event types and fields it does not know.
 - **Feature-detect with `apiVersion`.** The `ready` event (and the SDK's `viewer.apiVersion`)

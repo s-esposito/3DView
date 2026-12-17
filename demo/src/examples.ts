@@ -8,8 +8,6 @@ export interface DemoExample {
   readonly title: string;
   readonly tag: string;
   readonly manifest: string;
-  /** Shown under its lights: Shaded, which is off by default, is switched on for it. */
-  readonly shaded?: boolean;
 }
 
 const BUCKET = "https://storage.googleapis.com/3dview-examples-public";
@@ -20,7 +18,6 @@ export const DEMO_EXAMPLES: readonly DemoExample[] = [
     title: "Relit Marble Bust",
     tag: "Material 3DGS · SSS · 20 MB",
     manifest: `${BUCKET}/bust/scene.json`,
-    shaded: true,
   },
   {
     id: "garden",
@@ -45,7 +42,6 @@ export const DEMO_EXAMPLES: readonly DemoExample[] = [
     title: "Damaged Helmet (HDRI)",
     tag: "PBR Mesh · .hdr Skybox · Sun · 5 MB",
     manifest: `${BUCKET}/helmet/scene.json`,
-    shaded: true,
   },
 ];
 
@@ -245,7 +241,7 @@ export function createExamplesController(send: (msg: HostToWebview) => void): Ex
     activeIds.clear();
   }
 
-  async function loadManifestUrl(url: string, label: string, shaded = false): Promise<void> {
+  async function loadManifestUrl(url: string, label: string): Promise<void> {
     const seq = ++loadSeq;
     setOpen(false);
     clearScene();
@@ -259,7 +255,6 @@ export function createExamplesController(send: (msg: HostToWebview) => void): Ex
       if (seq !== loadSeq) return; // superseded by another click
       const msgs = parseManifest(json, res.url || url);
       send(RESET_CONFIG);
-      if (shaded) send({ type: "configure", show: { shaded: true } });
       for (const m of msgs) {
         if (
           m.type === "addAsset" ||
@@ -288,7 +283,7 @@ export function createExamplesController(send: (msg: HostToWebview) => void): Ex
     } catch {
       // Ignore history errors on file:// or sandboxed origins.
     }
-    await loadManifestUrl(ex.manifest, ex.title, ex.shaded);
+    await loadManifestUrl(ex.manifest, ex.title);
   }
 
   return {

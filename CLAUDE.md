@@ -594,7 +594,7 @@ routinely carries `dense/fused.ply` and friends.
   and the albedo `MeshBasic` twins ignore it. Don't drop it to "simplify lighting."
 - **Every lighting switch is off by default** (Shaded, Studio, Light markers, Skybox, Relight, Cast
   shadows): a scene opens unlit. Set in `Viewer` / `SceneLighting` / `AssetLayer`, mirrored by the
-  demo's `RESET_CONFIG`; a lit demo example sets `shaded: true` in `DEMO_EXAMPLES`.
+  demo's `RESET_CONFIG`; a lit demo example sets `show.shaded` in its `scene.json`.
 - **Lights stay out of scene bounds.** `LightLayer` items (`kind === "light"`) may
   sit well outside the geometry they illuminate, so `Viewer.recomputeBounds` skips
   them — scene extent, grid, fit-to-view, and physics floor follow content only.
