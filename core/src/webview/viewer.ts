@@ -47,7 +47,7 @@ import {
 import { AssetLayer, loadSplatCloud } from "./assetLayer";
 import { TemporalLayer } from "./temporalLayer";
 import { SplatDrawer, splatsIn } from "./splatDrawer";
-import { ALL_PANES, gridOf, layout, paneAt, paneNumbers, paneSet, type PaneRect, type PaneSet } from "./split";
+import { ALL_PANES, gridOf, layout, paneAt, paneNumbers, paneSet, withoutPane, type PaneRect, type PaneSet } from "./split";
 import { PaneEnvironments, SKY_BLUR } from "./paneEnvironments";
 import { fetchBytesWithProgress, type ProgressUpdate } from "./loadingTracker";
 import { MAX_LIGHTS, SceneLighting, threeToneMapping } from "./lighting";
@@ -1632,8 +1632,6 @@ export class Viewer {
     const before = this.split;
     if (count === before) return;
     this.split = count;
-    this.fitAspect();
-    this.applyEnvironment(); // the first pane's may be another
     if (record) {
       this.history.push({
         label: "Split view",
@@ -1641,6 +1639,58 @@ export class Viewer {
         redo: () => this.setSplit(count, false),
       });
     }
+    this.splitChanged();
+  }
+
+  /** Close a pane (by number) of a split view: those after it move up, with what each shows. What is
+   *  left when one pane is left is what it showed: the items that were not in it are hidden. */
+  closePane(number: number, record = true): void {
+    const count = this.split;
+    if (count === 1 || !Number.isInteger(number) || number < 1 || number > count || this.videoRender) return;
+    const undo = this.keepPanes();
+    for (const [id, set] of this.panes) {
+      const left = withoutPane(set, number - 1);
+      const layer = this.byId.get(id);
+      if (layer instanceof EnvironmentLayer && !left) {
+        layer.setVisible(false); // its only pane: out of use
+        this.panes.delete(id);
+      } else this.panes.set(id, left);
+    }
+    this.split = count - 1;
+    if (this.split === 1) {
+      for (const l of this.layers) {
+        if (!l.visible || this.panesOf(l.id) & 1) continue;
+        if (l instanceof EnvironmentLayer) l.setVisible(false);
+        else this.setItemVisible(l.id, false, false);
+        this.panes.delete(l.id); // shown again, it is everywhere
+      }
+    }
+    this.splitChanged();
+    if (record) this.history.push({ label: `Close pane ${number}`, undo, redo: () => this.closePane(number, false) });
+  }
+
+  /** How the view is split and what is in which pane now, to go back to. */
+  private keepPanes(): () => void {
+    const split = this.split, panes = new Map(this.panes);
+    const visible = this.layers.map((l) => [l.id, l.visible] as const);
+    return () => {
+      this.split = split;
+      for (const [id, was] of visible) {
+        const layer = this.byId.get(id);
+        if (!layer) continue;
+        const set = panes.get(id);
+        if (set === undefined) this.panes.delete(id);
+        else this.panes.set(id, set);
+        if (layer instanceof EnvironmentLayer) layer.setVisible(was);
+        else if (layer.visible !== was) this.setItemVisible(id, was, false);
+      }
+      this.splitChanged();
+    };
+  }
+
+  private splitChanged(): void {
+    this.fitAspect();
+    this.applyEnvironment(); // the first pane's may be another
     this.onChange?.();
   }
 

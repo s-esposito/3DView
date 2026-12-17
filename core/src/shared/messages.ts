@@ -379,7 +379,7 @@ export interface ViewerSnapshot {
 
 /** The embedding API's version, in `ready`: raised whenever a message, event or field is added
  *  (additions only; an embedder feature-detects with it). */
-export const API_VERSION = 3;
+export const API_VERSION = 4;
 
 /** Remove an item from the scene, or one still loading (it never appears); answered by `removed`. */
 export interface RemoveItemMsg {
@@ -404,6 +404,14 @@ export interface SetItemPanesMsg {
   id: string;
   /** By number, 1 to 4: columns or rows in order, 2 x 2 in reading order. */
   panes: number[];
+}
+
+/** Close one pane of a split view: those after it move up, with what each shows. With one pane left,
+ *  the items that were not in it are hidden. No such pane, or no split: nothing. API 4. */
+export interface ClosePaneMsg {
+  type: "closePane";
+  /** By number, 1 to `split`. */
+  pane: number;
 }
 
 /** Point (omnidirectional, inverse-square) or directional (sun, parallel rays steered by rotation). */
@@ -649,6 +657,7 @@ export type HostToWebview =
   | RemoveItemMsg
   | SetItemVisibleMsg
   | SetItemPanesMsg
+  | ClosePaneMsg
   | SetItemLabelMsg
   | AddLightMsg
   | SetLightMsg

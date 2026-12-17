@@ -556,6 +556,9 @@ function handleHostMessage(msg: HostToWebview) {
       viewer.setItemVisible(msg.id, msg.visible);
       panel.render();
       break;
+    case "closePane":
+      viewer.closePane(msg.pane, false);
+      break;
     case "setItemPanes":
       viewer.setItemPanes(msg.id, msg.panes, false);
       panel.render();

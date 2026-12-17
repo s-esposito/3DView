@@ -164,6 +164,7 @@ holds messages until then for you.
 | 2 | 2.4 | `environment`, `envRotation`, `show.skybox` |
 | 2 | 2.5 | `castShadow` |
 | 3 | 2.6 | a split view ([configuration](#configuration): `split`, `ui.paneLabels`; [`setItemPanes`](#setitempanes), and `panes` on the messages that add items); [configuration](#configuration): `linkTimelines`; environments as items ([`addEnvironment`](#addenvironment), [`setEnvironment`](#setenvironment)); [configuration](#configuration): `adaptivePointSize`, `camera`, `physics`; messages: [`setAppearance`](#setappearance), [`setStandardView`](#setstandardview), [`resetView`](#resetview), [`setPhysics`](#setphysics), [`physics`](#physics) on one item, [`renderVideo`](#rendervideo), [`cancelVideo`](#cancelvideo), [`exportManifest`](#exportmanifest) |
+| 4 | 2.7 | [`closePane`](#closepane) |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -249,6 +250,7 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `resetView(id?)` | back to the home view, or frames an item (API 3) |
 | `setTransform(id, matrix, node?)` | places an item (or a named node of a glTF) |
 | `setItemVisible(id, visible)` | shows / hides an item |
+| `closePane(pane)` | closes one pane of a split view ([`closePane`](#closepane), API 4) |
 | `setItemPanes(id, panes)` | which panes of a split view an item is in ([`setItemPanes`](#setitempanes), API 3) |
 | `setItemLabel(id, label)` | renames an item |
 | `addLight(id, light?)`, `setLight(id, params)` | add a point light, change its parameters (API 2) |
@@ -417,6 +419,16 @@ A light lights the panes it is in, and what is in a pane casts its shadows there
 [environment](#addenvironment): an environment item replaces the one each of its panes has, and one
 replaced everywhere, or given no pane, is out of use (`visible: false`). A pane left with none has the
 built-in `room`. The physics is one world, whichever panes show it.
+
+#### `closePane`
+
+```json
+{ "type": "closePane", "pane": 2 }
+```
+
+API 4. Close one pane of a split view, by number. The panes after it move up by one, each with what it
+shows. With one pane left, the view is what that pane showed: the items that were not in it are hidden
+(`visible: false`). To add a pane, raise [`configure`](#configure)'s `split`.
 
 #### `setItemLabel`
 

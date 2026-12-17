@@ -7,7 +7,7 @@
 // Viewer owns all state.
 import type { Viewer, ViewerState, SceneItem, ShownAppearance, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
 import type { AppearanceParams, EnvironmentParams, EnvironmentPreset, LightKind, LightParams, PanelName, PlaybackMode, ToneMappingMode } from "../../shared/messages";
-import { ENVIRONMENT_PRESETS, isEnvironmentPreset } from "../../shared/messages";
+import { ENVIRONMENT_PRESETS, isEnvironmentPreset, MAX_PANES } from "../../shared/messages";
 import { VIDEO_DEFAULTS } from "../../shared/configDefaults";
 import { hexColor } from "../config";
 import { PRESET_NAMES, type EnvironmentSettings } from "../environmentLayer";
@@ -73,6 +73,8 @@ const TYPE_ICONS: Record<ItemType, string> = {
 // Play / pause, for a temporal item's timeline and the playback bar.
 const ICON_PLAY = `<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>`;
 const ICON_PAUSE = `<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>`;
+
+const ICON_ADD_PANE = `<svg ${RAIL_SVG}><rect x="3" y="4" width="8" height="16" rx="1.5"/><path d="M14 4h5.5A1.5 1.5 0 0 1 21 5.5V8M14 20h5.5a1.5 1.5 0 0 0 1.5-1.5V16M17.5 9v6M14.5 12h6"/></svg>`;
 
 /** The rail, in order: which panels exist, and when. */
 const PANELS: Array<{ id: PanelName; label: string; icon: string; shown: (s: ViewerState) => boolean }> = [
@@ -159,7 +161,7 @@ export class ControlPanel {
     this.physicsLines.clear(); // the lines built below re-register
     this.playheads.clear();
     const s = this.viewer.getState();
-    if (s.split > 1) document.body.appendChild(buildPanes(s.split, s.ui.paneLabels));
+    if (s.split > 1) document.body.appendChild(buildPanes(s.split, s.ui.paneLabels, (n) => this.viewer.closePane(n)));
 
     if (s.selected !== this.selected) {
       this.selected = s.selected;
@@ -236,6 +238,16 @@ export class ControlPanel {
       });
       rail.append(btn);
     }
+    const split = this.viewer.getState().split;
+    const add = document.createElement("button");
+    add.type = "button";
+    add.className = "viewer-rail-btn viewer-add-pane";
+    add.innerHTML = ICON_ADD_PANE;
+    add.title = split < MAX_PANES ? "Add a pane beside this view" : `${MAX_PANES} panes at most`;
+    add.setAttribute("aria-label", "Add a pane");
+    add.disabled = split === MAX_PANES;
+    add.addEventListener("click", () => this.viewer.setSplit(split + 1));
+    rail.append(add);
     return rail;
   }
 
@@ -1286,9 +1298,9 @@ export class ControlPanel {
   }
 }
 
-/** The lines between the panes of a split view, and their numbers: over the canvas, so never in a
+/** The lines between the panes of a split view, and their numbers, each with a button to close it: over the canvas, so never in a
  *  capture. The stylesheet lays them out as split.ts does. */
-function buildPanes(count: number, labels: boolean): HTMLElement {
+function buildPanes(count: number, labels: boolean, close: (pane: number) => void): HTMLElement {
   const panes = document.createElement("div");
   panes.id = "viewer-panes";
   panes.className = "viewer-panes";
@@ -1297,7 +1309,9 @@ function buildPanes(count: number, labels: boolean): HTMLElement {
     const pane = document.createElement("div");
     if (labels) {
       const label = document.createElement("span");
-      label.textContent = String(n);
+      const x = iconButton("✕", `Close pane ${n}`, () => close(n));
+      x.setAttribute("aria-label", `Close pane ${n}`);
+      label.append(String(n), x);
       pane.append(label);
     }
     panes.append(pane);
