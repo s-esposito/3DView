@@ -23,6 +23,10 @@ Click any scene below to open it live in the browser (no install required):
     <td width="50%" align="center"><a href="https://s-esposito.github.io/3DView/?example=basketball"><img src="docs/teasers/basketball.jpg" alt="4D Basketball"></a><br><a href="https://s-esposito.github.io/3DView/?example=basketball">4D Basketball</a> — Dynamic 4DGS <code>.spz</code> sequence with bounce playback &amp; moving shadows</td>
     <td width="50%" align="center"><a href="https://s-esposito.github.io/3DView/?example=skies"><img src="docs/teasers/skies.jpg" alt="Helmet, Four Skies"></a><br><a href="https://s-esposito.github.io/3DView/?example=skies">Helmet, Four Skies</a> — Split view: one mesh under four environments, one camera</td>
   </tr>
+  <tr>
+    <td width="50%" align="center"><a href="https://s-esposito.github.io/3DView/?example=relight"><img src="docs/teasers/relight.jpg" alt="Marble Bust, Before / After"></a><br><a href="https://s-esposito.github.io/3DView/?example=relight">Marble Bust, Before / After</a> — Split view in slices: one bust, environment light only on the left, key and rim lights on the right; drag the line</td>
+    <td width="50%"></td>
+  </tr>
 </table>
 
 ---

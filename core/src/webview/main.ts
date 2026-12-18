@@ -60,7 +60,7 @@ viewer.onSelect = (cam) => {
 let lastSyncedLights = "";
 function syncLightsToHost() {
   if (!host.syncsLights) return;
-  const saved = { lights: viewer.savedLights(), environment: viewer.savedEnvironment() };
+  const saved = { lights: viewer.savedLights(), environment: viewer.savedEnvironment(), split: viewer.savedSplit() };
   const key = JSON.stringify(saved);
   if (key !== lastSyncedLights) {
     lastSyncedLights = key;
@@ -401,7 +401,7 @@ function showStatus(message: string, busy = false, fraction: number | null = nul
       const close = iconButton("✕", "Close", () => {
         if (!errorShown) hintClosed = true;
         errorShown = false;
-        status.style.display = "none";
+        updateStatus(); // after an error, an empty scene's hint
       });
       close.setAttribute("aria-label", "Close this message");
       row.append(close);

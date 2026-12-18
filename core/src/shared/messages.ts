@@ -777,5 +777,6 @@ export type WebviewToHost =
   | { type: "saveFile"; suggestedName: string; data: string }
   // Current scene lights, and the environment in use when it is a preset (a dropped file is gone
   // with the panel), sent only when the bridge advertises `HostBridge.syncsLights` (VS Code) so
-  // they survive a webview panel recreate.
-  | { type: "syncLights"; lights: SavedLight[]; environment?: AddEnvironmentMsg };
+  // they survive a webview panel recreate. `split` (API 5): the messages that bring a split view back,
+  // its configuration and the panes of each item not in all of them; absent without a split.
+  | { type: "syncLights"; lights: SavedLight[]; environment?: AddEnvironmentMsg; split?: (ConfigureMsg | SetItemPanesMsg)[] };

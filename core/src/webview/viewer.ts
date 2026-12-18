@@ -10,7 +10,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type {
   CameraView, Bounds, ModelData, AddKind, ViewerConfig, ViewerEvent, ItemType, PhysicsMode, ViewerSnapshot,
   PanelName, ShowName, SplitMode, AppearanceParams, LightParams, MaterialParams, ToneMappingMode, PlaybackMode, SavedLight,
-  EnvironmentParams, AddEnvironmentMsg, PhysicsParams, SceneManifest, ColmapModelRef,
+  EnvironmentParams, AddEnvironmentMsg, ConfigureMsg, SetItemPanesMsg, PhysicsParams, SceneManifest, ColmapModelRef,
 } from "../shared/messages";
 import { API_VERSION, isEnvironmentPreset } from "../shared/messages";
 import { buildSceneManifest, type ManifestItemSource } from "../shared/manifest";
@@ -315,7 +315,8 @@ export class Viewer {
   onSelect?: (camera: CameraView | null) => void;
   /** Fired after the scene's content or layout changes. */
   onChange?: () => void;
-  /** Fired when a light's parameters change (for hosts persisting lights without rebuilding UI). */
+  /** Fired when a light's parameters or the split's lines change (for hosts persisting them without
+   *  rebuilding the UI). */
   onLightsChange?: () => void;
   /** Fired when async content (e.g. an asset) fails to load. */
   onError?: (message: string) => void;
@@ -766,7 +767,7 @@ export class Viewer {
       playbackMode: this.playbackMode,
       linkTimelines: this.linkTimelines,
       splitMode: this.splitMode,
-      splitAt: this.splitAt,
+      splitAt: [...this.splitAt],
       backend: this.renderer
         ? (this.renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend
           ? "WebGPU"
@@ -1779,6 +1780,7 @@ export class Viewer {
   setSplitLines(lines: readonly number[]): number[] {
     this.splitAt = splitLines(this.split, lines);
     this.requestRender();
+    this.onLightsChange?.(); // a host keeping the split hears where its lines are
     return this.splitAt;
   }
 
@@ -2486,6 +2488,15 @@ export class Viewer {
     } finally {
       if (current()) this.onProgress?.(id, "", null);
     }
+  }
+
+  /** The split view in replayable form, for the same hosts: none without a split. */
+  savedSplit(): (ConfigureMsg | SetItemPanesMsg)[] | undefined {
+    if (this.split === 1) return undefined;
+    return [
+      { type: "configure", split: this.split, splitMode: this.splitMode, ...(this.splitMode === "slices" ? { splitAt: [...this.splitAt] } : {}) },
+      ...[...this.panes].filter(([, set]) => set !== ALL_PANES).map(([id, set]): SetItemPanesMsg => ({ type: "setItemPanes", id, panes: paneNumbers(set) })),
+    ];
   }
 
   /** The environment in use in replayable form (beside savedLights): a preset's only, as a file's

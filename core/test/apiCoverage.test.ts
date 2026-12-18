@@ -110,7 +110,7 @@ const PANEL_ONLY: Record<string, string> = {
 /** Plumbing between the modules: nothing a person does. */
 const INTERNAL = new Set([
   "getState", "settings", "isRenderingVideo", "isWalking", "projectionMode", "pointerScreen", "rendererUp",
-  "expectItem", "whenLoaded", "rememberModel", "fail", "savedLights", "savedEnvironment",
+  "expectItem", "whenLoaded", "rememberModel", "fail", "savedLights", "savedEnvironment", "savedSplit",
 ]);
 
 const used = new Set(

@@ -73,7 +73,8 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          opensArchives: whether the "+" menu offers "COLMAP (zip)" —
                          the "archive" AddKind — only the demo sets it;
                          syncsLights: whether the host persists lights (and a preset
-                         environment) across panel recreates via `syncLights` messages — VS Code sets it)
+                         environment, the split and the items' panes) across panel recreates via `syncLights`
+                         messages — VS Code sets it)
     naming.ts            compareNatural + sharedFolderName: how items opened together
                          are ordered and named, shared by the hosts and the webview
     uriList.ts           text/uri-list: the payload a drag that names files (rather

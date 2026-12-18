@@ -8,7 +8,7 @@
 import type { Viewer, ViewerState, SceneItem, ShownAppearance, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
 import type { AppearanceParams, EnvironmentParams, EnvironmentPreset, LightKind, LightParams, PanelName, PlaybackMode, SplitMode, ToneMappingMode } from "../../shared/messages";
 import { ENVIRONMENT_PRESETS, isEnvironmentPreset, MAX_PANES } from "../../shared/messages";
-import { linesByAxis } from "../split";
+import { linesByAxis, splitLines } from "../split";
 import { VIDEO_DEFAULTS } from "../../shared/configDefaults";
 import { hexColor } from "../config";
 import { PRESET_NAMES, type EnvironmentSettings } from "../environmentLayer";
@@ -1376,7 +1376,7 @@ function buildPanes(count: number, labels: boolean, close: ((pane: number) => vo
     }
     panes.append(pane);
   }
-  for (let i = 0; move && i < (count === MAX_PANES ? 2 : count - 1); i++) {
+  for (let i = 0; move && i < splitLines(count).length; i++) {
     const line = document.createElement("i");
     line.title = "Drag to move; double-click for even slices";
     line.addEventListener("dblclick", () => placeLines(move([])));
@@ -1385,6 +1385,7 @@ function buildPanes(count: number, labels: boolean, close: ((pane: number) => vo
       const level = line.classList.contains("level");
       // On the window: the panel may be rebuilt under the drag, and this line with it.
       const drag = (e: PointerEvent) => {
+        if (e.buttons === 0) return end(); // let go where no pointerup reached us
         const lines = [...linesNow];
         lines[i] = level ? e.clientY / window.innerHeight : e.clientX / window.innerWidth;
         placeLines(move(lines));

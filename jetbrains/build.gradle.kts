@@ -30,6 +30,16 @@ dependencies {
     }
 }
 
+// `verifyPlugin`: the PyCharm it is built against, and the newest one checked.
+intellijPlatform {
+    pluginVerification {
+        ides {
+            ide(org.jetbrains.intellij.platform.gradle.IntelliJPlatformType.PyCharmCommunity, "2024.3")
+            ide(org.jetbrains.intellij.platform.gradle.IntelliJPlatformType.PyCharmProfessional, "2026.3.2")
+        }
+    }
+}
+
 kotlin {
     jvmToolchain(21) // PyCharm 2024.3 runs on JBR 21
 }

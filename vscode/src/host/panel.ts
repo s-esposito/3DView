@@ -146,11 +146,10 @@ export class ViewerPanel {
         batches.push([item]);
       }
     }
-    batches.forEach((batch) => this.applyItems(batch));
-    for (const msg of this.lighting) {
-      if (this.webviewReady) this.post(msg);
-      else this.pending.push(() => this.post(msg));
-    }
+    // After the items: what places them in the panes of a split names them.
+    void Promise.allSettled(batches.map((batch) => this.applyItems(batch))).then(() => {
+      for (const msg of this.lighting) this.post(msg);
+    });
   }
 
   private onMessage(msg: WebviewToHost) {
@@ -187,7 +186,7 @@ export class ViewerPanel {
         void this.saveFile(msg.data, msg.suggestedName);
         break;
       case "syncLights":
-        this.lighting = [...replayLightMessages(msg.lights), ...(msg.environment ? [msg.environment] : [])];
+        this.lighting = [...replayLightMessages(msg.lights), ...(msg.environment ? [msg.environment] : []), ...(msg.split ?? [])];
         break;
     }
   }
@@ -211,7 +210,8 @@ export class ViewerPanel {
 
   /** Send items now if the webview is up, else queue them until "ready". Items
    *  opened together travel as one message, so the webview can ask what they are. */
-  private applyItems(items: Item[]) {
+  /** Settles once the items are posted. */
+  private applyItems(items: Item[]): Promise<void> {
     const action = async () => {
       // Sequentially: a model is parsed into memory here, and several at once is a
       // spike for no gain (the webview can't show any of them until all have landed).
@@ -230,11 +230,8 @@ export class ViewerPanel {
         this.post({ type: "addGroup", id, label: label ?? `${members.length} items`, members });
       }
     };
-    if (this.webviewReady) {
-      void action();
-    } else {
-      this.pending.push(() => void action());
-    }
+    if (this.webviewReady) return action();
+    return new Promise((resolve, reject) => this.pending.push(() => action().then(resolve, reject)));
   }
 
   /** The message that carries one item, or undefined if it could not be built (the
