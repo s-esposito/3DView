@@ -6,8 +6,9 @@
 // the Viewer: they read `getState()` to render and call Viewer setters on interaction; the
 // Viewer owns all state.
 import type { Viewer, ViewerState, SceneItem, ShownAppearance, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
-import type { AppearanceParams, EnvironmentParams, EnvironmentPreset, LightKind, LightParams, PanelName, PlaybackMode, ToneMappingMode } from "../../shared/messages";
+import type { AppearanceParams, EnvironmentParams, EnvironmentPreset, LightKind, LightParams, PanelName, PlaybackMode, SplitMode, ToneMappingMode } from "../../shared/messages";
 import { ENVIRONMENT_PRESETS, isEnvironmentPreset, MAX_PANES } from "../../shared/messages";
+import { linesByAxis, splitLines } from "../split";
 import { VIDEO_DEFAULTS } from "../../shared/configDefaults";
 import { hexColor } from "../config";
 import { PRESET_NAMES, type EnvironmentSettings } from "../environmentLayer";
@@ -74,12 +75,13 @@ const TYPE_ICONS: Record<ItemType, string> = {
 const ICON_PLAY = `<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>`;
 const ICON_PAUSE = `<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>`;
 
-const ICON_ADD_PANE = `<svg ${RAIL_SVG}><rect x="3" y="4" width="8" height="16" rx="1.5"/><path d="M14 4h5.5A1.5 1.5 0 0 1 21 5.5V8M14 20h5.5a1.5 1.5 0 0 0 1.5-1.5V16M17.5 9v6M14.5 12h6"/></svg>`;
+const ICON_SPLIT = `<svg ${RAIL_SVG}><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg>`;
 
 /** The rail, in order: which panels exist, and when. */
 const PANELS: Array<{ id: PanelName; label: string; icon: string; shown: (s: ViewerState) => boolean }> = [
   { id: "scene", label: "Scene", icon: ICON_SCENE, shown: () => true },
   { id: "display", label: "Display", icon: ICON_DISPLAY, shown: () => true },
+  { id: "split", label: "Split view", icon: ICON_SPLIT, shown: () => true },
   { id: "physics", label: "Physics", icon: ICON_PHYSICS, shown: (s) => s.physics !== null },
   { id: "capture", label: "Capture", icon: ICON_CAPTURE, shown: (s) => s.items.length > 0 },
 ];
@@ -161,8 +163,13 @@ export class ControlPanel {
     this.physicsLines.clear(); // the lines built below re-register
     this.playheads.clear();
     const s = this.viewer.getState();
-    if (s.split > 1) document.body.appendChild(buildPanes(s.split, s.ui.paneLabels,
-      splittable(s) ? (n) => this.viewer.closePane(n) : null));
+    if (s.split > 1) {
+      const sliced = s.splitMode === "slices";
+      document.body.appendChild(buildPanes(s.split, s.ui.paneLabels,
+        splittable(s) ? (n) => this.viewer.closePane(n) : null,
+        sliced && splittable(s) ? (lines) => this.viewer.setSplitLines(lines) : null));
+      if (sliced) placeLines(s.splitAt);
+    }
 
     if (s.selected !== this.selected) {
       this.selected = s.selected;
@@ -183,7 +190,7 @@ export class ControlPanel {
       dock.append(this.buildPanel(this.open, s));
     }
     if (panels.length) {
-      dock.append(this.buildRail(panels, s));
+      dock.append(this.buildRail(panels));
     }
     const ui = document.createElement("div");
     ui.id = "viewer-ui";
@@ -211,6 +218,8 @@ export class ControlPanel {
           s.interaction.edit ? this.buildAddMenu() : undefined);
       case "display":
         return this.panelFrame(id, "Display", null, this.buildDisplayBody(s));
+      case "split":
+        return this.panelFrame(id, "Split view", null, this.buildSplitBody(s));
       case "physics":
         return this.panelFrame(id, "Physics", null, this.buildPhysicsBody(s.physics!));
       case "capture":
@@ -218,9 +227,8 @@ export class ControlPanel {
     }
   }
 
-  /** The rail: one button per panel; a click opens it (closing the other), or closes it. Below them,
-   *  one that adds a pane. */
-  private buildRail(panels: typeof PANELS, s: ViewerState): HTMLElement {
+  /** The rail: one button per panel; a click opens it (closing the other), or closes it. */
+  private buildRail(panels: typeof PANELS): HTMLElement {
     const rail = document.createElement("div");
     rail.className = "viewer-rail";
     rail.setAttribute("role", "toolbar");
@@ -239,17 +247,6 @@ export class ControlPanel {
         this.render();
       });
       rail.append(btn);
-    }
-    if (splittable(s)) {
-      const add = document.createElement("button");
-      add.type = "button";
-      add.className = "viewer-rail-btn viewer-add-pane";
-      add.innerHTML = ICON_ADD_PANE;
-      add.title = s.split < MAX_PANES ? "Add a pane beside this view" : `${MAX_PANES} panes at most`;
-      add.setAttribute("aria-label", "Add a pane");
-      add.disabled = s.split === MAX_PANES;
-      add.addEventListener("click", () => this.viewer.setSplit(s.split + 1));
-      rail.append(add);
     }
     return rail;
   }
@@ -306,6 +303,58 @@ export class ControlPanel {
   /** Move a temporal item's playhead (the Viewer's onFrame, during playback). */
   setPlayhead(id: string, frame: number): void {
     this.playheads.get(id)?.(frame);
+  }
+
+  /** How many panes. */
+  private buildSplitRow(s: ViewerState): HTMLElement {
+    return withKey(actionRow(
+      "Split",
+      choiceRow(
+        Array.from({ length: MAX_PANES }, (_, i) => i + 1)
+          .map((n) => ({ value: String(n), label: n === 1 ? "Off" : String(n), title: n === 1 ? "One view" : `${n} panes` })),
+        String(s.split),
+        (n) => this.viewer.setSplit(Number(n))
+      ),
+      "Panes side by side under one camera. Every item starts in all of them: the numbers beside it in the Scene list say which panes show it."
+    ), "V");
+  }
+
+  /** The Split view panel: how many panes, and what each shows. */
+  private buildSplitBody(s: ViewerState): HTMLElement {
+    const body = document.createElement("div");
+    body.className = "viewer-body";
+    body.append(section("Panes", [this.buildSplitRow(s)]));
+    if (s.split === 1) {
+      body.append(hint("Compare items side by side, in up to four panes under one camera."));
+      return body;
+    }
+    body.lastElementChild!.append(actionRow(
+      "Each shows",
+      choiceRow<SplitMode>([
+        { value: "panes", label: "The view", title: "Every pane shows the whole view, smaller" },
+        { value: "slices", label: "A slice", title: "One view over the whole window; each pane shows its own part of it" },
+      ], s.splitMode, (mode) => this.viewer.setSplitMode(mode)),
+      "The view: the same picture in every pane, side by side. A slice: one picture over the whole window, cut at the lines, so an item runs on from one pane into the next. Drag the lines to move the cuts."
+    ));
+    if (s.splitMode === "slices") {
+      body.lastElementChild!.append(button("Reset slice sizes", () => placeLines(this.viewer.setSplitLines([])), true));
+    }
+    const rows = Array.from({ length: s.split }, (_, i) => i + 1).map((n) => {
+      const row = document.createElement("div");
+      row.className = "viewer-pane-row";
+      const number = document.createElement("b");
+      number.textContent = String(n);
+      const shown = document.createElement("span");
+      shown.textContent = s.items.filter((i) => i.visible && i.panes.includes(n)).map((i) => i.label).join(", ") || "Empty";
+      shown.title = shown.textContent;
+      row.append(number, shown, iconButton("✕", `Close pane ${n}`, () => this.viewer.closePane(n)));
+      return row;
+    });
+    body.append(section("Shown in each", rows));
+    if (s.items.length > 0) {
+      body.append(hint("Choose the panes of an item with the numbers beside it in the Scene list. Shift-click: only that one."));
+    }
+    return body;
   }
 
   private buildDisplayBody(s: ViewerState): HTMLElement {
@@ -429,15 +478,7 @@ export class ControlPanel {
         "Flips COLMAP's +Y-down world frame 180° around X so scenes stand upright."
       ), "U"),
     ];
-    view.push(withKey(actionRow(
-      "Split",
-      choiceRow(
-        [1, 2, 3, 4].map((n) => ({ value: String(n), label: n === 1 ? "Off" : String(n), title: n === 1 ? "One view" : `${n} panes` })),
-        String(s.split),
-        (n) => this.viewer.setSplit(Number(n))
-      ),
-      "Panes side by side under one camera. Every item starts in all of them: the numbers beside it in the Scene list say which panes show it."
-    ), "V"));
+    if (!s.ui.panels.includes("split")) view.push(this.buildSplitRow(s)); // a page from before that panel
     if (s.physics) {
       const follow = checkbox(
         "Follow the pieces",
@@ -1307,14 +1348,16 @@ export class ControlPanel {
   }
 }
 
-/** Whether panes can be added and closed here: where the Split switch is (Display). An embedding page
- *  without that panel decides on the split itself. */
-const splittable = (s: ViewerState): boolean => s.ui.panels.includes("display");
+/** Whether a person can change the split here: an embedding page that offers neither panel with its
+ *  switch decides on it itself. */
+const splittable = (s: ViewerState): boolean => s.ui.panels.some((p) => p === "split" || p === "display");
 
 /** The lines between the panes of a split view, and their numbers, each with a button to close it
  *  (``close`` null: none): over the canvas, so never in a capture. The stylesheet lays them out as
- *  split.ts does. */
-function buildPanes(count: number, labels: boolean, close: ((pane: number) => void) | null): HTMLElement {
+ *  split.ts does; where they are slices, at the lines placeLines sets, which ``move`` (null: they stay)
+ *  moves as they are dragged. */
+function buildPanes(count: number, labels: boolean, close: ((pane: number) => void) | null,
+  move: ((lines: number[]) => number[]) | null): HTMLElement {
   const panes = document.createElement("div");
   panes.id = "viewer-panes";
   panes.className = "viewer-panes";
@@ -1333,8 +1376,57 @@ function buildPanes(count: number, labels: boolean, close: ((pane: number) => vo
     }
     panes.append(pane);
   }
+  for (let i = 0; move && i < splitLines(count).length; i++) {
+    const line = document.createElement("i");
+    line.title = "Drag to move; double-click for even slices";
+    line.addEventListener("dblclick", () => placeLines(move([])));
+    line.addEventListener("pointerdown", (down) => {
+      down.preventDefault();
+      const level = line.classList.contains("level");
+      // On the window: the panel may be rebuilt under the drag, and this line with it.
+      const drag = (e: PointerEvent) => {
+        if (e.buttons === 0) return end(); // let go where no pointerup reached us
+        const lines = [...linesNow];
+        lines[i] = level ? e.clientY / window.innerHeight : e.clientX / window.innerWidth;
+        placeLines(move(lines));
+      };
+      const end = () => {
+        window.removeEventListener("pointermove", drag);
+        window.removeEventListener("pointerup", end);
+        window.removeEventListener("pointercancel", end);
+      };
+      window.addEventListener("pointermove", drag);
+      window.addEventListener("pointerup", end);
+      window.addEventListener("pointercancel", end);
+    });
+    panes.append(line);
+  }
   return panes;
 }
+
+/** The lines between the slices, as last placed. */
+let linesNow: readonly number[] = [];
+
+/** Lay the slices on screen out at these lines (split.ts splitLines), as split.ts slices draws them. */
+function placeLines(lines: readonly number[]): void {
+  linesNow = lines;
+  const panes = document.getElementById("viewer-panes");
+  if (!panes) return;
+  const [columns, rows] = linesByAxis(Number(panes.dataset.count), lines, window.innerWidth >= window.innerHeight);
+  const tracks = (cuts: number[]) =>
+    [...cuts, 1].map((end, i) => `minmax(0,${end - (cuts[i - 1] ?? 0)}fr)`).join(" ");
+  panes.style.gridTemplate = `${tracks(rows)} / ${tracks(columns)}`;
+  panes.querySelectorAll<HTMLElement>("i").forEach((line, i) => {
+    const level = i >= columns.length;
+    line.classList.toggle("level", level);
+    line.style.left = level ? "0" : `${100 * columns[i]}%`;
+    line.style.top = level ? `${100 * rows[i - columns.length]}%` : "0";
+  });
+}
+// A window turned on its side has its lines the other way.
+window.addEventListener("resize", () => {
+  if (document.querySelector("#viewer-panes")?.getAttribute("style")) placeLines(linesNow);
+});
 
 /** A glue multiple as the slider reads it: "0.5", "3", "30". */
 function fmtGlue(k: number): string {

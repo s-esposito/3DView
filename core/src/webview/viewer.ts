@@ -9,8 +9,8 @@ import { TransformControls } from "three/examples/jsm/controls/TransformControls
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type {
   CameraView, Bounds, ModelData, AddKind, ViewerConfig, ViewerEvent, ItemType, PhysicsMode, ViewerSnapshot,
-  PanelName, ShowName, AppearanceParams, LightParams, MaterialParams, ToneMappingMode, PlaybackMode, SavedLight,
-  EnvironmentParams, AddEnvironmentMsg, PhysicsParams, SceneManifest, ColmapModelRef,
+  PanelName, ShowName, SplitMode, AppearanceParams, LightParams, MaterialParams, ToneMappingMode, PlaybackMode, SavedLight,
+  EnvironmentParams, AddEnvironmentMsg, ConfigureMsg, SetItemPanesMsg, PhysicsParams, SceneManifest, ColmapModelRef,
 } from "../shared/messages";
 import { API_VERSION, isEnvironmentPreset } from "../shared/messages";
 import { buildSceneManifest, type ManifestItemSource } from "../shared/manifest";
@@ -47,7 +47,7 @@ import {
 import { AssetLayer, loadSplatCloud } from "./assetLayer";
 import { TemporalLayer } from "./temporalLayer";
 import { SplatDrawer, splatsIn } from "./splatDrawer";
-import { ALL_PANES, gridOf, layout, paneAt, paneNumbers, paneSet, withoutPane, type PaneRect, type PaneSet } from "./split";
+import { ALL_PANES, gridOf, layout, paneAt, paneNumbers, paneSet, slices, splitLines, withoutPane, type PaneRect, type PaneSet } from "./split";
 import { PaneEnvironments, SKY_BLUR } from "./paneEnvironments";
 import { fetchBytesWithProgress, type ProgressUpdate } from "./loadingTracker";
 import { MAX_LIGHTS, SceneLighting, threeToneMapping } from "./lighting";
@@ -248,6 +248,9 @@ export interface ViewerState {
   playbackFps: number;
   playbackMode: PlaybackMode;
   linkTimelines: boolean;
+  splitMode: SplitMode;
+  /** Where the lines between the slices lie (split.ts splitLines). */
+  splitAt: number[];
   /** Which GPU backend draws the scene; null until the renderer is up. */
   backend: "WebGPU" | "WebGL2" | null;
   items: SceneItem[];
@@ -312,7 +315,8 @@ export class Viewer {
   onSelect?: (camera: CameraView | null) => void;
   /** Fired after the scene's content or layout changes. */
   onChange?: () => void;
-  /** Fired when a light's parameters change (for hosts persisting lights without rebuilding UI). */
+  /** Fired when a light's parameters or the split's lines change (for hosts persisting them without
+   *  rebuilding the UI). */
   onLightsChange?: () => void;
   /** Fired when async content (e.g. an asset) fails to load. */
   onError?: (message: string) => void;
@@ -488,6 +492,8 @@ export class Viewer {
   private playbackFps = 10;
   private playbackMode: PlaybackMode = "loop";
   private linkTimelines: boolean = CONFIG_DEFAULTS.linkTimelines;
+  private splitMode: SplitMode = CONFIG_DEFAULTS.splitMode;
+  private splitAt: number[] = [];
   private lastStep = 0;
   // Camera roll (tilt) about the view axis, in degrees. Re-applied every frame
   // after OrbitControls.update() (which owns the un-rolled orientation).
@@ -497,7 +503,7 @@ export class Viewer {
   private needsRender = true;
   // The camera-path video being rendered, if any; while set, the live render loop
   // stands down (the canvas is the video's frame buffer, and shows its frames).
-  private videoRender?: { cancelled: boolean; split: number; wide: boolean };
+  private videoRender?: { cancelled: boolean; split: number; wide: boolean; sliced: boolean; at: number[] };
   // Renders size points by each cloud's spacing (see adaptPoints); the spacing is
   // measured once per geometry, on its first render.
   private adaptivePointSize: boolean = CONFIG_DEFAULTS.adaptivePointSize;
@@ -760,6 +766,8 @@ export class Viewer {
       playbackFps: this.playbackFps,
       playbackMode: this.playbackMode,
       linkTimelines: this.linkTimelines,
+      splitMode: this.splitMode,
+      splitAt: [...this.splitAt],
       backend: this.renderer
         ? (this.renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend
           ? "WebGPU"
@@ -1599,9 +1607,9 @@ export class Viewer {
       const box = new THREE.Box3(new THREE.Vector3(...local.min), new THREE.Vector3(...local.max))
         .applyMatrix4(frame.matrixWorld);
       if (!ray.intersectsBox(box)) return [];
-      const size = box.getSize(new THREE.Vector3());
-      return [{ layer: l, box, volume: size.x * size.y * size.z }];
-    }).sort((a, b) => a.volume - b.volume);
+      // By its diagonal: by volume a flat floor would be smaller than what stands on it.
+      return [{ layer: l, box, size: box.min.distanceTo(box.max) }];
+    }).sort((a, b) => a.size - b.size);
     if (this.clickMode === "select") {
       if (!this.allowed.select) return;
       const hit = hits[0];
@@ -1637,7 +1645,7 @@ export class Viewer {
 
   /** A world-space point in a pane, in CSS pixels. */
   private onScreen(point: THREE.Vector3, pane: number): THREE.Vector2 {
-    const p = point.clone().project(this.activeCamera), r = this.paneRects()[pane];
+    const p = point.clone().project(this.activeCamera), r = this.viewRects()[pane];
     return new THREE.Vector2(r.x + ((p.x + 1) / 2) * r.width, r.y + ((1 - p.y) / 2) * r.height);
   }
 
@@ -1759,7 +1767,25 @@ export class Viewer {
     };
   }
 
+  /** What each pane of a split shows: the whole view, or its slice of it (ViewerConfig.splitMode). */
+  setSplitMode(mode: SplitMode): void {
+    if (mode === this.splitMode || (mode !== "panes" && mode !== "slices")) return;
+    this.splitMode = mode;
+    this.fitAspect();
+    this.onChange?.();
+  }
+
+  /** Move the lines between the slices (ViewerConfig.splitAt); none given: even. Returns where they are
+   *  then. Drawn at once, with no change to the panel: a drag calls this all the time. */
+  setSplitLines(lines: readonly number[]): number[] {
+    this.splitAt = splitLines(this.split, lines);
+    this.requestRender();
+    this.onLightsChange?.(); // a host keeping the split hears where its lines are
+    return this.splitAt;
+  }
+
   private splitChanged(): void {
+    this.splitAt = splitLines(this.split);
     this.physics.setPanes(this.split);
     this.fitAspect();
     this.applyEnvironment(); // the first pane's may be another
@@ -2464,6 +2490,15 @@ export class Viewer {
     }
   }
 
+  /** The split view in replayable form, for the same hosts: none without a split. */
+  savedSplit(): (ConfigureMsg | SetItemPanesMsg)[] | undefined {
+    if (this.split === 1) return undefined;
+    return [
+      { type: "configure", split: this.split, splitMode: this.splitMode, ...(this.splitMode === "slices" ? { splitAt: [...this.splitAt] } : {}) },
+      ...[...this.panes].filter(([, set]) => set !== ALL_PANES).map(([id, set]): SetItemPanesMsg => ({ type: "setItemPanes", id, panes: paneNumbers(set) })),
+    ];
+  }
+
   /** The environment in use in replayable form (beside savedLights): a preset's only, as a file's
    *  bytes are gone with the panel. */
   savedEnvironment(): AddEnvironmentMsg | undefined {
@@ -2489,6 +2524,8 @@ export class Viewer {
     if (c.toneMapping !== undefined) this.setToneMapping(c.toneMapping);
     if (c.environment !== undefined || c.envRotation !== undefined) this.configureEnvironment(c.environment, c.envRotation);
     whenNumber("split", c.split, (n) => this.setSplit(Math.round(n), false));
+    if (c.splitMode !== undefined) this.setSplitMode(c.splitMode);
+    if (Array.isArray(c.splitAt)) this.setSplitLines(c.splitAt);
     if (c.upright !== undefined) this.setOrientation(c.upright ? "upright" : "raw");
     if (c.splatMode) this.setSplatMode(c.splatMode);
     if (c.playbackFps !== undefined) this.setPlaybackFps(c.playbackFps);
@@ -2814,6 +2851,8 @@ export class Viewer {
         environment: environment?.source ?? "room",
         envRotation: environment?.rotation ?? 0,
         split: this.split,
+        splitMode: this.splitMode,
+        splitAt: [...this.splitAt],
         upright: this.orientation === "upright",
         splatMode: this.splatMode,
         playbackFps: this.playbackFps,
@@ -3276,7 +3315,7 @@ export class Viewer {
       this.scene.background = null;
       renderer.setClearColor(0x000000, 0);
     }
-    const points = this.adaptPoints(scale, this.rectsIn(w, h)[0].height);
+    const points = this.adaptPoints(scale, this.viewRects(w, h)[0].height);
     points.fit(this.camera.fov);
     this.draw(this.activeCamera);
     points.restore();
@@ -3340,7 +3379,8 @@ export class Viewer {
     const w = even(cameras[0].width * video.scale);
     const h = even(cameras[0].height * video.scale);
     const wide = window.innerWidth >= window.innerHeight;
-    const [columns, rows] = gridOf(this.split, wide);
+    const sliced = this.sliced; // one view, of one image's size
+    const [columns, rows] = sliced ? [1, 1] : gridOf(this.split, wide);
     const width = w * columns + PANE_GAP * (columns - 1);
     const height = h * rows + PANE_GAP * (rows - 1);
     const maxDim = getGpuCaps(renderer).maxTextureSize;
@@ -3351,8 +3391,8 @@ export class Viewer {
     const camera = new THREE.PerspectiveCamera(DEFAULT_FOV, w / h, this.camera.near, this.camera.far);
     const frustums = this.reconstructionLayers().map((l) => l.cameras.object);
     const frustumsShown = frustums.map((o) => o.visible);
-    const points = this.adaptPoints(h / this.paneRects()[0].height, h);
-    const render = (this.videoRender = { cancelled: false, split: this.split, wide });
+    const points = this.adaptPoints(h / this.viewRects()[0].height, h);
+    const render = (this.videoRender = { cancelled: false, split: this.split, wide, sliced, at: this.splitAt });
     frustums.forEach((o) => (o.visible = false));
     renderer.setPixelRatio(1);
     renderer.setSize(width, height, false);
@@ -3445,7 +3485,7 @@ export class Viewer {
     if (casting) this.shadows ??= new SunShadows(this.scene);
     const { center } = this.sceneSphere();
     const { x: width, y: height } = renderer.getSize(new THREE.Vector2());
-    const rects = this.rectsIn(width, height);
+    const rects = this.rectsIn(width, height), views = this.viewRects(width, height);
     const selected = this.byId.get(this.selectedId ?? "");
 
     if (count > 1 && !live && this.scene.background !== null) {
@@ -3459,7 +3499,8 @@ export class Viewer {
       if (count > 1) {
         const r = rects[pane];
         renderer.setScissorTest(true);
-        renderer.setViewport(r.x, r.y, r.width, r.height);
+        const view = views[pane];
+        renderer.setViewport(view.x, view.y, view.width, view.height);
         renderer.setScissor(r.x, r.y, r.width, r.height);
         enter(pane);
       }
@@ -3534,7 +3575,7 @@ export class Viewer {
 
   /** Give the cameras the shape of a pane: of the whole view, without a split. */
   private fitAspect(): void {
-    const [pane] = this.paneRects();
+    const [pane] = this.viewRects();
     // Both go by the whole canvas' height.
     const share = window.innerHeight / pane.height;
     this.controls.panSpeed = share;
@@ -3554,7 +3595,20 @@ export class Viewer {
   private rectsIn(width: number, height: number): PaneRect[] {
     const video = this.videoRender;
     const gap = video ? PANE_GAP : (PANE_GAP * width) / window.innerWidth;
-    return layout(this.paneCount, width, height, gap, video?.wide ?? window.innerWidth >= window.innerHeight);
+    const wide = video?.wide ?? window.innerWidth >= window.innerHeight;
+    return this.sliced ? slices(this.paneCount, video?.at ?? this.splitAt, width, height, gap, wide)
+      : layout(this.paneCount, width, height, gap, wide);
+  }
+
+  private get sliced(): boolean {
+    return this.paneCount > 1 && (this.videoRender?.sliced ?? this.splitMode === "slices");
+  }
+
+  /** The rectangle the camera's view fills in each pane: the pane's, or everything when a pane shows
+   *  its slice of it (rectsIn then says which). */
+  private viewRects(width = window.innerWidth, height = Math.max(window.innerHeight, 1)): PaneRect[] {
+    const rects = this.rectsIn(width, height);
+    return this.sliced ? rects.map(() => ({ x: 0, y: 0, width, height })) : rects;
   }
 
   /** The pane at a point of the window, and where in it. */
@@ -3564,7 +3618,7 @@ export class Viewer {
     const rects = this.paneRects();
     const pane = paneAt(rects, x, y);
     if (pane < 0) return null;
-    const r = rects[pane];
+    const r = this.viewRects()[pane];
     return { pane, ndc: new THREE.Vector2(((x - r.x) / r.width) * 2 - 1, 1 - ((y - r.y) / r.height) * 2) };
   }
 
@@ -3578,7 +3632,7 @@ export class Viewer {
     // Where the item is not, neither is the gizmo: a viewport out of reach.
     if (!at || !item || !this.inPane(item, at.pane)) this.gizmo.viewport = new THREE.Vector4(1e6, 1e6, 1, 1);
     else {
-      const r = this.paneRects()[at.pane];
+      const r = this.viewRects()[at.pane];
       this.gizmo.viewport = new THREE.Vector4(r.x, this.canvas.clientHeight - r.y - r.height, r.width, r.height); // y up
     }
   }

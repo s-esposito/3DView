@@ -11,7 +11,7 @@ plugins {
 }
 
 group = "dev.colmapview"
-version = "2.7.0"
+version = "2.8.0"
 
 repositories {
     mavenCentral()
@@ -27,6 +27,16 @@ dependencies {
         pycharmCommunity("2024.3")
         pluginVerifier()
         zipSigner()
+    }
+}
+
+// `verifyPlugin`: the PyCharm it is built against, and the newest one checked.
+intellijPlatform {
+    pluginVerification {
+        ides {
+            ide(org.jetbrains.intellij.platform.gradle.IntelliJPlatformType.PyCharmCommunity, "2024.3")
+            ide(org.jetbrains.intellij.platform.gradle.IntelliJPlatformType.PyCharmProfessional, "2026.3.2")
+        }
     }
 }
 

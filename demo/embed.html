@@ -35,6 +35,13 @@
         z-index: 100;
         pointer-events: none;
       }
+
+      /* Above the footer, where there is no room beside it. */
+      @media (max-width: 1100px) {
+        #status {
+          bottom: calc(54px + env(safe-area-inset-bottom, 0px));
+        }
+      }
     </style>
   </head>
   <body>

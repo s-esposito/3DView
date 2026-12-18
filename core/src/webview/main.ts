@@ -18,7 +18,7 @@ import { compareNatural, sharedFolderName } from "../shared/naming";
 import { ControlPanel } from "./ui/controlPanel";
 import { InfoPopup, dismissViewPieMenu, showClickMark, showColmapChooser, askTemporalGrouping, showShortcuts, showViewPieMenu } from "./ui/overlays";
 import { ensureStyles } from "./ui/styles";
-import { isTouchOnly } from "./ui/components";
+import { iconButton, isTouchOnly } from "./ui/components";
 import { loadColmapFromUrls } from "./colmapLoader";
 import { installDropZone } from "./dropZone";
 import { LoadingTracker, type ProgressCallback } from "./loadingTracker";
@@ -29,6 +29,8 @@ const host = getHostBridge();
 const status = document.getElementById("status")!;
 /** Whether the overlay shows an error: an empty scene keeps it rather than its hint. */
 let errorShown = false;
+/** Whether the empty scene's hint was closed: it does not come back. */
+let hintClosed = false;
 /** Concurrent loading tracker: keeps the progress bar up until every in-flight load finishes. */
 const loading = new LoadingTracker();
 
@@ -58,7 +60,7 @@ viewer.onSelect = (cam) => {
 let lastSyncedLights = "";
 function syncLightsToHost() {
   if (!host.syncsLights) return;
-  const saved = { lights: viewer.savedLights(), environment: viewer.savedEnvironment() };
+  const saved = { lights: viewer.savedLights(), environment: viewer.savedEnvironment(), split: viewer.savedSplit() };
   const key = JSON.stringify(saved);
   if (key !== lastSyncedLights) {
     lastSyncedLights = key;
@@ -395,6 +397,15 @@ function showStatus(message: string, busy = false, fraction: number | null = nul
       cancel.addEventListener("click", () => viewer.cancelVideo());
       row.append(cancel);
     }
+    if (!busy) {
+      const close = iconButton("✕", "Close", () => {
+        if (!errorShown) hintClosed = true;
+        errorShown = false;
+        updateStatus(); // after an error, an empty scene's hint
+      });
+      close.setAttribute("aria-label", "Close this message");
+      row.append(close);
+    }
     wrap.append(row);
     if (busy) {
       const track = document.createElement("div");
@@ -445,7 +456,7 @@ function updateStatus() {
   if (empty && errorShown) {
     return;
   }
-  if (empty && viewer.settings.interaction.edit) {
+  if (empty && !hintClosed && viewer.settings.interaction.edit) {
     showStatus(EMPTY_HINT);
   } else {
     status.style.display = "none";

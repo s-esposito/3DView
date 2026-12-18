@@ -214,8 +214,8 @@ export interface SetTransformMsg {
   matrix: number[];
 }
 
-/** The panels the icon rail can open. */
-export type PanelName = "scene" | "display" | "physics" | "capture";
+/** The panels the icon rail can open. Where "split" (API 5) is not offered, "display" has its switch. */
+export type PanelName = "scene" | "display" | "split" | "physics" | "capture";
 
 /** Built-in procedural environment presets (0 KB bundle overhead, works offline). */
 export const ENVIRONMENT_PRESETS = ["room", "studio", "outdoor", "sunset"] as const;
@@ -264,6 +264,12 @@ export interface ViewerConfig {
   /** How many panes the view is split into, side by side under one camera: 1 (the default, no split)
    *  to 4. Every item is in all of them until `setItemPanes`. */
   split?: number;
+  /** What each pane of a split shows: "panes" (the default), the whole view, smaller; "slices", its own
+   *  part of one view over the window, so the picture runs on across the lines. API 5. */
+  splitMode?: SplitMode;
+  /** Where the lines between the slices lie, as shares (0 to 1) of the view: one for 2, two for 3, and for 4
+   *  the upright one, then the level one. Even when left out, or when `split` changes. API 5. */
+  splitAt?: number[];
   /** Show the scene Y-up (true, the default) or in its raw COLMAP frame (+y down). */
   upright?: boolean;
   /** How 3D Gaussian splats are drawn. */
@@ -379,7 +385,7 @@ export interface ViewerSnapshot {
 
 /** The embedding API's version, in `ready`: raised whenever a message, event or field is added
  *  (additions only; an embedder feature-detects with it). */
-export const API_VERSION = 4;
+export const API_VERSION = 5;
 
 /** Remove an item from the scene, or one still loading (it never appears); answered by `removed`. */
 export interface RemoveItemMsg {
@@ -393,6 +399,9 @@ export interface SetItemVisibleMsg {
   id: string;
   visible: boolean;
 }
+
+/** What each pane of a split shows (ViewerConfig.splitMode). */
+export type SplitMode = "panes" | "slices";
 
 /** The most panes a split view has. */
 export const MAX_PANES = 4;
@@ -768,5 +777,6 @@ export type WebviewToHost =
   | { type: "saveFile"; suggestedName: string; data: string }
   // Current scene lights, and the environment in use when it is a preset (a dropped file is gone
   // with the panel), sent only when the bridge advertises `HostBridge.syncsLights` (VS Code) so
-  // they survive a webview panel recreate.
-  | { type: "syncLights"; lights: SavedLight[]; environment?: AddEnvironmentMsg };
+  // they survive a webview panel recreate. `split` (API 5): the messages that bring a split view back,
+  // its configuration and the panes of each item not in all of them; absent without a split.
+  | { type: "syncLights"; lights: SavedLight[]; environment?: AddEnvironmentMsg; split?: (ConfigureMsg | SetItemPanesMsg)[] };

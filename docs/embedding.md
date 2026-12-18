@@ -167,6 +167,7 @@ holds messages until then for you.
 | 2 | 2.5 | `castShadow` |
 | 3 | 2.6 | a split view ([configuration](#configuration): `split`, `ui.paneLabels`; [`setItemPanes`](#setitempanes), and `panes` on the messages that add items); [configuration](#configuration): `linkTimelines`; environments as items ([`addEnvironment`](#addenvironment), [`setEnvironment`](#setenvironment)); [configuration](#configuration): `adaptivePointSize`, `camera`, `physics`; messages: [`setAppearance`](#setappearance), [`setStandardView`](#setstandardview), [`resetView`](#resetview), [`setPhysics`](#setphysics), [`physics`](#physics) on one item, [`renderVideo`](#rendervideo), [`cancelVideo`](#cancelvideo), [`exportManifest`](#exportmanifest) |
 | 4 | 2.7 | [`closePane`](#closepane); in a split view, the physics is simulated per pane |
+| 5 | 2.8 | [configuration](#configuration): `splitMode` and `splitAt`, and the `split` panel in `ui.panels`; `split` on `syncLights` |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -296,6 +297,8 @@ its range is brought to the nearest end of it.
 | `environment` | `"room"` \| `"studio"` \| `"outdoor"` \| `"sunset"` \| `.hdr`/`.exr` URL | `"room"` | the environment map in use: a built-in preset or an equirectangular file (relative URLs in manifests resolve against the manifest URL). The short form of an [environment item](#addenvironment): it changes the one in use, or adds one with the id `environment` |
 | `envRotation` | number (`0`–`360` degrees) | `0` | its turn about the vertical axis |
 | `split` | number (`1`–`4`) | `1` | splits the view into that many panes under one camera: columns for 2 and 3 (rows where the view is taller than wide), 2 x 2 for 4. Every item is in all of them until [`setItemPanes`](#setitempanes); everything else in this table holds for all of them (API 3) |
+| `splitMode` | `"panes"` \| `"slices"` | `"panes"` | what each pane of a split shows: the whole view, smaller, or its own part of one view over the window, so that an item runs on across the lines (API 5) |
+| `splitAt` | number[] | even | with `slices`, where the lines between them lie, as shares (0 to 1) of the view: one for 2, two for 3, and for 4 the upright one, then the level one. A person can drag them. Even again when `split` changes, or with `[]` (API 5) |
 | `upright` | boolean | `true` | show +y up (the scene turned 180° about x) or the raw COLMAP frame |
 | `splatMode` | `"splatting"` \| `"ellipsoids"` \| `"points"` | `"splatting"` | how Gaussian splats are drawn |
 | `playbackFps` | number (`1`–`60`) | `10` | playback frame rate for temporal sequences |
@@ -310,14 +313,14 @@ its range is brought to the nearest end of it.
 | `physics.floor` | boolean | `true` | a floor at the scene's bottom (API 3) |
 | `physics.speed` | number (`0.01`–`10`) | `1` | simulated seconds per real second (API 3) |
 | `physics.follow` | boolean | `true` | the camera follows the object last acted on (API 3) |
-| `ui.panels` | `("scene" \| "display" \| "physics" \| "capture")[]` \| `false` | all four | the icon rail's panels, in order; `false`: no rail, no panels |
+| `ui.panels` | `("scene" \| "display" \| "split" \| "physics" \| "capture")[]` \| `false` | all five | the icon rail's panels, in order; `false`: no rail, no panels. `split` is API 5; a list without it has the split switch in `display` |
 | `ui.open` | panel name \| `null` | `"scene"` | the panel to open now (`null`: rail only). Opens once; the person may close it |
 | `ui.footer` | boolean | `true` | the footer under the panels (frame rate, backend, version, help, theme) |
 | `ui.fps` | boolean | `true` | the frame rate in the footer |
 | `ui.themeSwitcher` | boolean | `true` | the theme switcher in the footer |
 | `ui.help` | boolean | `true` | the "?" shortcuts overlay |
 | `ui.keyboard` | boolean | `true` | keyboard shortcuts; off, keys do nothing in the viewer |
-| `ui.paneLabels` | boolean | `true` | the number in each pane of a split view (API 3); where the `display` panel is offered, with a button that closes the pane (2.7) |
+| `ui.paneLabels` | boolean | `true` | the number in each pane of a split view (API 3); where the `split` or `display` panel is offered, with a button that closes the pane (2.7) |
 | `interaction.select` | boolean | `true` | a click selects an item (in the view or the Scene list) and opens its Inspector |
 | `interaction.edit` | boolean | `true` | the scene can be changed: gizmo, placement fields, rename, remove, "+" add menu, file drops |
 | `interaction.physics` | boolean | `true` | physics: the Physics panel, the playback bar, Shoot / Blast, an item's physics mode |
@@ -878,7 +881,7 @@ the 3DView web app. A page embedding the viewer does not need them.
 | `requestAdd` `{ kind }` | to host | the person chose "+" in the Scene panel; the host opens its file picker |
 | `openUris` `{ uris }` | to host | files dropped as paths; sent only when the bridge has `opensUris` |
 | `saveFile` `{ suggestedName, data }` | to host | a capture to save; sent only when the bridge has `savesFiles` |
-| `syncLights` `{ lights, environment? }` | to host | current scene lights, and the environment in use when it is a preset, to replay on panel recreate; sent only when the bridge has `syncsLights` |
+| `syncLights` `{ lights, environment?, split? }` | to host | current scene lights, the environment in use when it is a preset, and the split view as the `configure` and `setItemPanes` messages that bring it back (API 5), to replay on panel recreate; sent only when the bridge has `syncsLights` |
 
 ## Recipes
 

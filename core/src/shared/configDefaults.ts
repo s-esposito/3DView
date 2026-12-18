@@ -5,6 +5,7 @@ import type { AppearanceParams, VideoOptions, ViewerConfig } from "./messages";
 
 export const CONFIG_DEFAULTS = {
   split: 1,
+  splitMode: "panes" as const,
   linkTimelines: false,
   adaptivePointSize: true,
   camera: { fov: 60, roll: 0, projection: "perspective" as const },

@@ -23,6 +23,10 @@ Click any scene below to open it live in the browser (no install required):
     <td width="50%" align="center"><a href="https://s-esposito.github.io/3DView/?example=basketball"><img src="docs/teasers/basketball.jpg" alt="4D Basketball"></a><br><a href="https://s-esposito.github.io/3DView/?example=basketball">4D Basketball</a> — Dynamic 4DGS <code>.spz</code> sequence with bounce playback &amp; moving shadows</td>
     <td width="50%" align="center"><a href="https://s-esposito.github.io/3DView/?example=skies"><img src="docs/teasers/skies.jpg" alt="Helmet, Four Skies"></a><br><a href="https://s-esposito.github.io/3DView/?example=skies">Helmet, Four Skies</a> — Split view: one mesh under four environments, one camera</td>
   </tr>
+  <tr>
+    <td width="50%" align="center"><a href="https://s-esposito.github.io/3DView/?example=relight"><img src="docs/teasers/relight.jpg" alt="Marble Bust, Before / After"></a><br><a href="https://s-esposito.github.io/3DView/?example=relight">Marble Bust, Before / After</a> — Split view in slices: one bust, environment light only on the left, key and rim lights on the right; drag the line</td>
+    <td width="50%"></td>
+  </tr>
 </table>
 
 ---
@@ -36,7 +40,7 @@ Open **[s-esposito.github.io/3DView](https://s-esposito.github.io/3DView/)** and
 Install the latest release in one command:
 
 ```bash
-curl -fsSL https://github.com/s-esposito/3DView/releases/download/v2.7.0/3dview-2.7.0.vsix -o /tmp/3dview.vsix && code --install-extension /tmp/3dview.vsix --force && rm /tmp/3dview.vsix
+curl -fsSL https://github.com/s-esposito/3DView/releases/download/v2.8.0/3dview-2.8.0.vsix -o /tmp/3dview.vsix && code --install-extension /tmp/3dview.vsix --force && rm /tmp/3dview.vsix
 ```
 
 Open files via the **3DView** Activity Bar icon, Command Palette (*Open Reconstruction* / *Open Asset* / *Open Asset Folder* / *Open Empty Viewer*), right-click in the Explorer (**Open in 3DView**), or drag-and-drop (**hold Shift** when dragging from VS Code's own Explorer). **Open Asset Folder** opens every asset inside a directory at once — useful for 4D sequences and Remote-SSH windows where multi-file dialogs aren't available.
@@ -76,7 +80,7 @@ Or drive the viewer programmatically with the JS SDK (`/v2/dist/embed.js`: `Thre
 
 - **Unified Relighting, Environments & Tone Mapping** — Meshes, ellipsoids, material 3DGS, and opt-in **Relight** plain 3DGS/4DGS share one lighting pipeline: built-in **Studio lights** (hemisphere + key), up to 4 movable **Point** and **Directional / Sun** lights (**+** → *Point light* / *Sun light*, **R** to aim sun rays, hold **L** to place/aim at pointer, **Cast shadows** for suns, optional **Light markers** toggle), **Environments** (**+** → *Environment*: the presets *Room*, *Studio*, *Day*, *Sunset* or custom **`.hdr` / `.exr`** maps) with rotation & **Show skybox**, scene-wide **Ambient** IBL, per-asset **Translucency** (`wrap`), and **None / ACES** tone mapping. Lighting is off by default: turn on **Shaded** (**Shift+S**).
 - **4D Temporal Sequences** — Load a multi-file selection or folder as a single timeline item (`⏱ N`) to scrub or play back reconstructions, meshes, clouds, or fast-swapping 3DGS frames with shared **Playback FPS** and **Loop / Bounce** modes.
-- **Split View** — Compare up to four panes under one camera (**V**, **Display → Split**, or the rail's add-pane button; the **✕** at a pane's number closes it). The numbers beside each item in the Scene list say which panes show it (**Shift**-click: only that one), lights and environments included; **Link timelines** keeps sequences on the same frame. Captures and videos show the split.
+- **Split View** — Compare up to four panes under one camera (**V**, or the **Split view** panel; the **✕** at a pane's number closes it). The numbers beside each item in the Scene list say which panes show it (**Shift**-click: only that one), lights and environments included; **Link timelines** keeps sequences on the same frame. With **A slice**, the panes are parts of one full-window view instead, with lines you can drag: a before / after comparison. Captures and videos show the split.
 - **Multi-Source Scene Composition** — Combine reconstructions, splats, meshes, tracks, and lights in one scene. Each item has visibility, rename, remove, Inspector controls, and a Blender-style transform gizmo (**G** / **R** / **S**) to align sources across coordinate frames.
 - **Interactive Physics (Experimental)** — Any mesh, point cloud, splat, or reconstruction can join the Box3D physics as **Static** or **Dynamic** (voxelized into boxes automatically), alongside breakable `.npz` 3DGS objects. Click tools: **Shoot** fires a bullet that punches a hole, **Blast** blows the object apart, **Select** picks an item. In a split view each pane runs its own simulation. Gravity, floor and scene unit are adjustable.
 - **Capture & Export** — Save transparent **1× / 2× / 4× PNGs** (with adaptive **Fill point gaps**), render **Camera fly-through videos** (MP4 / WebM) along COLMAP poses, or export a replayable **`scene.json` manifest**.

@@ -648,7 +648,7 @@ const api3 = async (base, gpu, at) => {
   };
   const lookOf = (state) => Object.fromEntries(Object.keys(want).map((k) => [k, state.config[k]]));
   const viewer = await ThreeDView.mount(box, { src, config: look });
-  expect("apiVersion", viewer.apiVersion, 4);
+  expect("apiVersion", viewer.apiVersion, 5);
   expect("config at startup", lookOf(await viewer.getState()), want);
 
   at("load");
@@ -725,6 +725,8 @@ const api3 = async (base, gpu, at) => {
   viewer.addEnvironment("none", { source: "outdoor", panes: [] });
   expect("an environment in no pane", await panes(), split);
   viewer.removeItem("none");
+  // Slices: the lines are kept in order, and saved.
+  viewer.configure({ splitMode: "slices", splitAt: [0.3] });
 
   // What is asked of a sequence while it loads; of two selections, the later one counts.
   const sequence = viewer.add({ sequence: [base + "/fixtures/sphere.gltf", base + "/fixtures/sphere.gltf"], id: "frames" });
@@ -746,6 +748,7 @@ const api3 = async (base, gpu, at) => {
   const second = await copy.getState();
   expect("reopened environments", second.items.filter((i) => i.environment).map((i) => [i.id, i.visible]), [["sky", true], ["day", false], ["dusk", true]]);
   expect("reopened split", [second.config.split, second.config.linkTimelines, panesIn(second)], [2, true, split]);
+  expect("reopened slices", [second.config.splitMode, second.config.splitAt], ["slices", [0.3]]);
   check("reopened", second);
   expect("reopened camera", second.camera.position.map((v) => v.toFixed(3)), first.camera.position.map((v) => v.toFixed(3)));
   // Closed, the first pane leaves the second, and what only that one showed (API 4).
