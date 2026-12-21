@@ -248,7 +248,9 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          "Shadows only": a depth-only material (hides what is behind, like a floor)
                          plus a child catcher (ShadowNodeMaterial, receives, casts nothing, shown only
                          while shaded; userData.overlay keeps it out of collision geometry), which
-                         shadows.ts `measure` takes into the maps' sphere. A plane faces -y (up)
+                         shadows.ts `measure` takes into the maps' depth (far) only: a catcher
+                         receives, so widening a map for it would coarsen and detach every shadow.
+                         A plane faces -y (up)
     history.ts           HistoryStack: bounded undo/redo stack (Ctrl+Z / Ctrl+Shift+Z) for
                          reversible scene edits (transforms, lights, materials, visibility,
                          renames) with time-windowed key coalescing; stores value snapshots only

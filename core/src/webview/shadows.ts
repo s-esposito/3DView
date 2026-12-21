@@ -120,6 +120,10 @@ export class LightShadows {
   private readonly box = new THREE.Box3();
   private readonly part = new THREE.Box3();
   private readonly sphere = new THREE.Sphere();
+  /** What a map must reach in depth, beyond `sphere`: the shadow catchers too. */
+  private readonly reach = new THREE.Box3();
+  private readonly reachSphere = new THREE.Sphere();
+  private readonly reachCenter = new THREE.Vector3();
   private readonly center = new THREE.Vector3();
 
   constructor(private readonly scene: THREE.Scene) {
@@ -222,10 +226,12 @@ export class LightShadows {
     }
   }
 
-  /** The sphere the maps cover: every visible lit mesh and shadow catcher (a shadow beyond the
-   *  sphere would be cut off), and the bulk of every splat object. */
+  /** The sphere the maps cover: every visible lit mesh and the bulk of every splat object; and the
+   *  one they reach in depth, shadow catchers included. A catcher only receives, so it widens no map
+   *  (a large one would coarsen and blur every shadow), but one beyond the far plane would get none. */
   private measure(root: THREE.Object3D): void {
     this.box.makeEmpty();
+    this.reach.makeEmpty();
     root.traverseVisible((o) => {
       const mesh = o as THREE.Mesh;
       const materials = mesh.isMesh ? [mesh.material].flat() : [];
@@ -244,13 +250,14 @@ export class LightShadows {
         if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
         box = mesh.geometry.boundingBox!;
       }
-      this.box.union(this.part.copy(box).applyMatrix4(mesh.matrixWorld));
+      (mesh.castShadow ? this.box : this.reach).union(this.part.copy(box).applyMatrix4(mesh.matrixWorld));
     });
     for (const [object, caster] of this.casters) {
       if (caster.mesh.visible) this.box.union(this.part.copy(object.extent).applyMatrix4(object.matrixWorld));
     }
     this.box.getBoundingSphere(this.sphere);
     this.sphere.radius = Math.max(this.sphere.radius, 1e-6) * 1.01;
+    this.reach.union(this.box).getBoundingSphere(this.reachSphere);
   }
 
   /** Put the sun's shadow box around that sphere, wherever its marker stands: near may be negative. */
@@ -269,7 +276,8 @@ export class LightShadows {
     camera.bottom = c.y - r;
     camera.top = c.y + r;
     camera.near = -c.z - r;
-    camera.far = -c.z + r;
+    const reach = this.reachCenter.copy(this.reachSphere.center).applyMatrix4(camera.matrixWorldInverse);
+    camera.far = Math.max(-c.z + r, -reach.z + this.reachSphere.radius);
     camera.updateProjectionMatrix();
     // A layer above 0 also makes three keep this camera's own mask rather than the view's.
     camera.layers.enable(CASTER_LAYER);
@@ -289,7 +297,8 @@ export class LightShadows {
     const d = this.center.setFromMatrixPosition(light.matrixWorld).distanceTo(this.sphere.center);
     // Inside the sphere, as near as depth precision allows.
     camera.near = Math.max(d - r, r * 1e-3);
-    camera.far = d + r;
+    const position = this.reachCenter.setFromMatrixPosition(light.matrixWorld);
+    camera.far = Math.max(d + r, position.distanceTo(this.reachSphere.center) + this.reachSphere.radius);
     camera.updateProjectionMatrix();
     camera.layers.enable(CASTER_LAYER);
     // A texel's width at a distance of 1 (SplatCaster reads it): a cube's faces are 90° wide, a
