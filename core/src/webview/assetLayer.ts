@@ -56,6 +56,7 @@ import {
 import { buildChunkedObject, decodeChunkedObject, isChunkedObject } from "./physics/chunkedObject";
 import { GnmModel, isGnmModel } from "./gnm/model";
 import { GnmHead } from "./gnm/head";
+import { expressionDecoder } from "./gnm/expressions";
 import { PhysicsRun } from "./physics/run";
 import type { CollisionGeometry } from "./physics/rigidObject";
 import { PointCloud } from "./builders";
@@ -193,8 +194,9 @@ export class AssetLayer implements FrameSource {
   }
 
   /** What it holds, once loaded (the Scene list's type). */
-  get type(): "physics" | "splats" | "points" | "tracks" | "mesh" {
+  get type(): "physics" | "splats" | "points" | "tracks" | "mesh" | "head" {
     if (this.physicsRun) return "physics";
+    if (this.gnmHead) return "head";
     if (this.cloud) return "splats";
     if (this.isCloud) return "points";
     return this.trackSteps > 0 ? "tracks" : "mesh";
@@ -790,7 +792,7 @@ async function loadNumpy(
     return { object, bounds, physics: new PhysicsRun(chunked.scene, chunks) };
   }
   if (isGnmModel(arrays)) {
-    const head = new GnmHead(new GnmModel(arrays));
+    const head = new GnmHead(new GnmModel(arrays), await expressionDecoder());
     return { ...finalize(head.mesh), head };
   }
   const set = decodeTracks(arrays);

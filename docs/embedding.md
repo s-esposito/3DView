@@ -126,6 +126,7 @@ Formats:
 | 3D Gaussian splats | `.ply` `.splat` `.spz` `.ksplat` | a `.ply` with a 3DGS header |
 | Point tracks | `.npz` `.npy` | 3D tracks over time |
 | Breakable physics object | `.npz` | holding `physics_scene` + `physics_splats` (the README's Features) |
+| GNM Head | `.npz` | [GNM](https://github.com/google/GNM)'s `gnm_head.npz`: a parametric head, shaped and posed with [`setHead`](#sethead) (API 8) |
 | COLMAP model | a folder with `cameras`, `images`, `points3D` (`.bin` or `.txt`) | photos from a separate folder |
 
 A `.ply` is told apart by what it holds, not by its name.
@@ -170,6 +171,7 @@ holds messages until then for you.
 | 5 | 2.8 | [configuration](#configuration): `splitMode` and `splitAt`, and the `split` panel in `ui.panels`; `split` on `syncLights` |
 | 6 | 2.9 | lights ([`addLight`](#addlight)): `castShadow` on point lights, `"spot"` lights (`angle`, `penumbra`), `shadowSoftness` |
 | 7 | 2.10 | primitives ([`addPrimitive`](#addprimitive)); [`setMaterial`](#setmaterial): `color`, `roughness`, `metalness`, `shadowOnly`, `shadowStrength`; `primitives` on `syncLights` |
+| 8 | 2.11 | GNM heads: item type `"head"`, [`setHead`](#sethead), `items[].head` |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -263,6 +265,7 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `addPrimitive(id, shape, primitive?)` | add a plane, box, sphere, cylinder or cone ([`addPrimitive`](#addprimitive), API 7) |
 | `setMaterial(id, params)` | change a lit splat item's material parameters (`wrap`, API 2), or a primitive's (API 7) |
 | `setAppearance(id, params)` | change how an item is drawn: points, frustums, tracks ([`setAppearance`](#setappearance), API 3) |
+| `setHead(id, params)` | shape and pose a GNM head ([`setHead`](#sethead), API 8) |
 | `selectItem(id \| null)` | selects an item, or nothing |
 | `setFrame(id, frame)` | shows a sequence's frame |
 | `setPlaying(id, playing)` | plays / pauses a sequence |
@@ -587,6 +590,26 @@ after the message that adds the item. `getState` gives the fields that apply in 
 | `trackLineWidth` | `0.5`–`20` | `3` | width of the tracks' lines, in screen pixels |
 | `trackSmoothing` | `0`–`50` | `0.5` | smoothing of the tracks along time, in steps; `0`: as they are in the file |
 
+#### `setHead`
+
+API 8. Shape and pose a [GNM](https://github.com/google/GNM) head (an item of type `"head"`): the fields
+given merge in. Held until the head is in; ignored for anything else. `getState` gives the fields that
+differ from the neutral head in `items[].head`.
+
+```json
+{ "type": "setHead", "id": "head", "expressions": { "happy": 0.8 }, "head": [10, -20, 0], "identitySeed": 7 }
+```
+
+| Field | Default | |
+|-------|---------|-|
+| `expressions` | `{}` | named expressions, each a weight `0`–`1`: their ratios choose the mix, their sum (up to 1) how far the face goes from neutral toward it. Replaces the whole mix; `{}` is the neutral face. Names: `surprise`, `disgust`, `suck`, `compress_face`, `stretch_face`, `happy`, `squint`, `platysma`, `blow`, `funneler`, `smile_wide`, `corners_down`, `pucker`, `wink_left`, `wink_right`, `mouth_left`, `mouth_right`, `lips_roll_in`, `snarl`, `tongue_center` |
+| `variation` | `0` | which face of that mix, a whole number: `0` is its average one |
+| `expression` | | GNM's 383 expression coefficients (what its fitting gives), in place of `expressions` |
+| `identitySeed` | `0` | a random identity, a whole number seeding GNM's 253 identity coefficients; `0` is GNM's average head |
+| `identity` | | GNM's 253 identity coefficients, in place of `identitySeed` |
+| `neck`, `head` | `[0, 0, 0]` | the neck's and the head's rotations, `[nod, turn, tilt]` in degrees, `-90`–`90`: nod down, turn toward the head's left, tilt toward its right shoulder |
+| `eyes` | `[0, 0]` | where both eyes look, `[down, toward the head's left]` in degrees |
+
 #### `selectItem`
 
 ```json
@@ -851,7 +874,8 @@ By a click in a [split view](#setitempanes), it also has the `pane` clicked, fro
 
 The reply to `getState`.
 - `items[].type`: `reconstruction`, `sequence`, `mesh`, `splats`, `points`, `tracks`, `physics` (a breakable
-  object), `light` or `environment`.
+  object), `light`, `environment` or `head` (a GNM head, API 8).
+- `items[].head`: a GNM head's [`setHead`](#sethead) fields that differ from the neutral head (API 8).
 - `items[].panes`: the panes it is in, as [`setItemPanes`](#setitempanes) takes them (API 3).
 - `items[].matrix`: row-major, as `setTransform` takes it.
 - `items[].appearance`: how the item is drawn, the [`setAppearance`](#setappearance) fields that apply to it (API 3).

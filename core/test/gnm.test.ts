@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { readNpz, type NpyArray } from "../src/webview/npz";
 import { GnmModel, isGnmModel } from "../src/webview/gnm/model";
-import { EXPRESSION_CLASSES, GnmDecoder } from "../src/webview/gnm/decoder";
+import { GnmDecoder } from "../src/webview/gnm/decoder";
+import { HEAD_EXPRESSIONS } from "../src/shared/messages";
 
 const read = (path: string) => readNpz(new Uint8Array(readFileSync(new URL(path, `file://${__dirname}/`))));
 // The test bundle runs from out/test; the fixtures stay in the sources.
@@ -74,7 +75,7 @@ test("a model that is not what GNM writes is refused with a reason", async () =>
 test("GNM's expression decoder matches its NumPy implementation", async () => {
   const decoder = new GnmDecoder(await vendor("expression_decoder_model.npz"));
   const ref = await fixture("gnm_tiny_ref.npz");
-  assert.deepEqual([decoder.latentSize, decoder.conditionSize, decoder.outputSize], [64, EXPRESSION_CLASSES.length, 383]);
+  assert.deepEqual([decoder.latentSize, decoder.conditionSize, decoder.outputSize], [64, HEAD_EXPRESSIONS.length, 383]);
   const out = decoder.decode(f32(ref, "decoder_latent"), f32(ref, "decoder_label"));
   const error = maxError(out, f32(ref, "decoder_expression"));
   assert.ok(error < 1e-5, `max |error| ${error}`);
@@ -83,7 +84,7 @@ test("GNM's expression decoder matches its NumPy implementation", async () => {
 test("a GNM Head's mesh is the model's vertices, and follows it", async () => {
   const { GnmHead } = await import("../src/webview/gnm/head");
   const model = new GnmModel(await fixture("gnm_tiny.npz"));
-  const head = new GnmHead(model);
+  const head = new GnmHead(model, new GnmDecoder(await vendor("expression_decoder_model.npz")));
   const geometry = head.mesh.geometry;
   const positions = () => geometry.getAttribute("position").array as Float32Array;
   assert.ok(maxError(positions(), model.vertices()) === 0);
@@ -94,4 +95,62 @@ test("a GNM Head's mesh is the model's vertices, and follows it", async () => {
   head.update();
   assert.ok(maxError(positions(), model.vertices()) === 0);
   assert.ok(Math.abs(geometry.boundingBox!.min.y - before.min.y - 0.1) < 0.05); // the bounds follow
+});
+
+test("setHead's fields merge in, and what is not valid is ignored", async () => {
+  const { NEUTRAL_HEAD, mergeHead, headFields, fullHead } = await import("../src/webview/gnm/params");
+  const a = mergeHead(NEUTRAL_HEAD, { expressions: { happy: 2, squint: -1, nope: 1 } as never, head: [100, 5, Number.NaN] as never, identitySeed: -7.6 });
+  assert.deepEqual(headFields(a), { expressions: { happy: 1 }, identitySeed: 7, head: [90, 5, 0] });
+  const b = mergeHead(a, { expressions: { squint: 0.5 }, eyes: [3, 4] });
+  assert.deepEqual(b.expressions, { squint: 0.5 }); // a mix replaces the whole mix
+  assert.deepEqual(mergeHead(b, { identity: [1, 2] }).identity, [1, 2]);
+  assert.equal(mergeHead(mergeHead(b, { identity: [1, 2] }), { identitySeed: 1 }).identity, null);
+  // fullHead gives any head this one's state: what undo relies on.
+  const raw = mergeHead(b, { expression: [0.1], identity: [0.2] });
+  for (const state of [b, raw]) assert.deepEqual(mergeHead(mergeHead(NEUTRAL_HEAD, { neck: [1, 2, 3] }), fullHead(state)), state);
+  assert.deepEqual(headFields(NEUTRAL_HEAD), {});
+});
+
+test("a head's degrees become GNM's axis-angle rotations", async () => {
+  const { axisAngle, jointRotations, NEUTRAL_HEAD } = await import("../src/webview/gnm/params");
+  const close = (a: ArrayLike<number>, b: number[]) => b.forEach((v, i) => assert.ok(Math.abs(a[i] - v) < 1e-6, `${Array.from(a)} vs ${b}`));
+  close(axisAngle([90, 0, 0]), [Math.PI / 2, 0, 0]);
+  close(axisAngle([0, -30, 0]), [0, -Math.PI / 6, 0]);
+  close(axisAngle([0, 0, 0]), [0, 0, 0]);
+  const both = axisAngle([90, 90, 0]); // turn of a nod: 120° about (1, 1, -1)/√3
+  close(both, [1, 1, -1].map((c) => (c / Math.sqrt(3)) * ((2 * Math.PI) / 3)));
+  const rotations = jointRotations({ ...NEUTRAL_HEAD, eyes: [90, 0] }, ["neck", "head", "left_eye", "right_eye"]);
+  close(rotations, [0, 0, 0, 0, 0, 0, Math.PI / 2, 0, 0, Math.PI / 2, 0, 0]);
+});
+
+test("named expressions: their sum moves the face linearly from neutral", async () => {
+  const { NEUTRAL_HEAD, mergeHead, expressionCoefficients, gaussians } = await import("../src/webview/gnm/params");
+  const decoder = new GnmDecoder(await vendor("expression_decoder_model.npz"));
+  const at = (expressions: Record<string, number>, variation = 0) =>
+    Array.from(expressionCoefficients(mergeHead(NEUTRAL_HEAD, { expressions, variation }), decoder));
+  assert.deepEqual(at({}), []);
+  const full = at({ happy: 1 });
+  at({ happy: 0.25 }).forEach((c, i) => assert.ok(Math.abs(c - full[i] / 4) < 1e-6));
+  at({ happy: 2, squint: 0 }).forEach((c, i) => assert.ok(Math.abs(c - full[i]) < 1e-6)); // capped at 1
+  assert.notDeepEqual(at({ happy: 1 }, 3), full); // another face of the same mix
+  assert.deepEqual(gaussians(5, 4), gaussians(5, 4));
+  const draws = gaussians(1, 20000);
+  const mean = draws.reduce((a, b) => a + b, 0) / draws.length;
+  const variance = draws.reduce((a, b) => a + (b - mean) ** 2, 0) / draws.length;
+  assert.ok(Math.abs(mean) < 0.03 && Math.abs(variance - 1) < 0.05, `${mean} ${variance}`);
+});
+
+test("a head reshaped by set, and not when nothing changed", async () => {
+  const { GnmHead } = await import("../src/webview/gnm/head");
+  const model = new GnmModel(await fixture("gnm_tiny.npz"));
+  const head = new GnmHead(model, new GnmDecoder(await vendor("expression_decoder_model.npz")));
+  const position = head.mesh.geometry.getAttribute("position") as import("three").BufferAttribute;
+  const neutral = Float32Array.from(position.array as Float32Array);
+  assert.ok(head.set({ expressions: { surprise: 1 }, identitySeed: 2, head: [20, 0, 0] }));
+  assert.ok(maxError(neutral, position.array as Float32Array) > 1e-4);
+  const version = position.version;
+  assert.equal(head.set({ head: [20, 0, 0] }), false);
+  assert.equal(position.version, version);
+  head.set({ expressions: {}, identitySeed: 0, head: [0, 0, 0] });
+  assert.ok(maxError(neutral, position.array as Float32Array) < 1e-6);
 });

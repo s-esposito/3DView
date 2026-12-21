@@ -226,7 +226,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          when `note` finds a light, mesh or splat object changed, with a "primer"
                          render before Radix shades, fitted to splatExtent (the bulk of a capture,
                          not its far strays: a sun's box, a point or spot light's near and far). Anything new that changes a silhouette without changing a
-                         matrix, geometry or SplatObject.version must be `note`d there. Never
+                         matrix, geometry, position attribute's version or SplatObject.version must be `note`d there. Never
                          set light.castShadow back to false: off is shadow.intensity 0
     split.ts             the split view's pure part: pane sets (bits; numbers 1-4 in the API),
                          layout() (pane rectangles), slices() + splitLines() (the slice mode's) and paneAt()
@@ -360,9 +360,16 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                            normals and bounds rewritten in place by update(). An .npz holding
                            GNM's arrays loads as one (assetLayer loadNumpy, before tracks), and
                            the Viewer stands it up when it loads (GNM is +y up), as an item
-                           transform, so a host's own setTransform replaces it. Type "mesh"
+                           transform, so a host's own setTransform replaces it. Type "head".
+                           set(HeadParams) reshapes it (Viewer.setHead, the `setHead` message, the
+                           Inspector's Expression / Pose / Identity); decodes only when the face changed
+      params.ts            HeadParams (messages.ts) → GnmModel's input: mergeHead, the named
+                           expressions decoded (mix = weights/Σ, scaled by min(Σ, 1): {} is neutral),
+                           a seed → N(0,1) identity coefficients, degrees → axis-angle. Pure
       decoder.ts           GnmDecoder: GNM's semantic expression sampler (20 named classes +
                            a 64-number latent → 383 coefficients), vendor/gnm. Pure
+      expressions.ts       the vendored decoder, bundled (esbuild's `gnm-expression-decoder` plugin,
+                           binary loader: +1.5 MB) and read on the first head's load
     npz.ts               dependency-free NumPy reader: .npy headers + the ZIP subset
                          np.savez writes (stored / raw-deflate via DecompressionStream); unicode
                          (`U<n>`) arrays as string[]; each array read once, into a
@@ -463,7 +470,7 @@ tracks) under a single
 (`webview/ui/`) talks to the scene ONLY through the Viewer API (`addReconstruction`,
 `addAsset`, `addPrimitive`, `removeItem`,
 `renameItem`, `setItemVisible`, `setSplit`/`setItemPanes`, `setItemTransform`/`resetItemTransform`, `setItemMatrix`,
-`setGlobal`/`toggleGlobal`, `setAppearance`, `setSplatMode`/`toggleSplatMode`, `setFov`/`setRoll`/`resetCamera`,
+`setGlobal`/`toggleGlobal`, `setAppearance`, `setHead`, `setSplatMode`/`toggleSplatMode`, `setFov`/`setRoll`/`resetCamera`,
 `setOrientation`, `setTheme`, `resetView`, `setHomeView`, `exitPov`, `saveViewpoint`, `renderCameraPath`/`cancelVideo`, `setAdaptivePointSize`, `getState`,
 `addTemporal`/`setItemFrame`/`setItemPlaying`/`setPlaybackFps`/`setPlaybackMode`, +
 `onSelect`/`onChange`/`onError`/`onFrame`/`onRequestAdd`/`onEvent`/`onSaveFile`
@@ -856,7 +863,7 @@ The API is `messages.ts` as embed.html, the SDK and the manifest expose it (refe
    release, never later.
 2. **Where it goes.** A setting → a `configure` field. An action → a message (with a reply message when it
    produces something). A property of an item → a field on its add message + a `set…` message + `ItemState`
-   (`setTransform`, `setMaterial`, `setAppearance` are only a `set…` message: it is held until the item is in).
+   (`setTransform`, `setMaterial`, `setAppearance`, `setHead` are only a `set…` message: it is held until the item is in).
    Something a person can cause → an event.
 3. **Round trip.** What the API can set, `getState` returns, and the scene manifest saves and replays
    (`MANIFEST_MESSAGE_TYPES` in `embed/items.ts`).
@@ -923,7 +930,8 @@ All viewer changes live in `core/src/webview/`; host changes in each host packag
   plugin, binary loader) and compiled only on the first `loadBox3d()`
   (`src/webview/physics/box3d.ts`): +0.74 MB of bundle, nothing at startup.
 - **GNM's expression decoder is vendored** as `core/vendor/gnm/expression_decoder_model.npz` (1.5 MB,
-  from google/GNM, Apache-2.0; its README gives the commit). Not bundled yet (GNM roadmap M4).
+  from google/GNM, Apache-2.0; its README gives the commit), embedded in `webview.js` by esbuild's
+  `gnm-expression-decoder` plugin and read only when a head loads (`gnm/expressions.ts`).
 - `core/esbuild.js`: webview entry `src/webview/main.ts` → `out/webview.js`
   (browser/iife); `--test` bundles `test/*.test.ts` → `out/test/`. `vscode/esbuild.js`:
   extension entry `src/host/extension.ts` → `out/extension.js` (node/cjs, `vscode`

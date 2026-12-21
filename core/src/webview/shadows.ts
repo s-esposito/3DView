@@ -244,7 +244,9 @@ export class LightShadows {
       } else {
         return;
       }
-      this.note(mesh.id, mesh.geometry.id, mesh.castShadow ? 1 : 0, ...mesh.matrixWorld.elements);
+      // The positions' version: a geometry rewritten in place (a GNM Head) changes nothing else.
+      const shape = mesh.geometry.getAttribute("position") as THREE.BufferAttribute | undefined;
+      this.note(mesh.id, mesh.geometry.id, shape?.version ?? 0, mesh.castShadow ? 1 : 0, ...mesh.matrixWorld.elements);
       let box = mesh.userData.extent as THREE.Box3 | undefined; // splat ellipsoids bring their own
       if (!box) {
         if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();

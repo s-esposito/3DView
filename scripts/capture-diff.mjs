@@ -732,7 +732,7 @@ const api3 = async (base, gpu, at) => {
   };
   const lookOf = (state) => Object.fromEntries(Object.keys(want).map((k) => [k, state.config[k]]));
   const viewer = await ThreeDView.mount(box, { src, config: look });
-  expect("apiVersion", viewer.apiVersion, 7);
+  expect("apiVersion", viewer.apiVersion, 8);
   expect("config at startup", lookOf(await viewer.getState()), want);
 
   at("load");
@@ -818,7 +818,13 @@ const api3 = async (base, gpu, at) => {
   expect("a head", await viewer.add({ url: base + "/fixtures/gnm_tiny.npz", id: "head" }), "head");
   const head = item(await viewer.getState(), "head");
   expect("a mesh, turned upright", [head.type, head.matrix.slice(0, 11).map((v) => Math.round(v) + 0)],
-    ["mesh", [1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -1]]);
+    ["head", [1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -1]]);
+  viewer.setHead("head", { expressions: { happy: 0.5 }, head: [10, 0, 0], identitySeed: 3 });
+  viewer.setHead("head", { eyes: [5, 0] });
+  const shaped = { expressions: { happy: 0.5 }, identitySeed: 3, head: [10, 0, 0], eyes: [5, 0] };
+  expect("shaped and posed", item(await viewer.getState(), "head").head, shaped);
+  const sent = (await viewer.exportManifest()).sources.find((m) => m.type === "setHead");
+  expect("saved", sent && { ...sent, type: undefined, id: undefined }, { ...shaped, type: undefined, id: undefined });
   viewer.removeItem("head");
 
   // A split view: an item may start in some panes; an environment there leaves the others theirs.

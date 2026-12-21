@@ -6,8 +6,9 @@
 // the Viewer: they read `getState()` to render and call Viewer setters on interaction; the
 // Viewer owns all state.
 import type { Viewer, ViewerState, SceneItem, ShownAppearance, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
-import type { AppearanceParams, EnvironmentParams, EnvironmentPreset, LightKind, LightParams, MaterialParams, PanelName, PlaybackMode, SplitMode, ToneMappingMode } from "../../shared/messages";
-import { ENVIRONMENT_PRESETS, isEnvironmentPreset, MAX_PANES, PRIMITIVE_SHAPES } from "../../shared/messages";
+import type { AppearanceParams, EnvironmentParams, EnvironmentPreset, HeadParams, LightKind, LightParams, MaterialParams, PanelName, PlaybackMode, SplitMode, ToneMappingMode } from "../../shared/messages";
+import { ENVIRONMENT_PRESETS, HEAD_EXPRESSIONS, isEnvironmentPreset, MAX_PANES, PRIMITIVE_SHAPES } from "../../shared/messages";
+import { NEUTRAL_HEAD, fullHead, type HeadState } from "../gnm/params";
 import { linesByAxis, splitLines } from "../split";
 import { VIDEO_DEFAULTS } from "../../shared/configDefaults";
 import { hexColor } from "../config";
@@ -70,6 +71,7 @@ const TYPE_ICONS: Record<ItemType, string> = {
   physics: `<svg ${TYPE_SVG}><circle cx="12" cy="8" r="4"/><path d="M4 20h16M9 14.5l-1 2.5M15 14.5l1 2.5M12 15v2.5"/></svg>`,
   light: `<svg ${TYPE_SVG}><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/></svg>`,
   environment: `<svg ${TYPE_SVG}><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg>`,
+  head: `<svg ${TYPE_SVG}><path d="M8 20v-3.5C5.5 15 5 12.5 5 10a7 7 0 0 1 14 0c0 1 .6 1.7 1.5 3L19 14v2.5c0 .8-.7 1.5-1.5 1.5H16v2"/></svg>`,
 };
 
 // Play / pause, for a temporal item's timeline and the playback bar.
@@ -1066,6 +1068,9 @@ export class ControlPanel {
     if (item.primitive && s.interaction.edit) {
       wrap.append(this.buildPrimitiveSection(item.id, item.primitive, s.shaded));
     }
+    if (item.head && s.interaction.edit) {
+      wrap.append(...this.buildHeadSections(item.id, item.head));
+    }
     if (item.physics && s.interaction.physics) {
       wrap.append(this.buildPhysicsSection(item, s.physics?.objects.find((o) => o.id === item.id)));
     }
@@ -1093,6 +1098,53 @@ export class ControlPanel {
     }
     if (!shaded) rows.push(hint(UNSHADED_HINT));
     return section("Material", rows);
+  }
+
+  /** A GNM Head's expression, pose and identity (Viewer.setHead). Sliders change what the closure
+   *  holds and send it whole, as the Inspector is not rebuilt while one is dragged; a button rebuilds it. */
+  private buildHeadSections(id: string, h: HeadState): HTMLElement[] {
+    const set = (params: HeadParams, refresh = false) => this.viewer.setHead(id, params, true, refresh);
+    const weights = { ...h.expressions };
+    const head = [...h.head] as [number, number, number];
+    const eyes = [...h.eyes] as [number, number];
+    const deg = { format: (v: number) => `${v}°`, reset: 0 };
+    const buttons = (...children: HTMLElement[]) => {
+      const row = document.createElement("div");
+      row.className = "viewer-scale-row";
+      row.append(...children);
+      return row;
+    };
+
+    const expression: HTMLElement[] = [];
+    if (h.expression) expression.push(hint("Set from GNM coefficients; moving a slider replaces them."));
+    for (const name of HEAD_EXPRESSIONS) {
+      expression.push(slider(expressionLabel(name), 0, 1, 0.05, h.expression ? 0 : (weights[name] ?? 0), (w) => {
+        weights[name] = w;
+        set({ expressions: { ...weights } });
+      }, { reset: 0 }));
+    }
+    expression.push(slider("Variation", 0, 50, 1, h.variation, (variation) => set({ variation }), {
+      reset: 0,
+      info: "Another face of the same mix: 0 is its average one.",
+    }));
+
+    const pose = [
+      slider("Nod", -45, 45, 1, head[0], (v) => set({ head: ((head[0] = v), [...head]) }), deg),
+      slider("Turn", -60, 60, 1, head[1], (v) => set({ head: ((head[1] = v), [...head]) }), deg),
+      slider("Tilt", -45, 45, 1, head[2], (v) => set({ head: ((head[2] = v), [...head]) }), deg),
+      slider("Look down", -30, 30, 1, eyes[0], (v) => set({ eyes: ((eyes[0] = v), [...eyes]) }), deg),
+      slider("Look left", -30, 30, 1, eyes[1], (v) => set({ eyes: ((eyes[1] = v), [...eyes]) }), deg),
+    ];
+
+    const identity = [
+      ...(h.identity ? [hint("Set from GNM coefficients.")] : []),
+      buttons(
+        button("Random", () => set({ identitySeed: 1 + Math.floor(Math.random() * 999_999) }, true), true),
+        button("Average", () => set({ identitySeed: 0 }, true), true),
+        button("Reset", () => set(fullHead(NEUTRAL_HEAD), true), true),
+      ),
+    ];
+    return [section("Expression", expression), section("Pose", pose), section("Identity", identity)];
   }
 
   /** How the item is drawn: its points, its camera frustums, its tracks (Viewer.setAppearance). */
@@ -1600,7 +1652,14 @@ const ITEM_TYPE_LABELS: Record<ItemType, string> = {
   physics: "Breakable object (physics)",
   light: "Point light",
   environment: "Environment map",
+  head: "GNM head",
 };
+
+/** "wink_left" → "Wink left". */
+function expressionLabel(name: string): string {
+  const words = name.replace(/_/g, " ");
+  return words[0].toUpperCase() + words.slice(1);
+}
 
 /** What a Scene item is, for the Inspector: its type and, where known, its size. */
 function itemDescription(item: SceneItem): string {

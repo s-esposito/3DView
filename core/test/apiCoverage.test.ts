@@ -61,6 +61,7 @@ const API: Record<string, string> = {
   setEnvironment: "setEnvironment",
   placeEnvironment: "setEnvironment", // a dropped file; a page gives its URL
   setMaterial: "setMaterial",
+  setHead: "setHead",
   setAppearance: "setAppearance",
   selectItem: "selectItem",
   clearSelection: "selectItem",

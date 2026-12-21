@@ -35,6 +35,21 @@ const box3dWasm = {
   },
 };
 
+// GNM's expression decoder (vendor/gnm, Apache-2.0), embedded as bytes: "gnm-expression-decoder".
+const gnmExpressionDecoder = {
+  name: "gnm-expression-decoder",
+  setup(build) {
+    build.onResolve({ filter: /^gnm-expression-decoder$/ }, () => ({
+      path: path.join(__dirname, "vendor/gnm/expression_decoder_model.npz"),
+      namespace: "gnm-expression-decoder",
+    }));
+    build.onLoad({ filter: /.*/, namespace: "gnm-expression-decoder" }, (args) => ({
+      contents: fs.readFileSync(args.path),
+      loader: "binary",
+    }));
+  },
+};
+
 // Off-main-thread material PLY decoder worker, compiled into a self-contained IIFE string
 // and imported as "material-worker-source" (launched via a `blob:` Worker URL so VS Code
 // CSP `worker-src blob:` allows it and the single-file bundle stays host-agnostic).
@@ -76,7 +91,7 @@ const webviewConfig = {
   minify: true,
   sourcemap: !prod,
   define,
-  plugins: [box3dWasm, materialWorkerSource],
+  plugins: [box3dWasm, gnmExpressionDecoder, materialWorkerSource],
   // box3d's loader imports node's "module" only when it runs under Node, never here.
   external: ["node:module"],
 };
@@ -115,7 +130,7 @@ function testConfig() {
     // box3d's loader, which a CJS bundle does not have, from the banner below.
     define: { ...define, "import.meta.url": "__importMetaUrl" },
     banner: { js: 'const __importMetaUrl = require("url").pathToFileURL(__filename).href;' },
-    plugins: [box3dWasm, materialWorkerSource],
+    plugins: [box3dWasm, gnmExpressionDecoder, materialWorkerSource],
   };
 }
 

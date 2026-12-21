@@ -335,7 +335,7 @@ export interface ViewerConfig {
 export type ConfigureMsg = { type: "configure" } & ViewerConfig;
 
 /** What a scene item holds: a COLMAP reconstruction, a sequence of frames, or one asset. */
-export type ItemType = "reconstruction" | "sequence" | "mesh" | "splats" | "points" | "tracks" | "physics" | "light" | "environment";
+export type ItemType = "reconstruction" | "sequence" | "mesh" | "splats" | "points" | "tracks" | "physics" | "light" | "environment" | "head";
 
 /** Whether an item takes part in the physics: not at all, as a static body (an environment that
  *  only stops others), or as a dynamic one that moves (a breakable object is always the last). */
@@ -375,6 +375,8 @@ export interface ItemState {
   material?: MaterialParams;
   /** How it is drawn (setAppearance), the fields that apply to it; undefined when none does. */
   appearance?: AppearanceParams;
+  /** A GNM Head's shape and pose (setHead), those not at their default (API 8); undefined for anything else. */
+  head?: HeadParams;
 }
 
 /** The viewer's state, in `state`. Positions are in the scene's frame (COLMAP's, +y down). */
@@ -392,7 +394,7 @@ export interface ViewerSnapshot {
 
 /** The embedding API's version, in `ready`: raised whenever a message, event or field is added
  *  (additions only; an embedder feature-detects with it). */
-export const API_VERSION = 7;
+export const API_VERSION = 8;
 
 /** Remove an item from the scene, or one still loading (it never appears); answered by `removed`. */
 export interface RemoveItemMsg {
@@ -551,6 +553,42 @@ export type SetLightMsg = { type: "setLight"; id: string } & LightParams;
 
 /** Change a lit splat item's material parameters (`wrap`). Non-asset / unknown ids are ignored. */
 export type SetMaterialMsg = { type: "setMaterial"; id: string } & MaterialParams;
+
+/** GNM's named expressions (API 8): the classes of its semantic expression sampler, in its order. */
+export const HEAD_EXPRESSIONS = [
+  "surprise", "disgust", "suck", "compress_face", "stretch_face", "happy", "squint", "platysma",
+  "blow", "funneler", "smile_wide", "corners_down", "pucker", "wink_left", "wink_right",
+  "mouth_left", "mouth_right", "lips_roll_in", "snarl", "tongue_center",
+] as const;
+export type HeadExpression = (typeof HEAD_EXPRESSIONS)[number];
+
+/** A GNM Head's shape and pose (API 8): an item loaded from GNM's `gnm_head.npz`. Each field left out
+ *  keeps what the head has. Angles are in degrees, in the head's own frame: [nod (positive: down),
+ *  turn (positive: toward its left), tilt (positive: toward its right shoulder)]. */
+export interface HeadParams {
+  /** Named expressions, each a weight from 0: their ratios choose the mix, their sum (up to 1) how far
+   *  the face goes from neutral toward it. `{}` is the neutral face. */
+  expressions?: Partial<Record<HeadExpression, number>>;
+  /** Which face of the named expressions: 0 (the default) each mix's average one, another whole number
+   *  another face of it. */
+  variation?: number;
+  /** GNM's 383 expression coefficients (what its fitting gives), in place of the named expressions. */
+  expression?: number[];
+  /** A random identity: a whole number seeding GNM's 253 identity coefficients, drawn from N(0, 1); 0
+   *  (the default) is GNM's average head. */
+  identitySeed?: number;
+  /** GNM's 253 identity coefficients (what its fitting gives), in place of a seed. */
+  identity?: number[];
+  /** The neck's and the head's rotations: [nod, turn, tilt]. */
+  neck?: [number, number, number];
+  head?: [number, number, number];
+  /** Where both eyes look: [down, toward the head's left]. */
+  eyes?: [number, number];
+}
+
+/** Change a GNM Head's shape and pose (API 8): the fields given merge in. Held until the head is in;
+ *  ignored for anything else. */
+export type SetHeadMsg = { type: "setHead"; id: string } & HeadParams;
 
 /** Change how an item is drawn: the fields given merge in. A sequence's frames share one appearance. */
 export type SetAppearanceMsg = { type: "setAppearance"; id: string } & AppearanceParams;
@@ -716,6 +754,7 @@ export type HostToWebview =
   | AddEnvironmentMsg
   | SetEnvironmentMsg
   | SetMaterialMsg
+  | SetHeadMsg
   | SetAppearanceMsg
   | SelectItemMsg
   | SetFrameMsg

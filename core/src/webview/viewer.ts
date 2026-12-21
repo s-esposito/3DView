@@ -11,7 +11,7 @@ import type {
   CameraView, Bounds, ModelData, AddKind, ViewerConfig, ViewerEvent, ItemType, PhysicsMode, ViewerSnapshot,
   PanelName, ShowName, SplitMode, AppearanceParams, LightParams, MaterialParams, ToneMappingMode, PlaybackMode, SavedLight,
   EnvironmentParams, AddEnvironmentMsg, ConfigureMsg, SetItemPanesMsg, PhysicsParams, SceneManifest, ColmapModelRef,
-  AddPrimitiveMsg, PrimitiveShape, SetTransformMsg, SetItemVisibleMsg,
+  AddPrimitiveMsg, PrimitiveShape, SetTransformMsg, SetItemVisibleMsg, HeadParams,
 } from "../shared/messages";
 import { API_VERSION, PRIMITIVE_SHAPES, isEnvironmentPreset } from "../shared/messages";
 import { buildSceneManifest, type ManifestItemSource } from "../shared/manifest";
@@ -54,6 +54,7 @@ import { fetchBytesWithProgress, type ProgressUpdate } from "./loadingTracker";
 import { MAX_LIGHTS, SceneLighting, threeToneMapping } from "./lighting";
 import { DEFAULT_LIGHT, LightLayer, aimed, lightFields, mergeLight, registerLightNodes, type LightSettings } from "./lightLayer";
 import { HistoryStack } from "./history";
+import { fullHead, type HeadState } from "./gnm/params";
 import {
   DEFAULT_PRIMITIVE_MATERIAL, Primitive, mergePrimitiveMaterial, primitiveFields, shapeName, type PrimitiveMaterial,
 } from "./primitives";
@@ -162,6 +163,8 @@ export interface SceneItem {
   material?: { wrap: number; relight: boolean; native: boolean };
   /** A primitive's shape and material; undefined for anything else. */
   primitive?: { shape: PrimitiveShape } & PrimitiveMaterial;
+  /** A GNM Head's parameters, every field filled; undefined for anything else. */
+  head?: HeadState;
   /** Its physics mode and the modes it can take; null when it cannot take part (tracks, a
    *  sequence). Off by default, but for a breakable object. */
   physics: { mode: PhysicsMode; modes: PhysicsMode[]; shape: boolean } | null;
@@ -828,6 +831,7 @@ export class Viewer {
           lightDimmed: l instanceof LightLayer && dimmed.has(l) ? true : undefined,
           material: this.itemMaterialState(l),
           ...(l instanceof AssetLayer && l.primitive && { primitive: { shape: l.primitive.shape, ...l.primitive.settings } }),
+          ...(l instanceof AssetLayer && l.head && { head: l.head.state }),
           appearance: this.shownAppearance(l),
         }));
       })(),
@@ -2807,6 +2811,27 @@ export class Viewer {
     }
   }
 
+  /** Reshape a GNM Head (setHead): the fields given merge in. Anything else is left alone. The
+   *  Inspector is not rebuilt (a slider is being dragged); `refresh` asks for it (a button). */
+  setHead(id: string, params: HeadParams, record = true, refresh = false): void {
+    const layer = this.byId.get(id);
+    const head = layer instanceof AssetLayer ? layer.head : undefined;
+    if (!head) return;
+    const before = head.state;
+    if (!head.set(params)) return;
+    if (record) {
+      const after = head.state;
+      this.history.push({
+        key: refresh ? undefined : `head:${id}`,
+        label: `Head ${layer!.label}`,
+        undo: () => this.setHead(id, fullHead(before), false, true),
+        redo: () => this.setHead(id, fullHead(after), false, true),
+      });
+    }
+    this.requestRender();
+    if (refresh) this.onChange?.();
+  }
+
   /** Material inspector state for a splat layer (or splat sequence); undefined for non-splats. */
   private itemMaterialState(l: SceneLayer): SceneItem["material"] {
     const asset =
@@ -2928,6 +2953,7 @@ export class Viewer {
             primitive: { shape: l.primitive.shape },
             material: primitiveFields(l.primitive.settings),
           }),
+          ...(l instanceof AssetLayer && l.head && { head: l.head.fields }),
           ...(() => {
             const mat = this.itemMaterialState(l);
             if (!mat || (!mat.native && !mat.relight)) return {};

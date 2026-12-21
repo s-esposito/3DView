@@ -296,3 +296,15 @@ test("a primitive is saved as addPrimitive, its material, and always its placeme
   ]);
   assert.deepEqual(parseManifest(manifest, "https://x.org/scene.json"), manifest.sources);
 });
+
+test("a GNM head's shape and pose are saved as setHead, rounded", () => {
+  const head = (fields: ViewerSnapshot["items"][number]["head"]) => buildSceneManifest(baseSnapshot({ items: [{
+    id: "h", label: "gnm_head.npz", type: "head", visible: true,
+    matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+    bounds: null, frameCount: 0, frame: 0, playing: false, physics: null, head: fields,
+  }] }), new Map()).sources.filter((s) => s.type === "setHead");
+  assert.deepEqual(head({}), []);
+  const saved = head({ expressions: { happy: 0.1234567 }, identity: [0.1234567, 2], head: [10, 0, 0] });
+  assert.deepEqual(saved, [{ type: "setHead", id: "h", expressions: { happy: 0.12346 }, identity: [0.12346, 2], head: [10, 0, 0] }]);
+  parseManifest({ version: 2, sources: saved }, "https://example.org/scene.json"); // allowed
+});

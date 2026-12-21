@@ -1,14 +1,8 @@
 // GNM's semantic expression sampler (vendor/gnm): a small network that turns a 64-number latent plus
-// weights over 20 named expression classes into GNM Head's 383 expression coefficients, evaluated as
-// GNM's `semantic_sampler._MlpDecoder.predict` does (dense layers; relu, or linear). Pure.
+// weights over its 20 named expression classes (messages.ts HEAD_EXPRESSIONS, in its order) into GNM
+// Head's 383 expression coefficients, evaluated as GNM's `semantic_sampler._MlpDecoder.predict` does
+// (dense layers; relu, or linear). Pure.
 import type { NpyArray } from "../npz";
-
-/** The decoder's classes, in GNM's order (semantic_sampler.Expression). */
-export const EXPRESSION_CLASSES = [
-  "surprise", "disgust", "suck", "compress_face", "stretch_face", "happy", "squint", "platysma",
-  "blow", "funneler", "smile_wide", "corners_down", "pucker", "wink_left", "wink_right",
-  "mouth_left", "mouth_right", "lips_roll_in", "snarl", "tongue_center",
-] as const;
 
 interface Layer {
   kernel: Float32Array; // (in, out), row-major

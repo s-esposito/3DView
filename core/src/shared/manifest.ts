@@ -1,7 +1,7 @@
 // Pure serializer turning a ViewerSnapshot (+ per-item source hints) into a
 // replayable `scene.json` manifest (parseManifest-compatible, embed.html?manifest=...).
 import type {
-  AddAssetMsg, AddGroupMsg, AddItem, ColmapModelRef, HostToWebview, ItemState, LoadColmapMsg, SceneManifest, ViewerSnapshot,
+  AddAssetMsg, AddGroupMsg, AddItem, ColmapModelRef, HeadParams, HostToWebview, ItemState, LoadColmapMsg, SceneManifest, ViewerSnapshot,
 } from "./messages";
 import { APPEARANCE_DEFAULTS, CONFIG_DEFAULTS, PHYSICS_DEFAULTS } from "./configDefaults";
 import { isEnvironmentPreset, MAX_PANES } from "./messages";
@@ -101,6 +101,12 @@ const round = (n: number) => Math.round(n * 1e5) / 1e5;
 const roundAll = <T extends object>(fields: T): T =>
   Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, typeof v === "number" ? round(v) : v])) as T;
 const roundVec3 = (v: [number, number, number]): [number, number, number] => [round(v[0]), round(v[1]), round(v[2])];
+/** A GNM Head's fields, numbers rounded as the rest are (its coefficient lists included). */
+const roundHead = (head: HeadParams): HeadParams =>
+  Object.fromEntries(Object.entries(head).map(([key, value]) => [
+    key,
+    Array.isArray(value) ? value.map(round) : typeof value === "object" ? roundAll(value) : value,
+  ])) as HeadParams;
 
 function isIdentity(m: readonly number[]): boolean {
   for (let i = 0; i < 16; i++) {
@@ -276,6 +282,9 @@ export function buildSceneManifest(
         ...(relight ? { relight: true } : {}),
         ...(wrap > 0 ? { wrap: round(wrap) } : {}),
       });
+    }
+    if (item.head && Object.keys(item.head).length > 0) {
+      out.push({ type: "setHead", id: item.id, ...roundHead(item.head) });
     }
     const appearance = changed(item.appearance ?? {}, APPEARANCE_DEFAULTS);
     if (Object.keys(appearance).length > 0) {
