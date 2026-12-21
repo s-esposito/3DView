@@ -25,7 +25,7 @@ Click any scene below to open it live in the browser (no install required):
   </tr>
   <tr>
     <td width="50%" align="center"><a href="https://s-esposito.github.io/3DView/?example=relight"><img src="docs/teasers/relight.jpg" alt="Marble Bust, Before / After"></a><br><a href="https://s-esposito.github.io/3DView/?example=relight">Marble Bust, Before / After</a> — Split view in slices: one bust, environment light only on the left, key and rim lights on the right; drag the line</td>
-    <td width="50%"></td>
+    <td width="50%" align="center"><a href="https://s-esposito.github.io/3DView/?example=lamps"><img src="docs/teasers/lamps.jpg" alt="4D Basketball, Two Lamps"></a><br><a href="https://s-esposito.github.io/3DView/?example=lamps">4D Basketball, Two Lamps</a> — Point-light shadows on a 4DGS capture: a warm and a cool lamp, each casting the player's shadow onto the floor while the clip plays</td>
   </tr>
 </table>
 

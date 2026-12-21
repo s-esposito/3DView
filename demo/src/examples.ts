@@ -55,6 +55,12 @@ export const DEMO_EXAMPLES: readonly DemoExample[] = [
     tag: "Slices · Relighting · 20 MB",
     manifest: `${BUCKET}/relight/scene.json`,
   },
+  {
+    id: "lamps",
+    title: "4D Basketball, Two Lamps",
+    tag: "Point-light shadows · 4DGS · 25 MB",
+    manifest: `${BUCKET}/lamps/scene.json`,
+  },
 ];
 
 const ICON_SPARK = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>`;
