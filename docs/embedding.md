@@ -171,7 +171,7 @@ holds messages until then for you.
 | 5 | 2.8 | [configuration](#configuration): `splitMode` and `splitAt`, and the `split` panel in `ui.panels`; `split` on `syncLights` |
 | 6 | 2.9 | lights ([`addLight`](#addlight)): `castShadow` on point lights, `"spot"` lights (`angle`, `penumbra`), `shadowSoftness` |
 | 7 | 2.10 | primitives ([`addPrimitive`](#addprimitive)); [`setMaterial`](#setmaterial): `color`, `roughness`, `metalness`, `shadowOnly`, `shadowStrength`; `primitives` on `syncLights` |
-| 8 | 2.11 | GNM heads: item type `"head"`, [`setHead`](#sethead) (with animations), `items[].head` |
+| 8 | 2.11 | GNM heads: item type `"head"`, [`setHead`](#sethead) (with animations), `items[].head`; glTF animations on the item timeline ([`setClip`](#setclip), `items[].clips`); [configuration](#configuration): `interpolate` |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -266,6 +266,7 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `setMaterial(id, params)` | change a lit splat item's material parameters (`wrap`, API 2), or a primitive's (API 7) |
 | `setAppearance(id, params)` | change how an item is drawn: points, frustums, tracks ([`setAppearance`](#setappearance), API 3) |
 | `setHead(id, params)` | shape and pose a GNM head ([`setHead`](#sethead), API 8) |
+| `setClip(id, clip)` | put another of a glTF's animations on its timeline ([`setClip`](#setclip), API 8) |
 | `selectItem(id \| null)` | selects an item, or nothing |
 | `setFrame(id, frame)` | shows a sequence's frame |
 | `setPlaying(id, playing)` | plays / pauses a sequence |
@@ -310,6 +311,7 @@ its range is brought to the nearest end of it.
 | `playbackFps` | number (`1`–`60`) | `10` | playback frame rate for temporal sequences |
 | `playbackMode` | `"loop"` \| `"bounce"` | `"loop"` | wrap back to frame 0 (`loop`) or ping-pong (`bounce`) |
 | `linkTimelines` | boolean | `false` | every sequence plays, pauses and scrubs with the others, on the same frame; a shorter one stays on its last until the longest wraps (API 3) |
+| `interpolate` | boolean | `false` | playback draws between frames what can be drawn there: a glTF's animation, a GNM head's; sequences of files still step (API 8) |
 | `adaptivePointSize` | boolean | `true` | captures and videos size points by the cloud's own spacing, so that it fills in at their resolution (API 3) |
 | `camera.fov` | number (`5`–`150`) | `60` | vertical field of view, in degrees (API 3) |
 | `camera.roll` | number (`-180`–`180`) | `0` | tilt about the viewing direction, in degrees (API 3) |
@@ -628,6 +630,19 @@ head's own fields give. While one plays, the head has a timeline as a sequence d
 [`setFrame`](#setframe), [`setPlaying`](#setplaying), `playbackFps`, `linkTimelines`. Opened as an item of
 its own, such an `.npz` fails: it needs a head.
 
+#### `setClip`
+
+```json
+{ "type": "setClip", "id": "robot", "clip": 1 }
+```
+
+API 8. A glTF with animations (skinned, morph-target or node ones) plays one of them on the item's timeline,
+as a sequence plays its frames: frame k is the animation at k / `playbackFps` seconds, so it runs in real
+time at any rate (between frames with [`interpolate`](#configuration)), and [`setFrame`](#setframe),
+[`setPlaying`](#setplaying) and `linkTimelines` apply. The first one is on it when the file opens;
+`setClip` puts another (an index into `items[].clips`) in its place, the timeline staying where it is.
+Ignored for anything else.
+
 #### `selectItem`
 
 ```json
@@ -653,7 +668,7 @@ instead. Cheap to resend: an unchanged matrix costs nothing, so a page may strea
 { "type": "setFrame", "id": "run", "frame": 3 }
 ```
 
-Shows a sequence's frame (0-based, clamped), or a head's animation's (API 8); every sequence's with
+Shows a sequence's frame (0-based, clamped), or the animation's of a head or a glTF (API 8); every sequence's with
 [`linkTimelines`](#configuration).
 
 #### `setPlaying`
@@ -662,7 +677,7 @@ Shows a sequence's frame (0-based, clamped), or a head's animation's (API 8); ev
 { "type": "setPlaying", "id": "run", "playing": true }
 ```
 
-Plays a sequence (it loops), or a head's animation (API 8), or pauses it; every one with
+Plays a sequence (it loops), or a head's or a glTF's animation (API 8), or pauses it; every one with
 [`linkTimelines`](#configuration).
 
 ### Camera and look
@@ -895,6 +910,7 @@ The reply to `getState`.
 - `items[].type`: `reconstruction`, `sequence`, `mesh`, `splats`, `points`, `tracks`, `physics` (a breakable
   object), `light`, `environment` or `head` (a GNM head, API 8).
 - `items[].head`: a GNM head's [`setHead`](#sethead) fields that differ from the neutral head (API 8).
+- `items[].clips`, `items[].clip`: a glTF's animations by name, and the one on its timeline (API 8).
 - `items[].panes`: the panes it is in, as [`setItemPanes`](#setitempanes) takes them (API 3).
 - `items[].matrix`: row-major, as `setTransform` takes it.
 - `items[].appearance`: how the item is drawn, the [`setAppearance`](#setappearance) fields that apply to it (API 3).

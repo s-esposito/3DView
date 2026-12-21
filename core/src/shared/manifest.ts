@@ -298,6 +298,10 @@ export function buildSceneManifest(
       });
       timeline(item); // its animation's
     }
+    if (item.clips) {
+      if (item.clip) out.push({ type: "setClip", id: item.id, clip: item.clip });
+      timeline(item); // a glTF's animation
+    }
     const appearance = changed(item.appearance ?? {}, APPEARANCE_DEFAULTS);
     if (Object.keys(appearance).length > 0) {
       out.push({ type: "setAppearance", id: item.id, ...appearance });

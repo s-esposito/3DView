@@ -140,7 +140,7 @@ function itemType(l: SceneLayer): ItemType {
   if (l instanceof ReconstructionLayer) return "reconstruction";
   if (l instanceof LightLayer) return "light";
   if (l instanceof EnvironmentLayer) return "environment";
-  return l instanceof AssetLayer && (l.frameCount === 0 || l.head) ? l.type : "sequence"; // a head's frames are its animation's
+  return l instanceof AssetLayer && (l.frameCount === 0 || l.hasTimeline) ? l.type : "sequence"; // frames of its own: a head's, a glTF's
 }
 
 /** A layer's box in the scene's frame, its placement included; null with nothing to measure. */
@@ -168,6 +168,9 @@ export interface SceneItem {
   primitive?: { shape: PrimitiveShape } & PrimitiveMaterial;
   /** A GNM Head's parameters, every field filled; undefined for anything else. */
   head?: HeadState;
+  /** A glTF's animations (their names), and the one playing. */
+  clips?: string[];
+  clip?: number;
   /** What a head's animation plays (the rest is the head's own parameters). */
   animates?: { expression: boolean; pose: boolean; identity: boolean };
   /** Its physics mode and the modes it can take; null when it cannot take part (tracks, a
@@ -262,6 +265,8 @@ export interface ViewerState {
   playbackFps: number;
   playbackMode: PlaybackMode;
   linkTimelines: boolean;
+  /** Playback draws between frames what can be (a glTF's animation, a GNM Head's). */
+  interpolate: boolean;
   splitMode: SplitMode;
   /** Where the lines between the slices lie (split.ts splitLines). */
   splitAt: number[];
@@ -511,6 +516,7 @@ export class Viewer {
   private playbackFps = 10;
   private playbackMode: PlaybackMode = "loop";
   private linkTimelines: boolean = CONFIG_DEFAULTS.linkTimelines;
+  private interpolate: boolean = CONFIG_DEFAULTS.interpolate;
   private splitMode: SplitMode = CONFIG_DEFAULTS.splitMode;
   private splitAt: number[] = [];
   private lastStep = 0;
@@ -786,6 +792,7 @@ export class Viewer {
       playbackFps: this.playbackFps,
       playbackMode: this.playbackMode,
       linkTimelines: this.linkTimelines,
+      interpolate: this.interpolate,
       splitMode: this.splitMode,
       splitAt: [...this.splitAt],
       backend: this.renderer
@@ -839,6 +846,7 @@ export class Viewer {
           material: this.itemMaterialState(l),
           ...(l instanceof AssetLayer && l.primitive && { primitive: { shape: l.primitive.shape, ...l.primitive.settings } }),
           ...(l instanceof AssetLayer && l.head && { head: l.head.state }),
+          ...(l instanceof AssetLayer && l.clipNames && { clips: l.clipNames, clip: l.clip }),
           ...(l instanceof AssetLayer && l.head?.animation && { animates: {
             expression: !!l.head.animation.expression, pose: !!l.head.animation.rotations, identity: !!l.head.animation.identity,
           } }),
@@ -1256,6 +1264,24 @@ export class Viewer {
     return this.linkTimelines ? this.sequences() : [layer];
   }
 
+  /** Have playback draw between frames what can be drawn there (an animation's in-between poses). */
+  setInterpolate(on: boolean): void {
+    if (on === this.interpolate) return;
+    this.interpolate = on;
+    if (!on) for (const l of this.playingLayers) l.setFrame(l.frame); // back on a frame
+    this.requestRender();
+    this.onChange?.();
+  }
+
+  /** Play another of a glTF's animations (setClip); its timeline stays where it is. */
+  setClip(id: string, clip: number): void {
+    const layer = this.byId.get(id);
+    if (!(layer instanceof AssetLayer) || !layer.clipNames) return;
+    layer.setClip(clip);
+    this.requestRender();
+    this.onChange?.();
+  }
+
   /** Have every sequence play, pause and scrub with the others. */
   setLinkTimelines(on: boolean): void {
     if (on === this.linkTimelines) return;
@@ -1282,8 +1308,8 @@ export class Viewer {
   private showFrame(layer: Timeline, frame: number, withTextures: boolean): void {
     const before = layer.frame;
     if (!(layer instanceof TemporalLayer)) {
-      layer.setFrame(frame); // a head: the same layer, reshaped
-      if (layer.frame !== before) this.requestRender();
+      layer.setFrame(frame); // an asset with frames of its own: the same layer, reshaped
+      this.requestRender();
       return;
     }
     const outgoing = layer.drawnFrame;
@@ -1315,7 +1341,7 @@ export class Viewer {
     if (!layer) return;
     for (const l of this.linkedWith(layer)) {
       if (playing && l.frameCount > 1) this.playingLayers.add(l);
-      else this.playingLayers.delete(l);
+      else if (this.playingLayers.delete(l)) l.setFrame(l.frame); // back on a frame, if drawn between
     }
     if (!this.playingLayers.has(layer)) this.refreshTextures(); // the frame it stopped on is worth its thumbnails
     this.requestRender();
@@ -1806,6 +1832,7 @@ export class Viewer {
   /** How fast temporal items play back, in frames per second (shared by all of them). */
   setPlaybackFps(fps: number): void {
     this.playbackFps = Math.max(1, Math.min(60, fps));
+    for (const l of this.layers) if (l instanceof AssetLayer) l.setRate(this.playbackFps); // a glTF clip's frames
   }
 
   /** Loop back to frame 0 or ping-pong ("bounce") at sequence ends. */
@@ -2642,6 +2669,7 @@ export class Viewer {
     if (c.playbackFps !== undefined) this.setPlaybackFps(c.playbackFps);
     if (c.playbackMode !== undefined) this.playbackMode = c.playbackMode;
     if (c.linkTimelines !== undefined) this.setLinkTimelines(c.linkTimelines);
+    if (c.interpolate !== undefined) this.setInterpolate(c.interpolate);
     if (c.adaptivePointSize !== undefined) this.setAdaptivePointSize(c.adaptivePointSize);
     this.configureWorld(c);
     const { panels, open, ...rest } = c.ui!;
@@ -3034,6 +3062,7 @@ export class Viewer {
             material: primitiveFields(l.primitive.settings),
           }),
           ...(l instanceof AssetLayer && l.head && { head: l.head.fields }),
+          ...(l instanceof AssetLayer && l.clipNames && { clips: l.clipNames, clip: l.clip }),
           ...(() => {
             const mat = this.itemMaterialState(l);
             if (!mat || (!mat.native && !mat.relight)) return {};
@@ -3068,6 +3097,7 @@ export class Viewer {
         playbackFps: this.playbackFps,
         playbackMode: this.playbackMode,
         linkTimelines: this.linkTimelines,
+        interpolate: this.interpolate,
         adaptivePointSize: this.adaptivePointSize,
         camera: { fov: this.camera.fov, roll: this.rollDeg, projection: this.projection },
         physics: {
@@ -3330,6 +3360,7 @@ export class Viewer {
    * to repeat: both layer kinds rebuild only what actually changed.
    */
   private syncLayerState(layer: SceneLayer, item: string): void {
+    if (layer instanceof AssetLayer) layer.setRate(this.playbackFps);
     layer.setBoxVisible(this.opts.box);
     layer.setWireframe(this.wireframe);
     layer.setShaded(this.shaded);
@@ -3869,35 +3900,40 @@ export class Viewer {
     }
     const now = performance.now();
     const step = 1000 / this.playbackFps;
-    if (now - this.lastStep < step) {
-      return;
-    }
-    // On the fps's own cadence (a step that lands on a later display frame does not slow the next),
-    // from now after a stall.
-    this.lastStep = now - this.lastStep < 2 * step ? this.lastStep + step : now;
-    // Linked, the longest one has the clock: a shorter one waits at its end.
-    const lead = this.linkTimelines ? longest(this.sequences()) : undefined;
-    for (const layer of lead ? [lead] : this.playingLayers) {
-      let next: number;
-      if (this.playbackMode === "bounce" && layer.frameCount > 1) {
-        let dir = this.playDirs.get(layer) ?? 1;
-        next = layer.frame + dir;
-        if (next >= layer.frameCount) {
-          dir = -1;
-          next = layer.frameCount - 2;
-        } else if (next < 0) {
-          dir = 1;
-          next = 1;
+    if (now - this.lastStep >= step) {
+      // On the fps's own cadence (a step that lands on a later display frame does not slow the next),
+      // from now after a stall.
+      this.lastStep = now - this.lastStep < 2 * step ? this.lastStep + step : now;
+      // Linked, the longest one has the clock: a shorter one waits at its end.
+      const lead = this.linkTimelines ? longest(this.sequences()) : undefined;
+      for (const layer of lead ? [lead] : this.playingLayers) {
+        const next = this.nextFrame(layer);
+        if (this.playbackMode === "bounce") this.playDirs.set(layer, next < layer.frame ? -1 : 1);
+        for (const l of this.linkedWith(layer)) {
+          this.showFrame(l, next, false);
+          this.onFrame?.(l.id, l.frame);
         }
-        this.playDirs.set(layer, dir);
-      } else {
-        next = (layer.frame + 1) % layer.frameCount;
-      }
-      for (const l of this.linkedWith(layer)) {
-        this.showFrame(l, next, false);
-        this.onFrame?.(l.id, l.frame);
       }
     }
+    if (this.interpolate) {
+      // Between two steps, what can be drawn between its frames is: toward the next one.
+      const f = Math.min((now - this.lastStep) / step, 1);
+      for (const layer of this.playingLayers) {
+        if (!(layer instanceof AssetLayer)) continue;
+        const next = this.nextFrame(layer);
+        if (Math.abs(next - layer.frame) === 1) layer.drawAt(layer.frame + f * (next - layer.frame));
+        this.requestRender();
+      }
+    }
+  }
+
+  /** The frame playback goes to after `layer`'s: wrapping round, or turning back at an end. */
+  private nextFrame(layer: Timeline): number {
+    const { frame, frameCount } = layer;
+    if (this.playbackMode !== "bounce" || frameCount < 2) return (frame + 1) % frameCount;
+    const dir = this.playDirs.get(layer) ?? 1;
+    const next = frame + dir;
+    return next >= frameCount ? frameCount - 2 : next < 0 ? 1 : next;
   }
 
   /**
@@ -3967,11 +4003,12 @@ function drawnOf(item: SceneLayer): SceneLayer | undefined {
 }
 
 /** The sequence with the most frames, the first of them in a tie. */
-/** What has a timeline: a sequence, or a head playing an animation (one layer, reshaped per frame). */
+/** What has a timeline: a sequence, or an asset with frames of its own (a head playing an animation, a
+ *  glTF with clips: one layer, reshaped per frame). */
 type Timeline = TemporalLayer | AssetLayer;
 
 function timelineOf(l: SceneLayer | undefined): Timeline | undefined {
-  return l instanceof TemporalLayer || (l instanceof AssetLayer && l.head?.animation) ? l : undefined;
+  return l instanceof TemporalLayer || (l instanceof AssetLayer && l.hasTimeline) ? l : undefined;
 }
 
 function longest(sequences: readonly Timeline[]): Timeline | undefined {

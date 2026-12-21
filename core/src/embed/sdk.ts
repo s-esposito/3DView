@@ -159,6 +159,11 @@ export class EmbeddedViewer {
   setHead(id: string, params: HeadParams): void {
     this.send({ type: "setHead", id, ...params });
   }
+
+  /** Put another of a glTF's animations on its timeline (an index into getState's `clips`). */
+  setClip(id: string, clip: number): void {
+    this.send({ type: "setClip", id, clip });
+  }
   /** Change how an item is drawn (the fields given): points, frustums, tracks. */
   setAppearance(id: string, params: AppearanceParams): void {
     this.send({ type: "setAppearance", id, ...params });

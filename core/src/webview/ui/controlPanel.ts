@@ -463,6 +463,12 @@ export class ControlPanel {
       body.append(section("Playback", [
         slider("Playback FPS", 1, 60, 1, s.playbackFps, (v) => this.viewer.setPlaybackFps(v)),
         playRow,
+        ...(s.items.some((i) => i.clips || i.animates) ? [checkbox(
+          "Interpolate",
+          s.interpolate,
+          (on) => this.viewer.setInterpolate(on),
+          "Draw animations between their frames while playing, for smooth motion at any rate. Sequences of files still step."
+        )] : []),
         ...(s.items.filter((i) => i.frameCount > 0).length > 1 ? [checkbox(
           "Link timelines",
           s.linkTimelines,
@@ -1070,6 +1076,14 @@ export class ControlPanel {
     }
     if (item.head && s.interaction.edit) {
       wrap.append(...this.buildHeadSections(item.id, item.head, item.animates));
+    }
+    if (item.clips && item.clips.length > 1 && s.interaction.edit) {
+      // One on the timeline at a time; its frames are 1/fps of it (Display, Playback).
+      wrap.append(section("Animation", [choiceRow(
+        item.clips.map((name, i) => ({ value: String(i), label: name, title: name })),
+        String(item.clip ?? 0),
+        (clip) => this.viewer.setClip(item.id, Number(clip))
+      )]));
     }
     if (item.physics && s.interaction.physics) {
       wrap.append(this.buildPhysicsSection(item, s.physics?.objects.find((o) => o.id === item.id)));

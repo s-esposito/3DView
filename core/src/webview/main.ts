@@ -468,11 +468,11 @@ function updateStatus() {
 /** Messages about one item: sent while a model or a sequence is still being fetched (as a scene
  *  manifest does), they are held until it is in the scene. */
 const ITEM_MESSAGES = new Set<HostToWebview["type"]>([
-  "setTransform", "setItemVisible", "setItemPanes", "setItemLabel", "setMaterial", "setHead", "setAppearance", "selectItem", "setFrame",
+  "setTransform", "setItemVisible", "setItemPanes", "setItemLabel", "setMaterial", "setHead", "setClip", "setAppearance", "selectItem", "setFrame",
   "setPhysicsMode", "setPhysics", "physics", "resetView",
 ]);
 /** Those of them that need the item's content: a listed asset may still be loading its own. */
-const CONTENT_MESSAGES = new Set<HostToWebview["type"]>(["setPhysicsMode", "setPhysics", "physics", "resetView", "setHead"]);
+const CONTENT_MESSAGES = new Set<HostToWebview["type"]>(["setPhysicsMode", "setPhysics", "physics", "resetView", "setHead", "setClip"]);
 
 /** The physics modes asked for so far, applied: building a large item's body takes a moment, and
  *  what acts on the body comes after it. */
@@ -613,6 +613,9 @@ function handleHostMessage(msg: HostToWebview) {
       panel.render();
       break;
     }
+    case "setClip":
+      viewer.setClip(msg.id, msg.clip);
+      break;
     case "setHead": {
       const { type: _type, id, ...params } = msg;
       viewer.setHead(id, params, false);

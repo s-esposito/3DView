@@ -281,6 +281,8 @@ export interface ViewerConfig {
   /** Every sequence plays, pauses and scrubs with the others, on the same frame (a shorter one
    *  stays on its last). */
   linkTimelines?: boolean;
+  /** Playback draws between frames what can be drawn there: a glTF's animation, a GNM Head's (API 8). */
+  interpolate?: boolean;
   /** Captures and videos size points by the cloud's own spacing, so it fills in at their resolution. */
   adaptivePointSize?: boolean;
   /** The camera's lens and tilt; `setView` places it. */
@@ -377,6 +379,10 @@ export interface ItemState {
   appearance?: AppearanceParams;
   /** A GNM Head's shape and pose (setHead), those not at their default (API 8); undefined for anything else. */
   head?: HeadParams;
+  /** A glTF's animations, by name (API 8); undefined without any. */
+  clips?: string[];
+  /** The one on its timeline (setClip), an index into `clips`. */
+  clip?: number;
 }
 
 /** The viewer's state, in `state`. Positions are in the scene's frame (COLMAP's, +y down). */
@@ -595,6 +601,10 @@ export interface HeadParams {
  *  ignored for anything else. */
 export type SetHeadMsg = { type: "setHead"; id: string } & HeadParams;
 
+/** Put another of a glTF's animations on its timeline (API 8): an index into ItemState.clips. Its
+ *  timeline stays where it is. Held until the item is in; ignored for anything else. */
+export interface SetClipMsg { type: "setClip"; id: string; clip: number }
+
 /** Change how an item is drawn: the fields given merge in. A sequence's frames share one appearance. */
 export type SetAppearanceMsg = { type: "setAppearance"; id: string } & AppearanceParams;
 
@@ -760,6 +770,7 @@ export type HostToWebview =
   | SetEnvironmentMsg
   | SetMaterialMsg
   | SetHeadMsg
+  | SetClipMsg
   | SetAppearanceMsg
   | SelectItemMsg
   | SetFrameMsg

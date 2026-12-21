@@ -20,6 +20,8 @@ export class GnmHead {
   private face: ArrayLike<number> = [];
   private clip?: HeadAnimation;
   private index = 0;
+  /** Drawn between two frames (drawAt): setFrame draws a frame again even if it is the same one. */
+  private between = false;
 
   constructor(readonly model: GnmModel, private readonly decoder: GnmDecoder) {
     const geometry = new THREE.BufferGeometry();
@@ -78,17 +80,32 @@ export class GnmHead {
   /** Draw the animation's frame `frame`, clamped to it. */
   setFrame(frame: number): void {
     const index = Math.min(Math.max(Math.round(frame), 0), Math.max((this.clip?.frameCount ?? 1) - 1, 0));
-    if (index === this.index) return;
+    if (index === this.index && !this.between) return;
     this.index = index;
     this.apply();
   }
 
-  /** Set the model from the animation's frame, and the head's own parameters where it says nothing. */
-  private apply(): void {
-    const { model, clip, index: t, current: s } = this;
-    model.setIdentity(clip?.identityAt(t) ?? identityCoefficients(s, model.identityCount));
-    model.setExpression(clip?.expression?.[t] ?? this.face);
-    model.setPose(clip?.rotations?.[t] ?? jointRotations(s, model.jointNames), clip?.translation?.[t]);
+  /** Draw the animation at a position between two frames: its parameters interpolated, linearly (the
+   *  rotations too, as axis-angle: fine between neighbouring frames). */
+  drawAt(position: number): void {
+    if (!this.clip) return;
+    this.apply(Math.min(Math.max(position, 0), this.clip.frameCount - 1));
+  }
+
+  /** Set the model from the animation at `position` (a frame, or between two), and the head's own
+   *  parameters where it says nothing. */
+  private apply(position = this.index): void {
+    const { model, clip, current: s } = this;
+    this.between = position !== this.index;
+    const a = Math.floor(position), f = position - a;
+    const at = (rows: Float32Array[] | undefined): ArrayLike<number> | undefined => {
+      if (!rows) return undefined;
+      const r0 = rows[Math.min(a, rows.length - 1)], r1 = rows[Math.min(a + 1, rows.length - 1)];
+      return f === 0 || r0 === r1 ? r0 : r0.map((v, i) => v + f * (r1[i] - v));
+    };
+    model.setIdentity(at(clip?.identity) ?? identityCoefficients(s, model.identityCount));
+    model.setExpression(at(clip?.expression) ?? this.face);
+    model.setPose(at(clip?.rotations) ?? jointRotations(s, model.jointNames), at(clip?.translation));
     this.update();
   }
 

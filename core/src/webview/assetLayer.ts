@@ -58,6 +58,7 @@ import { GnmModel, isGnmModel } from "./gnm/model";
 import { GnmHead } from "./gnm/head";
 import { expressionDecoder } from "./gnm/expressions";
 import { isGnmAnimation } from "./gnm/animation";
+import { GltfClips } from "./gltfClips";
 import { PhysicsRun } from "./physics/run";
 import type { CollisionGeometry } from "./physics/rigidObject";
 import { PointCloud } from "./builders";
@@ -95,6 +96,10 @@ export class AssetLayer implements FrameSource {
    *  not depend on the scene graph's shape or on the current 3DGS render mode. */
   private isCloud = false;
   private gnmHead?: GnmHead;
+  /** A glTF's animations, and where its timeline is: frame `clipFrame` at `rate` frames a second. */
+  private clips?: GltfClips;
+  private clipFrame = 0;
+  private rate = 10;
   /** A chunked object's physics (physics/run.ts). */
   private physicsRun?: PhysicsRun;
   /** A primitive's mesh and material (primitives.ts). */
@@ -248,19 +253,60 @@ export class AssetLayer implements FrameSource {
     return this.isCloud;
   }
 
-  /** Frames in the splat sequence this layer holds, or in its head's animation; 0 when it holds a
-   *  lone asset. */
+  /** Frames in the splat sequence this layer holds, in its head's animation or its glTF clip (one
+   *  each 1/fps of it); 0 when it holds a lone asset. */
   get frameCount(): number {
-    return this.gnmHead ? (this.gnmHead.animation?.frameCount ?? 0) : (this.clouds?.length ?? 0);
+    if (this.gnmHead) return this.gnmHead.animation?.frameCount ?? 0;
+    if (this.clips) return Math.floor(this.clips.duration * this.rate + 1e-6) + 1;
+    return this.clouds?.length ?? 0;
   }
 
-  /** A head's animation frame: a head is a timeline of one layer (a splat sequence's is its TemporalLayer). */
+  /** Whether it is a timeline of its own, one layer reshaped per frame: a head playing an animation, a
+   *  glTF with clips (a splat sequence's timeline is its TemporalLayer's). */
+  get hasTimeline(): boolean {
+    return !!(this.gnmHead?.animation || this.clips);
+  }
+
   get frame(): number {
-    return this.gnmHead?.frame ?? 0;
+    return this.gnmHead?.frame ?? this.clipFrame;
   }
 
+  /** Draw frame `frame` of its own timeline, clamped. */
   setFrame(frame: number): void {
-    this.gnmHead?.setFrame(frame);
+    if (this.gnmHead) return this.gnmHead.setFrame(frame);
+    if (!this.clips) return;
+    this.clipFrame = Math.min(Math.max(Math.round(frame), 0), this.frameCount - 1);
+    this.clips.pose(this.clipFrame / this.rate);
+  }
+
+  /** Draw it at a position between two frames (playback with interpolation); setFrame draws a frame again. */
+  drawAt(position: number): void {
+    if (this.gnmHead) this.gnmHead.drawAt(position);
+    else this.clips?.pose(position / this.rate);
+  }
+
+  /** The timeline's frames per second: a glTF clip has one frame each 1/fps (the time it shows is kept). */
+  setRate(fps: number): void {
+    if (fps === this.rate) return;
+    const seconds = this.clipFrame / this.rate;
+    this.rate = fps;
+    if (this.clips) this.setFrame(seconds * fps);
+  }
+
+  /** A glTF's clips, by name, and the one playing; undefined without any. */
+  get clipNames(): string[] | undefined {
+    return this.clips?.names;
+  }
+
+  get clip(): number {
+    return this.clips?.clip ?? 0;
+  }
+
+  /** Play clip `index` of the glTF instead, from where the timeline is (held within it). */
+  setClip(index: number): void {
+    if (!this.clips) return;
+    this.clips.setClip(index, this.clipFrame / this.rate);
+    this.setFrame(this.clipFrame);
   }
 
   /**
@@ -374,7 +420,7 @@ export class AssetLayer implements FrameSource {
     opts: AssetOptions,
     onProgress?: Progress
   ): Promise<void> {
-    const { object, bounds, cloud, tracks, isCloud, physics, head } = await loadAsset(
+    const { object, bounds, cloud, tracks, isCloud, physics, head, clips } = await loadAsset(
       uri,
       name,
       opts,
@@ -386,6 +432,7 @@ export class AssetLayer implements FrameSource {
     this.isCloud = isCloud ?? false;
     this.physicsRun = physics;
     this.gnmHead = head;
+    this.clips = clips;
     this.opts = { ...opts };
     this.currentBounds = bounds;
     this.attachCurrent(object);
@@ -492,6 +539,8 @@ export class AssetLayer implements FrameSource {
     this.frameBuffer = undefined;
     this.tracks = undefined;
     this.gnmHead = undefined; // its model: ~150 MB
+    this.clips?.dispose();
+    this.clips = undefined;
   }
 
   /** Add a freshly built object as the layer's content, in the state last set. */
@@ -587,6 +636,8 @@ interface LoadedAsset {
   physics?: PhysicsRun;
   /** Set only for a GNM Head (an .npz of GNM's): the model behind its mesh. */
   head?: GnmHead;
+  /** Set only for a glTF with animations. */
+  clips?: GltfClips;
 }
 
 /** Reports structured loading progress (phase + optional 0..1 fraction + byte detail). */
@@ -625,7 +676,10 @@ function loadAsset(
   switch (ext) {
     case "glb":
     case "gltf":
-      return load(gltfLoader, uri, onProgress).then((gltf) => finalize(gltf.scene));
+      return load(gltfLoader, uri, onProgress).then((gltf) => {
+        const clips = gltf.animations.length > 0 ? new GltfClips(gltf.scene, gltf.animations) : undefined;
+        return { ...finalize(gltf.scene), clips };
+      });
     case "obj":
       return loadObj(uri, onProgress).then((group) => finalize(matte(group)));
     case "ply":

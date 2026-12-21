@@ -213,5 +213,5 @@ test("an animation that does not fit the model is refused with a reason", async 
   refused({ expression: f([3, 383]), rotations: f([2, 4, 3]) }, /disagree on the number of frames/);
   const one = new HeadAnimation(new Map(Object.entries({ rotations: f([5, 4, 3]), identity: f([253]) })), model);
   assert.equal(one.frameCount, 5);
-  assert.equal(one.identityAt(4), one.identityAt(0)); // one identity for every frame
+  assert.equal(one.identity!.length, 1); // one identity, held for every frame
 });

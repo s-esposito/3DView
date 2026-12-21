@@ -57,6 +57,29 @@ function sphereGeometry(latSegs = 20, lonSegs = 32, radius = 1) {
 }
 
 /** Minimal self-contained .gltf (embedded base64 buffer) for a PBR sphere. */
+// The sphere with two node animations: "slide" (2 s along +x by 2) and "hop" (1 s, up 1 and back).
+function makeAnimatedGltf() {
+  const gltf = JSON.parse(makeSphereGltf({ color: [0.9, 0.4, 0.2, 1] }).toString());
+  const f32 = (a) => Buffer.from(new Float32Array(a).buffer);
+  const parts = [f32([0, 2]), f32([0, 0, 0, 2, 0, 0]), f32([0, 0.5, 1]), f32([0, 0, 0, 0, 1, 0, 0, 0, 0])];
+  const bin = Buffer.concat(parts);
+  gltf.buffers.push({ byteLength: bin.length, uri: `data:application/octet-stream;base64,${bin.toString("base64")}` });
+  let offset = 0;
+  const accessor = (part, type, extra = {}) => {
+    gltf.bufferViews.push({ buffer: 1, byteOffset: offset, byteLength: part.length });
+    offset += part.length;
+    gltf.accessors.push({ bufferView: gltf.bufferViews.length - 1, componentType: 5126, count: part.length / 4 / (type === "VEC3" ? 3 : 1), type, ...extra });
+    return gltf.accessors.length - 1;
+  };
+  const clip = (name, k) => {
+    const input = accessor(parts[k], "SCALAR", { min: [0], max: [new Float32Array(parts[k].buffer, parts[k].byteOffset).at(-1)] });
+    const output = accessor(parts[k + 1], "VEC3");
+    return { name, samplers: [{ input, output, interpolation: "LINEAR" }], channels: [{ sampler: 0, target: { node: 0, path: "translation" } }] };
+  };
+  gltf.animations = [clip("slide", 0), clip("hop", 2)];
+  return Buffer.from(JSON.stringify(gltf));
+}
+
 function makeSphereGltf({ color = [0.75, 0.75, 0.75, 1], metallic = 0.2, roughness = 0.45 } = {}) {
   const { positions, normals, indices } = sphereGeometry();
   const posBytes = Buffer.from(positions.buffer, positions.byteOffset, positions.byteLength);
@@ -222,6 +245,7 @@ function buildFixtures() {
   return new Map([
     ["/fixtures/sphere.gltf", { body: makeSphereGltf(), type: "model/gltf+json" }],
     ["/fixtures/lambert-sphere.gltf", { body: makeSphereGltf({ color: [1, 1, 1, 1], metallic: 0, roughness: 1 }), type: "model/gltf+json" }],
+    ["/fixtures/animated.gltf", { body: makeAnimatedGltf(), type: "model/gltf+json" }],
     ["/fixtures/metal-sphere.gltf", { body: makeSphereGltf({ color: [0.9, 0.9, 0.9, 1], metallic: 1, roughness: 0.1 }), type: "model/gltf+json" }],
     ["/fixtures/env.hdr", { body: environmentHdr(), type: "application/octet-stream" }],
     ["/fixtures/plain.ply", { body: makeSplatPly({ material: false }), type: "application/octet-stream" }],
@@ -422,6 +446,17 @@ function buildScenes(baseUrl) {
         { type: "addLight", id: "sun-1", label: "Sun", kind: "directional", position: [0, 0, 0], rotation: [-55, -35, 0], color: "#fff2d6", intensity: 1.2, castShadow: true },
         { type: "addAsset", id: "head", label: "gnm_head.npz", asset: { uri: `${baseUrl}/fixtures/gnm_head.npz`, name: "gnm_head.npz" } },
         { type: "addPrimitive", id: "floor", shape: "plane", color: "#7d8690" },
+      ],
+    },
+    // A glTF's animation on the item timeline: its second clip ("hop", 1 s up and back) at 0.5 s, its top.
+    "gltf-anim": {
+      waitIds: ["anim"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG, playbackFps: 10 },
+        { type: "setView", position: [0, -1, -6], target: [0, -0.5, 0] },
+        { type: "addAsset", id: "anim", label: "animated.gltf", asset: { uri: `${baseUrl}/fixtures/animated.gltf`, name: "animated.gltf" } },
+        { type: "setClip", id: "anim", clip: 1 },
+        { type: "setFrame", id: "anim", frame: 5 },
       ],
     },
     // The environment map, set through `configure`: reflections on a metal mesh and splats, and the skybox.
@@ -849,6 +884,27 @@ const api3 = async (base, gpu, at) => {
   await new Promise((r) => setTimeout(r, 100));
   expect("taken away", (await timeline()).slice(0, 2), [0, 0]);
   viewer.removeItem("head");
+
+  // A glTF's animations (API 8): on the item timeline, a frame each 1/fps of them.
+  at("gltf animations");
+  viewer.configure({ playbackFps: 10 });
+  expect("an animated glTF", await viewer.add({ url: base + "/fixtures/animated.gltf", id: "anim" }), "anim");
+  const anim = async () => { const a = item(await viewer.getState(), "anim"); return [a.type, a.clips, a.clip, a.frameCount, a.frame]; };
+  expect("2 s at 10 fps", await anim(), ["mesh", ["slide", "hop"], 0, 21, 0]);
+  viewer.setFrame("anim", 10);
+  expect("frame 10", (await anim())[4], 10);
+  viewer.configure({ playbackFps: 20 });
+  expect("the same time at 20 fps", (await anim()).slice(3), [41, 20]);
+  viewer.setClip("anim", 1);
+  expect("hop: 1 s, held at its end", (await anim()).slice(2), [1, 21, 20]);
+  viewer.configure({ interpolate: true });
+  const animSaved = (await viewer.exportManifest()).sources;
+  expect("saved", [
+    animSaved.find((m) => m.type === "configure").interpolate,
+    animSaved.filter((m) => m.id === "anim" && ["setClip", "setFrame"].includes(m.type)).map((m) => m.clip ?? m.frame),
+  ], [true, [1, 20]]);
+  viewer.configure({ interpolate: false, playbackFps: 10 });
+  viewer.removeItem("anim");
 
   // A split view: an item may start in some panes; an environment there leaves the others theirs.
   at("split");

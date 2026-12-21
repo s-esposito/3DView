@@ -55,9 +55,4 @@ export class HeadAnimation {
     this.frameCount = [...counts][0];
     if (this.frameCount === 0) throw new Error("GNM animation: no frames");
   }
-
-  /** Frame `t`'s identity: a clip with one identity row holds it for every frame. */
-  identityAt(t: number): Float32Array | undefined {
-    return this.identity?.[this.identity.length === 1 ? 0 : t];
-  }
 }

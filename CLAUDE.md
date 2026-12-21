@@ -141,6 +141,11 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          Each mesh keeps its loaded (lit PBR, incl. GLB textures)
                          material + a derived unlit-albedo twin; "Shaded" swaps
                          between them (unlit is the default), "Wireframe" sets both
+    gltfClips.ts         GltfClips: a glTF's animations (skinned, morph, node) through three's
+                         AnimationMixer, one at a time (setClip), posed at a time in seconds:
+                         the AssetLayer's own timeline, frame k = k / playbackFps (setRate keeps
+                         the time when the rate changes); clips are LoopOnce + clamped, so pose()
+                         sets the action's time itself (mixer.setTime cannot leave a finished clip)
     temporalLayer.ts     TemporalLayer (SceneLayer): N frames — timesteps of one
                          capture — under one container, drawing one at a time, so
                          the Scene list holds one row with a timeline. Frames are
@@ -509,9 +514,12 @@ diff). Playback rides `animate()` rather than a timer of its own — see the
 on-demand-rendering invariant. With Link timelines on, whatever moves one sequence moves them
 all (`linkedWith`), and the longest has the clock: a shorter one, held at its end, does not say
 what the time is. **The timeline is not TemporalLayer's alone**: the Viewer drives a `Timeline`
-(viewer.ts `timelineOf`) — a TemporalLayer, or an AssetLayer with frames of its own (a GNM head
-playing an animation: one layer, reshaped per frame; its type stays "head", not "sequence").
-Playback steps on the fps's own cadence (`advancePlayback`), not from the frame a step landed on.
+(viewer.ts `timelineOf`) — a TemporalLayer, or an AssetLayer with frames of its own
+(`hasTimeline`: a GNM head playing an animation, a glTF with clips; one layer, reshaped per
+frame; its type stays "head" / "mesh", not "sequence"). Playback steps on the fps's own cadence
+(`advancePlayback`), not from the frame a step landed on; with `interpolate` on, an AssetLayer
+timeline is also drawn between its frames every display frame (`drawAt`), and set back on a frame
+when it stops. New animated content joins by giving AssetLayer frames of its own, not a new path.
 
 **A 3DGS sequence plays back only if the splat object never changes.** A new
 object per frame changes the set the drawer hands Radix: new GPU arrays, and on the
@@ -990,7 +998,7 @@ Step-by-step playbook for cutting a release `vX.Y.Z` from `dev` to `main`.
 1. **Pre-flight on `dev`** — ensure working tree is clean and all checks pass:
    ```bash
    npm run lint && npm run check && npm run build && npm test
-   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,spot-shadows,environment,environment-hdr,split,primitives,shadow-catcher,gnm-head --max-diff 1
+   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,spot-shadows,environment,environment-hdr,split,primitives,shadow-catcher,gnm-head,gltf-anim --max-diff 1
    node scripts/capture-diff.mjs verify-embed
    ```
    (`gnm-head` needs `GNM_HEAD=<path to GNM's gnm_head.npz>`, 53 MB, from huggingface.co/google/gnm-v3
