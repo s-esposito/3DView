@@ -43,6 +43,7 @@ const API: Record<string, string> = {
   addReconstruction: "addReconstruction",
   addTemporal: "addGroup",
   addLight: "addLight",
+  addPrimitive: "addPrimitive",
   startInPanes: "setItemPanes", // `panes` on the add messages
   removeItem: "removeItem",
   renameItem: "setItemLabel",
@@ -110,7 +111,7 @@ const PANEL_ONLY: Record<string, string> = {
 /** Plumbing between the modules: nothing a person does. */
 const INTERNAL = new Set([
   "getState", "settings", "isRenderingVideo", "isWalking", "projectionMode", "pointerScreen", "rendererUp",
-  "expectItem", "whenLoaded", "rememberModel", "fail", "savedLights", "savedEnvironment", "savedSplit",
+  "expectItem", "whenLoaded", "rememberModel", "fail", "savedLights", "savedEnvironment", "savedSplit", "savedPrimitives",
 ]);
 
 const used = new Set(

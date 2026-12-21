@@ -274,3 +274,25 @@ test("resolveDroppedManifest maps relative files to dropped blobs while keeping 
     /not included in the drop/
   );
 });
+
+test("a primitive is saved as addPrimitive, its material, and always its placement", () => {
+  const item = (id: string, shape: "plane" | "box", matrix: number[], material: object, visible = true): ViewerSnapshot["items"][number] => ({
+    id, label: id, type: "mesh", visible, matrix, bounds: null, frameCount: 0, frame: 0, playing: false,
+    physics: { mode: "off", modes: ["off", "static", "dynamic"] }, primitive: { shape }, material,
+  });
+  const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const floor = [4, 0, 0, 0, 0, 1, 0, 1.25, 0, 0, 4, 0, 0, 0, 0, 1];
+  const manifest = buildSceneManifest(baseSnapshot({ items: [
+    item("floor", "plane", floor, { color: "#cccccc", shadowOnly: true, shadowStrength: 0.333333 }),
+    item("box", "box", identity, { color: "#ff0000", roughness: 0.2 }, false),
+  ] }));
+  const saved = manifest.sources.filter((m) => m.type !== "configure" && m.type !== "setView");
+  assert.deepEqual(saved, [
+    { type: "addPrimitive", id: "floor", label: "floor", shape: "plane", color: "#cccccc", shadowOnly: true, shadowStrength: 0.33333 },
+    { type: "setTransform", id: "floor", matrix: floor },
+    { type: "addPrimitive", id: "box", label: "box", shape: "box", color: "#ff0000", roughness: 0.2 },
+    { type: "setTransform", id: "box", matrix: identity }, // else placed anew on replay
+    { type: "setItemVisible", id: "box", visible: false },
+  ]);
+  assert.deepEqual(parseManifest(manifest, "https://x.org/scene.json"), manifest.sources);
+});

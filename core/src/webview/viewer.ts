@@ -11,8 +11,9 @@ import type {
   CameraView, Bounds, ModelData, AddKind, ViewerConfig, ViewerEvent, ItemType, PhysicsMode, ViewerSnapshot,
   PanelName, ShowName, SplitMode, AppearanceParams, LightParams, MaterialParams, ToneMappingMode, PlaybackMode, SavedLight,
   EnvironmentParams, AddEnvironmentMsg, ConfigureMsg, SetItemPanesMsg, PhysicsParams, SceneManifest, ColmapModelRef,
+  AddPrimitiveMsg, PrimitiveShape, SetTransformMsg, SetItemVisibleMsg,
 } from "../shared/messages";
-import { API_VERSION, isEnvironmentPreset } from "../shared/messages";
+import { API_VERSION, PRIMITIVE_SHAPES, isEnvironmentPreset } from "../shared/messages";
 import { buildSceneManifest, type ManifestItemSource } from "../shared/manifest";
 import {
   expand, hexColor, inRange, readAppearance, whenNumber, writeAppearance, FULL_INTERACTION, FULL_UI, type InteractionConfig, type UiConfig,
@@ -53,6 +54,9 @@ import { fetchBytesWithProgress, type ProgressUpdate } from "./loadingTracker";
 import { MAX_LIGHTS, SceneLighting, threeToneMapping } from "./lighting";
 import { DEFAULT_LIGHT, LightLayer, aimed, lightFields, mergeLight, registerLightNodes, type LightSettings } from "./lightLayer";
 import { HistoryStack } from "./history";
+import {
+  DEFAULT_PRIMITIVE_MATERIAL, Primitive, mergePrimitiveMaterial, primitiveFields, shapeName, type PrimitiveMaterial,
+} from "./primitives";
 import { LightShadows } from "./shadows";
 import { SPLAT_RENDER_MODES, sameSplatLayout } from "./splats";
 import type { SplatCloud, SplatRenderMode } from "./splats";
@@ -156,6 +160,8 @@ export interface SceneItem {
   lightDimmed?: boolean;
   /** A splat item's material controls (`wrap`, `relight`, `native`); undefined for non-splats. */
   material?: { wrap: number; relight: boolean; native: boolean };
+  /** A primitive's shape and material; undefined for anything else. */
+  primitive?: { shape: PrimitiveShape } & PrimitiveMaterial;
   /** Its physics mode and the modes it can take; null when it cannot take part (tracks, a
    *  sequence). Off by default, but for a breakable object. */
   physics: { mode: PhysicsMode; modes: PhysicsMode[]; shape: boolean } | null;
@@ -379,6 +385,9 @@ export class Viewer {
   /** The light the pointer moves while the L key is held, and where the pointer last was. */
   private placingLight: LightLayer | null = null;
   private lightCount = 0;
+  private primitiveCount = 0;
+  /** Primitives added while content was loading, placed once it is in (unless placed meanwhile). */
+  private readonly unplaced = new Set<string>();
   private readonly pointer = new THREE.Vector2();
   private readonly scratchLo = new THREE.Vector3();
   private readonly scratchHi = new THREE.Vector3();
@@ -818,6 +827,7 @@ export class Viewer {
           environment: l instanceof EnvironmentLayer ? l.settings : undefined,
           lightDimmed: l instanceof LightLayer && dimmed.has(l) ? true : undefined,
           material: this.itemMaterialState(l),
+          ...(l instanceof AssetLayer && l.primitive && { primitive: { shape: l.primitive.shape, ...l.primitive.settings } }),
           appearance: this.shownAppearance(l),
         }));
       })(),
@@ -860,6 +870,12 @@ export class Viewer {
     this.afterLoad.delete(id);
     if (arrived) waiting.forEach((run) => run());
     if (this.playAfterLoad && this.loading.size === 0) this.playPhysics(true);
+    if (this.loading.size === 0 && this.unplaced.size > 0) {
+      const shapes = [...this.unplaced].map((s) => this.byId.get(s)).filter((l) => l instanceof AssetLayer);
+      shapes.forEach((l) => this.placePrimitive(l)); // still out of the bounds they are placed against
+      this.unplaced.clear();
+      if (shapes.length > 0) this.placed(shapes[0].id, true); // bounds, grid, Inspector: one refresh for all
+    }
   }
 
   /** The item ``id`` arrived, or failed: no longer on its way. False when it was removed meanwhile
@@ -950,6 +966,67 @@ export class Viewer {
         this.onProgress?.(id, label, null);
         URL.revokeObjectURL(uri);
       });
+  }
+
+  /**
+   * Add a geometric primitive (primitives.ts): one unit, placed by its item scale. Placed under the
+   * scene's content: a plane at its bottom, as wide as it; another shape standing on that bottom at
+   * its centre, a quarter of its radius in size; in an empty scene, at the origin.
+   */
+  addPrimitive({ id, label, shape, select = false, ...params }: Omit<AddPrimitiveMsg, "type" | "id" | "panes"> & {
+    id?: string; select?: boolean;
+  }): void {
+    if (!PRIMITIVE_SHAPES.includes(shape)) return;
+    this.primitiveCount += 1;
+    if (!id) {
+      while (this.byId.has(`shape-${this.primitiveCount}`)) this.primitiveCount += 1; // a replay took it
+      id = `shape-${this.primitiveCount}`;
+    }
+    if (this.byId.has(id)) return;
+    const name = `${shapeName(shape)} ${this.primitiveCount}`;
+    const layer = new AssetLayer(id, label ?? name, `primitive:${shape}`, 0); // no cloud to colour
+    layer.adoptPrimitive(new Primitive(shape, mergePrimitiveMaterial(DEFAULT_PRIMITIVE_MATERIAL, params)));
+    if (this.loading.size > 0) this.unplaced.add(id); // under what is still loading, once it is in
+    else this.placePrimitive(layer);
+    this.attach(layer);
+    this.syncLayerState(layer, id);
+    this.loaded(id);
+    if (select && this.allowed.select) this.selectItem(id);
+  }
+
+  /** Put a primitive under the scene's content, the way up the view has (Upright: -y); in an empty
+   *  scene, at the origin, one unit. */
+  private placePrimitive(layer: AssetLayer): void {
+    const { object } = layer;
+    const up = this.orientation === "upright" ? -1 : 1;
+    object.rotation.set(up > 0 ? Math.PI : 0, 0, 0); // its face, or tip, up
+    if (this.contentCount() === 0) return;
+    const { min, max } = this.bounds;
+    const center = [(min[0] + max[0]) / 2, up < 0 ? max[1] : min[1], (min[2] + max[2]) / 2] as const;
+    if (layer.primitive!.shape === "plane") {
+      const side = Math.max(max[0] - min[0], max[2] - min[2], 1e-3);
+      object.position.set(...center);
+      object.scale.set(side, 1, side);
+    } else {
+      const size = Math.max(diagonalOf(this.bounds) / 8, 1e-3);
+      object.position.set(center[0], center[1] + (up * size) / 2, center[2]);
+      object.scale.setScalar(size);
+    }
+    object.updateMatrix(); // bounds read `matrix`, not the render-time one
+  }
+
+  /** The primitives in replayable form (beside savedLights): for a host that brings them back. */
+  savedPrimitives(): (AddPrimitiveMsg | SetTransformMsg | SetItemVisibleMsg)[] {
+    return this.layers.flatMap((l) => {
+      const shape = l instanceof AssetLayer ? l.primitive : undefined;
+      if (!shape) return [];
+      l.object.updateMatrix();
+      return [
+        { type: "addPrimitive", id: l.id, label: l.label, shape: shape.shape, ...primitiveFields(shape.settings) },
+        { type: "setTransform", id: l.id, matrix: l.object.matrix.clone().transpose().toArray() },
+        ...(l.visible ? [] : [{ type: "setItemVisible", id: l.id, visible: false } as const]),
+      ];
+    });
   }
 
   /**
@@ -1326,6 +1403,7 @@ export class Viewer {
     if (!layer) {
       return;
     }
+    this.unplaced.delete(id); // a placement of its own: it stays there
     layer.object.updateMatrix(); // bounds below read `matrix`, not the render-time one
     if (rescaled && this.rigid.has(id)) {
       this.reshapeSoon(id); // voxelized again at the new scale
@@ -1892,8 +1970,8 @@ export class Viewer {
       layer.object.scale.fromArray(patch.scale!.map((v) => Math.max(1e-3, v)));
     }
     this.placed(id, rescaled, false); // no onChange: the field being typed in keeps its focus
-    if (layer instanceof LightLayer) {
-      this.onLightsChange?.(); // persist typed light coordinates to hosts without rebuilding Inspector
+    if (layer instanceof LightLayer || (layer instanceof AssetLayer && layer.primitive)) {
+      this.onLightsChange?.(); // persist typed coordinates to hosts without rebuilding Inspector
     }
     if (before) {
       const after = readTransform(layer.object);
@@ -1919,7 +1997,7 @@ export class Viewer {
       layer.object.scale.fromArray(xform.scale.map((v) => Math.max(1e-3, v)));
     }
     this.placed(id, !layer.object.scale.equals(scaleBefore), true);
-    if (layer instanceof LightLayer) {
+    if (layer instanceof LightLayer || (layer instanceof AssetLayer && layer.primitive)) {
       this.onLightsChange?.();
     }
   }
@@ -2580,7 +2658,10 @@ export class Viewer {
     id?: string; label?: string; position?: Vec3; rotation?: Vec3; select?: boolean;
   } = {}): void {
     this.lightCount += 1;
-    id ??= `light-${this.lightCount}`;
+    if (!id) {
+      while (this.byId.has(`light-${this.lightCount}`)) this.lightCount += 1; // a replay took it
+      id = `light-${this.lightCount}`;
+    }
     if (this.byId.has(id)) return;
     const { center, radius } = this.sceneSphere();
     const settings = mergeLight(DEFAULT_LIGHT, params);
@@ -2674,6 +2755,26 @@ export class Viewer {
    *  dragging the Translucency slider never rebuilds the Inspector mid-drag. */
   setMaterial(id: string, params: MaterialParams, record = true): void {
     const layer = this.byId.get(id);
+    const shape = layer instanceof AssetLayer ? layer.primitive : undefined;
+    if (shape) {
+      const before = shape.settings;
+      shape.set(mergePrimitiveMaterial(before, params));
+      const after = shape.settings;
+      const toggled = before.shadowOnly !== after.shadowOnly;
+      if (record && Object.entries(after).some(([k, v]) => before[k as keyof PrimitiveMaterial] !== v)) {
+        const full = (m: PrimitiveMaterial) => ({ ...m, color: hexColor(m.color) });
+        this.history.push({
+          key: toggled ? undefined : `mat:${id}`,
+          label: `Material ${layer!.label}`,
+          undo: () => this.setMaterial(id, full(before), false),
+          redo: () => this.setMaterial(id, full(after), false),
+        });
+      }
+      this.requestRender();
+      if (toggled) this.onChange?.(); // the Inspector shows other rows
+      this.onLightsChange?.();
+      return;
+    }
     const targets: AssetLayer[] =
       layer instanceof AssetLayer
         ? [layer]
@@ -2818,6 +2919,10 @@ export class Viewer {
           physics: physics && { mode: physics.mode, modes: physics.modes, ...this.physicsParams(l) },
           ...(l instanceof EnvironmentLayer && { environment: { ...l.settings } }),
           ...(l instanceof LightLayer && { light: lightFields(l.settings) }),
+          ...(l instanceof AssetLayer && l.primitive && {
+            primitive: { shape: l.primitive.shape },
+            material: primitiveFields(l.primitive.settings),
+          }),
           ...(() => {
             const mat = this.itemMaterialState(l);
             if (!mat || (!mat.native && !mat.relight)) return {};
@@ -3087,7 +3192,7 @@ export class Viewer {
 
   // --- Scene maintenance ----------------------------------------------------
   private attach(layer: SceneLayer): void {
-    const first = layer.kind !== "environment" && this.contentCount() === 0;
+    const first = this.counts(layer) && this.contentCount() === 0;
     this.layers.push(layer);
     this.byId.set(layer.id, layer);
     this.root.add(layer.object);
@@ -3149,9 +3254,14 @@ export class Viewer {
     );
   }
 
-  /** Items the view can be fitted to: an environment map is nowhere in the scene. */
+  /** Items the view can be fitted to: an environment map is nowhere in the scene, a light may be far
+   *  from what it lights, and a primitive waiting to be placed is not where it will be. */
   private contentCount(): number {
-    return this.layers.filter((l) => l.kind !== "environment").length;
+    return this.layers.filter((l) => this.counts(l)).length;
+  }
+
+  private counts(layer: SceneLayer): boolean {
+    return layer.kind !== "environment" && layer.kind !== "light" && !this.unplaced.has(layer.id);
   }
 
   private lightLayers(): LightLayer[] {
@@ -3165,7 +3275,7 @@ export class Viewer {
   /** Scene bounds in root space: each layer's local bounds under its own placement. */
   private recomputeBounds(): void {
     // The scene's extent is its content: a light may sit well outside it.
-    const parts = this.layers.filter((l) => l.kind !== "light").map(itemBounds).filter((b): b is Bounds => b != null);
+    const parts = this.layers.filter((l) => l.kind !== "light" && !this.unplaced.has(l.id)).map(itemBounds).filter((b): b is Bounds => b != null);
     this.bounds = unionBounds(parts);
     const radius = Math.max(diagonalOf(this.bounds) / 2, 1e-9);
     this.lightLayers().forEach((l) => l.setSize(radius * 0.03));

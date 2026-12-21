@@ -169,6 +169,7 @@ holds messages until then for you.
 | 4 | 2.7 | [`closePane`](#closepane); in a split view, the physics is simulated per pane |
 | 5 | 2.8 | [configuration](#configuration): `splitMode` and `splitAt`, and the `split` panel in `ui.panels`; `split` on `syncLights` |
 | 6 | 2.9 | lights ([`addLight`](#addlight)): `castShadow` on point lights, `"spot"` lights (`angle`, `penumbra`), `shadowSoftness` |
+| 7 | 2.10 | primitives ([`addPrimitive`](#addprimitive)); [`setMaterial`](#setmaterial): `color`, `roughness`, `metalness`, `shadowOnly`, `shadowStrength`; `primitives` on `syncLights` |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -259,7 +260,8 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `setItemLabel(id, label)` | renames an item |
 | `addLight(id, light?)`, `setLight(id, params)` | add a point light, change its parameters (API 2) |
 | `addEnvironment(id, environment?)`, `setEnvironment(id, params)` | add an environment map, change it ([`addEnvironment`](#addenvironment), API 3) |
-| `setMaterial(id, params)` | change a lit splat item's material parameters (`wrap`, API 2) |
+| `addPrimitive(id, shape, primitive?)` | add a plane, box, sphere, cylinder or cone ([`addPrimitive`](#addprimitive), API 7) |
+| `setMaterial(id, params)` | change a lit splat item's material parameters (`wrap`, API 2), or a primitive's (API 7) |
 | `setAppearance(id, params)` | change how an item is drawn: points, frustums, tracks ([`setAppearance`](#setappearance), API 3) |
 | `selectItem(id \| null)` | selects an item, or nothing |
 | `setFrame(id, frame)` | shows a sequence's frame |
@@ -339,7 +341,7 @@ fetched missed it), so a page can add an item and place it in one go.
 
 ### Adding items
 
-Each message that adds an item (`addLight` and `addEnvironment` too) can have `panes` (API 3): the panes
+Each message that adds an item (`addLight`, `addEnvironment` and `addPrimitive` too) can have `panes` (API 3): the panes
 of a split view it starts in, as [`setItemPanes`](#setitempanes) takes them.
 
 #### `addAsset`
@@ -485,6 +487,29 @@ API 2. Change a light's parameters: the fields given merge in. Not a light: igno
 { "type": "setLight", "id": "key", "intensity": 2 }
 ```
 
+#### `addPrimitive`
+
+API 7. A geometric primitive, as a scene item (`type` `"mesh"`): a `"plane"`, `"box"`, `"sphere"`,
+`"cylinder"` or `"cone"`, one unit across. [`setTransform`](#settransform) sizes it (its scale), places and
+turns it, as for any item; until one does, a plane lies under the scene's content, as wide as it, and any
+other shape stands on that plane at the content's centre, a quarter of its radius in size (in an empty
+scene: at the origin, one unit). A plane faces up and is seen from both sides. `itemAdded` and
+`itemLoaded` come at once: there is no file.
+
+```json
+{ "type": "addPrimitive", "id": "floor", "label": "Floor", "shape": "plane", "shadowOnly": true }
+```
+
+`shape` is fixed; `label` is optional. Its material fields are those of [`setMaterial`](#setmaterial),
+which changes them: `color`, `roughness`, `metalness`, and `shadowOnly`, which makes it a shadow catcher,
+drawing nothing but the shadows cast onto it (at `shadowStrength`) while it still hides what is behind it,
+as a floor would: the way to ground a capture with no floor of its own. Lit like any mesh: with
+`"show": { "shaded": true }`, and shadows from a light with `castShadow`. A primitive takes part in the
+[physics](#physics) as a mesh does.
+
+A person adds one from the Scene panel's "+" menu (**Plane**, **Box**, **Sphere**, **Cylinder**,
+**Cone**), sizes it with **S**, and edits its material in its Inspector.
+
 #### `addEnvironment`
 
 ```json
@@ -522,8 +547,9 @@ old one once it is loaded; if it cannot be, the old one stays. Not an environmen
 
 #### `setMaterial`
 
-API 2. Change a splat item's material parameters. Non-asset or unknown ids are ignored; may
-arrive while the asset is still loading.
+API 2. Change a splat item's material parameters, or a primitive's (API 7): the fields given merge in, and
+each applies to the items it names. Non-asset or unknown ids are ignored; may arrive while the asset is
+still loading.
 
 ```json
 { "type": "setMaterial", "id": "marble", "wrap": 0.42 }
@@ -533,6 +559,11 @@ arrive while the asset is still loading.
 |-------|---------|-|
 | `wrap` | `0` | how far diffuse light wraps past the shadow line, softening it as in a translucent material (about `0.4` for marble, wax, skin) |
 | `relight` | `false` | opt-in relighting for a plain 3DGS item using each Gaussian's thinnest axis as its surface normal (roughness `1`, file colour as albedo); ignored on native material PLYs (always lit) |
+| `color` | `"#cccccc"` | a primitive's colour, any CSS colour. API 7 |
+| `roughness` | `0.5` | a primitive's roughness, `0` (mirror) to `1` (matte). API 7 |
+| `metalness` | `0` | a primitive's metalness, `0` to `1`. API 7 |
+| `shadowOnly` | `false` | a primitive as a shadow catcher: only the shadows on it are drawn (it still hides what is behind it); its colour, roughness and metalness wait meanwhile. API 7 |
+| `shadowStrength` | `0.5` | how dark a shadow catcher's shadows are: their opacity, `0` to `1`. API 7 |
 
 #### `setAppearance`
 
@@ -832,7 +863,8 @@ While an item takes part, `items[].physics` also has its `shape` and, for a brea
 `strength` and `shatterSpeed`, as [`setPhysics`](#setphysics) takes them (API 3).
 
 `items[]` also carries `light: { color, intensity, kind?, castShadow?, angle?, penumbra?, shadowSoftness? }` (a field at its default left out) on `"light"` items and `material: { wrap, relight? }`
-on lit and relit splat items (API 2), and `environment: { source, name?, rotation }` on `"environment"` items, whose
+on lit and relit splat items (API 2), `primitive: { shape }` and `material: { color, roughness?, metalness?,
+shadowOnly?, shadowStrength? }` (a field at its default left out) on primitives (API 7), and `environment: { source, name?, rotation }` on `"environment"` items, whose
 `visible` says which one is in use (API 3). `config` includes `show.studio`, `ambient` and `toneMapping`.
 
 #### `captured`
@@ -885,7 +917,7 @@ the 3DView web app. A page embedding the viewer does not need them.
 | `requestAdd` `{ kind }` | to host | the person chose "+" in the Scene panel; the host opens its file picker |
 | `openUris` `{ uris }` | to host | files dropped as paths; sent only when the bridge has `opensUris` |
 | `saveFile` `{ suggestedName, data }` | to host | a capture to save; sent only when the bridge has `savesFiles` |
-| `syncLights` `{ lights, environment?, split? }` | to host | current scene lights, the environment in use when it is a preset, and the split view as the `configure` and `setItemPanes` messages that bring it back (API 5), to replay on panel recreate; sent only when the bridge has `syncsLights` |
+| `syncLights` `{ lights, environment?, primitives?, split? }` | to host | current scene lights, the environment in use when it is a preset, the primitives as the `addPrimitive`, `setTransform` and `setItemVisible` messages that bring them back (API 7), and the split view as the `configure` and `setItemPanes` messages that bring it back (API 5), to replay on panel recreate; sent only when the bridge has `syncsLights` |
 
 ## Recipes
 

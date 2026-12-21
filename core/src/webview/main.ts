@@ -60,7 +60,9 @@ viewer.onSelect = (cam) => {
 let lastSyncedLights = "";
 function syncLightsToHost() {
   if (!host.syncsLights) return;
-  const saved = { lights: viewer.savedLights(), environment: viewer.savedEnvironment(), split: viewer.savedSplit() };
+  const saved = {
+    lights: viewer.savedLights(), environment: viewer.savedEnvironment(), primitives: viewer.savedPrimitives(), split: viewer.savedSplit(),
+  };
   const key = JSON.stringify(saved);
   if (key !== lastSyncedLights) {
     lastSyncedLights = key;
@@ -581,6 +583,11 @@ function handleHostMessage(msg: HostToWebview) {
     case "addLight": {
       const { type: _type, panes: _panes, ...light } = msg;
       viewer.addLight(light);
+      break;
+    }
+    case "addPrimitive": {
+      const { type: _type, panes: _panes, ...primitive } = msg;
+      viewer.addPrimitive(primitive);
       break;
     }
     case "setLight": {

@@ -370,6 +370,43 @@ function buildScenes(baseUrl) {
         { type: "setTransform", id: "splat-1", matrix: [0.5,0,0,0.6, 0,0.5,0,0.35, 0,0,0.5,0.1, 0,0,0,1] },
       ],
     },
+    // Primitives (API 7): the five shapes in materials of their own on a plane, under a sun's shadows.
+    primitives: {
+      waitIds: ["ground", "box", "ball", "can", "cone", "sun-1"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG, show: { ...BASE_CONFIG.show, studio: false }, ambient: 0.4 },
+        { type: "setView", position: [0.3, -2.2, -4.2], target: [0, 0.1, 0] },
+        { type: "addLight", id: "sun-1", label: "Sun", kind: "directional", position: [0, 0, 0], rotation: [-35, 40, 0], color: "#fff2d6", intensity: 1.2, castShadow: true },
+        { type: "addPrimitive", id: "ground", shape: "plane", color: "#9aa0a6" },
+        { type: "addPrimitive", id: "box", shape: "box", color: "#c0392b", roughness: 0.9 },
+        { type: "addPrimitive", id: "ball", shape: "sphere", color: "#d4af37", roughness: 0.25, metalness: 1 },
+        { type: "addPrimitive", id: "can", shape: "cylinder", color: "#2e86de" },
+        { type: "addPrimitive", id: "cone", shape: "cone", color: "#27ae60", roughness: 0.6 },
+        { type: "setTransform", id: "ground", matrix: [4,0,0,0, 0,1,0,0.5, 0,0,4,0, 0,0,0,1] },
+        { type: "setTransform", id: "box", matrix: [0.6,0,0,-1.2, 0,0.6,0,0.2, 0,0,0.6,0, 0,0,0,1] },
+        { type: "setTransform", id: "ball", matrix: [0.6,0,0,-0.4, 0,0.6,0,0.2, 0,0,0.6,0, 0,0,0,1] },
+        { type: "setTransform", id: "can", matrix: [0.6,0,0,0.4, 0,0.6,0,0.2, 0,0,0.6,0, 0,0,0,1] },
+        { type: "setTransform", id: "cone", matrix: [0.6,0,0,1.2, 0,0.6,0,0.2, 0,0,0.6,0, 0,0,0,1] },
+      ],
+    },
+    // A shadow catcher (API 7): splats over a shadows-only plane, under a sun; it hides what is below it.
+    "shadow-catcher": {
+      waitIds: ["catcher", "mat-1", "splat-1", "under", "sun-1"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG, show: { ...BASE_CONFIG.show, studio: false }, ambient: 0.4, background: "#e8e8e8" },
+        { type: "setView", position: [0.5, -2.6, -4.6], target: [0.2, 0.3, 0] },
+        { type: "addLight", id: "sun-1", label: "Sun", kind: "directional", position: [0, 0, 0], rotation: [-35, 75, 0], color: "#fff2d6", intensity: 0.8, castShadow: true, shadowSoftness: 0.3 },
+        { type: "addAsset", id: "mat-1", label: "material.ply", asset: { uri: `${baseUrl}/fixtures/lambert-splat.ply`, name: "lambert-splat.ply" } },
+        { type: "addAsset", id: "splat-1", label: "plain.ply", asset: { uri: `${baseUrl}/fixtures/plain.ply`, name: "plain.ply" } },
+        { type: "addPrimitive", id: "catcher", shape: "plane", shadowOnly: true, shadowStrength: 0.6 },
+        { type: "addPrimitive", id: "under", shape: "box", color: "#ff00ff" },
+        { type: "setTransform", id: "mat-1", matrix: [0.5,0,0,-0.9, 0,0.5,0,0, 0,0,0.5,0, 0,0,0,1] },
+        { type: "setTransform", id: "splat-1", matrix: [0.5,0,0,0.6, 0,0.5,0,0.35, 0,0,0.5,0.1, 0,0,0,1] },
+        { type: "setTransform", id: "catcher", matrix: [12,0,0,0, 0,1,0,1, 0,0,12,0, 0,0,0,1] },
+        // Under the catcher: hidden by it, as by a floor.
+        { type: "setTransform", id: "under", matrix: [0.5,0,0,0, 0,0.5,0,1.5, 0,0,0.5,0, 0,0,0,1] },
+      ],
+    },
     // The environment map, set through `configure`: reflections on a metal mesh and splats, and the skybox.
     environment: environmentScene("sunset"),
     "environment-hdr": environmentScene(`${baseUrl}/fixtures/env.hdr`),
@@ -679,7 +716,7 @@ const api3 = async (base, gpu, at) => {
   };
   const lookOf = (state) => Object.fromEntries(Object.keys(want).map((k) => [k, state.config[k]]));
   const viewer = await ThreeDView.mount(box, { src, config: look });
-  expect("apiVersion", viewer.apiVersion, 6);
+  expect("apiVersion", viewer.apiVersion, 7);
   expect("config at startup", lookOf(await viewer.getState()), want);
 
   at("load");
@@ -739,6 +776,26 @@ const api3 = async (base, gpu, at) => {
   expect("what it had is back", (await envs())[2], "env.hdr");
   viewer.configure((await viewer.getState()).config);
   expect("the state's own config", await envs(), [["sky", true, 90], ["day", false, 0], "env.hdr", 90]);
+
+  // Primitives (API 7): in at once, under the content; their material through setMaterial.
+  at("primitives");
+  const shapes = loaded(viewer, ["floor", "cone"]);
+  viewer.addPrimitive("floor", "plane", { label: "Floor", shadowOnly: true });
+  viewer.addPrimitive("cone", "cone", { color: "red", metalness: 2 });
+  await shapes;
+  viewer.setMaterial("floor", { shadowStrength: 0.25 });
+  const prims = (await viewer.getState()).items.filter((i) => i.primitive);
+  expect("primitives", prims.map((i) => [i.id, i.label, i.type, i.primitive.shape, i.material]), [
+    ["floor", "Floor", "mesh", "plane", { color: "#cccccc", shadowOnly: true, shadowStrength: 0.25 }],
+    ["cone", "Cone 2", "mesh", "cone", { color: "#ff0000", metalness: 1 }],
+  ]);
+  const bottom = Math.max(...["model", "ball"].map((id) => item(first, id).bounds.max[1]));
+  expect("the floor at the bottom", Math.abs(prims[0].matrix[7] - bottom) < 1e-6, true);
+  expect("the cone on it", prims[1].matrix[7] < bottom, true);
+  const saved = (await viewer.exportManifest()).sources.filter((m) => m.type === "addPrimitive").map((m) => m.id);
+  expect("saved", saved, ["floor", "cone"]);
+  viewer.removeItem("floor");
+  viewer.removeItem("cone");
 
   // A split view: an item may start in some panes; an environment there leaves the others theirs.
   at("split");

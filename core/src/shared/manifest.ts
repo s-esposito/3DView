@@ -97,6 +97,9 @@ function modelMessage({ format, urls, imageBaseUrl, imageUrls }: ColmapModelRef,
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 const round = (n: number) => Math.round(n * 1e5) / 1e5;
+/** Every number among `fields` rounded, the rest as they are. */
+const roundAll = <T extends object>(fields: T): T =>
+  Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, typeof v === "number" ? round(v) : v])) as T;
 const roundVec3 = (v: [number, number, number]): [number, number, number] => [round(v[0]), round(v[1]), round(v[2])];
 
 function isIdentity(m: readonly number[]): boolean {
@@ -186,7 +189,7 @@ export function buildSceneManifest(
         color,
         intensity: round(intensity),
         ...(castShadow ? { castShadow: true } : {}),
-        ...Object.fromEntries(Object.entries(rest).map(([k, v]) => [k, round(v)])),
+        ...roundAll(rest),
       });
       if (aimed && !isIdentity(item.matrix)) {
         out.push({ type: "setTransform", id: item.id, matrix: item.matrix.map(round) });
@@ -227,6 +230,8 @@ export function buildSceneManifest(
         },
         imageBaseUrl: "images/",
       });
+    } else if (item.primitive) {
+      out.push({ type: "addPrimitive", id: item.id, label: item.label, shape: item.primitive.shape, ...roundAll(item.material ?? {}) });
     } else if (item.type === "sequence") {
       const frames = meta?.frames ?? [];
       out.push({
@@ -256,18 +261,20 @@ export function buildSceneManifest(
       });
     }
 
-    if (!isIdentity(item.matrix)) {
+    // A primitive's always: without one it would be placed anew, under the content as it then stands.
+    if (!isIdentity(item.matrix) || item.primitive) {
       out.push({ type: "setTransform", id: item.id, matrix: item.matrix.map(round) });
     }
     if (!item.visible) {
       out.push({ type: "setItemVisible", id: item.id, visible: false });
     }
-    if (item.material && (item.material.wrap > 0 || item.material.relight)) {
+    const { wrap = 0, relight } = item.material ?? {};
+    if (wrap > 0 || relight) {
       out.push({
         type: "setMaterial",
         id: item.id,
-        ...(item.material.relight ? { relight: true } : {}),
-        ...(item.material.wrap > 0 ? { wrap: round(item.material.wrap) } : {}),
+        ...(relight ? { relight: true } : {}),
+        ...(wrap > 0 ? { wrap: round(wrap) } : {}),
       });
     }
     const appearance = changed(item.appearance ?? {}, APPEARANCE_DEFAULTS);

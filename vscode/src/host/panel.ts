@@ -186,7 +186,9 @@ export class ViewerPanel {
         void this.saveFile(msg.data, msg.suggestedName);
         break;
       case "syncLights":
-        this.lighting = [...replayLightMessages(msg.lights), ...(msg.environment ? [msg.environment] : []), ...(msg.split ?? [])];
+        this.lighting = [
+          ...replayLightMessages(msg.lights), ...(msg.environment ? [msg.environment] : []), ...(msg.primitives ?? []), ...(msg.split ?? []),
+        ];
         break;
     }
   }

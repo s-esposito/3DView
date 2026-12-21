@@ -87,6 +87,7 @@ export const MANIFEST_MESSAGE_TYPES = new Set([
   "addGroup",
   "addLight",
   "setLight",
+  "addPrimitive",
   "addEnvironment",
   "setEnvironment",
   "setMaterial",
