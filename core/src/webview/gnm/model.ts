@@ -117,7 +117,7 @@ export class GnmModel {
   }
 
   /** The posed vertices, x y z each, in metres (+y up). */
-  vertices(out = new Float32Array(3 * this.vertexCount)): Float32Array {
+  vertices(out: Float32Array = new Float32Array(3 * this.vertexCount)): Float32Array {
     const { vertexCount: V, jointCount: J, weights } = this;
     const R = Array.from({ length: J }, (_, j) => rotation(this.rotations, j));
     // Bind pose, plus the pose correctives: features (R - I), 9 per joint, times the regressor.
@@ -129,7 +129,8 @@ export class GnmModel {
     const T: number[][] = [];
     for (let j = 0; j < J; j++) {
       const p = this.parents[j];
-      const at = [0, 1, 2].map((c) => this.joints[3 * j + c] - (j === 0 ? -this.translation[c] : this.joints[3 * p + c]));
+      // Its offset from its parent (the root's: from the origin, moved by the translation).
+      const at = [0, 1, 2].map((c) => this.joints[3 * j + c] + (j === 0 ? this.translation[c] : -this.joints[3 * p + c]));
       W.push(j === 0 ? R[0] : multiply(W[p], R[j]));
       T.push(j === 0 ? at : [0, 1, 2].map((c) => T[p][c] + dot(W[p], c, at)));
     }
