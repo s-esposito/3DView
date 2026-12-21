@@ -351,6 +351,13 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          given as window.__viewerHost.config (read before the first render) or a
                          `configure` message; Viewer.configure applies it, ViewerState.ui /
                          .interaction carry the chrome and what a person may do to the panel
+    gnm/                 GNM Head (google/GNM, Apache-2.0), in progress (TODO.md roadmap):
+      model.ts             GnmModel: a gnm_head.npz's parametric head, evaluated as GNM's NumPy
+                           code does (bind pose + pose correctives + linear blend skinning;
+                           world-aligned, no deformation rig); coefficients applied one basis
+                           row each, summed from scratch every 1000 updates. Pure
+      decoder.ts           GnmDecoder: GNM's semantic expression sampler (20 named classes +
+                           a 64-number latent → 383 coefficients), vendor/gnm. Pure
     npz.ts               dependency-free NumPy reader: .npy headers + the ZIP subset
                          np.savez writes (stored / raw-deflate via DecompressionStream); unicode
                          (`U<n>`) arrays as string[]; each array read once, into a
@@ -393,7 +400,8 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          cameraPath.test.ts, sideFiles.test.ts, shadows.test.ts, primitives.test.ts, config.test.ts, embed.test.ts,
                          embeddingDocs.test.ts, apiCoverage.test.ts (everything the panel and the keys
                          call on the Viewer has an API counterpart, or a reason), physics.test.ts, voxelize.test.ts,
-                         rigid.test.ts, chunkedObject.test.ts
+                         rigid.test.ts, chunkedObject.test.ts, gnm.test.ts (GNM Head and its decoder vs
+                         GNM's NumPy outputs, fixtures/gnm: a pruned model, make_fixture.py writes it)
   scripts/check-boundaries.mjs   boundary guard (run by core's build)
 vscode/                3dview — VS Code extension (Node + vscode) → out/extension.js
   src/host/
@@ -909,6 +917,8 @@ All viewer changes live in `core/src/webview/`; host changes in each host packag
   (~2 min on a CPU). Its wasm is embedded in `webview.js` (esbuild's `box3d-wasm-binary`
   plugin, binary loader) and compiled only on the first `loadBox3d()`
   (`src/webview/physics/box3d.ts`): +0.74 MB of bundle, nothing at startup.
+- **GNM's expression decoder is vendored** as `core/vendor/gnm/expression_decoder_model.npz` (1.5 MB,
+  from google/GNM, Apache-2.0; its README gives the commit). Not bundled yet (GNM roadmap M4).
 - `core/esbuild.js`: webview entry `src/webview/main.ts` → `out/webview.js`
   (browser/iife); `--test` bundles `test/*.test.ts` → `out/test/`. `vscode/esbuild.js`:
   extension entry `src/host/extension.ts` → `out/extension.js` (node/cjs, `vscode`

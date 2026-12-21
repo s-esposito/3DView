@@ -1,0 +1,81 @@
+// GNM Head against GNM's own NumPy implementation: fixtures/gnm holds a few faces of the real model
+// (cut down by GNM's prune_vertices) and its outputs; make_fixture.py there writes both.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { readNpz, type NpyArray } from "../src/webview/npz";
+import { GnmModel, isGnmModel } from "../src/webview/gnm/model";
+import { EXPRESSION_CLASSES, GnmDecoder } from "../src/webview/gnm/decoder";
+
+const read = (path: string) => readNpz(new Uint8Array(readFileSync(new URL(path, `file://${__dirname}/`))));
+// The test bundle runs from out/test; the fixtures stay in the sources.
+const fixture = (name: string) => read(`../../test/fixtures/gnm/${name}`);
+const vendor = (name: string) => read(`../../vendor/gnm/${name}`);
+
+const maxError = (a: Float32Array, b: Float32Array) => {
+  assert.equal(a.length, b.length);
+  return a.reduce((e, v, i) => Math.max(e, Math.abs(v - b[i])), 0);
+};
+const f32 = (arrays: Map<string, NpyArray>, name: string) => arrays.get(name)!.data as Float32Array;
+
+test("a GNM model is told apart from other .npz content", async () => {
+  assert.ok(isGnmModel(await fixture("gnm_tiny.npz")));
+  assert.ok(!isGnmModel(new Map([["tracks", { dtype: "f4", shape: [1, 1, 3], data: new Float32Array(3) }]])));
+});
+
+test("GNM Head matches GNM's NumPy implementation", async () => {
+  const model = new GnmModel(await fixture("gnm_tiny.npz"));
+  const ref = await fixture("gnm_tiny_ref.npz");
+  assert.deepEqual(model.jointNames, ["neck", "head", "left_eye", "right_eye"]);
+  assert.deepEqual([model.vertexCount, model.identityCount, model.expressionCount], [61, 253, 383]);
+  assert.equal(model.triangles.length, 36 * 3);
+
+  const none = new Float32Array(0);
+  for (const name of ["neutral", "identity", "expression", "posed"]) {
+    const get = (key: string) => ref.get(`${name}_${key}`)?.data as Float32Array | undefined;
+    model.setIdentity(get("identity") ?? none);
+    model.setExpression(get("expression") ?? none);
+    model.setPose(get("rotations") ?? none, get("translation"));
+    const error = maxError(model.vertices(), f32(ref, `${name}_vertices`));
+    assert.ok(error < 1e-6, `${name}: max |error| ${error} m`);
+  }
+});
+
+test("moving one coefficient at a time ends where setting them all at once does", async () => {
+  const arrays = await fixture("gnm_tiny.npz");
+  const ref = await fixture("gnm_tiny_ref.npz");
+  const target = f32(ref, "posed_expression");
+  const stepwise = new GnmModel(arrays);
+  const expression = new Float32Array(target.length);
+  for (let pass = 0; pass < 3; pass++) {      // more updates than a resum's interval
+    for (let k = 0; k < target.length; k++) {
+      expression[k] = target[k] * (pass === 2 ? 1 : -0.5);
+      stepwise.setExpression(expression);
+    }
+  }
+  const direct = new GnmModel(arrays);
+  direct.setExpression(target);
+  assert.ok(maxError(stepwise.vertices(), direct.vertices()) < 1e-6);
+  // What is not a number counts as 0, as a coefficient left out does.
+  direct.setExpression([NaN, Infinity]);
+  assert.ok(maxError(direct.vertices(), new GnmModel(arrays).vertices()) < 1e-7);
+});
+
+test("a model that is not what GNM writes is refused with a reason", async () => {
+  const arrays = await fixture("gnm_tiny.npz");
+  const broken = new Map(arrays);
+  broken.set("skinning_weights", { dtype: "f4", shape: [4, 2], data: new Float32Array(8) });
+  assert.throws(() => new GnmModel(broken), /skinning_weights/);
+  const boneAligned = new Map(arrays);
+  boneAligned.set("rotation_frame", { dtype: "U12", shape: [], data: ["bone_aligned"] });
+  assert.throws(() => new GnmModel(boneAligned), /rotation frame/);
+});
+
+test("GNM's expression decoder matches its NumPy implementation", async () => {
+  const decoder = new GnmDecoder(await vendor("expression_decoder_model.npz"));
+  const ref = await fixture("gnm_tiny_ref.npz");
+  assert.deepEqual([decoder.latentSize, decoder.conditionSize, decoder.outputSize], [64, EXPRESSION_CLASSES.length, 383]);
+  const out = decoder.decode(f32(ref, "decoder_latent"), f32(ref, "decoder_label"));
+  const error = maxError(out, f32(ref, "decoder_expression"));
+  assert.ok(error < 1e-5, `max |error| ${error}`);
+});
