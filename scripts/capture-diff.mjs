@@ -339,6 +339,21 @@ function buildScenes(baseUrl) {
         { type: "setTransform", id: "splat-1", matrix: [0.5,0,0,0.6, 0,0.5,0,0.35, 0,0,0.5,0.1, 0,0,0,1] },
       ],
     },
+    // A point light's shadows: the same balls and floor, under a light standing over them.
+    "point-shadows": {
+      waitIds: ["floor-1", "mat-1", "splat-1", "lamp-1"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG, show: { ...BASE_CONFIG.show, studio: false }, ambient: 0.4 },
+        { type: "setView", position: [0.5, -2.6, -4.6], target: [0.2, 0.3, 0] },
+        { type: "addLight", id: "lamp-1", label: "Lamp", kind: "point", position: [-0.2, -1.6, 0.9], color: "#fff2d6", intensity: 1.6, castShadow: true },
+        { type: "addAsset", id: "floor-1", label: "floor", asset: { uri: `${baseUrl}/fixtures/lambert-sphere.gltf`, name: "lambert-sphere.gltf" } },
+        { type: "addAsset", id: "mat-1", label: "material.ply", asset: { uri: `${baseUrl}/fixtures/lambert-splat.ply`, name: "lambert-splat.ply" } },
+        { type: "addAsset", id: "splat-1", label: "plain.ply", asset: { uri: `${baseUrl}/fixtures/plain.ply`, name: "plain.ply" } },
+        { type: "setTransform", id: "floor-1", matrix: [2.4,0,0,0.4, 0,0.04,0,1, 0,0,2.4,0, 0,0,0,1] },
+        { type: "setTransform", id: "mat-1", matrix: [0.5,0,0,-0.9, 0,0.5,0,0, 0,0,0.5,0, 0,0,0,1] },
+        { type: "setTransform", id: "splat-1", matrix: [0.5,0,0,0.6, 0,0.5,0,0.35, 0,0,0.5,0.1, 0,0,0,1] },
+      ],
+    },
     // The environment map, set through `configure`: reflections on a metal mesh and splats, and the skybox.
     environment: environmentScene("sunset"),
     "environment-hdr": environmentScene(`${baseUrl}/fixtures/env.hdr`),
@@ -648,7 +663,7 @@ const api3 = async (base, gpu, at) => {
   };
   const lookOf = (state) => Object.fromEntries(Object.keys(want).map((k) => [k, state.config[k]]));
   const viewer = await ThreeDView.mount(box, { src, config: look });
-  expect("apiVersion", viewer.apiVersion, 5);
+  expect("apiVersion", viewer.apiVersion, 6);
   expect("config at startup", lookOf(await viewer.getState()), want);
 
   at("load");

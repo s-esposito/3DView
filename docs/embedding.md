@@ -168,6 +168,7 @@ holds messages until then for you.
 | 3 | 2.6 | a split view ([configuration](#configuration): `split`, `ui.paneLabels`; [`setItemPanes`](#setitempanes), and `panes` on the messages that add items); [configuration](#configuration): `linkTimelines`; environments as items ([`addEnvironment`](#addenvironment), [`setEnvironment`](#setenvironment)); [configuration](#configuration): `adaptivePointSize`, `camera`, `physics`; messages: [`setAppearance`](#setappearance), [`setStandardView`](#setstandardview), [`resetView`](#resetview), [`setPhysics`](#setphysics), [`physics`](#physics) on one item, [`renderVideo`](#rendervideo), [`cancelVideo`](#cancelvideo), [`exportManifest`](#exportmanifest) |
 | 4 | 2.7 | [`closePane`](#closepane); in a split view, the physics is simulated per pane |
 | 5 | 2.8 | [configuration](#configuration): `splitMode` and `splitAt`, and the `split` panel in `ui.panels`; `split` on `syncLights` |
+| 6 | 2.9 | `castShadow` on point lights |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -467,7 +468,7 @@ off by default: send `configure` with `"show": { "shaded": true }` for lights to
 | `rotation` | aimed at scene center (sun) / `[0,0,0]` | Euler XYZ degrees in the scene's frame (for `"directional"` sun lights) |
 | `color` | `"#ffffff"` | any CSS colour |
 | `intensity` | `3` | how much light it casts on the scene's centre, whatever the scene's units |
-| `castShadow` | `false` | whether a `"directional"` light casts shadows: from and onto meshes and splats (plain 3DGS gets them on its baked colours). See-through materials cast none; stray floaters in a capture do cast |
+| `castShadow` | `false` | whether the light casts shadows: from and onto meshes and splats (plain 3DGS gets them on its baked colours). See-through materials cast none; stray floaters in a capture do cast. A `"point"` light casts from API 6 on (before, only a `"directional"` one did) |
 
 A person adds one from the Scene panel's "+" menu (**Point light** or **Sun light**), edits it in
 its Inspector, rotates a sun light with **R**, and holds **L** to move a point light (or aim a sun

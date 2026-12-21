@@ -53,7 +53,7 @@ import { fetchBytesWithProgress, type ProgressUpdate } from "./loadingTracker";
 import { MAX_LIGHTS, SceneLighting, threeToneMapping } from "./lighting";
 import { DEFAULT_LIGHT, LightLayer, lightFields, mergeLight, type LightSettings } from "./lightLayer";
 import { HistoryStack } from "./history";
-import { SunShadows } from "./shadows";
+import { LightShadows, shining } from "./shadows";
 import { SPLAT_RENDER_MODES, sameSplatLayout } from "./splats";
 import type { SplatCloud, SplatRenderMode } from "./splats";
 import { Bullets } from "./physics/bullets";
@@ -371,7 +371,7 @@ export class Viewer {
   /** Unified scene lighting: built-in Studio rig + point light items for meshes and material splats. */
   private readonly lighting = new SceneLighting();
   /** Created with the first light that casts shadows. */
-  private shadows?: SunShadows;
+  private shadows?: LightShadows;
   /** Bounded undo/redo stack for reversible scene edits (transforms, lights, materials, visibility, rename). */
   private readonly history = new HistoryStack();
   private dragBefore: ItemTransform | null = null;
@@ -3474,7 +3474,7 @@ export class Viewer {
     };
     const lights = this.lightLayers();
     // Unlit, nothing has a shadow.
-    const casts = (l: LightLayer) => this.shaded && l.visible && l.settings.castShadow && l.settings.kind === "directional";
+    const casts = (l: LightLayer) => this.shaded && l.visible && l.settings.castShadow;
     const casting = lights.some(casts);
 
     const environments = panes.map((pane) => this.environmentInUse(pane));
@@ -3482,7 +3482,7 @@ export class Viewer {
     const maps = mixed ? environments.map((e) => this.bakedOf(e)) : [];
     const splats = this.splats; // what every pane shows first: they share the GPU arrays
     splats?.gather(panes.map((pane) => (enter(pane), splatsIn(this.root))), casting, apart);
-    if (casting) this.shadows ??= new SunShadows(this.scene);
+    if (casting) this.shadows ??= new LightShadows(this.scene);
     const { center } = this.sceneSphere();
     const { x: width, y: height } = renderer.getSize(new THREE.Vector2());
     const rects = this.rectsIn(width, height), views = this.viewRects(width, height);
@@ -3516,8 +3516,8 @@ export class Viewer {
       this.lighting.update(lights, center, live && this.lightMarkers, (l) => here.includes(l));
       splats?.show(pane);
       if (this.shadows) {
-        const suns = here.filter((l) => casts(l) && l.directionalLight.visible);
-        this.shadows.update(renderer, this.root, lights, suns, splats?.visible ?? new Map(), (o) => splats?.holds(o) ?? false);
+        const castingHere = here.filter((l) => casts(l) && shining(l).visible);
+        this.shadows.update(renderer, this.root, lights, castingHere, splats?.visible ?? new Map(), (o) => splats?.holds(o) ?? false);
         this.lighting.bindShadows(here);
       }
       renderer.render(this.scene, camera);

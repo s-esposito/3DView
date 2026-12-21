@@ -385,7 +385,7 @@ export interface ViewerSnapshot {
 
 /** The embedding API's version, in `ready`: raised whenever a message, event or field is added
  *  (additions only; an embedder feature-detects with it). */
-export const API_VERSION = 5;
+export const API_VERSION = 6;
 
 /** Remove an item from the scene, or one still loading (it never appears); answered by `removed`. */
 export interface RemoveItemMsg {

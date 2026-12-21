@@ -205,15 +205,17 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          so Radix's sRGBTransferEOTF round-trips linear HDR into Three's
                          framebuffer for unified tone mapping). show.shaded (Shift+S)
                          toggles lit ↔ unlit albedo on lit/relit splats too
-    shadows.ts           shadows of suns whose `castShadow` is on: three's own
-                         DirectionalLight map, plus SplatCaster (a disc per Gaussian drawn
+    shadows.ts           shadows of lights whose `castShadow` is on: three's own
+                         DirectionalLight map (a sun) or PointLight cube map (a point light,
+                         six faces), plus SplatCaster (a disc per Gaussian drawn
                          into it from Radix's GPU arrays, no sort) and SplatReceiver
                          (lighting.ts reads it at each Gaussian's centre; plain 3DGS goes
-                         through bakedGenerator only while a sun casts). SunShadows (created
-                         with the first casting sun) redraws the maps only when `note` finds a
-                         sun, mesh or splat object changed, with a "primer" render before Radix
-                         shades, fitted to splatExtent (the bulk of a capture, not its far
-                         strays). Anything new that changes a silhouette without changing a
+                         through bakedGenerator only while a light casts; a point light's cube
+                         is read by textureGatherCompare, the one compare a compute stage has).
+                         LightShadows (created with the first casting light) redraws the maps only
+                         when `note` finds a light, mesh or splat object changed, with a "primer"
+                         render before Radix shades, fitted to splatExtent (the bulk of a capture,
+                         not its far strays: a sun's box, a point light's near and far). Anything new that changes a silhouette without changing a
                          matrix, geometry or SplatObject.version must be `note`d there. Never
                          set light.castShadow back to false: off is shadow.intensity 0
     split.ts             the split view's pure part: pane sets (bits; numbers 1-4 in the API),
@@ -927,7 +929,7 @@ Step-by-step playbook for cutting a release `vX.Y.Z` from `dev` to `main`.
 1. **Pre-flight on `dev`** — ensure working tree is clean and all checks pass:
    ```bash
    npm run lint && npm run check && npm run build && npm test
-   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,environment,environment-hdr,split --max-diff 1
+   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,environment,environment-hdr,split --max-diff 1
    node scripts/capture-diff.mjs verify-embed
    ```
    (For a **major** bump, also freeze the outgoing major in `.github/workflows/deploy-demo.yml`'s `MAJORS` table and bump `API_VERSION` in `core/src/shared/messages.ts` if breaking.)

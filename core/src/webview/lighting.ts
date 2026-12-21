@@ -140,7 +140,7 @@ export class SceneLighting {
   readonly generator: SplatGenerator<LitSplatData>;
   /** Opt-in relit source for plain packed 3DGS: derives normal from each Gaussian's thinnest axis. */
   readonly packedGenerator: SplatGenerator<LitSplatData>;
-  /** Plain 3DGS while a sun casts shadows: its baked colours dimmed where a sun is blocked. */
+  /** Plain 3DGS while a light casts shadows: its baked colours dimmed where a light is blocked. */
   readonly bakedGenerator: SplatGenerator<StoredSplats>;
 
   /** The renderer's backend, set before any splat is shaded. */
@@ -365,12 +365,12 @@ export class SceneLighting {
     const shining = layers.filter((l) => l.visible).slice(0, MAX_LIGHTS);
     const total = this._ambient + (this._studio ? STUDIO_SHARE : 0) + shining.reduce((sum, l) => sum + l.settings.intensity, 0);
     this.lights.forEach((u, i) => {
-      u.shadow.bind(shining[i]?.directionalLight);
+      u.shadow.bind(shining[i]);
       u.shadow.share.value = total > 0 ? (shining[i]?.settings.intensity ?? 0) / total : 0;
     });
   }
 
-  /** A baked colour under the suns' shadows: dimmed, in linear light, by the share each one blocks. */
+  /** A baked colour under the lights' shadows: dimmed, in linear light, by the share each one blocks. */
   private shadowed(splat: SplatNode, context: SplatGeneratorContext): TslNode {
     return Fn(() => {
       const toWorld = context.objectToWorld;
@@ -378,9 +378,10 @@ export class SceneLighting {
       const n = normalize(vec3(toWorld.mul(vec4(GpuSplats.normalOf(splat), 0)).xyz)).toVar();
       const lift = extentAlong(splat, n, toWorld).toVar();
       const left = float(1).toVar();
-      for (const { shadow, position } of this.lights) {
-        // The thinnest axis has no sign: take the side the sun is on.
-        const N = select(dot(n, position).lessThan(0), n.negate(), n);
+      for (const { shadow, position, directional } of this.lights) {
+        // The thinnest axis has no sign: take the side the light is on.
+        const L = select(directional.greaterThan(0.5), position, vec3(position).sub(P));
+        const N = select(dot(n, L).lessThan(0), n.negate(), n);
         const reach = shadow.visibility(P, N, lift, float(0), this.webgpu).x;
         left.subAssign(float(reach).oneMinus().mul(shadow.share));
       }

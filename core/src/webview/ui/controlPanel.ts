@@ -1150,17 +1150,17 @@ export class ControlPanel {
       reset: DEFAULT_LIGHT.intensity,
       info: "Irradiance delivered at the scene center (calibrated to match meshes, ellipsoids, and material splats).",
     });
-    const rows: HTMLElement[] = [kindRow, color, intensity];
-    if (light.kind === "directional") {
-      rows.push(
-        checkbox(
-          "Cast shadows",
-          light.castShadow,
-          (castShadow) => set({ castShadow }),
-          "Shadows of this sun, from and onto meshes and splats."
-        )
-      );
-    }
+    const rows: HTMLElement[] = [
+      kindRow,
+      color,
+      intensity,
+      checkbox(
+        "Cast shadows",
+        light.castShadow,
+        (castShadow) => set({ castShadow }),
+        "Shadows of this light, from and onto meshes and splats."
+      ),
+    ];
     if (!shaded) {
       rows.push(hint(UNSHADED_HINT));
     }

@@ -5,6 +5,7 @@ import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.fileChooser.FileChooser
+import com.intellij.openapi.fileChooser.FileChooserDescriptor
 import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
 import com.intellij.openapi.fileChooser.FileChooserFactory
 import com.intellij.openapi.fileChooser.FileSaverDescriptor
@@ -69,7 +70,9 @@ class ColmapViewerService(private val project: Project) : Disposable {
         val exts = kind?.let { ASSET_KIND_EXTS[it] } ?: ASSET_EXTS
         val title = kind?.let { ASSET_KIND_TITLES[it] }
             ?: "Select an asset — mesh, point cloud, 3DGS splat, or 3D point tracks"
-        val descriptor = FileChooserDescriptorFactory.createSingleFileDescriptor()
+        // One file, no folders or jar contents: what createSingleFileDescriptor() gave, which
+        // 2026 deprecates while its replacement, singleFile(), is newer than 2024.3.
+        val descriptor = FileChooserDescriptor(true, false, false, false, false, false)
             .withTitle(title)
             .withFileFilter { vf -> vf.extension?.lowercase() in exts }
         val chosen = FileChooser.chooseFile(descriptor, project, null) ?: return
