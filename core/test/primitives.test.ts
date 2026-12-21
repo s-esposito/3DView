@@ -57,3 +57,20 @@ test("shadows only: depth alone, and the shadows over it while the scene is shad
   assert.equal((p.mesh.material as THREE.Material).colorWrite, false); // still hides what is behind it
   p.dispose();
 });
+
+test("what is not valid leaves the material as it was", () => {
+  const base = mergePrimitiveMaterial(DEFAULT_PRIMITIVE_MATERIAL, { color: "#336699" });
+  const m = mergePrimitiveMaterial(base, {
+    color: "not a colour", roughness: NaN, metalness: "1" as unknown as number, shadowOnly: 1 as unknown as boolean,
+  });
+  assert.deepEqual(m, base);
+});
+
+test("a shadows-only primitive casts no shadow, and its catcher draws before the splats", () => {
+  const p = new Primitive("box", { ...DEFAULT_PRIMITIVE_MATERIAL, shadowOnly: true });
+  p.mesh.castShadow = true; // what shadows.ts leaves on a lit mesh
+  p.show(true, false);
+  assert.equal(p.mesh.castShadow, false);
+  assert.ok(p.mesh.children[0].renderOrder < 0);
+  p.dispose();
+});

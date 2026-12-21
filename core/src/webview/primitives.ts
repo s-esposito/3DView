@@ -32,16 +32,19 @@ export const DEFAULT_PRIMITIVE_MATERIAL: PrimitiveMaterial = {
 /** A shape as the panel names it: "Plane", "Box", ... */
 export const shapeName = (shape: PrimitiveShape) => `${shape[0].toUpperCase()}${shape.slice(1)}`;
 
-const clamp01 = (v: number) => Math.min(Math.max(v, 0), 1);
+/** A number from 0 to 1, or `fallback` for anything that is not a number. */
+const unit = (v: unknown, fallback: number) =>
+  typeof v === "number" && Number.isFinite(v) ? Math.min(Math.max(v, 0), 1) : fallback;
 
-/** `params` merged into `base`, clamped; what does not apply to a primitive (wrap, relight) ignored. */
+/** `params` merged into `base`, clamped, what is not valid ignored (three keeps the colour it has for
+ *  one it cannot read); what does not apply to a primitive (wrap, relight) ignored. */
 export function mergePrimitiveMaterial(base: PrimitiveMaterial, params: MaterialParams): PrimitiveMaterial {
   return {
-    color: params.color !== undefined ? new THREE.Color(params.color).getHex() : base.color,
-    roughness: clamp01(params.roughness ?? base.roughness),
-    metalness: clamp01(params.metalness ?? base.metalness),
-    shadowOnly: params.shadowOnly ?? base.shadowOnly,
-    shadowStrength: clamp01(params.shadowStrength ?? base.shadowStrength),
+    color: params.color !== undefined ? new THREE.Color().setHex(base.color).set(params.color).getHex() : base.color,
+    roughness: unit(params.roughness, base.roughness),
+    metalness: unit(params.metalness, base.metalness),
+    shadowOnly: typeof params.shadowOnly === "boolean" ? params.shadowOnly : base.shadowOnly,
+    shadowStrength: unit(params.shadowStrength, base.shadowStrength),
   };
 }
 
@@ -97,6 +100,8 @@ export class Primitive {
     this.mesh.renderOrder = -2; // before the catcher, as the holdout
     this.catcher = new THREE.Mesh(geometry, new ShadowNodeMaterial({ color: 0x000000, transparent: true, side }));
     this.catcher.receiveShadow = true;
+    // Before the splats, which write no depth: drawn after them, it would shade those in front of it.
+    this.catcher.renderOrder = -1;
     this.catcher.userData.overlay = true; // no geometry of its own (collision, sizes)
     this.mesh.add(this.catcher);
     this.settings = settings;
@@ -120,6 +125,8 @@ export class Primitive {
     this.lit.wireframe = this.unlit.wireframe = wireframe;
     const only = this.settings.shadowOnly;
     this.mesh.material = only ? this.holdout : shaded ? this.lit : this.unlit;
+    // shadows.ts sets it for lit meshes only: the holdout, the one it last set, would go on casting.
+    if (only) this.mesh.castShadow = false;
     this.catcher.visible = only && shaded;
   }
 
