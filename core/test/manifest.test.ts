@@ -92,6 +92,19 @@ test("buildSceneManifest emits valid scene.json that round-trips through parseMa
         light: { kind: "directional", color: "#fff2d6", intensity: 1.8, castShadow: true },
       },
       {
+        id: "spot",
+        label: "Spot 1",
+        type: "light",
+        visible: true,
+        matrix: [1, 0, 0, 0.5, 0, 0, -1, -1, 0, 1, 0, 0, 0, 0, 0, 1],
+        bounds: null,
+        frameCount: 0,
+        frame: 0,
+        playing: false,
+        physics: null,
+        light: { kind: "spot", color: "#ffffff", intensity: 2, castShadow: true, angle: 22.123456, shadowSoftness: 0.4 },
+      },
+      {
         id: "bb",
         label: "Basketball",
         type: "sequence",
@@ -132,6 +145,10 @@ test("buildSceneManifest emits valid scene.json that round-trips through parseMa
   assert.ok(parsed.some((m) => m.type === "addLight" && m.id === "key" && m.position?.[1] === -2));
   assert.ok(parsed.some((m) => m.type === "addLight" && m.id === "sun" && m.kind === "directional" && m.castShadow === true));
   assert.ok(parsed.some((m) => m.type === "setTransform" && m.id === "sun" && m.matrix[6] === -1));
+  assert.ok(parsed.some((m) =>
+    m.type === "addLight" && m.id === "spot" && m.kind === "spot" && m.angle === 22.12346 && m.shadowSoftness === 0.4 &&
+    m.penumbra === undefined && m.position?.[0] === 0.5));
+  assert.ok(parsed.some((m) => m.type === "setTransform" && m.id === "spot" && m.matrix[6] === -1));
   assert.ok(parsed.some((m) => m.type === "addGroup" && m.id === "bb" && m.members.length === 2));
   assert.ok(parsed.some((m) => m.type === "setPlaying" && m.id === "bb" && m.playing === true));
 });

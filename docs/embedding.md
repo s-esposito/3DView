@@ -168,6 +168,7 @@ holds messages until then for you.
 | 3 | 2.6 | a split view ([configuration](#configuration): `split`, `ui.paneLabels`; [`setItemPanes`](#setitempanes), and `panes` on the messages that add items); [configuration](#configuration): `linkTimelines`; environments as items ([`addEnvironment`](#addenvironment), [`setEnvironment`](#setenvironment)); [configuration](#configuration): `adaptivePointSize`, `camera`, `physics`; messages: [`setAppearance`](#setappearance), [`setStandardView`](#setstandardview), [`resetView`](#resetview), [`setPhysics`](#setphysics), [`physics`](#physics) on one item, [`renderVideo`](#rendervideo), [`cancelVideo`](#cancelvideo), [`exportManifest`](#exportmanifest) |
 | 4 | 2.7 | [`closePane`](#closepane); in a split view, the physics is simulated per pane |
 | 5 | 2.8 | [configuration](#configuration): `splitMode` and `splitAt`, and the `split` panel in `ui.panels`; `split` on `syncLights` |
+| 6 | 2.9 | lights ([`addLight`](#addlight)): `castShadow` on point lights, `"spot"` lights (`angle`, `penumbra`), `shadowSoftness` |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -462,16 +463,19 @@ off by default: send `configure` with `"show": { "shaded": true }` for lights to
 
 | Field | Default | |
 |-------|---------|-|
-| `kind` | `"point"` | `"point"` (omnidirectional bulb) or `"directional"` (sun light with parallel rays steered by rotation) |
+| `kind` | `"point"` | `"point"` (omnidirectional bulb), `"directional"` (sun light with parallel rays steered by rotation) or, from API 6, `"spot"` (a cone of light from its position, aimed by rotation) |
 | `position` | above the scene, toward the camera | in the scene's frame |
-| `rotation` | aimed at scene center (sun) / `[0,0,0]` | Euler XYZ degrees in the scene's frame (for `"directional"` sun lights) |
+| `rotation` | aimed at scene center (sun, spot) / `[0,0,0]` | Euler XYZ degrees in the scene's frame (for `"directional"` and `"spot"` lights: they shine along their local +Z) |
 | `color` | `"#ffffff"` | any CSS colour |
 | `intensity` | `3` | how much light it casts on the scene's centre, whatever the scene's units |
-| `castShadow` | `false` | whether a `"directional"` light casts shadows: from and onto meshes and splats (plain 3DGS gets them on its baked colours). See-through materials cast none; stray floaters in a capture do cast |
+| `castShadow` | `false` | whether the light casts shadows: from and onto meshes and splats (plain 3DGS gets them on its baked colours). See-through materials cast none; stray floaters in a capture do cast. A `"point"` light casts from API 6 on (before, only a `"directional"` one did) |
+| `angle` | `30` | a `"spot"` light's cone: half its opening, in degrees (1–89). API 6 |
+| `penumbra` | `0.2` | a `"spot"` light's edge: the share of the cone over which it fades out (0–1). API 6 |
+| `shadowSoftness` | `0` | how soft its shadows' edges are (0–1; 0 as sharp as the shadow map allows). API 6 |
 
-A person adds one from the Scene panel's "+" menu (**Point light** or **Sun light**), edits it in
-its Inspector, rotates a sun light with **R**, and holds **L** to move a point light (or aim a sun
-light toward the scene center) with the pointer.
+A person adds one from the Scene panel's "+" menu (**Point light**, **Sun light** or **Spot light**),
+edits it in its Inspector, rotates a sun or spot light with **R**, and holds **L** to move a light
+with the pointer (a sun or spot aimed toward the scene center).
 
 #### `setLight`
 
@@ -827,7 +831,7 @@ The reply to `getState`.
 While an item takes part, `items[].physics` also has its `shape` and, for a breakable object, its
 `strength` and `shatterSpeed`, as [`setPhysics`](#setphysics) takes them (API 3).
 
-`items[]` also carries `light: { color, intensity, kind?, castShadow? }` on `"light"` items and `material: { wrap, relight? }`
+`items[]` also carries `light: { color, intensity, kind?, castShadow?, angle?, penumbra?, shadowSoftness? }` (a field at its default left out) on `"light"` items and `material: { wrap, relight? }`
 on lit and relit splat items (API 2), and `environment: { source, name?, rotation }` on `"environment"` items, whose
 `visible` says which one is in use (API 3). `config` includes `show.studio`, `ambient` and `toneMapping`.
 

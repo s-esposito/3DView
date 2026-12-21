@@ -879,6 +879,7 @@ export class ControlPanel {
       // Needs no file: scene lights for meshes, ellipsoids, and relit/material splats.
       { label: "Point light", onClick: () => this.viewer.addLight({ kind: "point", select: true }) },
       { label: "Sun light", onClick: () => this.viewer.addLight({ kind: "directional", select: true }) },
+      { label: "Spot light", onClick: () => this.viewer.addLight({ kind: "spot", select: true }) },
       // A preset to begin with; its Inspector has the others, and loads a file.
       { label: "Environment", onClick: () => this.viewer.addEnvironment({ select: true }) },
     ]);
@@ -1138,11 +1139,12 @@ export class ControlPanel {
     const kindOpts: Array<{ value: LightKind; label: string; title: string }> = [
       { value: "point", label: "Point", title: "Omnidirectional bulb with inverse-square falloff" },
       { value: "directional", label: "Sun", title: "Parallel directional rays steered by rotation (press R)" },
+      { value: "spot", label: "Spot", title: "A cone of light from its position along its rotation arrow (press R)" },
     ];
     const kindRow = actionRow(
       "Type",
       choiceRow(kindOpts, light.kind, (kind) => set({ kind })),
-      "Point shines in all directions from its position; Sun casts parallel rays along its rotation arrow."
+      "Point shines in all directions from its position; Sun casts parallel rays along its rotation arrow; Spot shines a cone along it."
     );
     const color = colorRow("Color", light.color, (c) => set({ color: hexColor(c) }));
     color.title = "Light color tint";
@@ -1151,14 +1153,33 @@ export class ControlPanel {
       info: "Irradiance delivered at the scene center (calibrated to match meshes, ellipsoids, and material splats).",
     });
     const rows: HTMLElement[] = [kindRow, color, intensity];
-    if (light.kind === "directional") {
+    if (light.kind === "spot") {
       rows.push(
-        checkbox(
-          "Cast shadows",
-          light.castShadow,
-          (castShadow) => set({ castShadow }),
-          "Shadows of this sun, from and onto meshes and splats."
-        )
+        slider("Cone angle", 1, 89, 1, light.angle, (v) => set({ angle: v }), {
+          format: (v) => `${Math.round(v)}°`,
+          reset: DEFAULT_LIGHT.angle,
+          info: "Half the cone's opening, from its axis to its edge.",
+        }),
+        slider("Edge", 0, 1, 0.05, light.penumbra, (v) => set({ penumbra: v }), {
+          reset: DEFAULT_LIGHT.penumbra,
+          info: "How much of the cone the light fades out over: 0 a hard edge, 1 from the axis on.",
+        })
+      );
+    }
+    rows.push(
+      checkbox(
+        "Cast shadows",
+        light.castShadow,
+        (castShadow) => set({ castShadow }),
+        "Shadows of this light, from and onto meshes and splats."
+      )
+    );
+    if (light.castShadow) {
+      rows.push(
+        slider("Shadow softness", 0, 1, 0.05, light.shadowSoftness, (v) => set({ shadowSoftness: v }), {
+          reset: DEFAULT_LIGHT.shadowSoftness,
+          info: "Blurs the shadows' edges: 0 as sharp as the shadow map allows.",
+        })
       );
     }
     if (!shaded) {
@@ -1167,8 +1188,8 @@ export class ControlPanel {
     if (!isTouchOnly()) {
       rows.push(
         hint(
-          light.kind === "directional"
-            ? "Press R to aim the sun rays, or hold L to aim toward the scene center."
+          light.kind !== "point"
+            ? `Press R to aim the ${light.kind === "spot" ? "spot" : "sun rays"}, or hold L to move it to the pointer, aimed at the scene center.`
             : "Hold L to move this light to the pointer."
         )
       );
@@ -1552,7 +1573,7 @@ const ITEM_TYPE_LABELS: Record<ItemType, string> = {
 /** What a Scene item is, for the Inspector: its type and, where known, its size. */
 function itemDescription(item: SceneItem): string {
   if (item.light) {
-    return item.light.kind === "directional" ? "Sun light (directional)" : "Point light";
+    return { point: "Point light", directional: "Sun light (directional)", spot: "Spot light" }[item.light.kind ?? "point"];
   }
   const type = item.material?.native
     ? "3D Gaussian splats · PBR"

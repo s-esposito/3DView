@@ -125,7 +125,7 @@ export class SplatDrawer {
    * rather than the new splats drawn in the old order (a flicker on every frame).
    * An object that drops out (hidden, removed, an undrawn frame) is forgotten here;
    * Radix releases it — and its GPU arrays with it — once no pending sort needs it.
-   * `shadows`: whether a sun casts any, which plain splats' baked colours then receive. `apart`: the
+   * `shadows`: whether a light casts any, which plain splats' baked colours then receive. `apart`: the
    * panes have objects in different places (physics), so none can draw in another's order.
    */
   gather(panes: SplatObject[][], shadows: boolean, apart: boolean): void {
