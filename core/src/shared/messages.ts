@@ -584,6 +584,11 @@ export interface HeadParams {
   head?: [number, number, number];
   /** Where both eyes look: [down, toward the head's left]. */
   eyes?: [number, number];
+  /** An animation to play on the head's timeline (the URL of an .npz of GNM's parameters per frame),
+   *  or null for none. */
+  animation?: string | null;
+  /** The animation's file name, when its URL does not say it (a blob: URL). */
+  animationName?: string;
 }
 
 /** Change a GNM Head's shape and pose (API 8): the fields given merge in. Held until the head is in;

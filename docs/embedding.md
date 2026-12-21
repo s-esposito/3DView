@@ -171,7 +171,7 @@ holds messages until then for you.
 | 5 | 2.8 | [configuration](#configuration): `splitMode` and `splitAt`, and the `split` panel in `ui.panels`; `split` on `syncLights` |
 | 6 | 2.9 | lights ([`addLight`](#addlight)): `castShadow` on point lights, `"spot"` lights (`angle`, `penumbra`), `shadowSoftness` |
 | 7 | 2.10 | primitives ([`addPrimitive`](#addprimitive)); [`setMaterial`](#setmaterial): `color`, `roughness`, `metalness`, `shadowOnly`, `shadowStrength`; `primitives` on `syncLights` |
-| 8 | 2.11 | GNM heads: item type `"head"`, [`setHead`](#sethead), `items[].head` |
+| 8 | 2.11 | GNM heads: item type `"head"`, [`setHead`](#sethead) (with animations), `items[].head` |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -609,6 +609,24 @@ differ from the neutral head in `items[].head`.
 | `identity` | | GNM's 253 identity coefficients, in place of `identitySeed` |
 | `neck`, `head` | `[0, 0, 0]` | the neck's and the head's rotations, `[nod, turn, tilt]` in degrees, `-90`–`90`: nod down, turn toward the head's left, tilt toward its right shoulder |
 | `eyes` | `[0, 0]` | where both eyes look, `[down, toward the head's left]` in degrees |
+| `animation` | `null` | an animation to play on the head's timeline: the URL of an `.npz` (below), relative to a manifest's own; `null` takes it away. Read before it applies: a file that cannot be read leaves the head as it was, and a `setFrame` / `setPlaying` sent meanwhile waits for it |
+| `animationName` | | the animation's file name, when its URL does not say it (a `blob:` URL) |
+
+An animation is GNM's own parameters per frame, as GNM's `gnm(identity, expression, rotations,
+translation)` takes them batched, in an `.npz` (`np.savez("talk.npz", expression=..., rotations=...)`),
+float32 or float64:
+
+| Array | Shape | |
+|-------|-------|-|
+| `expression` | (frames, 383) | expression coefficients |
+| `rotations` | (frames, 4, 3) | the joints' rotations (neck, head, eyes), axis-angle in radians, world-aligned |
+| `translation` | (frames, 3) | the root joint's translation, in metres |
+| `identity` | (253) or (frames, 253) | identity coefficients |
+
+Each is optional, but one of `expression` and `rotations` is needed. What the animation leaves out, the
+head's own fields give. While one plays, the head has a timeline as a sequence does: `frameCount`,
+[`setFrame`](#setframe), [`setPlaying`](#setplaying), `playbackFps`, `linkTimelines`. Opened as an item of
+its own, such an `.npz` fails: it needs a head.
 
 #### `selectItem`
 
@@ -635,7 +653,7 @@ instead. Cheap to resend: an unchanged matrix costs nothing, so a page may strea
 { "type": "setFrame", "id": "run", "frame": 3 }
 ```
 
-Shows a sequence's frame (0-based, clamped); every sequence's with
+Shows a sequence's frame (0-based, clamped), or a head's animation's (API 8); every sequence's with
 [`linkTimelines`](#configuration).
 
 #### `setPlaying`
@@ -644,7 +662,8 @@ Shows a sequence's frame (0-based, clamped); every sequence's with
 { "type": "setPlaying", "id": "run", "playing": true }
 ```
 
-Plays a sequence (it loops) or pauses it; every one with [`linkTimelines`](#configuration).
+Plays a sequence (it loops), or a head's animation (API 8), or pauses it; every one with
+[`linkTimelines`](#configuration).
 
 ### Camera and look
 

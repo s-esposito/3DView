@@ -57,6 +57,7 @@ import { buildChunkedObject, decodeChunkedObject, isChunkedObject } from "./phys
 import { GnmModel, isGnmModel } from "./gnm/model";
 import { GnmHead } from "./gnm/head";
 import { expressionDecoder } from "./gnm/expressions";
+import { isGnmAnimation } from "./gnm/animation";
 import { PhysicsRun } from "./physics/run";
 import type { CollisionGeometry } from "./physics/rigidObject";
 import { PointCloud } from "./builders";
@@ -247,9 +248,19 @@ export class AssetLayer implements FrameSource {
     return this.isCloud;
   }
 
-  /** Frames in the splat sequence this layer holds; 0 when it holds a lone asset. */
+  /** Frames in the splat sequence this layer holds, or in its head's animation; 0 when it holds a
+   *  lone asset. */
   get frameCount(): number {
-    return this.clouds?.length ?? 0;
+    return this.gnmHead ? (this.gnmHead.animation?.frameCount ?? 0) : (this.clouds?.length ?? 0);
+  }
+
+  /** A head's animation frame: a head is a timeline of one layer (a splat sequence's is its TemporalLayer). */
+  get frame(): number {
+    return this.gnmHead?.frame ?? 0;
+  }
+
+  setFrame(frame: number): void {
+    this.gnmHead?.setFrame(frame);
   }
 
   /**
@@ -794,6 +805,9 @@ async function loadNumpy(
   if (isGnmModel(arrays)) {
     const head = new GnmHead(new GnmModel(arrays), await expressionDecoder());
     return { ...finalize(head.mesh), head };
+  }
+  if (isGnmAnimation(arrays)) {
+    throw new Error("a GNM Head animation: open it from a head's Inspector (Animation)");
   }
   const set = decodeTracks(arrays);
   return { object: buildTrackLines(set, density, smoothing), bounds: set.bounds, tracks: set };

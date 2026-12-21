@@ -1069,7 +1069,7 @@ export class ControlPanel {
       wrap.append(this.buildPrimitiveSection(item.id, item.primitive, s.shaded));
     }
     if (item.head && s.interaction.edit) {
-      wrap.append(...this.buildHeadSections(item.id, item.head));
+      wrap.append(...this.buildHeadSections(item.id, item.head, item.animates));
     }
     if (item.physics && s.interaction.physics) {
       wrap.append(this.buildPhysicsSection(item, s.physics?.objects.find((o) => o.id === item.id)));
@@ -1102,7 +1102,7 @@ export class ControlPanel {
 
   /** A GNM Head's expression, pose and identity (Viewer.setHead). Sliders change what the closure
    *  holds and send it whole, as the Inspector is not rebuilt while one is dragged; a button rebuilds it. */
-  private buildHeadSections(id: string, h: HeadState): HTMLElement[] {
+  private buildHeadSections(id: string, h: HeadState, animates: SceneItem["animates"]): HTMLElement[] {
     const set = (params: HeadParams, refresh = false) => this.viewer.setHead(id, params, true, refresh);
     const weights = { ...h.expressions };
     const head = [...h.head] as [number, number, number];
@@ -1144,7 +1144,31 @@ export class ControlPanel {
         button("Reset", () => set(fullHead(NEUTRAL_HEAD), true), true),
       ),
     ];
-    return [section("Expression", expression), section("Pose", pose), section("Identity", identity)];
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = ".npz";
+    input.style.display = "none";
+    input.addEventListener("change", () => {
+      const file = input.files?.[0];
+      if (file) set({ animation: URL.createObjectURL(file), animationName: file.name }, true);
+    });
+    const animation = [
+      hint(h.animation
+        ? `Playing ${h.animationName ?? "an animation"} on its timeline.`
+        : "GNM's parameters per frame, in an .npz: expression (frames, 383), rotations (frames, 4, 3), translation (frames, 3)."),
+      buttons(
+        button(h.animation ? "Replace…" : "Load…", () => input.click(), true),
+        ...(h.animation ? [button("Remove", () => set({ animation: null }, true), true)] : []),
+      ),
+      input,
+    ];
+    const played = () => [hint("From the animation.")];
+    return [
+      section("Expression", animates?.expression ? played() : expression),
+      section("Pose", animates?.pose ? played() : pose),
+      section("Identity", animates?.identity ? played() : identity),
+      section("Animation", animation),
+    ];
   }
 
   /** How the item is drawn: its points, its camera frustums, its tracks (Viewer.setAppearance). */

@@ -17,11 +17,15 @@ export interface HeadState {
   neck: Angles3;
   head: Angles3;
   eyes: [number, number];
+  /** The animation playing (its URL and name), or null. Changed by GnmHead.setAnimation once its file is
+   *  read, never by mergeHead. */
+  animation: string | null;
+  animationName: string | null;
 }
 
 export const NEUTRAL_HEAD: HeadState = {
   expressions: {}, variation: 0, expression: null, identitySeed: 0, identity: null,
-  neck: [0, 0, 0], head: [0, 0, 0], eyes: [0, 0],
+  neck: [0, 0, 0], head: [0, 0, 0], eyes: [0, 0], animation: null, animationName: null,
 };
 
 const finite = (v: unknown, fallback = 0) => (typeof v === "number" && Number.isFinite(v) ? v : fallback);
@@ -31,7 +35,8 @@ const angles = <T extends number[]>(v: unknown, fallback: T): T =>
   Array.isArray(v) ? (fallback.map((d, i) => Math.max(-90, Math.min(90, finite(v[i], d)))) as T) : fallback;
 const coefficients = (v: unknown): number[] | undefined => (Array.isArray(v) ? v.map((c) => finite(c)) : undefined);
 
-/** `params` merged into `state`: each field given replaces the head's, what is not valid is ignored. */
+/** `params` merged into `state`: each field given replaces the head's, what is not valid is ignored.
+ *  The animation is left as it is (its file is read first: Viewer.setHead). */
 export function mergeHead(state: HeadState, params: HeadParams): HeadState {
   const next = { ...state };
   if (params.expressions && typeof params.expressions === "object") {
@@ -62,6 +67,7 @@ export function fullHead(state: HeadState): HeadParams {
   return {
     expressions: { ...state.expressions }, variation: state.variation, identitySeed: state.identitySeed,
     neck: [...state.neck], head: [...state.head], eyes: [...state.eyes],
+    animation: state.animation, ...(state.animationName && { animationName: state.animationName }),
     ...(state.expression && { expression: state.expression }),
     ...(state.identity && { identity: state.identity }),
   };
@@ -79,6 +85,10 @@ export function headFields(state: HeadState): HeadParams {
   else if (state.identitySeed !== 0) out.identitySeed = state.identitySeed;
   for (const key of ["neck", "head", "eyes"] as const) {
     if (state[key].some((d) => d !== 0)) (out as Record<string, number[]>)[key] = [...state[key]];
+  }
+  if (state.animation) {
+    out.animation = state.animation;
+    if (state.animationName) out.animationName = state.animationName;
   }
   return out;
 }

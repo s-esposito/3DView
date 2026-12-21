@@ -55,6 +55,9 @@ import { MAX_LIGHTS, SceneLighting, threeToneMapping } from "./lighting";
 import { DEFAULT_LIGHT, LightLayer, aimed, lightFields, mergeLight, registerLightNodes, type LightSettings } from "./lightLayer";
 import { HistoryStack } from "./history";
 import { fullHead, type HeadState } from "./gnm/params";
+import { HeadAnimation } from "./gnm/animation";
+import { readNpz } from "./npz";
+import type { GnmHead } from "./gnm/head";
 import {
   DEFAULT_PRIMITIVE_MATERIAL, Primitive, mergePrimitiveMaterial, primitiveFields, shapeName, type PrimitiveMaterial,
 } from "./primitives";
@@ -137,7 +140,7 @@ function itemType(l: SceneLayer): ItemType {
   if (l instanceof ReconstructionLayer) return "reconstruction";
   if (l instanceof LightLayer) return "light";
   if (l instanceof EnvironmentLayer) return "environment";
-  return l instanceof AssetLayer && l.frameCount === 0 ? l.type : "sequence";
+  return l instanceof AssetLayer && (l.frameCount === 0 || l.head) ? l.type : "sequence"; // a head's frames are its animation's
 }
 
 /** A layer's box in the scene's frame, its placement included; null with nothing to measure. */
@@ -165,6 +168,8 @@ export interface SceneItem {
   primitive?: { shape: PrimitiveShape } & PrimitiveMaterial;
   /** A GNM Head's parameters, every field filled; undefined for anything else. */
   head?: HeadState;
+  /** What a head's animation plays (the rest is the head's own parameters). */
+  animates?: { expression: boolean; pose: boolean; identity: boolean };
   /** Its physics mode and the modes it can take; null when it cannot take part (tracks, a
    *  sequence). Off by default, but for a breakable object. */
   physics: { mode: PhysicsMode; modes: PhysicsMode[]; shape: boolean } | null;
@@ -439,8 +444,8 @@ export class Viewer {
   // Temporal items currently playing, and the clock that steps them (shared, so
   // several sequences advance together). Empty is the common case: the clock in
   // `animate` costs one Set size check per frame.
-  private readonly playingLayers = new Set<TemporalLayer>();
-  private readonly playDirs = new WeakMap<TemporalLayer, 1 | -1>();
+  private readonly playingLayers = new Set<Timeline>();
+  private readonly playDirs = new WeakMap<Timeline, 1 | -1>();
   /** The scene's physics: every physics object's run, in a World per pane. */
   private readonly physics = new PhysicsRuntime();
   private readonly bullets = new Bullets();
@@ -478,6 +483,8 @@ export class Viewer {
   private readonly models = new Map<string, ColmapModelRef>();
   /** Deferred setPlaying intents for temporal items that arrived while still loading (e.g. manifests). */
   private readonly pendingPlaying = new Map<string, boolean>();
+  /** Heads whose animation is being read, and the frame / playback asked for meanwhile. */
+  private readonly clipsLoading = new Map<string, { token: object; frame?: number; playing?: boolean }>();
   /** The scene unit asked for (setPhysicsUnit), applied to the physics once the slider settles. */
   private unitWanted = 1;
   private unitTimer?: ReturnType<typeof setTimeout>;
@@ -822,9 +829,9 @@ export class Viewer {
           panes: l instanceof EnvironmentLayer && !l.visible ? [] : paneNumbers(this.panesOf(l.id)),
           source: l.source,
           transform: readTransform(l.object),
-          frameCount: l instanceof TemporalLayer ? l.frameCount : 0,
-          frame: l instanceof TemporalLayer ? l.frame : 0,
-          playing: l instanceof TemporalLayer && this.playingLayers.has(l),
+          frameCount: timelineOf(l)?.frameCount ?? 0,
+          frame: timelineOf(l)?.frame ?? 0,
+          playing: this.playingLayers.has(l as Timeline),
           cameraCount: l instanceof ReconstructionLayer ? l.cameraCount : 0,
           light: l instanceof LightLayer ? { ...l.settings } : undefined,
           environment: l instanceof EnvironmentLayer ? l.settings : undefined,
@@ -832,6 +839,9 @@ export class Viewer {
           material: this.itemMaterialState(l),
           ...(l instanceof AssetLayer && l.primitive && { primitive: { shape: l.primitive.shape, ...l.primitive.settings } }),
           ...(l instanceof AssetLayer && l.head && { head: l.head.state }),
+          ...(l instanceof AssetLayer && l.head?.animation && { animates: {
+            expression: !!l.head.animation.expression, pose: !!l.head.animation.rotations, identity: !!l.head.animation.identity,
+          } }),
           appearance: this.shownAppearance(l),
         }));
       })(),
@@ -1221,8 +1231,13 @@ export class Viewer {
    *  NOT fire onChange — the caller is a live slider, and a panel re-render would
    *  destroy it mid-drag. Returns the frame shown (clamped); undefined for another item. */
   setItemFrame(id: string, frame: number): number | undefined {
-    const layer = this.byId.get(id);
-    if (layer instanceof TemporalLayer) {
+    const held = this.clipsLoading.get(id);
+    if (held) {
+      held.frame = frame;
+      return frame;
+    }
+    const layer = timelineOf(this.byId.get(id));
+    if (layer) {
       for (const l of this.linkedWith(layer)) {
         this.showFrame(l, frame, true);
         if (l !== layer) this.onFrame?.(l.id, l.frame);
@@ -1232,12 +1247,12 @@ export class Viewer {
     return undefined;
   }
 
-  private sequences(): TemporalLayer[] {
-    return this.layers.filter((l): l is TemporalLayer => l instanceof TemporalLayer);
+  private sequences(): Timeline[] {
+    return this.layers.map(timelineOf).filter((l): l is Timeline => l !== undefined);
   }
 
   /** The sequences that move with one: all of them when linked, else itself alone. */
-  private linkedWith(layer: TemporalLayer): TemporalLayer[] {
+  private linkedWith(layer: Timeline): Timeline[] {
     return this.linkTimelines ? this.sequences() : [layer];
   }
 
@@ -1251,7 +1266,7 @@ export class Viewer {
 
   /** Linked: put the sequences on one frame, all playing if one is. `joining`, just loaded, takes
    *  the others' frame. */
-  private alignTimelines(joining?: TemporalLayer): void {
+  private alignTimelines(joining?: Timeline): void {
     const lead = longest(this.sequences().filter((l) => l !== joining));
     if (!this.linkTimelines || !lead) return;
     this.setItemFrame(lead.id, lead.frame);
@@ -1264,8 +1279,13 @@ export class Viewer {
    * ten times a second would keep the loader thrashing for images nobody can see at
    * that rate. A scrub, and the pause that ends playback, refresh them.
    */
-  private showFrame(layer: TemporalLayer, frame: number, withTextures: boolean): void {
+  private showFrame(layer: Timeline, frame: number, withTextures: boolean): void {
     const before = layer.frame;
+    if (!(layer instanceof TemporalLayer)) {
+      layer.setFrame(frame); // a head: the same layer, reshaped
+      if (layer.frame !== before) this.requestRender();
+      return;
+    }
     const outgoing = layer.drawnFrame;
     layer.setFrame(frame);
     if (layer.frame === before) {
@@ -1289,8 +1309,10 @@ export class Viewer {
   /** Start / stop playback of a temporal item; it wraps at the end. Works while loading too. */
   setItemPlaying(id: string, playing: boolean): void {
     if (this.loading.has(id)) this.pendingPlaying.set(id, playing); // it may have no second frame yet
-    const layer = this.byId.get(id);
-    if (!(layer instanceof TemporalLayer)) return;
+    const held = this.clipsLoading.get(id);
+    if (held) held.playing = playing;
+    const layer = timelineOf(this.byId.get(id));
+    if (!layer) return;
     for (const l of this.linkedWith(layer)) {
       if (playing && l.frameCount > 1) this.playingLayers.add(l);
       else this.playingLayers.delete(l);
@@ -2116,8 +2138,9 @@ export class Viewer {
     if (layer instanceof TemporalLayer) {
       // Hover/selection belong to a FRAME's id, never the container's.
       layer.frames.forEach((f) => this.interaction.handleRemoved(f.id));
-      this.playingLayers.delete(layer);
     }
+    this.playingLayers.delete(layer as Timeline);
+    this.clipsLoading.delete(id);
     if (this.selectedId === id) {
       this.selectedId = null;
       this.gizmo.detach();
@@ -2812,13 +2835,18 @@ export class Viewer {
   }
 
   /** Reshape a GNM Head (setHead): the fields given merge in. Anything else is left alone. The
-   *  Inspector is not rebuilt (a slider is being dragged); `refresh` asks for it (a button). */
+   *  Inspector is not rebuilt (a slider is being dragged); `refresh` asks for it (a button). An
+   *  animation is read first (loadAnimation). */
   setHead(id: string, params: HeadParams, record = true, refresh = false): void {
     const layer = this.byId.get(id);
     const head = layer instanceof AssetLayer ? layer.head : undefined;
     if (!head) return;
+    const { animation, animationName, ...shape } = params;
+    if (animation !== undefined && (animation !== head.state.animation || this.clipsLoading.has(id))) {
+      void this.loadAnimation(id, animation, animationName, record);
+    }
     const before = head.state;
-    if (!head.set(params)) return;
+    if (!head.set(shape)) return;
     if (record) {
       const after = head.state;
       this.history.push({
@@ -2833,6 +2861,58 @@ export class Viewer {
   }
 
   /** Material inspector state for a splat layer (or splat sequence); undefined for non-splats. */
+  /** Read a head's animation and play it from its first frame (or take it away: null). The last one asked
+   *  for wins; a frame or playback asked for meanwhile waits for it. A file that cannot be read leaves the
+   *  head as it was. */
+  private async loadAnimation(id: string, url: string | null, name: string | undefined, record: boolean): Promise<void> {
+    const token = {};
+    this.clipsLoading.set(id, { token });
+    const named = name ?? (url && decodeURIComponent(url.split(/[?#]/)[0].split("/").pop() ?? "")) ?? null;
+    let clip: HeadAnimation | undefined;
+    let error: unknown;
+    try {
+      if (url !== null) {
+        const response = await fetch(url);
+        if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
+        const head = this.headOf(id);
+        if (head) clip = new HeadAnimation(await readNpz(new Uint8Array(await response.arrayBuffer())), head.model);
+      }
+    } catch (e) {
+      error = e;
+    }
+    const held = this.clipsLoading.get(id);
+    if (held?.token !== token) return; // removed, or another one asked for since
+    this.clipsLoading.delete(id);
+    const layer = this.byId.get(id) as AssetLayer | undefined;
+    const head = this.headOf(id);
+    if (!layer || !head) return;
+    if (error) {
+      this.onError?.(`${named ?? "Animation"}: ${error instanceof Error ? error.message : String(error)}`);
+    } else {
+      const before = head.state;
+      head.setAnimation(clip, url, named);
+      if (!clip) this.playingLayers.delete(layer);
+      if (record) {
+        const after = head.state;
+        this.history.push({
+          label: `Animation ${layer.label}`,
+          undo: () => this.setHead(id, fullHead(before), false, true),
+          redo: () => this.setHead(id, fullHead(after), false, true),
+        });
+      }
+      if (clip) this.alignTimelines(layer);
+    }
+    if (held.frame !== undefined) this.setItemFrame(id, held.frame);
+    if (held.playing !== undefined) this.setItemPlaying(id, held.playing);
+    this.requestRender();
+    this.onChange?.();
+  }
+
+  private headOf(id: string): GnmHead | undefined {
+    const layer = this.byId.get(id);
+    return layer instanceof AssetLayer ? layer.head : undefined;
+  }
+
   private itemMaterialState(l: SceneLayer): SceneItem["material"] {
     const asset =
       l instanceof AssetLayer
@@ -2932,7 +3012,7 @@ export class Viewer {
       apiVersion: API_VERSION,
       items: this.layers.map((l) => {
         const physics = this.physicsModes(l);
-        const temporal = l instanceof TemporalLayer;
+        const timeline = timelineOf(l);
         const fields = this.appearanceFields(l);
         const bounds = itemBounds(l); // first: it brings the matrix up to date
         return {
@@ -2943,9 +3023,9 @@ export class Viewer {
           panes: paneNumbers(this.panesOf(l.id)),
           matrix: l.object.matrix.clone().transpose().toArray(),
           bounds,
-          frameCount: temporal ? l.frameCount : 0,
-          frame: temporal ? l.frame : 0,
-          playing: temporal && this.playingLayers.has(l),
+          frameCount: timeline?.frameCount ?? 0,
+          frame: timeline?.frame ?? 0,
+          playing: !!timeline && this.playingLayers.has(timeline),
           physics: physics && { mode: physics.mode, modes: physics.modes, ...this.physicsParams(l) },
           ...(l instanceof EnvironmentLayer && { environment: { ...l.settings } }),
           ...(l instanceof LightLayer && { light: lightFields(l.settings) }),
@@ -3788,10 +3868,13 @@ export class Viewer {
       return;
     }
     const now = performance.now();
-    if (now - this.lastStep < 1000 / this.playbackFps) {
+    const step = 1000 / this.playbackFps;
+    if (now - this.lastStep < step) {
       return;
     }
-    this.lastStep = now;
+    // On the fps's own cadence (a step that lands on a later display frame does not slow the next),
+    // from now after a stall.
+    this.lastStep = now - this.lastStep < 2 * step ? this.lastStep + step : now;
     // Linked, the longest one has the clock: a shorter one waits at its end.
     const lead = this.linkTimelines ? longest(this.sequences()) : undefined;
     for (const layer of lead ? [lead] : this.playingLayers) {
@@ -3884,8 +3967,15 @@ function drawnOf(item: SceneLayer): SceneLayer | undefined {
 }
 
 /** The sequence with the most frames, the first of them in a tie. */
-function longest(sequences: readonly TemporalLayer[]): TemporalLayer | undefined {
-  return sequences.reduce<TemporalLayer | undefined>((best, l) => (best && best.frameCount >= l.frameCount ? best : l), undefined);
+/** What has a timeline: a sequence, or a head playing an animation (one layer, reshaped per frame). */
+type Timeline = TemporalLayer | AssetLayer;
+
+function timelineOf(l: SceneLayer | undefined): Timeline | undefined {
+  return l instanceof TemporalLayer || (l instanceof AssetLayer && l.head?.animation) ? l : undefined;
+}
+
+function longest(sequences: readonly Timeline[]): Timeline | undefined {
+  return sequences.reduce<Timeline | undefined>((best, l) => (best && best.frameCount >= l.frameCount ? best : l), undefined);
 }
 
 /** An object's placement in the units the transform fields edit: metres and degrees. */

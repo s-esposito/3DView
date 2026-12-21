@@ -172,3 +172,46 @@ test("the bind pose's sum (WebAssembly SIMD) is the plain sum, whatever the row 
     assert.deepEqual(Array.from(sum.run()), Array.from(out)); // run again: the same, not added to
   }
 });
+
+test("an animation's frames are GNM's vertices for each frame's parameters", async () => {
+  const { GnmHead } = await import("../src/webview/gnm/head");
+  const { HeadAnimation, isGnmAnimation } = await import("../src/webview/gnm/animation");
+  const model = new GnmModel(await fixture("gnm_tiny.npz"));
+  const head = new GnmHead(model, new GnmDecoder(await vendor("expression_decoder_model.npz")));
+  const arrays = await fixture("gnm_tiny_clip.npz");
+  assert.ok(isGnmAnimation(arrays) && !isGnmAnimation(await fixture("gnm_tiny.npz")));
+  const clip = new HeadAnimation(arrays, model);
+  assert.equal(clip.frameCount, 3);
+  const position = head.mesh.geometry.getAttribute("position") as import("three").BufferAttribute;
+  const ref = f32(await fixture("gnm_tiny_ref.npz"), "clip_vertices");
+  const V3 = 3 * model.vertexCount;
+  head.set({ head: [30, 0, 0] }); // the clip's rotations replace the head's pose
+  head.setAnimation(clip, "clip.npz", "clip.npz");
+  for (const t of [0, 2, 1]) {
+    head.setFrame(t);
+    assert.equal(head.frame, t);
+    const error = maxError(position.array as Float32Array, ref.subarray(t * V3, (t + 1) * V3));
+    assert.ok(error < 1e-6, `frame ${t}: max |error| ${error}`);
+  }
+  head.setFrame(99);
+  assert.equal(head.frame, 2); // clamped
+  assert.deepEqual([head.state.animation, head.fields.animation], ["clip.npz", "clip.npz"]);
+  head.setAnimation(undefined, null, null);
+  assert.equal(head.state.animation, null);
+  assert.equal(head.fields.head?.[0], 30); // its own pose again
+});
+
+test("an animation that does not fit the model is refused with a reason", async () => {
+  const { HeadAnimation } = await import("../src/webview/gnm/animation");
+  const model = new GnmModel(await fixture("gnm_tiny.npz"));
+  const f = (shape: number[]) => ({ dtype: "f4", shape, data: new Float32Array(shape.reduce((a, b) => a * b, 1)) });
+  const refused = (arrays: Record<string, ReturnType<typeof f>>, reason: RegExp) =>
+    assert.throws(() => new HeadAnimation(new Map(Object.entries(arrays)), model), reason);
+  refused({ translation: f([3, 3]) }, /needs expression or rotations/);
+  refused({ expression: f([3, 100]) }, /expression is \(3,100\), expected \(frames, 383\)/);
+  refused({ rotations: f([3, 5, 3]) }, /expected \(frames, 4, 3\)/);
+  refused({ expression: f([3, 383]), rotations: f([2, 4, 3]) }, /disagree on the number of frames/);
+  const one = new HeadAnimation(new Map(Object.entries({ rotations: f([5, 4, 3]), identity: f([253]) })), model);
+  assert.equal(one.frameCount, 5);
+  assert.equal(one.identityAt(4), one.identityAt(0)); // one identity for every frame
+});

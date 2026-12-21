@@ -227,6 +227,7 @@ function buildFixtures() {
     ["/fixtures/plain.ply", { body: makeSplatPly({ material: false }), type: "application/octet-stream" }],
     // A few faces of GNM's head model (core/test/fixtures/gnm): enough to load one, too small to look at.
     ["/fixtures/gnm_tiny.npz", { body: fs.readFileSync(path.join(ROOT, "core/test/fixtures/gnm/gnm_tiny.npz")), type: "application/octet-stream" }],
+    ["/fixtures/gnm_tiny_clip.npz", { body: fs.readFileSync(path.join(ROOT, "core/test/fixtures/gnm/gnm_tiny_clip.npz")), type: "application/octet-stream" }],
     ...(process.env.GNM_HEAD ? [["/fixtures/gnm_head.npz", { body: fs.readFileSync(process.env.GNM_HEAD), type: "application/octet-stream" }]] : []),
     ["/fixtures/material.ply", { body: makeSplatPly({ material: true }), type: "application/octet-stream" }],
     ["/fixtures/scene.json", {
@@ -825,6 +826,28 @@ const api3 = async (base, gpu, at) => {
   expect("shaped and posed", item(await viewer.getState(), "head").head, shaped);
   const sent = (await viewer.exportManifest()).sources.find((m) => m.type === "setHead");
   expect("saved", sent && { ...sent, type: undefined, id: undefined }, { ...shaped, type: undefined, id: undefined });
+  // An animation (API 8): read, then the head has a timeline; a frame asked for meanwhile waits for it.
+  viewer.setHead("head", { animation: base + "/fixtures/gnm_tiny_clip.npz" });
+  viewer.setFrame("head", 2);
+  const timeline = async () => { const h = item(await viewer.getState(), "head"); return [h.frameCount, h.frame, h.head.animationName]; };
+  for (let i = 0; i < 100 && (await timeline())[0] === 0; i++) await new Promise((r) => setTimeout(r, 20));
+  expect("animated, at the frame asked for", await timeline(), [3, 2, "gnm_tiny_clip.npz"]);
+  const clipSaved = (await viewer.exportManifest()).sources.filter((m) => m.id === "head" && ["setHead", "setFrame"].includes(m.type));
+  expect("saved with its frame", clipSaved.map((m) => [m.type, m.animation ?? m.frame]), [["setHead", base + "/fixtures/gnm_tiny_clip.npz"], ["setFrame", 2]]);
+  viewer.configure({ playbackFps: 20 });
+  viewer.setPlaying("head", true);
+  let changes = 0, last = 2;
+  const until = performance.now() + 1000;
+  while (performance.now() < until) {
+    const { frame } = item(await viewer.getState(), "head");
+    if (frame !== last) { changes++; last = frame; }
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  viewer.setPlaying("head", false);
+  expect("plays at the set rate (20 fps, a second)", changes >= 17 && changes <= 21 ? "about 20" : changes, "about 20");
+  viewer.setHead("head", { animation: null });
+  await new Promise((r) => setTimeout(r, 100));
+  expect("taken away", (await timeline()).slice(0, 2), [0, 0]);
   viewer.removeItem("head");
 
   // A split view: an item may start in some panes; an environment there leaves the others theirs.

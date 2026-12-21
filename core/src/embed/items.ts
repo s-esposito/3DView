@@ -166,6 +166,9 @@ function resolveManifestMessage(raw: unknown, manifestUrl: string, index: number
       typeof obj.source === "string" && !isEnvironmentPreset(obj.source)) {
     return { ...obj, source: abs(obj.source) } as unknown as HostToWebview;
   }
+  if (obj.type === "setHead" && typeof obj.animation === "string") {
+    return { ...obj, animation: abs(obj.animation) } as unknown as HostToWebview;
+  }
   return obj as unknown as HostToWebview;
 }
 

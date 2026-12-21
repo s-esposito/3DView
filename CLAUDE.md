@@ -366,6 +366,11 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                            transform, so a host's own setTransform replaces it. Type "head".
                            set(HeadParams) reshapes it (Viewer.setHead, the `setHead` message, the
                            Inspector's Expression / Pose / Identity); decodes only when the face changed
+      animation.ts         HeadAnimation: a clip, GNM's call parameters batched over frames in an
+                           .npz (expression / rotations / translation / identity, each optional);
+                           what it leaves out the head's own parameters give (GnmHead.apply). Played
+                           through setHead's `animation` (a URL; read by Viewer.loadAnimation, the
+                           last asked for winning; setFrame / setPlaying meanwhile wait). Pure
       params.ts            HeadParams (messages.ts) → GnmModel's input: mergeHead, the named
                            expressions decoded (mix = weights/Σ, scaled by min(Σ, 1): {} is neutral),
                            a seed → N(0,1) identity coefficients, degrees → axis-angle. Pure
@@ -503,7 +508,10 @@ changed (`AssetLayer.applyAssetOptions` and `ReconstructionLayer.rebuildCameras`
 diff). Playback rides `animate()` rather than a timer of its own — see the
 on-demand-rendering invariant. With Link timelines on, whatever moves one sequence moves them
 all (`linkedWith`), and the longest has the clock: a shorter one, held at its end, does not say
-what the time is.
+what the time is. **The timeline is not TemporalLayer's alone**: the Viewer drives a `Timeline`
+(viewer.ts `timelineOf`) — a TemporalLayer, or an AssetLayer with frames of its own (a GNM head
+playing an animation: one layer, reshaped per frame; its type stays "head", not "sequence").
+Playback steps on the fps's own cadence (`advancePlayback`), not from the frame a step landed on.
 
 **A 3DGS sequence plays back only if the splat object never changes.** A new
 object per frame changes the set the drawer hands Radix: new GPU arrays, and on the

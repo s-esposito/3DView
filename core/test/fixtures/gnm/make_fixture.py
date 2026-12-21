@@ -61,5 +61,13 @@ label = np.zeros((1, decoder.condition_dim), 'f4')
 label[0, 5], label[0, 13] = 0.7, 0.3  # HAPPY, WINK_LEFT
 ref['decoder_latent'], ref['decoder_label'] = latent[0], label[0]
 ref['decoder_expression'] = decoder.predict([latent, label])[0].astype('f4')
+
+# An animation clip as GNM's own call takes it, batched over 3 frames (float64, as np.savez of a
+# NumPy fit would write it), and the vertices GNM gives for each frame.
+clip = dict(expression=rng.normal(size=(3, model.expression_dim)) * 0.7,
+            rotations=rng.normal(size=(3, model.num_joints, 3)) * 0.3,
+            translation=rng.normal(size=(3, 3)) * 0.02)
+np.savez_compressed(f'{out}/gnm_tiny_clip.npz', **clip)
+ref['clip_vertices'] = np.asarray(model(**{k: v.astype('f4') for k, v in clip.items()}), 'f4')
 np.savez_compressed(f'{out}/gnm_tiny_ref.npz', **ref)
 print(f'{len(keep)} vertices, {len(data["quads"])} quads, {len(data["triangles"])} triangles')

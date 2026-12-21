@@ -70,6 +70,9 @@ export function resolveDroppedManifest(
     if ((m.type === "addEnvironment" || m.type === "setEnvironment") && m.source && !isEnvironmentPreset(m.source)) {
       return { ...m, source: mapUri(m.source), name: m.name ?? basename(m.source) };
     }
+    if (m.type === "setHead" && m.animation) {
+      return { ...m, animation: mapUri(m.animation), animationName: m.animationName ?? basename(m.animation) };
+    }
     return m;
   };
 
@@ -152,6 +155,15 @@ export function buildSceneManifest(
   const hasSequence = snapshot.items.some((i) => i.frameCount > 0);
   // Linked, the longest sequence has the frame of them all: a shorter one may be held at its last.
   const clock = cfg.linkTimelines ? [...snapshot.items].sort((a, b) => b.frameCount - a.frameCount)[0] : undefined;
+  /** Where an item's timeline is, after the message that gives it frames. */
+  const timeline = (item: ItemState) => {
+    if (item.frame > 0 && (!clock || item === clock)) {
+      out.push({ type: "setFrame", id: item.id, frame: item.frame });
+    }
+    if (item.playing) {
+      out.push({ type: "setPlaying", id: item.id, playing: true });
+    }
+  };
 
   out.push({
     type: "configure",
@@ -251,12 +263,7 @@ export function buildSceneManifest(
           return { type: "addAsset", id: f.id, label: f.label, asset: { uri, name } };
         }),
       });
-      if (item.frame > 0 && (!clock || item === clock)) {
-        out.push({ type: "setFrame", id: item.id, frame: item.frame });
-      }
-      if (item.playing) {
-        out.push({ type: "setPlaying", id: item.id, playing: true });
-      }
+      timeline(item);
     } else {
       const { uri, name } = portableUri(meta?.source, item.label);
       out.push({
@@ -284,7 +291,12 @@ export function buildSceneManifest(
       });
     }
     if (item.head && Object.keys(item.head).length > 0) {
-      out.push({ type: "setHead", id: item.id, ...roundHead(item.head) });
+      const { animation, animationName, ...shape } = item.head;
+      out.push({
+        type: "setHead", id: item.id, ...roundHead(shape),
+        ...(animation && { animation: portableUri(animation, animationName ?? "animation.npz").uri }),
+      });
+      timeline(item); // its animation's
     }
     const appearance = changed(item.appearance ?? {}, APPEARANCE_DEFAULTS);
     if (Object.keys(appearance).length > 0) {
