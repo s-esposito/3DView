@@ -14,6 +14,8 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OBJLoader } from "three/examples/jsm/loaders/OBJLoader.js";
+import { MTLLoader } from "three/examples/jsm/loaders/MTLLoader.js";
+import { sideFileUrl } from "./sideFiles";
 import { PLYLoader } from "three/examples/jsm/loaders/PLYLoader.js";
 import { LineSegments2 } from "three/examples/jsm/lines/webgpu/LineSegments2.js";
 import type { Bounds } from "../shared/messages";
@@ -565,12 +567,17 @@ interface LoadedAsset {
 /** Reports structured loading progress (phase + optional 0..1 fraction + byte detail). */
 type Progress = ProgressCallback;
 
-/** An .obj's meshes in the PBR material: OBJLoader's own, Phong, takes no light from an environment. */
+/** An .obj's meshes in the PBR material: OBJLoader's own, Phong (an .mtl's too), takes no light from
+ *  an environment. */
 function matte(group: THREE.Group): THREE.Group {
   const standard = (m: THREE.Material) => {
     if (!("isMeshPhongMaterial" in m)) return m; // lines, points
-    const { color, vertexColors, flatShading } = m as THREE.MeshPhongMaterial;
-    return new THREE.MeshStandardMaterial({ color, vertexColors, flatShading, roughness: 1, metalness: 0 });
+    const { name, color, map, normalMap, bumpMap, alphaMap, transparent, opacity, side, vertexColors, flatShading } =
+      m as THREE.MeshPhongMaterial;
+    return new THREE.MeshStandardMaterial({
+      name, color, map, normalMap, bumpMap, alphaMap, transparent, opacity, side, vertexColors, flatShading,
+      roughness: 1, metalness: 0,
+    });
   };
   group.traverse((o) => {
     const mesh = o as THREE.Mesh;
@@ -580,7 +587,6 @@ function matte(group: THREE.Group): THREE.Group {
 }
 
 const gltfLoader = new GLTFLoader();
-const objLoader = new OBJLoader();
 const plyLoader = new PLYLoader();
 
 function loadAsset(
@@ -596,7 +602,7 @@ function loadAsset(
     case "gltf":
       return load(gltfLoader, uri, onProgress).then((gltf) => finalize(gltf.scene));
     case "obj":
-      return load(objLoader, uri, onProgress).then((group) => finalize(matte(group)));
+      return loadObj(uri, onProgress).then((group) => finalize(matte(group)));
     case "ply":
       return loadPly(uri, name, opts.splatMode, fallbackColor, onProgress);
     case "splat":
@@ -629,6 +635,38 @@ export async function loadSplatCloud(
   onProgress?.({ phase: hasMaterial(bytes) ? "Reading material" : "Decoding splats", fraction: null });
   await yieldToPaint();
   return decodeSplats(bytes, name, (phase) => onProgress?.({ phase, fraction: null }));
+}
+
+/** An .obj with the materials of its `mtllib` (colours, textures), found next to it, or among the
+ *  files dropped with it; without one, or when it cannot be loaded, the meshes are plain grey. */
+async function loadObj(uri: string, onProgress?: Progress): Promise<THREE.Group> {
+  const text = await load<string | ArrayBuffer>(new THREE.FileLoader(), uri, onProgress);
+  const obj = typeof text === "string" ? text : new TextDecoder().decode(text);
+  const loader = new OBJLoader();
+  const lib = /^\s*mtllib\s+(.+?)\s*$/m.exec(obj)?.[1];
+  if (lib) {
+    const manager = new THREE.LoadingManager();
+    manager.setURLModifier((url) => sideFileUrl(uri, url));
+    let url = lib;
+    try {
+      url = new URL(lib, new URL(uri, location.href)).href;
+    } catch { /* a blob: URL is no folder: the dropped files resolve it */ }
+    const materials = await load<MTLLoader.MaterialCreator>(new MTLLoader(manager), url).catch((err) => {
+      console.warn(`3DView: ${lib} not loaded, so the .obj is untextured:`, err);
+      return undefined;
+    });
+    if (materials) {
+      // Its textures, in before the mesh counts as loaded (missing ones too: onLoad follows errors).
+      let textures = Promise.resolve();
+      manager.onStart = () => { textures = new Promise((done) => { manager.onLoad = done; }); };
+      materials.preload();
+      loader.setMaterials(materials);
+      const group = loader.parse(obj);
+      await textures;
+      return group;
+    }
+  }
+  return loader.parse(obj);
 }
 
 /** Promisified loader.load with normalized errors and download/decode progress reporting. */

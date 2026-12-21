@@ -35,7 +35,7 @@ Open **[s-esposito.github.io/3DView](https://s-esposito.github.io/3DView/)** and
 Install the latest release in one command:
 
 ```bash
-curl -fsSL https://github.com/s-esposito/3DView/releases/download/v2.10.0/3dview-2.10.0.vsix -o /tmp/3dview.vsix && code --install-extension /tmp/3dview.vsix --force && rm /tmp/3dview.vsix
+curl -fsSL https://github.com/s-esposito/3DView/releases/download/v2.10.1/3dview-2.10.1.vsix -o /tmp/3dview.vsix && code --install-extension /tmp/3dview.vsix --force && rm /tmp/3dview.vsix
 ```
 
 Open files via the **3DView** Activity Bar icon, Command Palette (*Open Reconstruction* / *Open Asset* / *Open Asset Folder* / *Open Empty Viewer*), right-click in the Explorer (**Open in 3DView**), or drag-and-drop (**hold Shift** when dragging from VS Code's own Explorer). **Open Asset Folder** opens every asset inside a directory at once — useful for 4D sequences and Remote-SSH windows where multi-file dialogs aren't available.
@@ -62,7 +62,7 @@ Or drive the viewer programmatically with the JS SDK (`/v2/dist/embed.js`: `Thre
 | **COLMAP reconstructions** | `.bin`, `.txt`, `.zip` (web) | Colored sparse cloud + textured camera frustums; click any frustum to fly to its POV. Multi-model folders (`sparse/0`, `sparse/1`, …) offer a picker or 4D grouping. |
 | **3D Gaussian Splats** | `.ply`, `.splat`, `.spz`, `.ksplat` | Decoded via [Spark](https://sparkjs.dev), rendered via [Radix](https://sparkjs.dev/radix/) (incl. SuperSplat compressed `.ply`). Switch between **Splats**, **Ellipsoids**, and **Points** (`E`). |
 | **Material 3DGS (Relightable)** | `.ply` (`roughness` / `metallic` + `nx ny nz`, optional `sss`) | Full PBR shading (GGX specular, wrapped diffuse, subsurface scattering, PMREM IBL) synced with scene lights and tone mapping. |
-| **3D Meshes** | `.glb`, `.gltf`, `.obj`, `.ply` | Unlit albedo by default (incl. embedded textures), with lit PBR (`Shift+S`) and wireframe (`W`) modes. |
+| **3D Meshes** | `.glb`, `.gltf`, `.obj`, `.ply` | Unlit albedo by default (incl. embedded textures, and an `.obj`'s `.mtl` textures), with lit PBR (`Shift+S`) and wireframe (`W`) modes. |
 | **Point Clouds** | `.ply` (without faces/SH) | Auto-detected; uncolored clouds get distinct palette colors per scene item, and each has its own **Point size**. |
 | **3D Point Tracks** | `.npz`, `.npy` | `(steps, tracks, 3)` positions + optional `(steps, tracks)` visibility mask; sliders for trail length, opacity, density, pixel width, and temporal smoothing. |
 | **Breakable 3DGS Physics** | `.npz` (`physics_scene` + `physics_splats`) | Voxel-chunked rigid-body splats simulated in [Box3D](https://github.com/erincatto/box3d) WASM (Drop, Shoot, Blast, Shatter, Crumble). |
