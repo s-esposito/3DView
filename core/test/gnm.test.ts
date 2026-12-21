@@ -154,3 +154,21 @@ test("a head reshaped by set, and not when nothing changed", async () => {
   head.set({ expressions: {}, identitySeed: 0, head: [0, 0, 0] });
   assert.ok(maxError(neutral, position.array as Float32Array) < 1e-6);
 });
+
+test("the bind pose's sum (WebAssembly SIMD) is the plain sum, whatever the row count and length", async () => {
+  const { RowSum } = await import("../src/webview/gnm/rowSum");
+  for (const [count, n] of [[1, 1], [5, 7], [8, 12], [13, 183]]) {
+    const sum = new RowSum(count, n);
+    const expected = new Float64Array(n);
+    for (let r = 0; r < count; r++) {
+      const row = sum.row(r);
+      row.forEach((_, i) => { row[i] = Math.sin(r * 31 + i); });
+      sum.coefficients[r] = Math.cos(r);
+      row.forEach((v, i) => { expected[i] += Math.fround(sum.coefficients[r]) * v; });
+    }
+    const out = sum.run();
+    assert.equal(out.length, n);
+    out.forEach((v, i) => assert.ok(Math.abs(v - expected[i]) < 1e-5, `${count}x${n} [${i}] ${v} vs ${expected[i]}`));
+    assert.deepEqual(Array.from(sum.run()), Array.from(out)); // run again: the same, not added to
+  }
+});

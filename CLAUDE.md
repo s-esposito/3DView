@@ -354,8 +354,11 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
     gnm/                 GNM Head (google/GNM, Apache-2.0), in progress (TODO.md roadmap):
       model.ts             GnmModel: a gnm_head.npz's parametric head, evaluated as GNM's NumPy
                            code does (bind pose + pose correctives + linear blend skinning;
-                           world-aligned, no deformation rig); coefficients applied one basis
-                           row each, summed from scratch every 1000 updates. Pure
+                           world-aligned, no deformation rig); the bind pose + correctives is one
+                           sum over 673 rows (template, both bases, correctives), held by
+      rowSum.ts            RowSum: Σ c·row in a hand-assembled WebAssembly SIMD kernel (f32x4, four
+                           rows a pass), rows in its own memory: 2 ms for a head's 144 MB, a JS
+                           loop 18 ms. Needs 'wasm-unsafe-eval' (VS Code's CSP has it). Pure
       head.ts              GnmHead: a GnmModel as one three.js mesh (grey, lit), its positions,
                            normals and bounds rewritten in place by update(). An .npz holding
                            GNM's arrays loads as one (assetLayer loadNumpy, before tracks), and

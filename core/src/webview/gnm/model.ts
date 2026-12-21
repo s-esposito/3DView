@@ -6,14 +6,12 @@
 //   joints  = template joints + identity · joint identity basis
 //   posed   = linear blend skinning of (bind + pose correctives) over the joints' forward kinematics
 //
+// The bind pose with its correctives is linear in what changes, so it is one sum (rowSum.ts): rows
+// [template; identity basis; expression basis; correctives] times [1; identity; expression; features].
 // Pure: typed arrays only, no three.js or DOM, so it is tested under node against GNM's own outputs
-// (test/gnm.test.ts, fixtures/gnm). Coefficient changes are applied incrementally — a slider moves one
-// component, which costs one basis row, not all 636 — and summed from scratch now and then, so float
-// rounding cannot drift.
+// (test/gnm.test.ts, fixtures/gnm).
 import type { NpyArray } from "../npz";
-
-/** Incremental updates between two sums from scratch. */
-const RESUM_AFTER = 1000;
+import { RowSum } from "./rowSum";
 
 /** Whether an .npz's arrays are a GNM model (and not point tracks or a chunked object). */
 export function isGnmModel(arrays: Map<string, NpyArray>): boolean {
@@ -28,24 +26,16 @@ export class GnmModel {
   /** The mesh as triangles (GNM's own `triangles`: its quads, split). */
   readonly triangles: Uint32Array;
 
-  private readonly template: Float32Array;
   private readonly templateJoints: Float32Array;
-  private readonly identityBasis: Float32Array;
   private readonly jointIdentityBasis: Float32Array;
-  private readonly expressionBasis: Float32Array;
   private readonly parents: Int32Array;
   private readonly weights: Float32Array;
-  private readonly correctives: Float32Array;
+  /** The bind pose's rows; its coefficients hold the identity, expression and pose features. */
+  private readonly bind: RowSum;
 
-  private readonly identity: Float32Array;
-  private readonly expression: Float32Array;
   private readonly rotations: Float32Array;
   private readonly translation = new Float32Array(3);
-  /** identity · basis and expression · basis, and the joints, as last summed. */
-  private readonly identitySum: Float32Array;
-  private readonly expressionSum: Float32Array;
   private readonly joints: Float32Array;
-  private updates = 0;
 
   constructor(arrays: Map<string, NpyArray>) {
     const get = (name: string, dtype: string, shape: (number | undefined)[]): NpyArray["data"] => {
@@ -64,18 +54,18 @@ export class GnmModel {
       throw new Error("GNM model: deformation rigs are not supported");
     }
 
-    this.template = get("template_vertex_positions", "f4", [undefined, 3]) as Float32Array;
-    const V = (this.vertexCount = this.template.length / 3);
+    const template = get("template_vertex_positions", "f4", [undefined, 3]) as Float32Array;
+    const V = (this.vertexCount = template.length / 3);
     this.templateJoints = get("template_joint_positions", "f4", [undefined, 3]) as Float32Array;
     const J = this.templateJoints.length / 3;
-    this.identityBasis = get("vertex_identity_basis", "f4", [undefined, V, 3]) as Float32Array;
-    const I = (this.identityCount = this.identityBasis.length / (3 * V));
+    const identityBasis = get("vertex_identity_basis", "f4", [undefined, V, 3]) as Float32Array;
+    const I = (this.identityCount = identityBasis.length / (3 * V));
     this.jointIdentityBasis = get("joint_identity_basis", "f4", [I, J, 3]) as Float32Array;
-    this.expressionBasis = get("expression_basis", "f4", [undefined, V, 3]) as Float32Array;
-    const E = (this.expressionCount = this.expressionBasis.length / (3 * V));
+    const expressionBasis = get("expression_basis", "f4", [undefined, V, 3]) as Float32Array;
+    const E = (this.expressionCount = expressionBasis.length / (3 * V));
     this.parents = get("joint_parent_indices", "i4", [J]) as Int32Array;
     this.weights = get("skinning_weights", "f4", [J, V]) as Float32Array;
-    this.correctives = get("pose_correctives_regressor", "f4", [9 * J, 3 * V]) as Float32Array;
+    const correctives = get("pose_correctives_regressor", "f4", [9 * J, 3 * V]) as Float32Array;
     const triangles = get("triangles", "i4", [undefined, 3]) as Int32Array;
     if (triangles.some((v) => v < 0 || v >= V)) throw new Error("GNM model: a triangle names a vertex it does not have");
     this.triangles = new Uint32Array(triangles);
@@ -85,11 +75,14 @@ export class GnmModel {
     const names = arrays.get("joint_names")?.data;
     this.jointNames = Array.isArray(names) ? names : Array.from({ length: J }, (_, j) => `joint ${j}`);
 
-    this.identity = new Float32Array(I);
-    this.expression = new Float32Array(E);
+    // The rows are copied: what the arrays held is garbage once the caller lets go of them.
+    this.bind = new RowSum(1 + I + E + 9 * J, 3 * V);
+    let row = 0;
+    for (const matrix of [template, identityBasis, expressionBasis, correctives]) {
+      for (let i = 0; i < matrix.length; i += 3 * V) this.bind.row(row++).set(matrix.subarray(i, i + 3 * V));
+    }
+    this.bind.coefficients[0] = 1; // the template
     this.rotations = new Float32Array(3 * J);
-    this.identitySum = new Float32Array(3 * V);
-    this.expressionSum = new Float32Array(3 * V);
     this.joints = this.templateJoints.slice();
   }
 
@@ -99,15 +92,17 @@ export class GnmModel {
 
   /** Identity coefficients (missing ones 0, non-numbers 0). */
   setIdentity(coefficients: ArrayLike<number>): void {
-    this.update(this.identity, coefficients, (k, delta) => {
-      add(this.identitySum, this.identityBasis, k, delta);
-      add(this.joints, this.jointIdentityBasis, k, delta);
-    });
+    const identity = this.bind.coefficients.subarray(1, 1 + this.identityCount);
+    identity.forEach((_, k) => { identity[k] = finite(coefficients[k]); });
+    this.joints.set(this.templateJoints);
+    identity.forEach((c, k) => add(this.joints, this.jointIdentityBasis, k, c));
   }
 
   /** Expression coefficients (missing ones 0, non-numbers 0). */
   setExpression(coefficients: ArrayLike<number>): void {
-    this.update(this.expression, coefficients, (k, delta) => add(this.expressionSum, this.expressionBasis, k, delta));
+    const from = 1 + this.identityCount;
+    const expression = this.bind.coefficients.subarray(from, from + this.expressionCount);
+    expression.forEach((_, k) => { expression[k] = finite(coefficients[k]); });
   }
 
   /** Per-joint axis-angle rotations (3 per joint, radians, world-aligned) and the root's translation (m). */
@@ -121,9 +116,9 @@ export class GnmModel {
     const { vertexCount: V, jointCount: J, weights } = this;
     const R = Array.from({ length: J }, (_, j) => rotation(this.rotations, j));
     // Bind pose, plus the pose correctives: features (R - I), 9 per joint, times the regressor.
-    const bind = out;
-    for (let i = 0; i < 3 * V; i++) bind[i] = this.template[i] + this.identitySum[i] + this.expressionSum[i];
-    R.forEach((r, j) => r.forEach((value, e) => add(bind, this.correctives, 9 * j + e, value - (e % 4 === 0 ? 1 : 0))));
+    const features = this.bind.coefficients.subarray(1 + this.identityCount + this.expressionCount);
+    R.forEach((r, j) => r.forEach((value, e) => { features[9 * j + e] = value - (e % 4 === 0 ? 1 : 0); }));
+    const bind = this.bind.run();
     // Forward kinematics, then each joint's bind-to-world transform: rotation W, translation T - W joint.
     const W: number[][] = [];
     const T: number[][] = [];
@@ -151,30 +146,6 @@ export class GnmModel {
       out[3 * i + 2] = oz;
     }
     return out;
-  }
-
-  /** Apply the changed coefficients one basis row each; past RESUM_AFTER updates, sum all from scratch. */
-  private update(current: Float32Array, next: ArrayLike<number>, apply: (k: number, delta: number) => void): void {
-    for (let k = 0; k < current.length; k++) {
-      const value = finite(next[k]);
-      if (value === current[k]) continue;
-      apply(k, value - current[k]);
-      current[k] = value;
-      this.updates++;
-    }
-    if (this.updates > RESUM_AFTER) this.resum();
-  }
-
-  private resum(): void {
-    this.updates = 0;
-    this.identitySum.fill(0);
-    this.expressionSum.fill(0);
-    this.joints.set(this.templateJoints);
-    this.identity.forEach((c, k) => {
-      add(this.identitySum, this.identityBasis, k, c);
-      add(this.joints, this.jointIdentityBasis, k, c);
-    });
-    this.expression.forEach((c, k) => add(this.expressionSum, this.expressionBasis, k, c));
   }
 }
 

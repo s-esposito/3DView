@@ -44,9 +44,7 @@ export class GnmHead {
     const next = mergeHead(this.current, params);
     if (JSON.stringify(next) === JSON.stringify(this.current)) return false;
     const { model } = this;
-    if (next.identity !== this.current.identity || next.identitySeed !== this.current.identitySeed) {
-      model.setIdentity(identityCoefficients(next, model.identityCount));
-    }
+    model.setIdentity(identityCoefficients(next, model.identityCount));
     const face = (s: HeadState) => JSON.stringify([s.expressions, s.variation, s.expression]);
     if (face(next) !== face(this.current)) model.setExpression(expressionCoefficients(next, this.decoder));
     model.setPose(jointRotations(next, model.jointNames));
