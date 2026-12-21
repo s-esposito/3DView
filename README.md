@@ -1,8 +1,12 @@
 # 3DView
 
-An interactive **WebGPU / WebGL2** 3D viewer for **COLMAP reconstructions**, **3D Gaussian splats (3DGS & 4DGS)**, **meshes**, **point clouds**, **3D point tracks**, and **breakable 3DGS physics** — all composable in one scene. Runs as a **web app**, a **VS Code extension**, a **PyCharm / JetBrains plugin**, and an **embeddable iframe / JS SDK**, powered by one shared Three.js core.
+**An interactive 3D viewer for Gaussian splats, COLMAP reconstructions, meshes and point clouds — in the browser, in your editor, or inside your own web page.**
 
-**[Live Web Demo](https://s-esposito.github.io/3DView/)** · **[VS Code Releases](https://github.com/s-esposito/3DView/releases)** · **[Embedding Reference](https://s-esposito.github.io/3DView/v2/embedding.md)**
+Open captures and models together in one scene. Light them with shadow-casting lights and environment maps, compare them side by side in split views, play back 4D sequences and animations, break splat objects apart with physics, and export images, video or a replayable scene file. Everything is read and rendered on your device, with **WebGPU** or **WebGL2**: no upload, no server.
+
+The same viewer runs as a **web app**, an **embeddable iframe / JS SDK**, a **VS Code extension** and a **PyCharm / JetBrains plugin**.
+
+**[Live Web Demo](https://s-esposito.github.io/3DView/)** · **[Releases](https://github.com/s-esposito/3DView/releases)** · **[Embedding Reference](https://s-esposito.github.io/3DView/v2/embedding.md)**
 
 ---
 

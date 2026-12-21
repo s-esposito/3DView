@@ -1,7 +1,7 @@
 {
   "name": "3dview-monorepo",
   "version": "2.11.0",
-  "description": "3DView — a host-agnostic Three.js viewer for COLMAP reconstructions, meshes, point clouds, 3D Gaussian splats and 3D point tracks, with VS Code, PyCharm and web hosts over a shared core.",
+  "description": "Interactive 3D viewer for Gaussian splats, COLMAP reconstructions, meshes and point clouds: a web app, an embeddable iframe / JS SDK, a VS Code extension and a PyCharm plugin over one shared core.",
   "license": "MIT",
   "private": true,
   "repository": {
