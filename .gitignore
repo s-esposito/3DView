@@ -1,6 +1,9 @@
 node_modules/
 out/
 *.vsix
+# Copied from the root by vscode/esbuild.js
+vscode/LICENSE
+vscode/THIRD_PARTY_LICENSES.txt
 .DS_Store
 .vscode/
 CLAUDE.md

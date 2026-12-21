@@ -56,6 +56,66 @@ function sphereGeometry(latSegs = 20, lonSegs = 32, radius = 1) {
   };
 }
 
+// --- Pure-Node RGB PNG encoder (texture fixtures) -------------------------
+
+/** A PNG of `size` x `size` pixels, each `pixel(x, y)` = [r, g, b]. */
+function encodePng(size, pixel) {
+  const raw = Buffer.alloc(size * (1 + 3 * size));
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) raw.set(pixel(x, y), y * (1 + 3 * size) + 1 + 3 * x);
+  }
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
+    const out = Buffer.alloc(8 + data.length + 4);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(zlib.crc32(body), 8 + data.length);
+    return out;
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(size, 0);
+  header.writeUInt32BE(size, 4);
+  header.set([8, 2, 0, 0, 0], 8); // 8-bit RGB
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk("IHDR", header), chunk("IDAT", zlib.deflateSync(raw)), chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+/** GNM UDIM tiles: a checkered skin (its seams show where the layout is wrong), plain eyes and mouth. */
+function makeHeadTiles() {
+  const plain = (rgb) => encodePng(8, () => rgb);
+  return {
+    1001: encodePng(256, (x, y) => (((x >> 5) + (y >> 5)) % 2 ? [217, 163, 131] : [150, 96, 80])),
+    1002: plain([70, 110, 170]), 1003: plain([235, 232, 225]),
+    1004: plain([70, 110, 170]), 1005: plain([235, 232, 225]),
+    1006: plain([240, 234, 216]), 1007: plain([196, 106, 106]),
+  };
+}
+
+// The sphere with two node animations: "slide" (2 s along +x by 2) and "hop" (1 s, up 1 and back).
+function makeAnimatedGltf() {
+  const gltf = JSON.parse(makeSphereGltf({ color: [0.9, 0.4, 0.2, 1] }).toString());
+  const f32 = (a) => Buffer.from(new Float32Array(a).buffer);
+  const parts = [f32([0, 2]), f32([0, 0, 0, 2, 0, 0]), f32([0, 0.5, 1]), f32([0, 0, 0, 0, 1, 0, 0, 0, 0])];
+  const bin = Buffer.concat(parts);
+  gltf.buffers.push({ byteLength: bin.length, uri: `data:application/octet-stream;base64,${bin.toString("base64")}` });
+  let offset = 0;
+  const accessor = (part, type, extra = {}) => {
+    gltf.bufferViews.push({ buffer: 1, byteOffset: offset, byteLength: part.length });
+    offset += part.length;
+    gltf.accessors.push({ bufferView: gltf.bufferViews.length - 1, componentType: 5126, count: part.length / 4 / (type === "VEC3" ? 3 : 1), type, ...extra });
+    return gltf.accessors.length - 1;
+  };
+  const clip = (name, k) => {
+    const input = accessor(parts[k], "SCALAR", { min: [0], max: [new Float32Array(parts[k].buffer, parts[k].byteOffset).at(-1)] });
+    const output = accessor(parts[k + 1], "VEC3");
+    return { name, samplers: [{ input, output, interpolation: "LINEAR" }], channels: [{ sampler: 0, target: { node: 0, path: "translation" } }] };
+  };
+  gltf.animations = [clip("slide", 0), clip("hop", 2)];
+  return Buffer.from(JSON.stringify(gltf));
+}
+
 /** Minimal self-contained .gltf (embedded base64 buffer) for a PBR sphere. */
 function makeSphereGltf({ color = [0.75, 0.75, 0.75, 1], metallic = 0.2, roughness = 0.45 } = {}) {
   const { positions, normals, indices } = sphereGeometry();
@@ -222,9 +282,15 @@ function buildFixtures() {
   return new Map([
     ["/fixtures/sphere.gltf", { body: makeSphereGltf(), type: "model/gltf+json" }],
     ["/fixtures/lambert-sphere.gltf", { body: makeSphereGltf({ color: [1, 1, 1, 1], metallic: 0, roughness: 1 }), type: "model/gltf+json" }],
+    ["/fixtures/animated.gltf", { body: makeAnimatedGltf(), type: "model/gltf+json" }],
     ["/fixtures/metal-sphere.gltf", { body: makeSphereGltf({ color: [0.9, 0.9, 0.9, 1], metallic: 1, roughness: 0.1 }), type: "model/gltf+json" }],
     ["/fixtures/env.hdr", { body: environmentHdr(), type: "application/octet-stream" }],
     ["/fixtures/plain.ply", { body: makeSplatPly({ material: false }), type: "application/octet-stream" }],
+    // A few faces of GNM's head model (core/test/fixtures/gnm): enough to load one, too small to look at.
+    ["/fixtures/gnm_tiny.npz", { body: fs.readFileSync(path.join(ROOT, "core/test/fixtures/gnm/gnm_tiny.npz")), type: "application/octet-stream" }],
+    ...Object.entries(makeHeadTiles()).map(([tile, body]) => [`/fixtures/head_${tile}.png`, { body, type: "image/png" }]),
+    ["/fixtures/gnm_tiny_clip.npz", { body: fs.readFileSync(path.join(ROOT, "core/test/fixtures/gnm/gnm_tiny_clip.npz")), type: "application/octet-stream" }],
+    ...(process.env.GNM_HEAD ? [["/fixtures/gnm_head.npz", { body: fs.readFileSync(process.env.GNM_HEAD), type: "application/octet-stream" }]] : []),
     ["/fixtures/material.ply", { body: makeSplatPly({ material: true }), type: "application/octet-stream" }],
     ["/fixtures/scene.json", {
       body: Buffer.from(JSON.stringify({
@@ -407,6 +473,43 @@ function buildScenes(baseUrl) {
         { type: "setTransform", id: "under", matrix: [0.5,0,0,0, 0,0.5,0,1.5, 0,0,0.5,0, 0,0,0,1] },
       ],
     },
+    // A GNM Head (GNM's 53 MB gnm_head.npz, too big for the repo: GNM_HEAD=<path> to it, else skipped):
+    // stood up, shaded, under a sun, with a floor added while it loads (placed under it once it is in).
+    "gnm-head": {
+      needs: "GNM_HEAD",
+      waitIds: ["head", "floor", "sun-1"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG, show: { ...BASE_CONFIG.show, studio: false }, ambient: 0.5 },
+        { type: "setView", position: [0.2, -0.3, -0.55], target: [0, -0.22, 0] },
+        { type: "addLight", id: "sun-1", label: "Sun", kind: "directional", position: [0, 0, 0], rotation: [-55, -35, 0], color: "#fff2d6", intensity: 1.2, castShadow: true },
+        { type: "addAsset", id: "head", label: "gnm_head.npz", asset: { uri: `${baseUrl}/fixtures/gnm_head.npz`, name: "gnm_head.npz" } },
+        { type: "addPrimitive", id: "floor", shape: "plane", color: "#7d8690" },
+      ],
+    },
+    // The same head with GNM's UDIM tiles: a checker on the skin, plain eyes, teeth and tongue.
+    "gnm-head-textured": {
+      needs: "GNM_HEAD",
+      waitIds: ["head"],
+      ready: "(state) => state.items.some((item) => item.head?.textures)",
+      messages: [
+        { type: "configure", ...BASE_CONFIG },
+        { type: "setView", position: [0.1, -0.3, -0.3], target: [0, -0.27, 0] },
+        { type: "addAsset", id: "head", label: "gnm_head.npz", asset: { uri: `${baseUrl}/fixtures/gnm_head.npz`, name: "gnm_head.npz" } },
+        { type: "setHead", id: "head", expressions: { smile_wide: 0.8 },
+          textures: Object.fromEntries(Object.keys(makeHeadTiles()).map((t) => [t, `${baseUrl}/fixtures/head_${t}.png`])) },
+      ],
+    },
+    // A glTF's animation on the item timeline: its second clip ("hop", 1 s up and back) at 0.5 s, its top.
+    "gltf-anim": {
+      waitIds: ["anim"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG, playbackFps: 10 },
+        { type: "setView", position: [0, -1, -6], target: [0, -0.5, 0] },
+        { type: "addAsset", id: "anim", label: "animated.gltf", asset: { uri: `${baseUrl}/fixtures/animated.gltf`, name: "animated.gltf" } },
+        { type: "setClip", id: "anim", clip: 1 },
+        { type: "setFrame", id: "anim", frame: 5 },
+      ],
+    },
     // The environment map, set through `configure`: reflections on a metal mesh and splats, and the skybox.
     environment: environmentScene("sunset"),
     "environment-hdr": environmentScene(`${baseUrl}/fixtures/env.hdr`),
@@ -505,7 +608,8 @@ const HARNESS_HTML = `<!doctype html>
 <head><meta charset="utf-8"><style>html,body{margin:0;padding:0;overflow:hidden;background:#000}</style></head>
 <body>
 <script>
-window.runScene = (embedSrc, messages, waitIds) => new Promise((resolve, reject) => {
+window.runScene = (embedSrc, messages, waitIds, ready) => new Promise((resolve, reject) => {
+  const isReady = ready ? eval(ready) : () => true;
   const existing = document.querySelector("iframe");
   if (existing) existing.remove();
   const frame = document.createElement("iframe");
@@ -525,6 +629,9 @@ window.runScene = (embedSrc, messages, waitIds) => new Promise((resolve, reject)
     clearTimeout(timer);
     clearTimeout(pollTimer);
     window.removeEventListener("message", onMsg);
+  }
+  function askState() {
+    frame.contentWindow.postMessage({ type: "getState", requestId: "ready" }, "*");
   }
   function askCapture() {
     reqId += 1;
@@ -566,10 +673,19 @@ window.runScene = (embedSrc, messages, waitIds) => new Promise((resolve, reject)
     if (m.type === "itemLoaded") {
       pending.delete(m.id);
       if (pending.size === 0 && stage === "loading") {
-        stage = "capturing";
-        // Poll until non-blank and two consecutive captures match (WebGL2 worker sort settled).
-        pollTimer = setTimeout(askCapture, 200);
+        stage = "ready";
+        askState();
       }
+      return;
+    }
+    if (m.type === "state" && stage === "ready") {
+      if (!isReady(m.state)) {
+        pollTimer = setTimeout(askState, 100);
+        return;
+      }
+      stage = "capturing";
+      // Poll until non-blank and two consecutive captures match (WebGL2 worker sort settled).
+      pollTimer = setTimeout(askCapture, 200);
       return;
     }
     if (m.type === "captured" && m.requestId === reqId) {
@@ -716,7 +832,7 @@ const api3 = async (base, gpu, at) => {
   };
   const lookOf = (state) => Object.fromEntries(Object.keys(want).map((k) => [k, state.config[k]]));
   const viewer = await ThreeDView.mount(box, { src, config: look });
-  expect("apiVersion", viewer.apiVersion, 7);
+  expect("apiVersion", viewer.apiVersion, 8);
   expect("config at startup", lookOf(await viewer.getState()), want);
 
   at("load");
@@ -796,6 +912,95 @@ const api3 = async (base, gpu, at) => {
   expect("saved", saved, ["floor", "cone"]);
   viewer.removeItem("floor");
   viewer.removeItem("cone");
+
+  // A GNM Head (an .npz of GNM's): told apart from tracks by its arrays, stood up in the view.
+  at("gnm head");
+  // Placed while it loads (a manifest's setTransform comes before it is in): its placement wins.
+  const placedHead = viewer.add({ url: base + "/fixtures/gnm_tiny.npz", id: "placed-head" });
+  viewer.setTransform("placed-head", [1, 0, 0, 2, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  await placedHead;
+  expect("a head placed while it loaded stays there", item(await viewer.getState(), "placed-head").matrix.map((v) => Math.round(v) + 0),
+    [1, 0, 0, 2, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  viewer.removeItem("placed-head");
+  expect("a head", await viewer.add({ url: base + "/fixtures/gnm_tiny.npz", id: "head" }), "head");
+  const head = item(await viewer.getState(), "head");
+  expect("a mesh, turned upright", [head.type, head.matrix.slice(0, 11).map((v) => Math.round(v) + 0)],
+    ["head", [1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -1]]);
+  viewer.setHead("head", { expressions: { happy: 0.5 }, head: [10, 0, 0], identitySeed: 3 });
+  viewer.setHead("head", { eyes: [5, 0] });
+  const shaped = { expressions: { happy: 0.5 }, identitySeed: 3, head: [10, 0, 0], eyes: [5, 0] };
+  expect("shaped and posed", item(await viewer.getState(), "head").head, shaped);
+  const sent = (await viewer.exportManifest()).sources.find((m) => m.type === "setHead");
+  expect("saved", sent && { ...sent, type: undefined, id: undefined }, { ...shaped, type: undefined, id: undefined });
+  // An animation (API 8): read, then the head has a timeline; a frame asked for meanwhile waits for it.
+  viewer.setHead("head", { animation: base + "/fixtures/gnm_tiny_clip.npz" });
+  viewer.setFrame("head", 2);
+  const timeline = async () => { const h = item(await viewer.getState(), "head"); return [h.frameCount, h.frame, h.head.animationName]; };
+  for (let i = 0; i < 100 && (await timeline())[0] === 0; i++) await new Promise((r) => setTimeout(r, 20));
+  expect("animated, at the frame asked for", await timeline(), [3, 2, "gnm_tiny_clip.npz"]);
+  const clipSaved = (await viewer.exportManifest()).sources.filter((m) => m.id === "head" && ["setHead", "setFrame"].includes(m.type));
+  expect("saved with its frame", clipSaved.map((m) => [m.type, m.animation ?? m.frame]), [["setHead", base + "/fixtures/gnm_tiny_clip.npz"], ["setFrame", 2]]);
+  viewer.configure({ playbackFps: 20 });
+  viewer.setPlaying("head", true);
+  let changes = 0, last = 2;
+  const until = performance.now() + 1000;
+  while (performance.now() < until) {
+    const { frame } = item(await viewer.getState(), "head");
+    if (frame !== last) { changes++; last = frame; }
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  viewer.setPlaying("head", false);
+  expect("plays at the set rate (20 fps, a second)", changes >= 17 && changes <= 21 ? "about 20" : changes, "about 20");
+  viewer.setHead("head", { animation: null });
+  await new Promise((r) => setTimeout(r, 100));
+  expect("taken away", (await timeline()).slice(0, 2), [0, 0]);
+  // Textures (API 8): UDIM tiles, read into one atlas; one that cannot be read leaves them as they were.
+  const tiles = { 1001: base + "/fixtures/head_1001.png", 1006: base + "/fixtures/head_1006.png" };
+  const textures = async () => item(await viewer.getState(), "head").head.textures ?? null;
+  const settle = async (done) => { for (let i = 0; i < 100 && !done(await textures()); i++) await new Promise((r) => setTimeout(r, 20)); };
+  viewer.setHead("head", { textures: tiles });
+  await settle((t) => t !== null);
+  expect("textured", [await textures(), item(await viewer.getState(), "head").head.textureNames],
+    [tiles, { 1001: "head_1001.png", 1006: "head_1006.png" }]);
+  const texturesSaved = (await viewer.exportManifest()).sources.find((m) => m.type === "setHead");
+  expect("saved by URL", texturesSaved?.textures, tiles);
+  viewer.setHead("head", { textures: { 1001: base + "/fixtures/missing.png" } });
+  await new Promise((r) => setTimeout(r, 300));
+  expect("a tile that cannot be read changes nothing", await textures(), tiles);
+  viewer.setHead("head", { textures: null });
+  await settle((t) => t === null);
+  expect("textures taken away", await textures(), null);
+  viewer.removeItem("head");
+
+  // A glTF's animations (API 8): on the item timeline, a frame each 1/fps of them.
+  at("gltf animations");
+  viewer.configure({ playbackFps: 10 });
+  expect("an animated glTF", await viewer.add({ url: base + "/fixtures/animated.gltf", id: "anim" }), "anim");
+  const anim = async () => { const a = item(await viewer.getState(), "anim"); return [a.type, a.clips, a.clip, a.frameCount, a.frame]; };
+  expect("2 s at 10 fps", await anim(), ["mesh", ["slide", "hop"], 0, 21, 0]);
+  viewer.setFrame("anim", 10);
+  expect("frame 10", (await anim())[4], 10);
+  viewer.configure({ playbackFps: 20 });
+  expect("the same time at 20 fps", (await anim()).slice(3), [41, 20]);
+  viewer.setClip("anim", 1);
+  expect("hop: 1 s, held at its end", (await anim()).slice(2), [1, 21, 20]);
+  viewer.configure({ interpolate: true });
+  const animSaved = (await viewer.exportManifest()).sources;
+  expect("saved", [
+    animSaved.find((m) => m.type === "configure").interpolate,
+    animSaved.filter((m) => m.id === "anim" && ["setClip", "setFrame"].includes(m.type)).map((m) => m.clip ?? m.frame),
+  ], [true, [1, 20]]);
+  viewer.configure({ interpolate: false, playbackFps: 10 });
+  viewer.removeItem("anim");
+  // Asked of it while it loads, as a manifest replays it: held until its animations are in.
+  const animLoading = viewer.add({ url: base + "/fixtures/animated.gltf", id: "anim2" });
+  viewer.setFrame("anim2", 12);
+  viewer.setPlaying("anim2", true);
+  await animLoading;
+  const anim2 = item(await viewer.getState(), "anim2");
+  expect("frame and playback held while it loaded", [anim2.frame >= 12, anim2.playing], [true, true]);
+  expect("an animated mesh can take part in the physics", anim2.physics?.modes, ["off", "static", "dynamic"]);
+  viewer.removeItem("anim2");
 
   // A split view: an item may start in some panes; an environment there leaves the others theirs.
   at("split");
@@ -1261,9 +1466,13 @@ async function main() {
     for (const name of names) {
       const scene = allScenes[name];
       if (!scene) throw new Error(`Unknown scene: ${name}`);
+      if (scene.needs && !process.env[scene.needs]) {
+        console.log(`SKIP ${name}: set ${scene.needs} (see the scene's comment)`);
+        continue;
+      }
       chrome.consoleErrors.length = 0;
 
-      const expr = `window.runScene(${JSON.stringify(embedSrc)}, ${JSON.stringify(scene.messages)}, ${JSON.stringify(scene.waitIds)})`;
+      const expr = `window.runScene(${JSON.stringify(embedSrc)}, ${JSON.stringify(scene.messages)}, ${JSON.stringify(scene.waitIds)}, ${JSON.stringify(scene.ready ?? null)})`;
       const res = await chrome.send("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true });
       if (res.exceptionDetails) {
         throw new Error(`Scene "${name}" failed: ${res.exceptionDetails.exception?.description || res.exceptionDetails.text}`);

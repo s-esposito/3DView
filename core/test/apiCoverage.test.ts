@@ -25,6 +25,7 @@ const API: Record<string, string> = {
   setPlaybackFps: "configure.playbackFps",
   setPlaybackMode: "configure.playbackMode",
   setLinkTimelines: "configure.linkTimelines",
+  setInterpolate: "configure.interpolate",
   setAdaptivePointSize: "configure.adaptivePointSize",
   setFov: "configure.camera",
   setRoll: "configure.camera",
@@ -61,6 +62,8 @@ const API: Record<string, string> = {
   setEnvironment: "setEnvironment",
   placeEnvironment: "setEnvironment", // a dropped file; a page gives its URL
   setMaterial: "setMaterial",
+  setHead: "setHead",
+  setClip: "setClip",
   setAppearance: "setAppearance",
   selectItem: "selectItem",
   clearSelection: "selectItem",

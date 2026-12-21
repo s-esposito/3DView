@@ -59,6 +59,7 @@ jobs:
           cp demo/manifest.webmanifest demo/sw.js _site/
           cp -r demo/icons _site/
           cp demo/dist/demo.js _site/dist/
+          cp LICENSE THIRD_PARTY_LICENSES.txt _site/
           cp demo/dist/webview.js _site/dist/
           # Sourcemaps are optional — production core builds are minified and
           # may not emit webview.js.map.
@@ -76,6 +77,7 @@ jobs:
           # /v<major>/dist/embed.js (the SDK), with the host bridge embed.html loads.
           cp demo/embed.html "_site/v$MAJOR/"
           cp demo/dist/embed.js demo/dist/embed-frame.js "_site/v$MAJOR/dist/"
+          cp LICENSE THIRD_PARTY_LICENSES.txt "_site/v$MAJOR/"
           cp docs/embedding.md "_site/v$MAJOR/"   # the API reference, beside what it describes
 
       - name: Build older majors' bundles

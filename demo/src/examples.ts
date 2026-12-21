@@ -43,6 +43,12 @@ export const DEMO_EXAMPLES: readonly DemoExample[] = [
     tag: "PBR mesh · 4 environments · Shadow catcher · 5 MB",
     manifest: `${BUCKET}/helmet/scene.json`,
   },
+  {
+    id: "head",
+    title: "Expressive Head (GNM)",
+    tag: "Parametric head · Animated expressions · 53 MB",
+    manifest: `${BUCKET}/head/scene.json`,
+  },
 ];
 
 /** Examples since merged into another, by their old id: shared links to them keep working. */

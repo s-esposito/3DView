@@ -147,6 +147,27 @@ test("readNpz reads stored and deflated members alike", async () => {
   }
 });
 
+test("readNpy reads NumPy's unicode arrays as strings", () => {
+  const names = ["neck", "head", "left_eye", "œil 👁"];
+  const n = 9; // <U9: nine code points each, zero-padded
+  const codes = new Uint32Array(names.length * n);
+  names.forEach((name, i) => [...name].forEach((c, k) => { codes[i * n + k] = c.codePointAt(0)!; }));
+  const array = readNpy(npy(`<U${n}`, [names.length], codes));
+  assert.equal(array.dtype, "U9");
+  assert.deepEqual(array.data, names);
+});
+
+test("readNpz views an inflated array in place, and copies only what is not aligned", async () => {
+  const big = new Float32Array(1000).map((_, i) => i / 7);
+  const member = npy("<f4", [1000], big);
+  const deflated = (await readNpz(zip([{ name: "x.npy", data: member }], true))).get("x")!.data as Float32Array;
+  assert.deepEqual([...deflated], [...big]);
+  assert.equal(deflated.buffer.byteLength, member.length); // the inflated member itself: no second copy
+  // Stored after a 3-byte-named member, its data starts at an odd offset in the archive.
+  const stored = await readNpz(zip([{ name: "a.npy", data: npy("|u1", [1], new Uint8Array([7])) }, { name: "x.npy", data: member }]));
+  assert.deepEqual([...(stored.get("x")!.data as Float32Array)], [...big]);
+});
+
 // --- track decoding ---------------------------------------------------------
 
 function arrays(entries: Record<string, NpyArray>): Map<string, NpyArray> {

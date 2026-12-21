@@ -1,7 +1,7 @@
 // Pure serializer turning a ViewerSnapshot (+ per-item source hints) into a
 // replayable `scene.json` manifest (parseManifest-compatible, embed.html?manifest=...).
 import type {
-  AddAssetMsg, AddGroupMsg, AddItem, ColmapModelRef, HostToWebview, ItemState, LoadColmapMsg, SceneManifest, ViewerSnapshot,
+  AddAssetMsg, AddGroupMsg, AddItem, ColmapModelRef, HeadParams, HostToWebview, ItemState, LoadColmapMsg, SceneManifest, ViewerSnapshot,
 } from "./messages";
 import { APPEARANCE_DEFAULTS, CONFIG_DEFAULTS, PHYSICS_DEFAULTS } from "./configDefaults";
 import { isEnvironmentPreset, MAX_PANES } from "./messages";
@@ -70,6 +70,17 @@ export function resolveDroppedManifest(
     if ((m.type === "addEnvironment" || m.type === "setEnvironment") && m.source && !isEnvironmentPreset(m.source)) {
       return { ...m, source: mapUri(m.source), name: m.name ?? basename(m.source) };
     }
+    if (m.type === "setHead" && (m.animation || m.textures)) {
+      const tiles = m.textures && Object.entries(m.textures);
+      return {
+        ...m,
+        ...(m.animation && { animation: mapUri(m.animation), animationName: m.animationName ?? basename(m.animation) }),
+        ...(tiles && {
+          textures: Object.fromEntries(tiles.map(([tile, uri]) => [tile, mapUri(uri)])),
+          textureNames: Object.fromEntries(tiles.map(([tile, uri]) => [tile, m.textureNames?.[tile] ?? basename(uri)])),
+        }),
+      };
+    }
     return m;
   };
 
@@ -101,6 +112,12 @@ const round = (n: number) => Math.round(n * 1e5) / 1e5;
 const roundAll = <T extends object>(fields: T): T =>
   Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, typeof v === "number" ? round(v) : v])) as T;
 const roundVec3 = (v: [number, number, number]): [number, number, number] => [round(v[0]), round(v[1]), round(v[2])];
+/** A GNM Head's fields, numbers rounded as the rest are (its coefficient lists included). */
+const roundHead = (head: HeadParams): HeadParams =>
+  Object.fromEntries(Object.entries(head).map(([key, value]) => [
+    key,
+    Array.isArray(value) ? value.map(round) : typeof value === "object" ? roundAll(value) : value,
+  ])) as HeadParams;
 
 function isIdentity(m: readonly number[]): boolean {
   for (let i = 0; i < 16; i++) {
@@ -146,6 +163,15 @@ export function buildSceneManifest(
   const hasSequence = snapshot.items.some((i) => i.frameCount > 0);
   // Linked, the longest sequence has the frame of them all: a shorter one may be held at its last.
   const clock = cfg.linkTimelines ? [...snapshot.items].sort((a, b) => b.frameCount - a.frameCount)[0] : undefined;
+  /** Where an item's timeline is, after the message that gives it frames. */
+  const timeline = (item: ItemState) => {
+    if (item.frame > 0 && (!clock || item === clock)) {
+      out.push({ type: "setFrame", id: item.id, frame: item.frame });
+    }
+    if (item.playing) {
+      out.push({ type: "setPlaying", id: item.id, playing: true });
+    }
+  };
 
   out.push({
     type: "configure",
@@ -245,12 +271,7 @@ export function buildSceneManifest(
           return { type: "addAsset", id: f.id, label: f.label, asset: { uri, name } };
         }),
       });
-      if (item.frame > 0 && (!clock || item === clock)) {
-        out.push({ type: "setFrame", id: item.id, frame: item.frame });
-      }
-      if (item.playing) {
-        out.push({ type: "setPlaying", id: item.id, playing: true });
-      }
+      timeline(item);
     } else {
       const { uri, name } = portableUri(meta?.source, item.label);
       out.push({
@@ -276,6 +297,20 @@ export function buildSceneManifest(
         ...(relight ? { relight: true } : {}),
         ...(wrap > 0 ? { wrap: round(wrap) } : {}),
       });
+    }
+    if (item.head && Object.keys(item.head).length > 0) {
+      const { animation, animationName, textures, textureNames, ...shape } = item.head;
+      out.push({
+        type: "setHead", id: item.id, ...roundHead(shape),
+        ...(animation && { animation: portableUri(animation, animationName ?? "animation.npz").uri }),
+        ...(textures && { textures: Object.fromEntries(Object.entries(textures).map(([tile, uri]) =>
+          [tile, portableUri(uri, textureNames?.[tile] ?? `${tile}.png`).uri])) }),
+      });
+      timeline(item); // its animation's
+    }
+    if (item.clips) {
+      if (item.clip) out.push({ type: "setClip", id: item.id, clip: item.clip });
+      timeline(item); // a glTF's animation
     }
     const appearance = changed(item.appearance ?? {}, APPEARANCE_DEFAULTS);
     if (Object.keys(appearance).length > 0) {

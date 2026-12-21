@@ -6,8 +6,10 @@
 // the Viewer: they read `getState()` to render and call Viewer setters on interaction; the
 // Viewer owns all state.
 import type { Viewer, ViewerState, SceneItem, ShownAppearance, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
-import type { AppearanceParams, EnvironmentParams, EnvironmentPreset, LightKind, LightParams, MaterialParams, PanelName, PlaybackMode, SplitMode, ToneMappingMode } from "../../shared/messages";
-import { ENVIRONMENT_PRESETS, isEnvironmentPreset, MAX_PANES, PRIMITIVE_SHAPES } from "../../shared/messages";
+import type { AppearanceParams, EnvironmentParams, EnvironmentPreset, HeadParams, LightKind, LightParams, MaterialParams, PanelName, PlaybackMode, SplitMode, ToneMappingMode } from "../../shared/messages";
+import { ENVIRONMENT_PRESETS, HEAD_EXPRESSIONS, isEnvironmentPreset, MAX_PANES, PRIMITIVE_SHAPES } from "../../shared/messages";
+import { NEUTRAL_HEAD, fullHead, type HeadState } from "../gnm/params";
+import { tileOf } from "../gnm/udim";
 import { linesByAxis, splitLines } from "../split";
 import { VIDEO_DEFAULTS } from "../../shared/configDefaults";
 import { hexColor } from "../config";
@@ -29,6 +31,7 @@ import {
   slider,
   colorRow,
   button,
+  filePicker,
   choiceRow,
   vectorRow,
   iconButton,
@@ -70,6 +73,7 @@ const TYPE_ICONS: Record<ItemType, string> = {
   physics: `<svg ${TYPE_SVG}><circle cx="12" cy="8" r="4"/><path d="M4 20h16M9 14.5l-1 2.5M15 14.5l1 2.5M12 15v2.5"/></svg>`,
   light: `<svg ${TYPE_SVG}><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/></svg>`,
   environment: `<svg ${TYPE_SVG}><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg>`,
+  head: `<svg ${TYPE_SVG}><path d="M8 20v-3.5C5.5 15 5 12.5 5 10a7 7 0 0 1 14 0c0 1 .6 1.7 1.5 3L19 14v2.5c0 .8-.7 1.5-1.5 1.5H16v2"/></svg>`,
 };
 
 // Play / pause, for a temporal item's timeline and the playback bar.
@@ -132,7 +136,7 @@ export class ControlPanel {
   private readonly captureOpen = { image: true, video: true, manifest: false };
   /** How to move each temporal item's playhead, by item id — repopulated on every
    *  render, so playback updates the live slider instead of rebuilding the panel. */
-  private readonly playheads = new Map<string, (frame: number) => void>();
+  private readonly playheads = new Map<string, (frame: number, frameCount?: number) => void>();
   /** "Render video" settings, kept across panel re-renders; `item` is unset until
    *  picked, which means the first reconstruction with cameras. */
   private readonly video = { item: "", ...VIDEO_DEFAULTS, overrideFov: false, fov: 60 };
@@ -301,9 +305,9 @@ export class ControlPanel {
     if (el) el.textContent = fpsText(fps);
   }
 
-  /** Move a temporal item's playhead (the Viewer's onFrame, during playback). */
-  setPlayhead(id: string, frame: number): void {
-    this.playheads.get(id)?.(frame);
+  /** Move a temporal item's playhead (the Viewer's onFrame, during playback), and its length when it changed. */
+  setPlayhead(id: string, frame: number, frameCount?: number): void {
+    this.playheads.get(id)?.(frame, frameCount);
   }
 
   /** How many panes. */
@@ -461,6 +465,12 @@ export class ControlPanel {
       body.append(section("Playback", [
         slider("Playback FPS", 1, 60, 1, s.playbackFps, (v) => this.viewer.setPlaybackFps(v)),
         playRow,
+        ...(s.items.some((i) => i.clips || i.animates) ? [checkbox(
+          "Interpolate",
+          s.interpolate,
+          (on) => this.viewer.setInterpolate(on),
+          "Draw animations between their frames while playing, for smooth motion at any rate. Sequences of files still step."
+        )] : []),
         ...(s.items.filter((i) => i.frameCount > 0).length > 1 ? [checkbox(
           "Link timelines",
           s.linkTimelines,
@@ -1066,6 +1076,17 @@ export class ControlPanel {
     if (item.primitive && s.interaction.edit) {
       wrap.append(this.buildPrimitiveSection(item.id, item.primitive, s.shaded));
     }
+    if (item.head && s.interaction.edit) {
+      wrap.append(...this.buildHeadSections(item.id, item.head, item.animates));
+    }
+    if (item.clips && item.clips.length > 1 && s.interaction.edit) {
+      // One on the timeline at a time; its frames are 1/fps of it (Display, Playback).
+      wrap.append(section("Animation", [choiceRow(
+        item.clips.map((name, i) => ({ value: String(i), label: name, title: name })),
+        String(item.clip ?? 0),
+        (clip) => this.viewer.setClip(item.id, Number(clip))
+      )]));
+    }
     if (item.physics && s.interaction.physics) {
       wrap.append(this.buildPhysicsSection(item, s.physics?.objects.find((o) => o.id === item.id)));
     }
@@ -1093,6 +1114,92 @@ export class ControlPanel {
     }
     if (!shaded) rows.push(hint(UNSHADED_HINT));
     return section("Material", rows);
+  }
+
+  /** A GNM Head's expression, pose and identity (Viewer.setHead). Sliders change what the closure
+   *  holds and send it whole, as the Inspector is not rebuilt while one is dragged; a button rebuilds it. */
+  private buildHeadSections(id: string, h: HeadState, animates: SceneItem["animates"]): HTMLElement[] {
+    const set = (params: HeadParams, refresh = false) => this.viewer.setHead(id, params, true, refresh);
+    const weights = { ...h.expressions };
+    const head = [...h.head] as [number, number, number];
+    const eyes = [...h.eyes] as [number, number];
+    const deg = { format: (v: number) => `${v}°`, reset: 0 };
+    const buttons = (...children: HTMLElement[]) => {
+      const row = document.createElement("div");
+      row.className = "viewer-scale-row";
+      row.append(...children);
+      return row;
+    };
+
+    const expression: HTMLElement[] = [];
+    if (h.expression) expression.push(hint("Set from GNM coefficients; moving a slider replaces them."));
+    for (const name of HEAD_EXPRESSIONS) {
+      expression.push(slider(expressionLabel(name), 0, 1, 0.05, h.expression ? 0 : (weights[name] ?? 0), (w) => {
+        weights[name] = w;
+        set({ expressions: { ...weights } });
+      }, { reset: 0 }));
+    }
+    expression.push(slider("Variation", 0, 50, 1, h.variation, (variation) => set({ variation }), {
+      reset: 0,
+      info: "Another face of the same mix: 0 is its average one.",
+    }));
+
+    const pose = [
+      slider("Nod", -45, 45, 1, head[0], (v) => set({ head: ((head[0] = v), [...head]) }), deg),
+      slider("Turn", -60, 60, 1, head[1], (v) => set({ head: ((head[1] = v), [...head]) }), deg),
+      slider("Tilt", -45, 45, 1, head[2], (v) => set({ head: ((head[2] = v), [...head]) }), deg),
+      slider("Look down", -30, 30, 1, eyes[0], (v) => set({ eyes: ((eyes[0] = v), [...eyes]) }), deg),
+      slider("Look left", -30, 30, 1, eyes[1], (v) => set({ eyes: ((eyes[1] = v), [...eyes]) }), deg),
+    ];
+
+    const identity = [
+      ...(h.identity ? [hint("Set from GNM coefficients.")] : []),
+      buttons(
+        button("Random", () => set({ identitySeed: 1 + Math.floor(Math.random() * 999_999) }, true), true),
+        button("Average", () => set({ identitySeed: 0 }, true), true),
+        button("Reset", () => set(fullHead(NEUTRAL_HEAD), true), true),
+      ),
+    ];
+    const input = filePicker(".npz", ([file]) => set({ animation: URL.createObjectURL(file), animationName: file.name }, true));
+    const animation = [
+      hint(h.animation
+        ? `Playing ${h.animationName ?? "an animation"} on its timeline.`
+        : "GNM's parameters per frame, in an .npz: expression (frames, 383), rotations (frames, 4, 3), translation (frames, 3)."),
+      buttons(
+        button(h.animation ? "Replace…" : "Load…", () => input.click(), true),
+        ...(h.animation ? [button("Remove", () => set({ animation: null }, true), true)] : []),
+      ),
+      input,
+    ];
+    const tilesInput = filePicker("image/*", (files) => {
+      // A tile is named by its UDIM number; one image alone without a number is the skin.
+      const tiles = files.map((file) => [tileOf(file.name) ?? (files.length === 1 ? 1001 : undefined), file] as const)
+        .filter((entry): entry is readonly [number, File] => entry[0] !== undefined);
+      if (tiles.length === 0) return;
+      set({
+        textures: { ...h.textures, ...Object.fromEntries(tiles.map(([tile, file]) => [tile, URL.createObjectURL(file)])) },
+        textureNames: { ...h.textureNames, ...Object.fromEntries(tiles.map(([tile, file]) => [tile, file.name])) },
+      }, true);
+    }, true);
+    const loaded = Object.keys(h.textures ?? {}).sort();
+    const textures = [
+      hint(loaded.length > 0
+        ? `UDIM tiles ${loaded.join(", ")}.`
+        : "UDIM tiles, named by their number: 1001 skin, 1002-1005 the eyes, 1006 teeth and gums, 1007 tongue."),
+      buttons(
+        button(loaded.length > 0 ? "Add tiles…" : "Load tiles…", () => tilesInput.click(), true),
+        ...(loaded.length > 0 ? [button("Remove", () => set({ textures: null }, true), true)] : []),
+      ),
+      tilesInput,
+    ];
+    const played = () => [hint("From the animation.")];
+    return [
+      section("Expression", animates?.expression ? played() : expression),
+      section("Pose", animates?.pose ? played() : pose),
+      section("Identity", animates?.identity ? played() : identity),
+      section("Animation", animation),
+      section("Textures", textures),
+    ];
   }
 
   /** How the item is drawn: its points, its camera frustums, its tracks (Viewer.setAppearance). */
@@ -1145,14 +1252,7 @@ export class ControlPanel {
       env.source,
       (source) => set({ source })
     );
-    const input = document.createElement("input");
-    input.type = "file";
-    input.accept = ".hdr,.exr";
-    input.style.display = "none";
-    input.addEventListener("change", () => {
-      const file = input.files?.[0];
-      if (file) set({ source: URL.createObjectURL(file), name: file.name });
-    });
+    const input = filePicker(".hdr,.exr", ([file]) => set({ source: URL.createObjectURL(file), name: file.name }));
     const load = button(preset ? "Load .hdr / .exr…" : `Replace ${item.source}…`, () => input.click(), true);
     const rotation = slider("Rotation", 0, 360, 1, env.rotation, (v) => set({ rotation: v }), {
       format: (v) => `${Math.round(v)}°`,
@@ -1263,8 +1363,9 @@ export class ControlPanel {
 
     const at = document.createElement("span");
     at.className = "viewer-timeline-at";
+    let frames = item.frameCount;
     const paintAt = (frame: number) => {
-      at.textContent = `${frame + 1}/${item.frameCount}`;
+      at.textContent = `${frame + 1}/${frames}`;
     };
     paintAt(item.frame);
 
@@ -1274,7 +1375,9 @@ export class ControlPanel {
       paintAt(frame);
     });
     // Playback moves the same two controls, without rebuilding them.
-    this.playheads.set(item.id, (frame) => {
+    this.playheads.set(item.id, (frame, frameCount = frames) => {
+      frames = frameCount;
+      range.max = String(frames);
       range.value = String(frame + 1);
       paintAt(frame);
     });
@@ -1600,7 +1703,14 @@ const ITEM_TYPE_LABELS: Record<ItemType, string> = {
   physics: "Breakable object (physics)",
   light: "Point light",
   environment: "Environment map",
+  head: "GNM head",
 };
+
+/** "wink_left" → "Wink left". */
+function expressionLabel(name: string): string {
+  const words = name.replace(/_/g, " ");
+  return words[0].toUpperCase() + words.slice(1);
+}
 
 /** What a Scene item is, for the Inspector: its type and, where known, its size. */
 function itemDescription(item: SceneItem): string {

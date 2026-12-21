@@ -7,3 +7,9 @@ declare module "material-worker-source" {
   const source: string;
   export default source;
 }
+
+// GNM's expression decoder (core/vendor/gnm), embedded as bytes (core/esbuild.js).
+declare module "gnm-expression-decoder" {
+  const bytes: Uint8Array;
+  export default bytes;
+}

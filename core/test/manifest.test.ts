@@ -296,3 +296,56 @@ test("a primitive is saved as addPrimitive, its material, and always its placeme
   ]);
   assert.deepEqual(parseManifest(manifest, "https://x.org/scene.json"), manifest.sources);
 });
+
+test("a GNM head's shape and pose are saved as setHead, rounded", () => {
+  const head = (fields: ViewerSnapshot["items"][number]["head"]) => buildSceneManifest(baseSnapshot({ items: [{
+    id: "h", label: "gnm_head.npz", type: "head", visible: true,
+    matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+    bounds: null, frameCount: 0, frame: 0, playing: false, physics: null, head: fields,
+  }] }), new Map()).sources.filter((s) => s.type === "setHead");
+  assert.deepEqual(head({}), []);
+  const saved = head({ expressions: { happy: 0.1234567 }, identity: [0.1234567, 2], head: [10, 0, 0] });
+  assert.deepEqual(saved, [{ type: "setHead", id: "h", expressions: { happy: 0.12346 }, identity: [0.12346, 2], head: [10, 0, 0] }]);
+  parseManifest({ version: 2, sources: saved }, "https://example.org/scene.json"); // allowed
+});
+
+test("a head's animation is saved by file name, with its frame, and resolved on replay", () => {
+  const sources = buildSceneManifest(baseSnapshot({ items: [{
+    id: "h", label: "gnm_head.npz", type: "head", visible: true,
+    matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+    bounds: null, frameCount: 30, frame: 7, playing: true, physics: null,
+    head: { animation: "blob:https://example.org/1234", animationName: "talk.npz", eyes: [5, 0] },
+  }] }), new Map()).sources.filter((s) => "id" in s && s.id === "h" && s.type !== "addAsset");
+  assert.deepEqual(sources, [
+    { type: "setHead", id: "h", eyes: [5, 0], animation: "talk.npz" },
+    { type: "setFrame", id: "h", frame: 7 },
+    { type: "setPlaying", id: "h", playing: true },
+  ]);
+  const replayed = parseManifest({ version: 2, sources }, "https://example.org/scenes/scene.json");
+  assert.equal((replayed[0] as { animation: string }).animation, "https://example.org/scenes/talk.npz");
+  const dropped = resolveDroppedManifest({ version: 2, sources }, "scene.json", (_rel, name) => (name === "talk.npz" ? "blob:dropped" : undefined));
+  assert.deepEqual(dropped[0], { ...sources[0], animation: "blob:dropped", animationName: "talk.npz" });
+});
+
+test("a head's texture tiles are saved by file name and resolved on replay", () => {
+  const sources = buildSceneManifest(baseSnapshot({ items: [{
+    id: "h", label: "gnm_head.npz", type: "head", visible: true,
+    matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+    bounds: null, frameCount: 0, frame: 0, playing: false, physics: null,
+    head: {
+      textures: { 1001: "blob:https://example.org/1", 1006: "https://cdn.example.org/teeth.png" },
+      textureNames: { 1001: "skin_1001.png", 1006: "teeth.png" },
+    },
+  }] }), new Map()).sources.filter((s) => s.type === "setHead");
+  assert.deepEqual(sources, [
+    { type: "setHead", id: "h", textures: { 1001: "skin_1001.png", 1006: "https://cdn.example.org/teeth.png" } },
+  ]);
+  const replayed = parseManifest({ version: 2, sources }, "https://example.org/scenes/scene.json");
+  assert.deepEqual((replayed[0] as { textures: object }).textures,
+    { 1001: "https://example.org/scenes/skin_1001.png", 1006: "https://cdn.example.org/teeth.png" });
+  const dropped = resolveDroppedManifest({ version: 2, sources }, "scene.json",
+    (_rel, name) => (name === "skin_1001.png" ? "blob:dropped" : undefined));
+  assert.deepEqual((dropped[0] as { textures: object; textureNames: object }).textures,
+    { 1001: "blob:dropped", 1006: "https://cdn.example.org/teeth.png" });
+  assert.deepEqual((dropped[0] as { textureNames: object }).textureNames, { 1001: "skin_1001.png", 1006: "teeth.png" });
+});

@@ -11,7 +11,7 @@ plugins {
 }
 
 group = "dev.colmapview"
-version = "2.10.1"
+version = "2.11.0"
 
 repositories {
     mavenCentral()
@@ -53,6 +53,8 @@ val copyWebview by tasks.registering(Copy::class) {
     val repoRoot: File = projectDir.parentFile
     val webviewBundle: File = repoRoot.resolve("core/out/webview.js")
     from(webviewBundle)
+    // Ours, and those of what the bundle contains.
+    from(repoRoot.resolve("LICENSE"), repoRoot.resolve("THIRD_PARTY_LICENSES.txt"))
     into(layout.projectDirectory.dir("src/main/resources/webview"))
     doFirst {
         if (!webviewBundle.exists()) {

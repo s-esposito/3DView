@@ -10,7 +10,8 @@ Try it without installing anything at the **[live web demo](https://s-esposito.g
 |---|---|---|
 | **COLMAP reconstructions** | `.bin`, `.txt` | Sparse point cloud + textured camera frustums; click a frustum to fly to its POV. |
 | **3D / 4D Gaussian Splats** | `.ply`, `.splat`, `.spz`, `.ksplat` | Per-view-sorted splats, solid ellipsoids, or bare centers (`E`); supports material relighting (`roughness`/`metallic`/`sss`) and opt-in **Relight** for plain 3DGS. |
-| **Meshes** | `.glb`, `.gltf`, `.obj`, `.ply` | Unlit albedo by default (incl. embedded textures, and an `.obj`'s `.mtl` textures), lit PBR (`Shift+S`), and wireframe (`W`). |
+| **Meshes** | `.glb`, `.gltf`, `.obj`, `.ply` | Unlit albedo by default (incl. embedded textures, and an `.obj`'s `.mtl` textures), lit PBR (`Shift+S`), and wireframe (`W`); a glTF's animations play on its timeline. |
+| **GNM Head** | `.npz` | [GNM](https://github.com/google/GNM)'s parametric head: expression, pose, identity, animations and UDIM textures in the Inspector. |
 | **Point Clouds** | `.ply` | Auto-detected; uncolored clouds get distinct per-item palette colors. |
 | **3D Point Tracks** | `.npz`, `.npy` | Colored trajectories with trail length, opacity, density, pixel width, and smoothing sliders. |
 | **Temporal (4D) Sequences** | Multi-file / folder | Scrub or play back per-frame captures with shared FPS and **Loop / Bounce** modes. |
@@ -53,4 +54,4 @@ Press **`?`** in the viewer for the live shortcut sheet.
 
 This extension shares its core with the **[web demo](https://s-esposito.github.io/3DView/)**, the **embeddable iframe / JS SDK**, and the **PyCharm / JetBrains plugin**. See the [project README](https://github.com/s-esposito/3DView) for details.
 
-License: MIT.
+License: MIT. Third-party software in the bundle: see [THIRD_PARTY_LICENSES.txt](https://github.com/s-esposito/3DView/blob/main/THIRD_PARTY_LICENSES.txt).
