@@ -15,9 +15,9 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OBJLoader } from "three/examples/jsm/loaders/OBJLoader.js";
 import { MTLLoader } from "three/examples/jsm/loaders/MTLLoader.js";
-import { sideFileUrl } from "./sideFiles";
 import { PLYLoader } from "three/examples/jsm/loaders/PLYLoader.js";
 import { LineSegments2 } from "three/examples/jsm/lines/webgpu/LineSegments2.js";
+import { sideFileUrl } from "./sideFiles";
 import type { Bounds } from "../shared/messages";
 import { extOf } from "../shared/messages";
 import {
@@ -640,9 +640,9 @@ export async function loadSplatCloud(
 /** An .obj with the materials of its `mtllib` (colours, textures), found next to it, or among the
  *  files dropped with it; without one, or when it cannot be loaded, the meshes are plain grey. */
 async function loadObj(uri: string, onProgress?: Progress): Promise<THREE.Group> {
-  const text = await load<string | ArrayBuffer>(new THREE.FileLoader(), uri, onProgress);
-  const obj = typeof text === "string" ? text : new TextDecoder().decode(text);
+  const obj = await load<string>(new THREE.FileLoader(), uri, onProgress);
   const loader = new OBJLoader();
+  let textures = Promise.resolve();
   const lib = /^\s*mtllib\s+(.+?)\s*$/m.exec(obj)?.[1];
   if (lib) {
     const manager = new THREE.LoadingManager();
@@ -657,16 +657,14 @@ async function loadObj(uri: string, onProgress?: Progress): Promise<THREE.Group>
     });
     if (materials) {
       // Its textures, in before the mesh counts as loaded (missing ones too: onLoad follows errors).
-      let textures = Promise.resolve();
       manager.onStart = () => { textures = new Promise((done) => { manager.onLoad = done; }); };
       materials.preload();
       loader.setMaterials(materials);
-      const group = loader.parse(obj);
-      await textures;
-      return group;
     }
   }
-  return loader.parse(obj);
+  const group = loader.parse(obj);
+  await textures;
+  return group;
 }
 
 /** Promisified loader.load with normalized errors and download/decode progress reporting. */
