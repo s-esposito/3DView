@@ -15,8 +15,8 @@ const BUCKET = "https://storage.googleapis.com/3dview-examples-public";
 export const DEMO_EXAMPLES: readonly DemoExample[] = [
   {
     id: "bust",
-    title: "Relit Marble Bust",
-    tag: "Material 3DGS · SSS · 20 MB",
+    title: "Marble Bust",
+    tag: "Material 3DGS · Slices · Shapes · Soft shadows · 20 MB",
     manifest: `${BUCKET}/bust/scene.json`,
   },
   {
@@ -34,34 +34,19 @@ export const DEMO_EXAMPLES: readonly DemoExample[] = [
   {
     id: "basketball",
     title: "4D Basketball",
-    tag: "Dynamic 4DGS · 11 frames · 25 MB",
+    tag: "Dynamic 4DGS · Point & spot shadows · 25 MB",
     manifest: `${BUCKET}/basketball/scene.json`,
   },
   {
     id: "helmet",
-    title: "Damaged Helmet (HDRI)",
-    tag: "PBR Mesh · .hdr Skybox · Sun · 5 MB",
+    title: "Damaged Helmet, Four Skies",
+    tag: "PBR mesh · 4 environments · Shadow catcher · 5 MB",
     manifest: `${BUCKET}/helmet/scene.json`,
   },
-  {
-    id: "skies",
-    title: "Helmet, Four Skies",
-    tag: "Split view · 4 environments · 5 MB",
-    manifest: `${BUCKET}/skies/scene.json`,
-  },
-  {
-    id: "relight",
-    title: "Marble Bust, Before / After",
-    tag: "Slices · Relighting · 20 MB",
-    manifest: `${BUCKET}/relight/scene.json`,
-  },
-  {
-    id: "lamps",
-    title: "4D Basketball, Two Lamps",
-    tag: "Point-light shadows · 4DGS · 25 MB",
-    manifest: `${BUCKET}/lamps/scene.json`,
-  },
 ];
+
+/** Examples since merged into another, by their old id: shared links to them keep working. */
+const MERGED_INTO: Readonly<Record<string, string>> = { relight: "bust", lamps: "basketball", skies: "helmet" };
 
 const ICON_SPARK = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>`;
 const ICON_CHEVRON = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`;
@@ -283,6 +268,7 @@ export function createExamplesController(send: (msg: HostToWebview) => void): Ex
           m.type === "loadColmap" ||
           m.type === "addGroup" ||
           m.type === "addLight" ||
+          m.type === "addPrimitive" ||
           m.type === "addEnvironment"
         ) {
           activeIds.add(m.id);
@@ -315,7 +301,7 @@ export function createExamplesController(send: (msg: HostToWebview) => void): Ex
       const exId = params.get("example");
       const manifestParam = params.get("manifest");
       if (exId) {
-        const match = DEMO_EXAMPLES.find((e) => e.id === exId);
+        const match = DEMO_EXAMPLES.find((e) => e.id === (MERGED_INTO[exId] ?? exId));
         if (match) {
           void loadExample(match);
           return;

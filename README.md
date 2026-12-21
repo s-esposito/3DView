@@ -12,20 +12,15 @@ Click any scene below to open it live in the browser (no install required):
 
 <table>
   <tr>
-    <td width="50%" align="center"><a href="https://s-esposito.github.io/3DView/?example=bust"><img src="docs/teasers/bust.jpg" alt="Relit Marble Bust"></a><br><a href="https://s-esposito.github.io/3DView/?example=bust">Relit Marble Bust</a> — Material 3DGS (<code>roughness</code> + <code>sss</code>), ACES, movable warm/cool lights, sun shadows</td>
-    <td width="50%" align="center"><a href="https://s-esposito.github.io/3DView/?example=helmet"><img src="docs/teasers/helmet.jpg" alt="Damaged Helmet (HDRI)"></a><br><a href="https://s-esposito.github.io/3DView/?example=helmet">Damaged Helmet (HDRI)</a> — PBR <code>.glb</code> mesh, <code>.hdr</code> skybox + IBL, shadow-casting Sun light, ACES</td>
+    <td width="50%" align="center"><a href="https://s-esposito.github.io/3DView/?example=bust"><img src="docs/teasers/bust.jpg" alt="Marble Bust"></a><br><a href="https://s-esposito.github.io/3DView/?example=bust">Marble Bust</a> — Material 3DGS (<code>roughness</code> + <code>sss</code>) on a plinth among shapes of gold, copper and plastic, over a shadows-only floor; split in slices: environment light only on the left, a soft-shadowed spot and sun on the right; drag the line</td>
+    <td width="50%" align="center"><a href="https://s-esposito.github.io/3DView/?example=helmet"><img src="docs/teasers/helmet.jpg" alt="Damaged Helmet, Four Skies"></a><br><a href="https://s-esposito.github.io/3DView/?example=helmet">Damaged Helmet, Four Skies</a> — PBR <code>.glb</code> mesh in a split view under four environments (an <code>.hdr</code> sky and three presets), each with its own light, grounded by one shadow-catching floor</td>
   </tr>
   <tr>
     <td width="50%" align="center"><a href="https://s-esposito.github.io/3DView/?example=garden"><img src="docs/teasers/garden.jpg" alt="Garden (COLMAP)"></a><br><a href="https://s-esposito.github.io/3DView/?example=garden">Garden (COLMAP)</a> — 185 SfM camera frustums, sparse cloud, click-frustum POV</td>
     <td width="50%" align="center"><a href="https://s-esposito.github.io/3DView/?example=sloth"><img src="docs/teasers/sloth.jpg" alt="Breakable Sloth"></a><br><a href="https://s-esposito.github.io/3DView/?example=sloth">Breakable Sloth</a> — Interactive 3DGS physics (Shoot, Blast, Drop) with live shadows</td>
   </tr>
   <tr>
-    <td width="50%" align="center"><a href="https://s-esposito.github.io/3DView/?example=basketball"><img src="docs/teasers/basketball.jpg" alt="4D Basketball"></a><br><a href="https://s-esposito.github.io/3DView/?example=basketball">4D Basketball</a> — Dynamic 4DGS <code>.spz</code> sequence with bounce playback &amp; moving shadows</td>
-    <td width="50%" align="center"><a href="https://s-esposito.github.io/3DView/?example=skies"><img src="docs/teasers/skies.jpg" alt="Helmet, Four Skies"></a><br><a href="https://s-esposito.github.io/3DView/?example=skies">Helmet, Four Skies</a> — Split view: one mesh under four environments, one camera</td>
-  </tr>
-  <tr>
-    <td width="50%" align="center"><a href="https://s-esposito.github.io/3DView/?example=relight"><img src="docs/teasers/relight.jpg" alt="Marble Bust, Before / After"></a><br><a href="https://s-esposito.github.io/3DView/?example=relight">Marble Bust, Before / After</a> — Split view in slices: one bust, environment light only on the left, key and rim lights on the right; drag the line</td>
-    <td width="50%" align="center"><a href="https://s-esposito.github.io/3DView/?example=lamps"><img src="docs/teasers/lamps.jpg" alt="4D Basketball, Two Lamps"></a><br><a href="https://s-esposito.github.io/3DView/?example=lamps">4D Basketball, Two Lamps</a> — Point-light shadows on a 4DGS capture: a warm and a cool lamp, each casting the player's shadow onto the floor while the clip plays</td>
+    <td width="50%" align="center"><a href="https://s-esposito.github.io/3DView/?example=basketball"><img src="docs/teasers/basketball.jpg" alt="4D Basketball"></a><br><a href="https://s-esposito.github.io/3DView/?example=basketball">4D Basketball</a> — Dynamic 4DGS <code>.spz</code> sequence with bounce playback; a warm point lamp and a cool spot cast its sharp and soft shadows, each tinted by the other light</td>
   </tr>
 </table>
 
