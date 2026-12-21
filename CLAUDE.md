@@ -961,6 +961,13 @@ All viewer changes live in `core/src/webview/`; host changes in each host packag
 - **GNM's expression decoder is vendored** as `core/vendor/gnm/expression_decoder_model.npz` (1.5 MB,
   from google/GNM, Apache-2.0; its README gives the commit), embedded in `webview.js` by esbuild's
   `gnm-expression-decoder` plugin and read only when a head loads (`gnm/expressions.ts`).
+- **`THIRD_PARTY_LICENSES.txt`** (root) holds the license texts of everything compiled into the bundles, and
+  ships with each of them: the .vsix and the plugin's jar (copied beside our LICENSE by `vscode/esbuild.js` and
+  Gradle's `copyWebview`), Pages (the deploy workflow); each bundle's banner links to it. Core's build fails when
+  a bundled npm package is not in it at its version (`checkLicenses`). What the check cannot see is updated by
+  hand: code inside a package (three's earcut / fflate / TinyEXR; the Rust crates in Spark's WASM: `cargo tree
+  -p spark-rs --target wasm32-unknown-unknown -e normal,no-proc-macro` on its tag; Box3D's headers, Emscripten,
+  musl), vendored data, the demo's own dependencies.
 - `core/esbuild.js`: webview entry `src/webview/main.ts` → `out/webview.js`
   (browser/iife); `--test` bundles `test/*.test.ts` → `out/test/`. `vscode/esbuild.js`:
   extension entry `src/host/extension.ts` → `out/extension.js` (node/cjs, `vscode`
@@ -1033,7 +1040,7 @@ Step-by-step playbook for cutting a release `vX.Y.Z` from `dev` to `main`.
    ```
 
 4. **Package IDE artifacts** (keep `*.vsix` untracked — ignored by `.gitignore`):
-   - VS Code: `./vscode_build.sh` (or `cd vscode && npx --yes @vscode/vsce package --no-dependencies --out 3dview-X.Y.Z.vsix`; confirm `y` on the root-`LICENSE` warning, verify only 8 files ship — no `out/test/`).
+   - VS Code: `./vscode_build.sh` (or `cd vscode && npx --yes @vscode/vsce package --no-dependencies --out 3dview-X.Y.Z.vsix`; verify only 10 files ship, both license files among them — no `out/test/`).
    - JetBrains (where Gradle 8.10+ & JDK 21 are installed): `./jetbrains_build.sh` → `jetbrains/build/distributions/colmapview-pycharm-X.Y.Z.zip`.
 
 5. **Merge `dev` → `main` and tag** (real merge, never fast-forward; drop dev-only `CLAUDE.md` on `main`):

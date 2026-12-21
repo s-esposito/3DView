@@ -14,6 +14,25 @@ const buildTests = process.argv.includes("--test");
 const version = JSON.parse(fs.readFileSync(path.join(__dirname, "package.json"), "utf8")).version;
 const define = { __APP_VERSION__: JSON.stringify(version) };
 
+// The bundles are also served and copied on their own, away from the license files beside them.
+const banner = {
+  js: `/*! 3DView ${version} | MIT License, Copyright (c) 2026 Stefano Esposito | Contains third-party software: https://github.com/s-esposito/3DView/blob/main/THIRD_PARTY_LICENSES.txt */`,
+};
+
+// Every npm package in the bundle must be in THIRD_PARTY_LICENSES.txt, which every host ships.
+function checkLicenses(metafile) {
+  const listed = fs.readFileSync(path.join(__dirname, "..", "THIRD_PARTY_LICENSES.txt"), "utf8");
+  for (const input of Object.keys(metafile.inputs)) {
+    // A plugin's input has its namespace in front, a stubbed-out one "(disabled)".
+    const dir = input.replace(/^[\w()-]+:/, "").match(/^.*node_modules\/(@[^/]+\/)?[^/]+/)?.[0];
+    if (!dir) continue;
+    const { name, version } = JSON.parse(fs.readFileSync(path.resolve(__dirname, dir, "package.json"), "utf8"));
+    if (!listed.includes(`npm: ${name}@${version}\n`)) {
+      throw new Error(`${name}@${version} is bundled but not in THIRD_PARTY_LICENSES.txt: update it there`);
+    }
+  }
+}
+
 // Every webview build is minified to keep the shipped bundle lean. Watch builds
 // (`npm run watch`) still emit a sourcemap so the minified output is debuggable;
 // production builds (`npm run build`, used for the VSIX + Pages demo) drop it.
@@ -90,6 +109,8 @@ const webviewConfig = {
   target: "es2020",
   minify: true,
   sourcemap: !prod,
+  metafile: true,
+  banner,
   define,
   plugins: [box3dWasm, gnmExpressionDecoder, materialWorkerSource],
   // box3d's loader imports node's "module" only when it runs under Node, never here.
@@ -107,6 +128,7 @@ const embedConfig = {
   target: "es2020",
   minify: true,
   sourcemap: !prod,
+  banner,
   define,
 };
 
@@ -145,7 +167,8 @@ async function run() {
     await ctx.watch();
     console.log("[core] watching webview for changes...");
   } else {
-    await Promise.all([esbuild.build(webviewConfig), esbuild.build(embedConfig)]);
+    const [webview] = await Promise.all([esbuild.build(webviewConfig), esbuild.build(embedConfig)]);
+    checkLicenses(webview.metafile);
     console.log("[core] webview + embed built");
   }
 }

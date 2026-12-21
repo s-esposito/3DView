@@ -137,4 +137,4 @@ Deployed to GitHub Pages by `.github/workflows/deploy-demo.yml` on push to `main
 
 ## License
 
-MIT — see the [main repository README](../README.md).
+MIT — see the [main repository README](../README.md). Third-party software in the bundles: [THIRD_PARTY_LICENSES.txt](../THIRD_PARTY_LICENSES.txt).

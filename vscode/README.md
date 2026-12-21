@@ -54,4 +54,4 @@ Press **`?`** in the viewer for the live shortcut sheet.
 
 This extension shares its core with the **[web demo](https://s-esposito.github.io/3DView/)**, the **embeddable iframe / JS SDK**, and the **PyCharm / JetBrains plugin**. See the [project README](https://github.com/s-esposito/3DView) for details.
 
-License: MIT.
+License: MIT. Third-party software in the bundle: see [THIRD_PARTY_LICENSES.txt](https://github.com/s-esposito/3DView/blob/main/THIRD_PARTY_LICENSES.txt).

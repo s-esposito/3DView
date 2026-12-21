@@ -7,7 +7,7 @@ build/
 
 # The webview bundle is copied in from ../out by the copyWebview task — it is a
 # build artifact, not source. (Run `npm run build` in the repo root to produce it.)
-src/main/resources/webview/webview.js
+src/main/resources/webview/
 
 # IDE / local
 .idea/

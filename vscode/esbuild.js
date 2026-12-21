@@ -41,6 +41,11 @@ function testConfig() {
   };
 }
 
+// Ship the licenses inside the extension: ours, and those of what the bundle contains.
+function copyLicenses() {
+  for (const f of ["LICENSE", "THIRD_PARTY_LICENSES.txt"]) fs.copyFileSync(path.join("..", f), f);
+}
+
 // Ship the shared webview bundle inside the extension by copying core's output.
 function copyWebview() {
   if (!fs.existsSync(CORE_WEBVIEW)) {
@@ -65,6 +70,7 @@ async function run() {
     return;
   }
   copyWebview();
+  copyLicenses();
   if (watch) {
     const ctx = await esbuild.context(extensionConfig);
     await ctx.watch();
