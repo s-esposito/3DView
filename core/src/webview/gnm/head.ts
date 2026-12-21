@@ -35,13 +35,12 @@ export class GnmHead {
     this.shape.setAttribute("normal", dynamic(model.vertexCount));
     this.shape.setIndex(new THREE.BufferAttribute(model.triangles, 1));
     let geometry = this.shape;
-    if (model.triangleUvs) {
-      const corners = model.triangles.length;
+    const uvs = textureCoordinates(model);
+    if (uvs) {
       geometry = new THREE.BufferGeometry();
-      geometry.setAttribute("position", dynamic(corners));
-      geometry.setAttribute("normal", dynamic(corners));
-      const tiles = triangleTiles(model.triangles, model.vertexCount, (name) => model.vertexGroup(name));
-      geometry.setAttribute("uv", new THREE.BufferAttribute(atlasUvs(model.triangleUvs, tiles), 2));
+      geometry.setAttribute("position", dynamic(model.triangles.length));
+      geometry.setAttribute("normal", dynamic(model.triangles.length));
+      geometry.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
     }
     this.mesh = new THREE.Mesh(
       geometry,
@@ -154,7 +153,20 @@ export class GnmHead {
     }
     (geometry.getAttribute("position") as THREE.BufferAttribute).needsUpdate = true; // bumps its version: shadows.ts redraws the maps
     geometry.getAttribute("normal").needsUpdate = true;
-    geometry.computeBoundingBox();
-    geometry.computeBoundingSphere();
+    shape.computeBoundingBox(); // over the vertices, not their copies per corner
+    shape.computeBoundingSphere();
+    geometry.boundingBox = shape.boundingBox;
+    geometry.boundingSphere = shape.boundingSphere;
+  }
+}
+
+/** Each triangle corner's coordinates in the texture atlas; none when the model does not say where its
+ *  tiles are (no UVs, or vertex groups that do not cover it): that head is drawn untextured. */
+function textureCoordinates(model: GnmModel): Float32Array | undefined {
+  if (!model.triangleUvs) return undefined;
+  try {
+    return atlasUvs(model.triangleUvs, triangleTiles(model.triangles, model.vertexCount, (name) => model.vertexGroup(name)));
+  } catch {
+    return undefined;
   }
 }

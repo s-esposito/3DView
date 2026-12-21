@@ -31,6 +31,7 @@ import {
   slider,
   colorRow,
   button,
+  filePicker,
   choiceRow,
   vectorRow,
   iconButton,
@@ -135,7 +136,7 @@ export class ControlPanel {
   private readonly captureOpen = { image: true, video: true, manifest: false };
   /** How to move each temporal item's playhead, by item id — repopulated on every
    *  render, so playback updates the live slider instead of rebuilding the panel. */
-  private readonly playheads = new Map<string, (frame: number) => void>();
+  private readonly playheads = new Map<string, (frame: number, frameCount?: number) => void>();
   /** "Render video" settings, kept across panel re-renders; `item` is unset until
    *  picked, which means the first reconstruction with cameras. */
   private readonly video = { item: "", ...VIDEO_DEFAULTS, overrideFov: false, fov: 60 };
@@ -304,9 +305,9 @@ export class ControlPanel {
     if (el) el.textContent = fpsText(fps);
   }
 
-  /** Move a temporal item's playhead (the Viewer's onFrame, during playback). */
-  setPlayhead(id: string, frame: number): void {
-    this.playheads.get(id)?.(frame);
+  /** Move a temporal item's playhead (the Viewer's onFrame, during playback), and its length when it changed. */
+  setPlayhead(id: string, frame: number, frameCount?: number): void {
+    this.playheads.get(id)?.(frame, frameCount);
   }
 
   /** How many panes. */
@@ -1159,14 +1160,7 @@ export class ControlPanel {
         button("Reset", () => set(fullHead(NEUTRAL_HEAD), true), true),
       ),
     ];
-    const input = document.createElement("input");
-    input.type = "file";
-    input.accept = ".npz";
-    input.style.display = "none";
-    input.addEventListener("change", () => {
-      const file = input.files?.[0];
-      if (file) set({ animation: URL.createObjectURL(file), animationName: file.name }, true);
-    });
+    const input = filePicker(".npz", ([file]) => set({ animation: URL.createObjectURL(file), animationName: file.name }, true));
     const animation = [
       hint(h.animation
         ? `Playing ${h.animationName ?? "an animation"} on its timeline.`
@@ -1177,13 +1171,7 @@ export class ControlPanel {
       ),
       input,
     ];
-    const tilesInput = document.createElement("input");
-    tilesInput.type = "file";
-    tilesInput.accept = "image/*";
-    tilesInput.multiple = true;
-    tilesInput.style.display = "none";
-    tilesInput.addEventListener("change", () => {
-      const files = Array.from(tilesInput.files ?? []);
+    const tilesInput = filePicker("image/*", (files) => {
       // A tile is named by its UDIM number; one image alone without a number is the skin.
       const tiles = files.map((file) => [tileOf(file.name) ?? (files.length === 1 ? 1001 : undefined), file] as const)
         .filter((entry): entry is readonly [number, File] => entry[0] !== undefined);
@@ -1192,7 +1180,7 @@ export class ControlPanel {
         textures: { ...h.textures, ...Object.fromEntries(tiles.map(([tile, file]) => [tile, URL.createObjectURL(file)])) },
         textureNames: { ...h.textureNames, ...Object.fromEntries(tiles.map(([tile, file]) => [tile, file.name])) },
       }, true);
-    });
+    }, true);
     const loaded = Object.keys(h.textures ?? {}).sort();
     const textures = [
       hint(loaded.length > 0
@@ -1264,14 +1252,7 @@ export class ControlPanel {
       env.source,
       (source) => set({ source })
     );
-    const input = document.createElement("input");
-    input.type = "file";
-    input.accept = ".hdr,.exr";
-    input.style.display = "none";
-    input.addEventListener("change", () => {
-      const file = input.files?.[0];
-      if (file) set({ source: URL.createObjectURL(file), name: file.name });
-    });
+    const input = filePicker(".hdr,.exr", ([file]) => set({ source: URL.createObjectURL(file), name: file.name }));
     const load = button(preset ? "Load .hdr / .exr…" : `Replace ${item.source}…`, () => input.click(), true);
     const rotation = slider("Rotation", 0, 360, 1, env.rotation, (v) => set({ rotation: v }), {
       format: (v) => `${Math.round(v)}°`,
@@ -1382,8 +1363,9 @@ export class ControlPanel {
 
     const at = document.createElement("span");
     at.className = "viewer-timeline-at";
+    let frames = item.frameCount;
     const paintAt = (frame: number) => {
-      at.textContent = `${frame + 1}/${item.frameCount}`;
+      at.textContent = `${frame + 1}/${frames}`;
     };
     paintAt(item.frame);
 
@@ -1393,7 +1375,9 @@ export class ControlPanel {
       paintAt(frame);
     });
     // Playback moves the same two controls, without rebuilding them.
-    this.playheads.set(item.id, (frame) => {
+    this.playheads.set(item.id, (frame, frameCount = frames) => {
+      frames = frameCount;
+      range.max = String(frames);
       range.value = String(frame + 1);
       paintAt(frame);
     });

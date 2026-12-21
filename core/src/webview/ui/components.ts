@@ -348,6 +348,21 @@ function hexToNum(s: string): number {
 }
 
 /** A full-width button; `quiet` drops the accent fill, for secondary actions. */
+/** A hidden file input: put it in the panel, open it with `click()` (from a button); `onFiles` gets
+ *  what was picked, if anything. */
+export function filePicker(accept: string, onFiles: (files: File[]) => void, multiple = false): HTMLInputElement {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = accept;
+  input.multiple = multiple;
+  input.style.display = "none";
+  input.addEventListener("change", () => {
+    const files = Array.from(input.files ?? []);
+    if (files.length > 0) onFiles(files);
+  });
+  return input;
+}
+
 export function button(label: string, onClick: () => void, quiet = false): HTMLButtonElement {
   const el = document.createElement("button");
   el.className = quiet ? "viewer-btn quiet" : "viewer-btn";

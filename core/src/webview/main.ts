@@ -88,7 +88,7 @@ viewer.onProgress = (id, label, update) => {
 
 // Playback moves a temporal item's playhead; the panel updates that one slider in
 // place (a re-render would rebuild it several times a second, losing any drag).
-viewer.onFrame = (id, frame) => panel.setPlayhead(id, frame);
+viewer.onFrame = (id, frame, frameCount) => panel.setPlayhead(id, frame, frameCount);
 viewer.onPhysics = (id, status) => panel.setPhysicsStatus(id, status);
 viewer.onFps = (fps) => panel.setFps(fps);
 
@@ -469,10 +469,12 @@ function updateStatus() {
  *  manifest does), they are held until it is in the scene. */
 const ITEM_MESSAGES = new Set<HostToWebview["type"]>([
   "setTransform", "setItemVisible", "setItemPanes", "setItemLabel", "setMaterial", "setHead", "setClip", "setAppearance", "selectItem", "setFrame",
-  "setPhysicsMode", "setPhysics", "physics", "resetView",
+  "setPhysicsMode", "setPhysics", "physics", "resetView", "setPlaying",
 ]);
 /** Those of them that need the item's content: a listed asset may still be loading its own. */
-const CONTENT_MESSAGES = new Set<HostToWebview["type"]>(["setPhysicsMode", "setPhysics", "physics", "resetView", "setHead", "setClip"]);
+const CONTENT_MESSAGES = new Set<HostToWebview["type"]>([
+  "setPhysicsMode", "setPhysics", "physics", "resetView", "setHead", "setClip", "setFrame", "setPlaying",
+]);
 
 /** The physics modes asked for so far, applied: building a large item's body takes a moment, and
  *  what acts on the body comes after it. */

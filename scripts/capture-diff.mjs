@@ -58,18 +58,6 @@ function sphereGeometry(latSegs = 20, lonSegs = 32, radius = 1) {
 
 // --- Pure-Node RGB PNG encoder (texture fixtures) -------------------------
 
-const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
-  let c = n;
-  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-  return c >>> 0;
-});
-
-function crc32(bytes) {
-  let c = 0xffffffff;
-  for (const b of bytes) c = CRC_TABLE[(c ^ b) & 0xff] ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
-}
-
 /** A PNG of `size` x `size` pixels, each `pixel(x, y)` = [r, g, b]. */
 function encodePng(size, pixel) {
   const raw = Buffer.alloc(size * (1 + 3 * size));
@@ -81,7 +69,7 @@ function encodePng(size, pixel) {
     const out = Buffer.alloc(8 + data.length + 4);
     out.writeUInt32BE(data.length, 0);
     body.copy(out, 4);
-    out.writeUInt32BE(crc32(body), 8 + data.length);
+    out.writeUInt32BE(zlib.crc32(body), 8 + data.length);
     return out;
   };
   const header = Buffer.alloc(13);
@@ -508,7 +496,7 @@ function buildScenes(baseUrl) {
         { type: "setView", position: [0.1, -0.3, -0.3], target: [0, -0.27, 0] },
         { type: "addAsset", id: "head", label: "gnm_head.npz", asset: { uri: `${baseUrl}/fixtures/gnm_head.npz`, name: "gnm_head.npz" } },
         { type: "setHead", id: "head", expressions: { smile_wide: 0.8 },
-          textures: Object.fromEntries([1001, 1002, 1003, 1004, 1005, 1006, 1007].map((t) => [t, `${baseUrl}/fixtures/head_${t}.png`])) },
+          textures: Object.fromEntries(Object.keys(makeHeadTiles()).map((t) => [t, `${baseUrl}/fixtures/head_${t}.png`])) },
       ],
     },
     // A glTF's animation on the item timeline: its second clip ("hop", 1 s up and back) at 0.5 s, its top.
@@ -927,6 +915,13 @@ const api3 = async (base, gpu, at) => {
 
   // A GNM Head (an .npz of GNM's): told apart from tracks by its arrays, stood up in the view.
   at("gnm head");
+  // Placed while it loads (a manifest's setTransform comes before it is in): its placement wins.
+  const placedHead = viewer.add({ url: base + "/fixtures/gnm_tiny.npz", id: "placed-head" });
+  viewer.setTransform("placed-head", [1, 0, 0, 2, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  await placedHead;
+  expect("a head placed while it loaded stays there", item(await viewer.getState(), "placed-head").matrix.map((v) => Math.round(v) + 0),
+    [1, 0, 0, 2, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  viewer.removeItem("placed-head");
   expect("a head", await viewer.add({ url: base + "/fixtures/gnm_tiny.npz", id: "head" }), "head");
   const head = item(await viewer.getState(), "head");
   expect("a mesh, turned upright", [head.type, head.matrix.slice(0, 11).map((v) => Math.round(v) + 0)],
@@ -997,6 +992,15 @@ const api3 = async (base, gpu, at) => {
   ], [true, [1, 20]]);
   viewer.configure({ interpolate: false, playbackFps: 10 });
   viewer.removeItem("anim");
+  // Asked of it while it loads, as a manifest replays it: held until its animations are in.
+  const animLoading = viewer.add({ url: base + "/fixtures/animated.gltf", id: "anim2" });
+  viewer.setFrame("anim2", 12);
+  viewer.setPlaying("anim2", true);
+  await animLoading;
+  const anim2 = item(await viewer.getState(), "anim2");
+  expect("frame and playback held while it loaded", [anim2.frame >= 12, anim2.playing], [true, true]);
+  expect("an animated mesh can take part in the physics", anim2.physics?.modes, ["off", "static", "dynamic"]);
+  viewer.removeItem("anim2");
 
   // A split view: an item may start in some panes; an environment there leaves the others theirs.
   at("split");

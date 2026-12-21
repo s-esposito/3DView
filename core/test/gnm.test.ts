@@ -219,6 +219,17 @@ test("an animation that does not fit the model is refused with a reason", async 
   assert.equal(one.identity!.length, 1); // one identity, held for every frame
 });
 
+test("a GNM model whose UDIM tiles cannot be told is drawn untextured, not refused", async () => {
+  const { GnmHead } = await import("../src/webview/gnm/head");
+  const arrays = await fixture("gnm_tiny.npz");
+  arrays.delete("vertex_groups");
+  const model = new GnmModel(arrays);
+  const head = new GnmHead(model, new GnmDecoder(await vendor("expression_decoder_model.npz")));
+  const geometry = head.mesh.geometry;
+  assert.equal(geometry.getAttribute("uv"), undefined);
+  assert.equal(geometry.getAttribute("position").count, model.vertexCount); // the indexed mesh itself
+});
+
 test("each triangle's UDIM tile is GNM's, and its texture coordinates land in that tile's cell", async () => {
   const { triangleTiles, atlasUvs, atlasCell, tileOf, ATLAS } = await import("../src/webview/gnm/udim");
   const model = new GnmModel(await fixture("gnm_tiny.npz"));

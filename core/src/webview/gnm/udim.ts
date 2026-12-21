@@ -2,9 +2,6 @@
 // coordinates in the unit square, each surface in a tile of its own — and the one atlas the tiles are
 // drawn into, so the head stays one mesh with one material. Pure.
 
-/** GNM's tiles: the skin, each eye's interior and exterior, the teeth and gums, the tongue. */
-export const UDIM_TILES = [1001, 1002, 1003, 1004, 1005, 1006, 1007] as const;
-
 /** Each tile's surface, as GNM's vertex_group_mask takes it: `[op][~]group`, op `|` (default) `&` `-`,
  *  applied in order. */
 const TILE_REGIONS: Record<number, string[]> = {
@@ -16,6 +13,9 @@ const TILE_REGIONS: Record<number, string[]> = {
   1006: ["upper_teeth_and_gums", "lower_teeth_and_gums"],
   1007: ["tongue"],
 };
+
+/** GNM's tiles: the skin, each eye's interior and exterior, the teeth and gums, the tongue. */
+export const UDIM_TILES = Object.keys(TILE_REGIONS).map(Number);
 
 /** GNM's threshold for a vertex being in a group. */
 const IN_GROUP = 1e-4;

@@ -869,7 +869,8 @@ async function loadNumpy(
     return { object, bounds, physics: new PhysicsRun(chunked.scene, chunks) };
   }
   if (isGnmModel(arrays)) {
-    const head = new GnmHead(new GnmModel(arrays), await expressionDecoder());
+    const decoder = expressionDecoder(); // read while the model is built
+    const head = new GnmHead(new GnmModel(arrays), await decoder);
     return { ...finalize(head.mesh), head };
   }
   if (isGnmAnimation(arrays)) {

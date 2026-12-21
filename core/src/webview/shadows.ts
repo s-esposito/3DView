@@ -232,6 +232,7 @@ export class LightShadows {
   private measure(root: THREE.Object3D): void {
     this.box.makeEmpty();
     this.reach.makeEmpty();
+    const skeletons = new Set<THREE.Skeleton>();
     root.traverseVisible((o) => {
       const mesh = o as THREE.Mesh;
       const materials = mesh.isMesh ? [mesh.material].flat() : [];
@@ -247,6 +248,13 @@ export class LightShadows {
       // The positions' version: a geometry rewritten in place (a GNM Head) changes nothing else.
       const shape = mesh.geometry.getAttribute("position") as THREE.BufferAttribute | undefined;
       this.note(mesh.id, mesh.geometry.id, shape?.version ?? 0, mesh.castShadow ? 1 : 0, ...mesh.matrixWorld.elements);
+      // An animated glTF moves through its bones and morph weights, not its geometry.
+      const skinned = mesh as THREE.SkinnedMesh;
+      if (skinned.isSkinnedMesh && !skeletons.has(skinned.skeleton)) {
+        skeletons.add(skinned.skeleton); // often shared by several meshes
+        for (const bone of skinned.skeleton.bones) this.note(bone.id, ...bone.matrixWorld.elements);
+      }
+      if (mesh.morphTargetInfluences) this.note(mesh.id, ...mesh.morphTargetInfluences);
       let box = mesh.userData.extent as THREE.Box3 | undefined; // splat ellipsoids bring their own
       if (!box) {
         if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
