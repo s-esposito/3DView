@@ -352,7 +352,10 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          `configure` message; Viewer.configure applies it, ViewerState.ui /
                          .interaction carry the chrome and what a person may do to the panel
     npz.ts               dependency-free NumPy reader: .npy headers + the ZIP subset
-                         np.savez writes (stored / raw-deflate via DecompressionStream)
+                         np.savez writes (stored / raw-deflate via DecompressionStream); unicode
+                         (`U<n>`) arrays as string[]; each array read once, into a
+                         buffer of its inflated size, and viewed in place (copied only
+                         when misaligned): a GNM head is 150 MB of float32
     cameraLayer.ts       per-camera frustums (fat lines: LineSegments2/Line2NodeMaterial,
                          screen-px linewidth via setLineWidth) + image planes;
                          hover/select; lazy textures (cap)

@@ -6,14 +6,18 @@
 // Deliberately strict: it reads C-order, little-endian arrays and throws a clear
 // error on anything else (Fortran order, big-endian, ZIP64 payloads) rather than
 // quietly returning wrong numbers.
+//
+// Each array is read once into a buffer of its own size and viewed in place, not
+// copied again: a model such as GNM's head is 150 MB of float32 once inflated.
 
 /** One decoded array: a typed view plus the shape/dtype it was stored with. */
 export interface NpyArray {
-  /** NumPy dtype without byte order — "f4", "f8", "i4", "i8", "u1", "b1". */
+  /** NumPy dtype without byte order — "f4", "f8", "i4", "i8", "u1", "b1", or "U<n>" (strings of at
+   *  most n characters). */
   dtype: string;
   shape: number[];
-  /** Row-major (C-order) elements. `b1` (bool) arrives as 0/1 bytes. */
-  data: Float32Array | Float64Array | Int32Array | BigInt64Array | Uint8Array;
+  /** Row-major (C-order) elements. `b1` (bool) arrives as 0/1 bytes; `U<n>` as strings. */
+  data: Float32Array | Float64Array | Int32Array | BigInt64Array | Uint8Array | string[];
 }
 
 /** Total element count of a shape (an empty shape is a 0-d array: one element). */
@@ -68,11 +72,16 @@ export function readNpy(bytes: Uint8Array): NpyArray {
   }
 
   const dtype = descr.replace(/^[<>|=]/, "");
-  // Copy the payload so the typed view is aligned to its element size: the member
-  // starts at an arbitrary offset inside the archive, and e.g. Float32Array cannot
-  // be constructed on an offset that isn't a multiple of 4.
-  const payload = bytes.slice(headerStart + headerLength);
+  // A view on the bytes, as NumPy pads its header to a multiple of 64; copied only when
+  // they do not start on an element boundary (a stored member at an odd offset in the
+  // archive), since e.g. a Float32Array cannot start on an offset that isn't a multiple of 4.
+  let payload = bytes.subarray(headerStart + headerLength);
+  if (payload.byteOffset % elementSize(dtype) !== 0) payload = payload.slice();
   return { dtype, shape, data: typedView(dtype, payload, numel(shape)) };
+}
+
+function elementSize(dtype: string): number {
+  return /^[fi]8$/.test(dtype) ? 8 : /^([fi]4|U\d+)$/.test(dtype) ? 4 : 1;
 }
 
 function typedView(dtype: string, payload: Uint8Array, count: number): NpyArray["data"] {
@@ -81,26 +90,44 @@ function typedView(dtype: string, payload: Uint8Array, count: number): NpyArray[
       throw new Error(`Truncated .npy data (${dtype}: want ${count * bytesPerElement} bytes)`);
     }
   };
+  const { buffer, byteOffset: at } = payload;
+  const chars = /^U(\d+)$/.exec(dtype);
+  if (chars) {
+    const n = Number(chars[1]);
+    need(4 * n);
+    return strings(new Uint32Array(buffer, at, count * n), n);
+  }
   switch (dtype) {
     case "f4":
       need(4);
-      return new Float32Array(payload.buffer, 0, count);
+      return new Float32Array(buffer, at, count);
     case "f8":
       need(8);
-      return new Float64Array(payload.buffer, 0, count);
+      return new Float64Array(buffer, at, count);
     case "i4":
       need(4);
-      return new Int32Array(payload.buffer, 0, count);
+      return new Int32Array(buffer, at, count);
     case "i8":
       need(8);
-      return new BigInt64Array(payload.buffer, 0, count);
+      return new BigInt64Array(buffer, at, count);
     case "b1":
     case "u1":
       need(1);
-      return new Uint8Array(payload.buffer, 0, count);
+      return new Uint8Array(buffer, at, count);
     default:
       throw new Error(`Unsupported .npy dtype "${dtype}"`);
   }
+}
+
+/** NumPy's fixed-width unicode: n UTF-32 code points per element, padded with zeros. */
+function strings(codes: Uint32Array, n: number): string[] {
+  const out: string[] = [];
+  for (let at = 0; at < codes.length; at += n) {
+    let end = at;
+    while (end < at + n && codes[end] !== 0) end++;
+    out.push(String.fromCodePoint(...codes.subarray(at, end)));
+  }
+  return out;
 }
 
 // --- ZIP (the subset np.savez writes) ---------------------------------------
@@ -109,6 +136,8 @@ interface ZipEntry {
   /** 0 = stored, 8 = deflate; anything else is rejected when read. */
   method: number;
   compressedSize: number;
+  /** Inflated size, when the central directory gives it (ZIP64 escapes it). */
+  size?: number;
   localHeaderOffset: number;
 }
 
@@ -140,6 +169,7 @@ function listZipEntries(bytes: Uint8Array): ZipEntry[] {
     const extraLength = view.getUint16(offset + 30, true);
     const commentLength = view.getUint16(offset + 32, true);
     const compressedSize = view.getUint32(offset + 20, true);
+    const size = view.getUint32(offset + 24, true);
     const localHeaderOffset = view.getUint32(offset + 42, true);
     if (compressedSize === ZIP64_SENTINEL || localHeaderOffset === ZIP64_SENTINEL) {
       throw new Error("ZIP64 .npz archives are not supported (member too large)");
@@ -148,6 +178,7 @@ function listZipEntries(bytes: Uint8Array): ZipEntry[] {
       name: latin1(bytes.subarray(offset + 46, offset + 46 + nameLength)),
       method: view.getUint16(offset + 10, true),
       compressedSize,
+      size: size === ZIP64_SENTINEL ? undefined : size,
       localHeaderOffset,
     });
     offset += 46 + nameLength + extraLength + commentLength;
@@ -181,17 +212,31 @@ async function inflateEntry(bytes: Uint8Array, entry: ZipEntry): Promise<Uint8Ar
   if (entry.method !== 8) {
     throw new Error(`Unsupported .npz compression (method ${entry.method}) for "${entry.name}"`);
   }
-  return inflateRaw(payload);
+  return inflateRaw(payload, entry.size);
 }
 
-/** np.savez_compressed writes raw deflate; the platform has an inflater built in. */
-async function inflateRaw(payload: Uint8Array): Promise<Uint8Array> {
+/** np.savez_compressed writes raw deflate; the platform has an inflater built in. With the
+ *  inflated size known, the pieces go straight into a buffer of that size. */
+async function inflateRaw(payload: Uint8Array, size?: number): Promise<Uint8Array> {
   const stream = new DecompressionStream("deflate-raw");
   const writer = stream.writable.getWriter();
   // Not awaited: the writer only drains as the reader below pulls.
-  void writer.write(payload.slice()).then(() => writer.close());
+  void writer.write(payload as Uint8Array<ArrayBuffer>).then(() => writer.close()); // read, not copied
 
   const reader = stream.readable.getReader();
+  if (size !== undefined) {
+    const out = new Uint8Array(size);
+    let at = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (at + value.length > size) throw new Error("Corrupt .npz: a member inflates past its size");
+      out.set(value, at);
+      at += value.length;
+    }
+    if (at !== size) throw new Error("Corrupt .npz: a member inflates short of its size");
+    return out;
+  }
   const chunks: Uint8Array[] = [];
   let total = 0;
   for (;;) {
