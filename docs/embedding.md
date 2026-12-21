@@ -121,7 +121,7 @@ Formats:
 
 | Kind | Extensions | Notes |
 |------|-----------|-------|
-| Mesh | `.glb` `.gltf` `.obj` `.ply` | glTF with its textures; a `.gltf`'s side files resolve next to it |
+| Mesh | `.glb` `.gltf` `.obj` `.ply` | glTF with its textures; a `.gltf`'s side files, and an `.obj`'s `.mtl` and textures, resolve next to it |
 | Point cloud | `.ply` | a `.ply` with points only |
 | 3D Gaussian splats | `.ply` `.splat` `.spz` `.ksplat` | a `.ply` with a 3DGS header |
 | Point tracks | `.npz` `.npy` | 3D tracks over time |

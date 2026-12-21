@@ -26,6 +26,7 @@ import { ASSET_EXTS, extOf } from "../shared/messages";
 import { sharedFolderName } from "../shared/naming";
 import { parseUriList, URI_LIST_MIME } from "../shared/uriList";
 import { resolveDroppedManifest } from "../shared/manifest";
+import { setSideFiles } from "./sideFiles";
 import { basename, groupColmapModels, isImagePath, type ColmapModelPaths } from "../colmap";
 
 // A dropped file with its path relative to the drop (folders recursed); the path's
@@ -276,13 +277,24 @@ function buildContent(files: DroppedFile[]): HostToWebview {
   // Every asset in the drop, not just the first: dropping a folder of per-frame
   // splats is how a temporal item is meant to arrive.
   const assets = files.filter((f) => ASSET_EXTS.includes(extOf(f.path)));
-  if (assets.length === 1) return buildAsset(assets[0].file);
+  // An .obj's .mtl and textures: dropped with it, they are found by name.
+  const sides = files.filter((f) => extOf(f.path) === "mtl" || isImagePath(f.path));
+  const sideUrls = new Map<string, string>();
+  const asset = (file: File) => {
+    const msg = buildAsset(file);
+    if (extOf(file.name) === "obj" && sides.length > 0) {
+      if (sideUrls.size === 0) sides.forEach((f) => sideUrls.set(basename(f.path), URL.createObjectURL(f.file)));
+      setSideFiles(msg.asset.uri, sideUrls);
+    }
+    return msg;
+  };
+  if (assets.length === 1) return asset(assets[0].file);
   if (assets.length > 1) {
     return {
       type: "addGroup",
       id: nextId("group"),
       label: sharedFolderName(assets.map((a) => a.path)) ?? "Dropped files",
-      members: assets.map((a) => buildAsset(a.file)),
+      members: assets.map((a) => asset(a.file)),
     };
   }
   throw new Error(

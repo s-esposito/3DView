@@ -116,6 +116,8 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          formatBytes, yieldToPaint; node-tested
     colmapLoader.ts      loadColmapFromUrls(): fetch model files (streaming combined byte
                          progress) → pure parsers → ModelData
+    sideFiles.ts         the files dropped beside an .obj (its .mtl, textures), by name: a
+                         blob: URL has no folder for the loader to look in
     dropZone.ts          drag-and-drop intake (all hosts): dropped files/folders → blob:
                          URLs → host-shaped loadColmap/addAsset (or a dropped `scene.json`
                          manifest resolved against sibling dropped files/remote URLs),
@@ -133,6 +135,9 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          A .ply is one of three things, told apart by what is in it:
                          `f_dc_0`/`packed_position` in the header → splat, faces →
                          mesh, neither → point cloud (see the palette invariant).
+                         An .obj takes its `mtllib`'s materials and textures (next to
+                         it, or dropped with it: sideFiles.ts), loaded before it counts
+                         as loaded; without the .mtl it is plain grey.
                          Each mesh keeps its loaded (lit PBR, incl. GLB textures)
                          material + a derived unlit-albedo twin; "Shaded" swaps
                          between them (unlit is the default), "Wireframe" sets both
@@ -382,7 +387,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          sss decode), lights.test.ts (light param merge + defaults),
                          tracks.test.ts (NumPy reader + track polylines),
                          split.test.ts, naming.test.ts, uriList.test.ts, temporal.test.ts,
-                         cameraPath.test.ts, shadows.test.ts, primitives.test.ts, config.test.ts, embed.test.ts,
+                         cameraPath.test.ts, sideFiles.test.ts, shadows.test.ts, primitives.test.ts, config.test.ts, embed.test.ts,
                          embeddingDocs.test.ts, apiCoverage.test.ts (everything the panel and the keys
                          call on the Viewer has an API counterpart, or a reason), physics.test.ts, voxelize.test.ts,
                          rigid.test.ts, chunkedObject.test.ts
