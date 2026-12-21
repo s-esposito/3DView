@@ -54,6 +54,8 @@ import {
   type ProgressCallback,
 } from "./loadingTracker";
 import { buildChunkedObject, decodeChunkedObject, isChunkedObject } from "./physics/chunkedObject";
+import { GnmModel, isGnmModel } from "./gnm/model";
+import { GnmHead } from "./gnm/head";
 import { PhysicsRun } from "./physics/run";
 import type { CollisionGeometry } from "./physics/rigidObject";
 import { PointCloud } from "./builders";
@@ -90,6 +92,7 @@ export class AssetLayer implements FrameSource {
    *  `cloud`/`tracks` rather than read back off the built object, so the answer does
    *  not depend on the scene graph's shape or on the current 3DGS render mode. */
   private isCloud = false;
+  private gnmHead?: GnmHead;
   /** A chunked object's physics (physics/run.ts). */
   private physicsRun?: PhysicsRun;
   /** A primitive's mesh and material (primitives.ts). */
@@ -212,6 +215,11 @@ export class AssetLayer implements FrameSource {
     this.attachCurrent(primitive.mesh);
     this.box = buildBox(this.currentBounds);
     this.object.add(this.box);
+  }
+
+  /** The GNM Head it holds, once loaded; undefined for every other asset. */
+  get head(): GnmHead | undefined {
+    return this.gnmHead;
   }
 
   /** True once loaded, if this asset is a chunked object: splats, always drawn as such. */
@@ -353,7 +361,7 @@ export class AssetLayer implements FrameSource {
     opts: AssetOptions,
     onProgress?: Progress
   ): Promise<void> {
-    const { object, bounds, cloud, tracks, isCloud, physics } = await loadAsset(
+    const { object, bounds, cloud, tracks, isCloud, physics, head } = await loadAsset(
       uri,
       name,
       opts,
@@ -364,6 +372,7 @@ export class AssetLayer implements FrameSource {
     this.tracks = tracks;
     this.isCloud = isCloud ?? false;
     this.physicsRun = physics;
+    this.gnmHead = head;
     this.opts = { ...opts };
     this.currentBounds = bounds;
     this.attachCurrent(object);
@@ -469,6 +478,7 @@ export class AssetLayer implements FrameSource {
     this.physicsRun = undefined;
     this.frameBuffer = undefined;
     this.tracks = undefined;
+    this.gnmHead = undefined; // its model: ~150 MB
   }
 
   /** Add a freshly built object as the layer's content, in the state last set. */
@@ -562,6 +572,8 @@ interface LoadedAsset {
   isCloud?: boolean;
   /** Set only for a chunked object (an .npz from export_chunks.py): its physics. */
   physics?: PhysicsRun;
+  /** Set only for a GNM Head (an .npz of GNM's): the model behind its mesh. */
+  head?: GnmHead;
 }
 
 /** Reports structured loading progress (phase + optional 0..1 fraction + byte detail). */
@@ -776,6 +788,10 @@ async function loadNumpy(
     const chunked = decodeChunkedObject(arrays);
     const { object, bounds, chunks } = buildChunkedObject(chunked);
     return { object, bounds, physics: new PhysicsRun(chunked.scene, chunks) };
+  }
+  if (isGnmModel(arrays)) {
+    const head = new GnmHead(new GnmModel(arrays));
+    return { ...finalize(head.mesh), head };
   }
   const set = decodeTracks(arrays);
   return { object: buildTrackLines(set, density, smoothing), bounds: set.bounds, tracks: set };

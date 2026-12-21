@@ -947,6 +947,11 @@ export class Viewer {
             void this.physics.play();
           }
         }
+        if (layer.head) {
+          // Stood up in the view: GNM's +y is up, the data frame's is down while Upright is on.
+          layer.object.rotation.set(this.orientation === "upright" ? Math.PI : 0, 0, 0);
+          layer.object.updateMatrix();
+        }
         // The scene state may have changed while this was loading; a no-op otherwise.
         this.syncLayerState(layer, id);
         this.syncSplats(); // this asset may be the scene's first splat

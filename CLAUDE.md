@@ -356,6 +356,11 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                            code does (bind pose + pose correctives + linear blend skinning;
                            world-aligned, no deformation rig); coefficients applied one basis
                            row each, summed from scratch every 1000 updates. Pure
+      head.ts              GnmHead: a GnmModel as one three.js mesh (grey, lit), its positions,
+                           normals and bounds rewritten in place by update(). An .npz holding
+                           GNM's arrays loads as one (assetLayer loadNumpy, before tracks), and
+                           the Viewer stands it up when it loads (GNM is +y up), as an item
+                           transform, so a host's own setTransform replaces it. Type "mesh"
       decoder.ts           GnmDecoder: GNM's semantic expression sampler (20 named classes +
                            a 64-number latent → 383 coefficients), vendor/gnm. Pure
     npz.ts               dependency-free NumPy reader: .npy headers + the ZIP subset
@@ -966,9 +971,11 @@ Step-by-step playbook for cutting a release `vX.Y.Z` from `dev` to `main`.
 1. **Pre-flight on `dev`** — ensure working tree is clean and all checks pass:
    ```bash
    npm run lint && npm run check && npm run build && npm test
-   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,spot-shadows,environment,environment-hdr,split,primitives,shadow-catcher --max-diff 1
+   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,spot-shadows,environment,environment-hdr,split,primitives,shadow-catcher,gnm-head --max-diff 1
    node scripts/capture-diff.mjs verify-embed
    ```
+   (`gnm-head` needs `GNM_HEAD=<path to GNM's gnm_head.npz>`, 53 MB, from huggingface.co/google/gnm-v3
+   `v3_0/`; without it the scene says SKIP.)
    (For a **major** bump, also freeze the outgoing major in `.github/workflows/deploy-demo.yml`'s `MAJORS` table and bump `API_VERSION` in `core/src/shared/messages.ts` if breaking.)
 
 2. **Bump version to `X.Y.Z`** across all 8 version files (watch out for Kotlin's `version "2.0.21"` in `jetbrains/build.gradle.kts` — only change top-level `version = "..."`):

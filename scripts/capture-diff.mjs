@@ -225,6 +225,9 @@ function buildFixtures() {
     ["/fixtures/metal-sphere.gltf", { body: makeSphereGltf({ color: [0.9, 0.9, 0.9, 1], metallic: 1, roughness: 0.1 }), type: "model/gltf+json" }],
     ["/fixtures/env.hdr", { body: environmentHdr(), type: "application/octet-stream" }],
     ["/fixtures/plain.ply", { body: makeSplatPly({ material: false }), type: "application/octet-stream" }],
+    // A few faces of GNM's head model (core/test/fixtures/gnm): enough to load one, too small to look at.
+    ["/fixtures/gnm_tiny.npz", { body: fs.readFileSync(path.join(ROOT, "core/test/fixtures/gnm/gnm_tiny.npz")), type: "application/octet-stream" }],
+    ...(process.env.GNM_HEAD ? [["/fixtures/gnm_head.npz", { body: fs.readFileSync(process.env.GNM_HEAD), type: "application/octet-stream" }]] : []),
     ["/fixtures/material.ply", { body: makeSplatPly({ material: true }), type: "application/octet-stream" }],
     ["/fixtures/scene.json", {
       body: Buffer.from(JSON.stringify({
@@ -405,6 +408,19 @@ function buildScenes(baseUrl) {
         { type: "setTransform", id: "catcher", matrix: [12,0,0,0, 0,1,0,1, 0,0,12,0, 0,0,0,1] },
         // Under the catcher: hidden by it, as by a floor.
         { type: "setTransform", id: "under", matrix: [0.5,0,0,0, 0,0.5,0,1.5, 0,0,0.5,0, 0,0,0,1] },
+      ],
+    },
+    // A GNM Head (GNM's 53 MB gnm_head.npz, too big for the repo: GNM_HEAD=<path> to it, else skipped):
+    // stood up, shaded, under a sun, with a floor added while it loads (placed under it once it is in).
+    "gnm-head": {
+      needs: "GNM_HEAD",
+      waitIds: ["head", "floor", "sun-1"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG, show: { ...BASE_CONFIG.show, studio: false }, ambient: 0.5 },
+        { type: "setView", position: [0.2, -0.3, -0.55], target: [0, -0.22, 0] },
+        { type: "addLight", id: "sun-1", label: "Sun", kind: "directional", position: [0, 0, 0], rotation: [-55, -35, 0], color: "#fff2d6", intensity: 1.2, castShadow: true },
+        { type: "addAsset", id: "head", label: "gnm_head.npz", asset: { uri: `${baseUrl}/fixtures/gnm_head.npz`, name: "gnm_head.npz" } },
+        { type: "addPrimitive", id: "floor", shape: "plane", color: "#7d8690" },
       ],
     },
     // The environment map, set through `configure`: reflections on a metal mesh and splats, and the skybox.
@@ -796,6 +812,14 @@ const api3 = async (base, gpu, at) => {
   expect("saved", saved, ["floor", "cone"]);
   viewer.removeItem("floor");
   viewer.removeItem("cone");
+
+  // A GNM Head (an .npz of GNM's): told apart from tracks by its arrays, stood up in the view.
+  at("gnm head");
+  expect("a head", await viewer.add({ url: base + "/fixtures/gnm_tiny.npz", id: "head" }), "head");
+  const head = item(await viewer.getState(), "head");
+  expect("a mesh, turned upright", [head.type, head.matrix.slice(0, 11).map((v) => Math.round(v) + 0)],
+    ["mesh", [1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -1]]);
+  viewer.removeItem("head");
 
   // A split view: an item may start in some panes; an environment there leaves the others theirs.
   at("split");
@@ -1261,6 +1285,10 @@ async function main() {
     for (const name of names) {
       const scene = allScenes[name];
       if (!scene) throw new Error(`Unknown scene: ${name}`);
+      if (scene.needs && !process.env[scene.needs]) {
+        console.log(`SKIP ${name}: set ${scene.needs} (see the scene's comment)`);
+        continue;
+      }
       chrome.consoleErrors.length = 0;
 
       const expr = `window.runScene(${JSON.stringify(embedSrc)}, ${JSON.stringify(scene.messages)}, ${JSON.stringify(scene.waitIds)})`;

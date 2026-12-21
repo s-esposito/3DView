@@ -79,3 +79,19 @@ test("GNM's expression decoder matches its NumPy implementation", async () => {
   const error = maxError(out, f32(ref, "decoder_expression"));
   assert.ok(error < 1e-5, `max |error| ${error}`);
 });
+
+test("a GNM Head's mesh is the model's vertices, and follows it", async () => {
+  const { GnmHead } = await import("../src/webview/gnm/head");
+  const model = new GnmModel(await fixture("gnm_tiny.npz"));
+  const head = new GnmHead(model);
+  const geometry = head.mesh.geometry;
+  const positions = () => geometry.getAttribute("position").array as Float32Array;
+  assert.ok(maxError(positions(), model.vertices()) === 0);
+  assert.equal(geometry.getIndex()!.count, model.triangles.length);
+  assert.equal(geometry.getAttribute("normal").count, model.vertexCount);
+  const before = geometry.boundingBox!.clone();
+  model.setPose([0, 0, 0, 0.5, 0, 0], [0, 0.1, 0]); // nod the head, lift it all 10 cm
+  head.update();
+  assert.ok(maxError(positions(), model.vertices()) === 0);
+  assert.ok(Math.abs(geometry.boundingBox!.min.y - before.min.y - 0.1) < 0.05); // the bounds follow
+});
