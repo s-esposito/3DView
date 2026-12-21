@@ -2923,6 +2923,7 @@ export class Viewer {
     if (!current) return; // removed, or another one asked for since
     if (held.frame !== undefined) this.setItemFrame(id, held.frame);
     if (held.playing !== undefined) this.setItemPlaying(id, held.playing);
+    if (held.frame !== undefined || held.playing !== undefined) this.onChange?.(); // its row's playhead and button
   }
 
   /** Read a head's texture tiles into its atlas (or take them away: null), as loadAnimation does a clip. */
