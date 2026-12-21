@@ -102,6 +102,8 @@ const softCubeFilter = Fn(({ depthTexture, bd3D, dp, shadow }: any) => {
 /** What lights shade: meshes and splat ellipsoids; helpers, light markers, frustums and unlit twins
  *  have other materials. */
 const isLit = (m: THREE.Material) => "isMeshStandardMaterial" in m;
+/** A shadows-only primitive (primitives.ts): it receives, and casts nothing. */
+const isCatcher = (m: THREE.Material) => "isShadowNodeMaterial" in m;
 const isSeeThrough = (m: THREE.Material) => m.transparent || ((m as THREE.MeshPhysicalMaterial).transmission ?? 0) > 0;
 
 export class LightShadows {
@@ -220,16 +222,22 @@ export class LightShadows {
     }
   }
 
-  /** The sphere the maps cover: every visible lit mesh, and the bulk of every splat object. */
+  /** The sphere the maps cover: every visible lit mesh and shadow catcher (a shadow beyond the
+   *  sphere would be cut off), and the bulk of every splat object. */
   private measure(root: THREE.Object3D): void {
     this.box.makeEmpty();
     root.traverseVisible((o) => {
       const mesh = o as THREE.Mesh;
-      if (!mesh.isMesh || ![mesh.material].flat().some(isLit)) {
+      const materials = mesh.isMesh ? [mesh.material].flat() : [];
+      if (materials.some(isCatcher)) {
+        mesh.castShadow = false;
+        mesh.receiveShadow = true;
+      } else if (materials.some(isLit)) {
+        mesh.castShadow = !materials.some(isSeeThrough); // a map knows no half shadow
+        mesh.receiveShadow = true;
+      } else {
         return;
       }
-      mesh.castShadow = ![mesh.material].flat().some(isSeeThrough); // a map knows no half shadow
-      mesh.receiveShadow = true;
       this.note(mesh.id, mesh.geometry.id, mesh.castShadow ? 1 : 0, ...mesh.matrixWorld.elements);
       let box = mesh.userData.extent as THREE.Box3 | undefined; // splat ellipsoids bring their own
       if (!box) {

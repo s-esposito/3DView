@@ -56,6 +56,7 @@ import { PhysicsRun } from "./physics/run";
 import type { CollisionGeometry } from "./physics/rigidObject";
 import { PointCloud } from "./builders";
 import { DEFAULT_ASSET_OPTIONS } from "./sceneLayer";
+import type { Primitive } from "./primitives";
 import type { AssetOptions, FrameSource } from "./sceneLayer";
 
 /** A single loaded asset — mesh, point cloud, 3DGS splat or point tracks — as a scene layer. */
@@ -89,6 +90,8 @@ export class AssetLayer implements FrameSource {
   private isCloud = false;
   /** A chunked object's physics (physics/run.ts). */
   private physicsRun?: PhysicsRun;
+  /** A primitive's mesh and material (primitives.ts). */
+  private shape?: Primitive;
   /** The asset options this layer's content was last built/updated for. */
   private opts: AssetOptions = DEFAULT_ASSET_OPTIONS;
   // Mirrors of the scene-wide shading state, so a rebuilt splat object comes back
@@ -137,6 +140,7 @@ export class AssetLayer implements FrameSource {
       eachMaterial(pair.lit, apply);
       eachMaterial(pair.unlit, apply);
     }
+    this.shape?.show(this.shaded, on);
   }
 
   setShaded(on: boolean): void {
@@ -146,6 +150,7 @@ export class AssetLayer implements FrameSource {
     for (const pair of this.shadingPairs) {
       pair.mesh.material = on ? pair.lit : pair.unlit;
     }
+    this.shape?.show(on, this.wireframe);
   }
 
   /** True once loaded, if this asset is a 3DGS cloud (so the render mode applies). */
@@ -188,6 +193,23 @@ export class AssetLayer implements FrameSource {
     if (this.cloud) return "splats";
     if (this.isCloud) return "points";
     return this.trackSteps > 0 ? "tracks" : "mesh";
+  }
+
+  /** The primitive it holds (addPrimitive); undefined for a file's content. */
+  get primitive(): Primitive | undefined {
+    return this.shape;
+  }
+
+  /** Take in a primitive: no file, so in at once. Its materials are its own (no shading pairs). */
+  adoptPrimitive(primitive: Primitive): void {
+    this.shape = primitive;
+    const { geometry } = primitive.mesh;
+    geometry.computeBoundingBox();
+    const { min, max } = geometry.boundingBox!;
+    this.currentBounds = { min: min.toArray(), max: max.toArray() };
+    this.attachCurrent(primitive.mesh);
+    this.box = buildBox(this.currentBounds);
+    this.object.add(this.box);
   }
 
   /** True once loaded, if this asset is a chunked object: splats, always drawn as such. */
@@ -359,6 +381,7 @@ export class AssetLayer implements FrameSource {
     if (this.cloud) return this.cloud.count;
     let n = 0;
     this.current?.traverse((o) => {
+      if (o.userData.overlay) return; // a primitive's catcher: its geometry is the mesh's
       const g = o instanceof PointCloud ? o.points : o instanceof THREE.Mesh || o instanceof THREE.Points ? o.geometry : undefined;
       if (g) n += g.getAttribute("position").count;
     });
@@ -398,6 +421,7 @@ export class AssetLayer implements FrameSource {
     }
     const meshes: THREE.Mesh[] = [], clouds: THREE.BufferGeometry[] = [], cloudOwners: THREE.Object3D[] = [];
     current.traverse((o) => {
+      if (o.userData.overlay) return; // a primitive's catcher: its geometry is the mesh's
       if (o instanceof THREE.Mesh) meshes.push(o);
       else if (o instanceof THREE.Points || o instanceof PointCloud) {
         clouds.push(o instanceof PointCloud ? o.points : o.geometry);
@@ -448,7 +472,7 @@ export class AssetLayer implements FrameSource {
   /** Add a freshly built object as the layer's content, in the state last set. */
   private attachCurrent(object: THREE.Object3D): void {
     this.current = object;
-    this.shadingPairs = collectShadingPairs(object);
+    this.shadingPairs = this.shape ? [] : collectShadingPairs(object);
     (this.holder ?? this.object).add(object);
     this.setWireframe(this.wireframe);
     this.setShaded(this.shaded);
@@ -472,6 +496,7 @@ export class AssetLayer implements FrameSource {
       pair.mesh.material = pair.lit;
     }
     this.shadingPairs = [];
+    this.shape?.dispose(); // its materials not in use too
     disposeObject(this.current);
     this.current = undefined;
   }

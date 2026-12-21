@@ -73,7 +73,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          opensArchives: whether the "+" menu offers "COLMAP (zip)" —
                          the "archive" AddKind — only the demo sets it;
                          syncsLights: whether the host persists lights (and a preset
-                         environment, the split and the items' panes) across panel recreates via `syncLights`
+                         environment, the primitives, the split and the items' panes) across panel recreates via `syncLights`
                          messages — VS Code sets it)
     naming.ts            compareNatural + sharedFolderName: how items opened together
                          are ordered and named, shared by the hosts and the webview
@@ -242,6 +242,13 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          panes would share the first one's: point and sun as `colorNode`, the
                          spot through a node class of its own (`registerLightNodes`), since a
                          SpotLight's `colorNode` is a projected texture
+    primitives.ts        Primitive: a plane / box / sphere / cylinder / cone (addPrimitive), one unit,
+                         sized by the item's scale, held by an AssetLayer (adoptPrimitive: no file, no
+                         shading pairs; its own lit / unlit materials follow Shaded and Wireframe).
+                         "Shadows only": a depth-only material (hides what is behind, like a floor)
+                         plus a child catcher (ShadowNodeMaterial, receives, casts nothing, shown only
+                         while shaded; userData.overlay keeps it out of collision geometry), which
+                         shadows.ts `measure` takes into the maps' sphere. A plane faces -y (up)
     history.ts           HistoryStack: bounded undo/redo stack (Ctrl+Z / Ctrl+Shift+Z) for
                          reversible scene edits (transforms, lights, materials, visibility,
                          renames) with time-windowed key coalescing; stores value snapshots only
@@ -373,7 +380,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          sss decode), lights.test.ts (light param merge + defaults),
                          tracks.test.ts (NumPy reader + track polylines),
                          split.test.ts, naming.test.ts, uriList.test.ts, temporal.test.ts,
-                         cameraPath.test.ts, shadows.test.ts, config.test.ts, embed.test.ts,
+                         cameraPath.test.ts, shadows.test.ts, primitives.test.ts, config.test.ts, embed.test.ts,
                          embeddingDocs.test.ts, apiCoverage.test.ts (everything the panel and the keys
                          call on the Viewer has an API counterpart, or a reason), physics.test.ts, voxelize.test.ts,
                          rigid.test.ts, chunkedObject.test.ts
@@ -431,7 +438,7 @@ Node `require`. Don't leak host code into core to "make it work" — adapt at th
 tracks) under a single
 `root` group; helpers (grid/axes) and fit-to-view union over all layers. The UI
 (`webview/ui/`) talks to the scene ONLY through the Viewer API (`addReconstruction`,
-`addAsset`, `removeItem`,
+`addAsset`, `addPrimitive`, `removeItem`,
 `renameItem`, `setItemVisible`, `setSplit`/`setItemPanes`, `setItemTransform`/`resetItemTransform`, `setItemMatrix`,
 `setGlobal`/`toggleGlobal`, `setAppearance`, `setSplatMode`/`toggleSplatMode`, `setFov`/`setRoll`/`resetCamera`,
 `setOrientation`, `setTheme`, `resetView`, `setHomeView`, `exitPov`, `saveViewpoint`, `renderCameraPath`/`cancelVideo`, `setAdaptivePointSize`, `getState`,
@@ -939,7 +946,7 @@ Step-by-step playbook for cutting a release `vX.Y.Z` from `dev` to `main`.
 1. **Pre-flight on `dev`** — ensure working tree is clean and all checks pass:
    ```bash
    npm run lint && npm run check && npm run build && npm test
-   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,spot-shadows,environment,environment-hdr,split --max-diff 1
+   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,spot-shadows,environment,environment-hdr,split,primitives,shadow-catcher --max-diff 1
    node scripts/capture-diff.mjs verify-embed
    ```
    (For a **major** bump, also freeze the outgoing major in `.github/workflows/deploy-demo.yml`'s `MAJORS` table and bump `API_VERSION` in `core/src/shared/messages.ts` if breaking.)

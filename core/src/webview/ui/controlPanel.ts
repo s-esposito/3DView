@@ -6,13 +6,14 @@
 // the Viewer: they read `getState()` to render and call Viewer setters on interaction; the
 // Viewer owns all state.
 import type { Viewer, ViewerState, SceneItem, ShownAppearance, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
-import type { AppearanceParams, EnvironmentParams, EnvironmentPreset, LightKind, LightParams, PanelName, PlaybackMode, SplitMode, ToneMappingMode } from "../../shared/messages";
-import { ENVIRONMENT_PRESETS, isEnvironmentPreset, MAX_PANES } from "../../shared/messages";
+import type { AppearanceParams, EnvironmentParams, EnvironmentPreset, LightKind, LightParams, MaterialParams, PanelName, PlaybackMode, SplitMode, ToneMappingMode } from "../../shared/messages";
+import { ENVIRONMENT_PRESETS, isEnvironmentPreset, MAX_PANES, PRIMITIVE_SHAPES } from "../../shared/messages";
 import { linesByAxis, splitLines } from "../split";
 import { VIDEO_DEFAULTS } from "../../shared/configDefaults";
 import { hexColor } from "../config";
 import { PRESET_NAMES, type EnvironmentSettings } from "../environmentLayer";
 import { DEFAULT_LIGHT, type LightSettings } from "../lightLayer";
+import { DEFAULT_PRIMITIVE_MATERIAL, shapeName, type PrimitiveMaterial } from "../primitives";
 import { DEFAULT_AMBIENT, TONE_MAPPING_MODES } from "../lighting";
 import type { PhysicsPreset } from "../physics/run";
 import { EARTH_GRAVITY } from "../physics/sim";
@@ -876,7 +877,12 @@ export class ControlPanel {
       // Every asset in a folder, as one temporal item — a per-frame capture, and the
       // way in where a host's file dialog can't select several files at once.
       { label: "Asset folder", onClick: () => this.viewer.requestAdd("assetFolder") },
-      // Needs no file: scene lights for meshes, ellipsoids, and relit/material splats.
+      // Need no file: shapes (one unit, sized by the item's scale), and scene lights for meshes,
+      // ellipsoids, and relit/material splats.
+      ...PRIMITIVE_SHAPES.map((shape) => ({
+        label: shapeName(shape),
+        onClick: () => this.viewer.addPrimitive({ shape, select: true }),
+      })),
       { label: "Point light", onClick: () => this.viewer.addLight({ kind: "point", select: true }) },
       { label: "Sun light", onClick: () => this.viewer.addLight({ kind: "directional", select: true }) },
       { label: "Spot light", onClick: () => this.viewer.addLight({ kind: "spot", select: true }) },
@@ -1057,10 +1063,36 @@ export class ControlPanel {
       }
       wrap.append(section("Material", matRows));
     }
+    if (item.primitive && s.interaction.edit) {
+      wrap.append(this.buildPrimitiveSection(item.id, item.primitive, s.shaded));
+    }
     if (item.physics && s.interaction.physics) {
       wrap.append(this.buildPhysicsSection(item, s.physics?.objects.find((o) => o.id === item.id)));
     }
     return wrap;
+  }
+
+  /** A primitive's material (Viewer.setMaterial). Shadows only, it is its shadows' strength alone. */
+  private buildPrimitiveSection(id: string, m: PrimitiveMaterial, shaded: boolean): HTMLElement {
+    const set = (params: MaterialParams) => this.viewer.setMaterial(id, params);
+    const rows: HTMLElement[] = [
+      checkbox("Shadows only", m.shadowOnly, (shadowOnly) => set({ shadowOnly }),
+        "Draw only the shadows cast onto it (a shadow catcher); it still hides what is behind it, as a floor would."),
+    ];
+    if (m.shadowOnly) {
+      rows.push(slider("Shadow strength", 0, 1, 0.01, m.shadowStrength, (shadowStrength) => set({ shadowStrength }),
+        { reset: DEFAULT_PRIMITIVE_MATERIAL.shadowStrength }));
+    } else {
+      rows.push(
+        colorRow("Color", m.color, (c) => set({ color: hexColor(c) })),
+        slider("Roughness", 0, 1, 0.01, m.roughness, (roughness) => set({ roughness }),
+          { reset: DEFAULT_PRIMITIVE_MATERIAL.roughness }),
+        slider("Metalness", 0, 1, 0.01, m.metalness, (metalness) => set({ metalness }),
+          { reset: DEFAULT_PRIMITIVE_MATERIAL.metalness }),
+      );
+    }
+    if (!shaded) rows.push(hint(UNSHADED_HINT));
+    return section("Material", rows);
   }
 
   /** How the item is drawn: its points, its camera frustums, its tracks (Viewer.setAppearance). */
@@ -1572,6 +1604,10 @@ const ITEM_TYPE_LABELS: Record<ItemType, string> = {
 
 /** What a Scene item is, for the Inspector: its type and, where known, its size. */
 function itemDescription(item: SceneItem): string {
+  if (item.primitive) {
+    const { shape, shadowOnly } = item.primitive;
+    return `${shapeName(shape)}${shadowOnly ? " · Shadows only" : ""}`;
+  }
   if (item.light) {
     return { point: "Point light", directional: "Sun light (directional)", spot: "Spot light" }[item.light.kind ?? "point"];
   }

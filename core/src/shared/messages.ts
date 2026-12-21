@@ -368,8 +368,11 @@ export interface ItemState {
   };
   /** An environment item's parameters; undefined for anything else. `visible` says whether it is the one in use. */
   environment?: { source: string; name?: string; rotation: number };
-  /** A lit or relit splat item's material parameters (`wrap`, optional `relight`); undefined for anything else. */
-  material?: { wrap: number; relight?: boolean };
+  /** A primitive's shape (API 7); undefined for anything else. */
+  primitive?: { shape: PrimitiveShape };
+  /** A lit or relit splat item's material parameters (`wrap`, optional `relight`), or a primitive's
+   *  (`color` as "#rrggbb", the others left out at their default); undefined for anything else. */
+  material?: MaterialParams;
   /** How it is drawn (setAppearance), the fields that apply to it; undefined when none does. */
   appearance?: AppearanceParams;
 }
@@ -389,7 +392,7 @@ export interface ViewerSnapshot {
 
 /** The embedding API's version, in `ready`: raised whenever a message, event or field is added
  *  (additions only; an embedder feature-detects with it). */
-export const API_VERSION = 6;
+export const API_VERSION = 7;
 
 /** Remove an item from the scene, or one still loading (it never appears); answered by `removed`. */
 export interface RemoveItemMsg {
@@ -472,7 +475,8 @@ export type AddEnvironmentMsg = { type: "addEnvironment"; id: string; label?: st
 /** Change an environment item: the fields given merge in. */
 export type SetEnvironmentMsg = { type: "setEnvironment"; id: string } & EnvironmentParams;
 
-/** Per-asset material controls for a material splat or a plain 3DGS item. */
+/** An item's material: `wrap` and `relight` for a material splat or a plain 3DGS item, the rest for
+ *  a primitive (API 7). Each field applies to the items it names, and is ignored on the others. */
 export interface MaterialParams {
   /** How far diffuse light wraps past the shadow line, softening it as in a translucent
    *  material (0: none; about 0.4 for marble, wax or skin). */
@@ -480,7 +484,33 @@ export interface MaterialParams {
   /** Opt-in relighting for a plain 3DGS item using each Gaussian's thinnest axis as its normal
    *  (roughness 1, file colour as albedo). Ignored on native material PLYs (always lit). */
   relight?: boolean;
+  /** A primitive's colour, any CSS colour (default "#cccccc"). */
+  color?: string;
+  /** A primitive's roughness, 0 (mirror) to 1 (matte); default 0.5. */
+  roughness?: number;
+  /** A primitive's metalness, 0 to 1; default 0. */
+  metalness?: number;
+  /** Draw a primitive as a shadow catcher: nothing but the shadows cast onto it, while it still hides
+   *  what is behind it, as a floor would. Its colour, roughness and metalness wait meanwhile. */
+  shadowOnly?: boolean;
+  /** How dark a shadow catcher's shadows are: their opacity, 0 to 1 (default 0.5). */
+  shadowStrength?: number;
 }
+
+/** The shapes `addPrimitive` makes. */
+export type PrimitiveShape = "plane" | "box" | "sphere" | "cylinder" | "cone";
+export const PRIMITIVE_SHAPES: readonly PrimitiveShape[] = ["plane", "box", "sphere", "cylinder", "cone"];
+
+/** Add a geometric primitive (API 7), one unit in size: sized, placed and turned by `setTransform`. The
+ *  shape is fixed; its material fields (MaterialParams) as `setMaterial` takes them. Placed, until a
+ *  `setTransform` says otherwise: a plane under the scene, as wide as it; another shape standing on that
+ *  plane at the scene's centre, a quarter of its radius in size; in an empty scene, at the origin. */
+export type AddPrimitiveMsg = {
+  type: "addPrimitive";
+  id: string;
+  label?: string;
+  shape: PrimitiveShape;
+} & Omit<MaterialParams, "wrap" | "relight"> & AddOptions;
 
 /** How one item is drawn. Each field applies to the items that have such content, and is ignored
  *  on the others. */
@@ -682,6 +712,7 @@ export type HostToWebview =
   | SetItemLabelMsg
   | AddLightMsg
   | SetLightMsg
+  | AddPrimitiveMsg
   | AddEnvironmentMsg
   | SetEnvironmentMsg
   | SetMaterialMsg
@@ -790,4 +821,8 @@ export type WebviewToHost =
   // with the panel), sent only when the bridge advertises `HostBridge.syncsLights` (VS Code) so
   // they survive a webview panel recreate. `split` (API 5): the messages that bring a split view back,
   // its configuration and the panes of each item not in all of them; absent without a split.
-  | { type: "syncLights"; lights: SavedLight[]; environment?: AddEnvironmentMsg; split?: (ConfigureMsg | SetItemPanesMsg)[] };
+  // `primitives` (API 7): the messages that bring the primitives back.
+  | {
+      type: "syncLights"; lights: SavedLight[]; environment?: AddEnvironmentMsg;
+      primitives?: (AddPrimitiveMsg | SetTransformMsg | SetItemVisibleMsg)[]; split?: (ConfigureMsg | SetItemPanesMsg)[];
+    };

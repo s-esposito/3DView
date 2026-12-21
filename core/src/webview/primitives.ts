@@ -1,0 +1,130 @@
+// Geometric primitives as scene items (2.10): a plane, box, sphere, cylinder or cone, one unit in
+// size (sized by the item's scale), in a material of its own. An AssetLayer holds one (adoptPrimitive)
+// and gives it everything else an asset has: gizmo, panes, wireframe, box, physics, undo, removal.
+//
+// "Shadows only" turns the surface into a shadow catcher: it draws nothing but the shadows cast onto
+// it (three's ShadowNodeMaterial, black at `shadowStrength`), and still hides what is behind it as a
+// floor would, through a depth-only twin drawn first (the catcher is transparent, so drawn after the
+// meshes: alone it would hide the splats behind it, not the meshes).
+import * as THREE from "three";
+import { MeshBasicNodeMaterial, ShadowNodeMaterial } from "three/webgpu";
+import type { MaterialParams, PrimitiveShape } from "../shared/messages";
+import { hexColor } from "./config";
+
+/** A primitive's material, as its Inspector section and `setMaterial` change it. */
+export interface PrimitiveMaterial {
+  color: number;
+  roughness: number;
+  metalness: number;
+  shadowOnly: boolean;
+  /** The shadow's opacity while shadows-only. */
+  shadowStrength: number;
+}
+
+export const DEFAULT_PRIMITIVE_MATERIAL: PrimitiveMaterial = {
+  color: 0xcccccc,
+  roughness: 0.5,
+  metalness: 0,
+  shadowOnly: false,
+  shadowStrength: 0.5,
+};
+
+/** A shape as the panel names it: "Plane", "Box", ... */
+export const shapeName = (shape: PrimitiveShape) => `${shape[0].toUpperCase()}${shape.slice(1)}`;
+
+const clamp01 = (v: number) => Math.min(Math.max(v, 0), 1);
+
+/** `params` merged into `base`, clamped; what does not apply to a primitive (wrap, relight) ignored. */
+export function mergePrimitiveMaterial(base: PrimitiveMaterial, params: MaterialParams): PrimitiveMaterial {
+  return {
+    color: params.color !== undefined ? new THREE.Color(params.color).getHex() : base.color,
+    roughness: clamp01(params.roughness ?? base.roughness),
+    metalness: clamp01(params.metalness ?? base.metalness),
+    shadowOnly: params.shadowOnly ?? base.shadowOnly,
+    shadowStrength: clamp01(params.shadowStrength ?? base.shadowStrength),
+  };
+}
+
+/** The other way: the material as the API gives it, without those at their default but `color`. */
+export function primitiveFields(m: PrimitiveMaterial): MaterialParams & { color: string } {
+  const d = DEFAULT_PRIMITIVE_MATERIAL;
+  return {
+    color: hexColor(m.color),
+    ...(m.roughness !== d.roughness && { roughness: m.roughness }),
+    ...(m.metalness !== d.metalness && { metalness: m.metalness }),
+    ...(m.shadowOnly && { shadowOnly: true }),
+    ...(m.shadowStrength !== d.shadowStrength && { shadowStrength: m.shadowStrength }),
+  };
+}
+
+/**
+ * A shape's geometry, one unit across and centred on its origin, in the scene's frame: COLMAP's, +y
+ * down, so "up" (a plane's face, a cone's tip) is -y; the Upright turn shows it the right way up.
+ */
+export function primitiveGeometry(shape: PrimitiveShape): THREE.BufferGeometry {
+  switch (shape) {
+    case "plane":
+      return new THREE.PlaneGeometry(1, 1).rotateX(Math.PI / 2); // its face from +z to -y
+    case "box":
+      return new THREE.BoxGeometry(1, 1, 1);
+    case "sphere":
+      return new THREE.SphereGeometry(0.5, 48, 24);
+    case "cylinder":
+      return new THREE.CylinderGeometry(0.5, 0.5, 1, 48);
+    case "cone":
+      return new THREE.ConeGeometry(0.5, 1, 48).rotateX(Math.PI); // its tip from +y to -y
+  }
+}
+
+/** One primitive: a mesh whose material follows its settings and the scene's Shaded / Wireframe. */
+export class Primitive {
+  readonly mesh: THREE.Mesh;
+  private readonly lit = new THREE.MeshStandardMaterial();
+  private readonly unlit = new THREE.MeshBasicMaterial();
+  /** Shadows only: the surface writes depth and nothing else, so it hides what is behind it. */
+  private readonly holdout = new MeshBasicNodeMaterial({ colorWrite: false });
+  /** Shadows only: the shadows on it, drawn over the holdout (same geometry, a child). */
+  private readonly catcher: THREE.Mesh;
+  private shaded = false;
+  private wireframe = false;
+  settings: PrimitiveMaterial;
+
+  constructor(readonly shape: PrimitiveShape, settings: PrimitiveMaterial) {
+    const geometry = primitiveGeometry(shape);
+    const side = shape === "plane" ? THREE.DoubleSide : THREE.FrontSide;
+    for (const m of [this.lit, this.unlit, this.holdout]) m.side = side;
+    this.mesh = new THREE.Mesh(geometry, this.unlit);
+    this.mesh.renderOrder = -2; // before the catcher, as the holdout
+    this.catcher = new THREE.Mesh(geometry, new ShadowNodeMaterial({ color: 0x000000, transparent: true, side }));
+    this.catcher.receiveShadow = true;
+    this.catcher.userData.overlay = true; // no geometry of its own (collision, sizes)
+    this.mesh.add(this.catcher);
+    this.settings = settings;
+    this.set(settings);
+  }
+
+  set(settings: PrimitiveMaterial): void {
+    this.settings = settings;
+    for (const m of [this.lit, this.unlit]) m.color.setHex(settings.color);
+    this.lit.roughness = settings.roughness;
+    this.lit.metalness = settings.metalness;
+    (this.catcher.material as THREE.Material).opacity = settings.shadowStrength;
+    this.show(this.shaded, this.wireframe);
+  }
+
+  /** Lit or unlit, wireframe or not: the scene's switches. A catcher shows shadows only while the
+   *  scene is shaded, as everything else does; unlit, it still hides what is behind it. */
+  show(shaded: boolean, wireframe: boolean): void {
+    this.shaded = shaded;
+    this.wireframe = wireframe;
+    this.lit.wireframe = this.unlit.wireframe = wireframe;
+    const only = this.settings.shadowOnly;
+    this.mesh.material = only ? this.holdout : shaded ? this.lit : this.unlit;
+    this.catcher.visible = only && shaded;
+  }
+
+  dispose(): void {
+    this.mesh.geometry.dispose();
+    for (const m of [this.lit, this.unlit, this.holdout, this.catcher.material as THREE.Material]) m.dispose();
+  }
+}
