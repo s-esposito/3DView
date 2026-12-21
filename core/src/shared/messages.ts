@@ -360,8 +360,12 @@ export interface ItemState {
   /** Its physics mode, and the modes it can take; null when it cannot take part. While it takes
    *  part, also its parameters (setPhysics). */
   physics: ({ mode: PhysicsMode; modes: PhysicsMode[] } & PhysicsParams) | null;
-  /** A light item's parameters (`kind`, `color` as "#rrggbb", `intensity`, `castShadow`); undefined for anything else. */
-  light?: { kind?: LightKind; color: string; intensity: number; castShadow?: boolean };
+  /** A light item's parameters (LightParams, `color` as "#rrggbb"; those at their default left out but
+   *  `color` and `intensity`); undefined for anything else. */
+  light?: {
+    kind?: LightKind; color: string; intensity: number; castShadow?: boolean;
+    angle?: number; penumbra?: number; shadowSoftness?: number;
+  };
   /** An environment item's parameters; undefined for anything else. `visible` says whether it is the one in use. */
   environment?: { source: string; name?: string; rotation: number };
   /** A lit or relit splat item's material parameters (`wrap`, optional `relight`); undefined for anything else. */
@@ -423,8 +427,9 @@ export interface ClosePaneMsg {
   pane: number;
 }
 
-/** Point (omnidirectional, inverse-square) or directional (sun, parallel rays steered by rotation). */
-export type LightKind = "point" | "directional";
+/** Point (omnidirectional, inverse-square), directional (sun, parallel rays steered by rotation) or
+ *  spot (a point light's cone, aimed by rotation; API 6). */
+export type LightKind = "point" | "directional" | "spot";
 
 /**
  * A scene light's parameters. Lights shade meshes, splat ellipsoids, and splats whose file
@@ -432,15 +437,22 @@ export type LightKind = "point" | "directional";
  * `nx ny nz`), their colours taken as albedo, per Gaussian. They show while `show.shaded` is on.
  */
 export interface LightParams {
-  /** "point" (default) or "directional" (sun light whose rotation steers parallel rays). */
+  /** "point" (default), "directional" (sun light whose rotation steers parallel rays) or "spot" (a cone,
+   *  aimed by rotation like a sun's rays). */
   kind?: LightKind;
   /** Its colour, any CSS colour. */
   color?: string;
   /** How much light it casts on the scene's centre (whatever the scene's units): at 1, a white
    *  surface facing it shows about its albedo before tone mapping. */
   intensity?: number;
-  /** Whether it casts shadows (default false; a directional light only), on meshes and splats alike. */
+  /** Whether it casts shadows (default false), on meshes and splats alike. */
   castShadow?: boolean;
+  /** A spot light's cone: half its opening, in degrees (1–89, default 30). API 6. */
+  angle?: number;
+  /** A spot light's edge: the share of the cone over which it fades out (0–1, default 0.2). API 6. */
+  penumbra?: number;
+  /** How soft its shadows' edges are (0–1, default 0: as sharp as the map allows). API 6. */
+  shadowSoftness?: number;
 }
 
 /** An environment map: what meshes and material splats reflect, and the skybox. */
@@ -724,35 +736,34 @@ export interface SceneManifest {
 }
 
 /** A snapshot of one light item, sent to a host that replays lights across panel recreates. */
-export interface SavedLight {
+export interface SavedLight extends LightParams {
   id: string;
   label: string;
-  kind?: LightKind;
   position: [number, number, number];
   rotation?: [number, number, number];
   color: string;
   intensity: number;
-  castShadow?: boolean;
   visible: boolean;
 }
 
 /** Convert saved lights back into the HostToWebview messages that recreate them. */
 export function replayLightMessages(lights: readonly SavedLight[]): HostToWebview[] {
   const out: HostToWebview[] = [];
-  for (const l of lights) {
+  for (const { id, label, kind, position, rotation, color, intensity, castShadow, visible, ...rest } of lights) {
     out.push({
       type: "addLight",
-      id: l.id,
-      label: l.label,
-      ...(l.kind && l.kind !== "point" ? { kind: l.kind } : {}),
-      position: l.position,
-      ...(l.rotation ? { rotation: l.rotation } : {}),
-      color: l.color,
-      intensity: l.intensity,
-      ...(l.castShadow ? { castShadow: true } : {}),
+      id,
+      label,
+      ...(kind && kind !== "point" ? { kind } : {}),
+      position,
+      ...(rotation ? { rotation } : {}),
+      color,
+      intensity,
+      ...(castShadow ? { castShadow: true } : {}),
+      ...rest,
     });
-    if (!l.visible) {
-      out.push({ type: "setItemVisible", id: l.id, visible: false });
+    if (!visible) {
+      out.push({ type: "setItemVisible", id, visible: false });
     }
   }
   return out;

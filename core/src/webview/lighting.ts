@@ -9,7 +9,7 @@
 import * as THREE from "three";
 import {
   Fn, If, abs, clamp, cross, dot, exp2, float, floor, fract, log2, max, min, mix, normalize, reflect, select,
-  sqrt, sRGBTransferEOTF, step, texture as sampleTexture, uniform, vec2, vec3, vec4,
+  smoothstep, sqrt, sRGBTransferEOTF, step, texture as sampleTexture, uniform, vec2, vec3, vec4,
 } from "three/tsl";
 import { GpuArrayReader, GpuSplatReader, GpuSplats } from "@sparkjsdev/radix";
 import type { SplatGenerator, SplatGeneratorContext, SplatNode, StoredSplats, TslNode } from "@sparkjsdev/radix";
@@ -80,12 +80,18 @@ export function directionalLightIntensity(intensity: number): number {
   return intensity * Math.PI;
 }
 
-/** One scene light (point or directional) as the splat shader reads it: in the three.js world. */
+/** One scene light (point, directional or spot) as the splat shader reads it: in the three.js world. */
 class LightUniforms {
   readonly on = uniform(0);
-  /** 0 = point light (`position` is world pos), 1 = directional sun (`position` is unit L toward light). */
+  /** 0 = point or spot light (`position` is world pos), 1 = directional sun (`position` is unit L toward light). */
   readonly directional = uniform(0);
   readonly position = uniform(new THREE.Vector3());
+  /** A spot light's: 1, the unit vector toward it along its axis, and the cosines of its cone and of
+   *  where its edge begins (three's SpotLight `angle` and `penumbra`). */
+  readonly spot = uniform(0);
+  readonly axis = uniform(new THREE.Vector3());
+  readonly coneCos = uniform(0);
+  readonly penumbraCos = uniform(0);
   /** Colour x intensity, linear RGB. */
   readonly radiance = uniform(new THREE.Vector3());
   /** Point light's squared distance to the scene's centre: intensity is what falls there. */
@@ -308,51 +314,54 @@ export class SceneLighting {
     this.envOn.value = 1;
   }
 
-  /** Sync every LightLayer's marker, three.js Point/DirectionalLight, and the splat shader's uniforms,
-   *  for a pane the lights `here` are in. */
+  /** Sync every LightLayer's marker, three.js lights, and the splat shader's uniforms, for a pane
+   *  the lights `here` are in. */
   update(layers: readonly LightLayer[], center: THREE.Vector3, live: boolean, here: (light: LightLayer) => boolean = () => true): void {
     let active = 0;
     for (const light of layers) {
       light.showMarker(live && here(light));
+      const shining = light.shining;
       if (light.visible && !here(light)) {
         // At no strength rather than off: another set of lights would have three build every lit
         // mesh's shader again, each pane of each frame.
-        const sun = light.settings.kind === "directional";
-        light.directionalLight.visible = sun;
-        light.pointLight.visible = !sun;
-        light.directionalLight.intensity = light.pointLight.intensity = 0;
+        for (const three of light.threeLights) three.visible = three === shining;
+        shining.intensity = 0;
         continue;
       }
       if (!light.visible || active >= MAX_LIGHTS) {
-        light.pointLight.visible = false;
-        light.directionalLight.visible = false;
+        for (const three of light.threeLights) three.visible = false;
         continue;
       }
       const u = this.lights[active++];
       u.on.value = 1;
-      const { kind, color, intensity } = light.settings;
+      const { kind, color, intensity, angle, penumbra } = light.settings;
       this.tmpColor.setHex(color);
       u.radiance.value.set(this.tmpColor.r, this.tmpColor.g, this.tmpColor.b).multiplyScalar(intensity);
+      for (const three of light.threeLights) three.visible = three === shining;
+      shining.color.setHex(color);
 
       if (kind === "directional") {
-        light.pointLight.visible = false;
-        light.directionalLight.visible = true;
-        light.directionalLight.color.setHex(color);
-        light.directionalLight.intensity = directionalLightIntensity(intensity);
+        shining.intensity = directionalLightIntensity(intensity);
         u.directional.value = 1;
         light.worldDirectionToward(u.position.value);
         u.reach.value = 1;
+        u.spot.value = 0;
       } else {
         light.object.updateWorldMatrix(true, false);
         this.tmpPos.setFromMatrixPosition(light.object.matrixWorld);
         const reach = Math.max(this.tmpPos.distanceToSquared(center), 1e-12);
-        light.directionalLight.visible = false;
-        light.pointLight.visible = true;
-        light.pointLight.color.setHex(color);
-        light.pointLight.intensity = pointLightIntensity(intensity, reach);
+        // A spot is a point light's cone: the same intensity along its axis.
+        shining.intensity = pointLightIntensity(intensity, reach);
         u.directional.value = 0;
         u.position.value.copy(this.tmpPos);
         u.reach.value = reach;
+        u.spot.value = kind === "spot" ? 1 : 0;
+        if (kind === "spot") {
+          light.worldDirectionToward(u.axis.value);
+          const cone = THREE.MathUtils.degToRad(angle);
+          u.coneCos.value = Math.cos(cone);
+          u.penumbraCos.value = Math.cos(cone * (1 - penumbra));
+        }
       }
     }
     for (let i = active; i < MAX_LIGHTS; i++) {
@@ -562,7 +571,8 @@ export class SceneLighting {
             lit.addAssign(totalSpec.add(kD.mul(envDiff)).mul(this.ambientUniform));
           });
 
-          // Scene light items: point lights (E = π · radiance · reach / d²) and directional sun lights
+          // Scene light items: point and spot lights (E = π · radiance · reach / d², a spot's times its
+          // cone) and directional sun lights
           // (E = π · radiance along unit vector L stored in light.position). Each slot uses warp-uniform
           // branches so unused slots and inactive light kinds execute zero ALU.
           const lift = extentAlong(splat, N, toWorld).toVar();
@@ -575,7 +585,13 @@ export class SceneLighting {
               const toLight = vec3(light.position.sub(P));
               const d2 = max(dot(toLight, toLight), float(1e-12));
               const L = select(isDir, vec3(light.position), toLight.div(sqrt(d2)));
-              const falloff = select(isDir, float(1), light.reach.div(d2));
+              // A spot's cone fades out over its edge, as three's SpotLight does.
+              const cone = select(
+                light.spot.greaterThan(0.5),
+                smoothstep(light.coneCos, light.penumbraCos, dot(L, light.axis)),
+                float(1)
+              );
+              const falloff = select(isDir, float(1), light.reach.div(d2).mul(cone));
               const irradiance = light.radiance.mul(falloff).mul(Math.PI);
               const reach = light.shadow.visibility(P, N, lift, glowDepth, this.webgpu).toVar();
               lit.addAssign(evalDirect(L, irradiance, this.objectWrap, reach));

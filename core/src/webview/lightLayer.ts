@@ -1,11 +1,12 @@
-// A scene light (point or directional sun) as a scene item: selected, moved/rotated (the
+// A scene light (point, directional sun or spot) as a scene item: selected, moved/rotated (the
 // gizmo, setTransform), hidden, renamed and removed like any other, with its own parameters.
-// Carries both a three.js PointLight and DirectionalLight (only the active one is visible,
-// synced every frame by SceneLighting) plus a colour-tinted marker (sphere, and an arrow along
-// local +Z showing the travel direction for directional/sun lights). Hidden in captures or
-// when `show.lightMarkers` is off.
+// Carries a three.js PointLight, DirectionalLight and SpotLight (only the one of its kind is
+// visible, synced every frame by SceneLighting) plus a colour-tinted marker (sphere, and an arrow
+// along local +Z showing where a sun's or a spot's light goes). Hidden in captures or when
+// `show.lightMarkers` is off.
 import * as THREE from "three";
 import { renderGroup, uniform } from "three/tsl";
+import { SpotLightNode, type WebGPURenderer } from "three/webgpu";
 import type { Bounds, LightKind, LightParams } from "../shared/messages";
 import { hexColor } from "./config";
 import type { AssetOptions, SceneLayer } from "./sceneLayer";
@@ -15,27 +16,70 @@ export interface LightSettings {
   kind: LightKind;
   color: number;
   intensity: number;
-  /** A directional light only (kept, without effect, on a point light). */
   castShadow: boolean;
+  /** A spot light's (kept, without effect, on the others): half its cone in degrees, and its edge (0–1). */
+  angle: number;
+  penumbra: number;
+  /** 0 (as sharp as its map allows) to 1. */
+  shadowSoftness: number;
 }
 
-export const DEFAULT_LIGHT: LightSettings = { kind: "point", color: 0xffffff, intensity: 3, castShadow: false };
+export const DEFAULT_LIGHT: LightSettings = {
+  kind: "point", color: 0xffffff, intensity: 3, castShadow: false, angle: 30, penumbra: 0.2, shadowSoftness: 0,
+};
 
-/** `params` over `base`: a CSS colour becomes 0xRRGGBB. */
+/** Whether its rotation matters: a sun's and a spot's light go along their local +Z. */
+export const aimed = (kind: LightKind) => kind !== "point";
+
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+/** `params` over `base`: a CSS colour becomes 0xRRGGBB, numbers are held to their ranges. */
 export function mergeLight(base: LightSettings, params: LightParams): LightSettings {
   const { color, ...rest } = params;
   const defined = Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined));
-  return { ...base, ...defined, ...(color !== undefined && { color: new THREE.Color(color).getHex() }) };
+  const merged = { ...base, ...defined, ...(color !== undefined && { color: new THREE.Color(color).getHex() }) };
+  return {
+    ...merged,
+    angle: clamp(merged.angle, 1, 89),
+    penumbra: clamp(merged.penumbra, 0, 1),
+    shadowSoftness: clamp(merged.shadowSoftness, 0, 1),
+  };
 }
 
 /** The other way: the settings as the API gives them, without those at their default. */
-export function lightFields({ kind, color, intensity, castShadow }: LightSettings): LightParams & { color: string; intensity: number } {
+export function lightFields(settings: LightSettings): LightParams & { color: string; intensity: number } {
+  const { kind, color, intensity, castShadow, angle, penumbra, shadowSoftness } = settings;
   return {
     ...(kind !== "point" && { kind }),
     color: hexColor(color),
     intensity,
     ...(castShadow && { castShadow }),
+    ...(angle !== DEFAULT_LIGHT.angle && { angle }),
+    ...(penumbra !== DEFAULT_LIGHT.penumbra && { penumbra }),
+    ...(shadowSoftness !== DEFAULT_LIGHT.shadowSoftness && { shadowSoftness }),
   };
+}
+
+/** A light's colour x intensity, brought up to date every render: three's own is once per browser
+ *  frame, which would give every pane of a split view the first one's. */
+const paneColor = (light: THREE.Light) =>
+  uniform(new THREE.Color())
+    .setGroup(renderGroup)
+    .onRenderUpdate((_frame, { value }) => void value.copy(light.color).multiplyScalar(light.intensity));
+
+/** A spot light whose node takes its colour from `paneColor`: on a SpotLight, `colorNode` is a
+ *  projected texture, so its node has to be another (registered by `registerLightNodes`). */
+class PaneSpotLight extends THREE.SpotLight {}
+class PaneSpotLightNode extends SpotLightNode {
+  constructor(light: PaneSpotLight) {
+    super(light);
+    this.colorNode = paneColor(light);
+  }
+}
+
+/** Once, for the renderer: what draws a light item's spot. */
+export function registerLightNodes(renderer: WebGPURenderer): void {
+  renderer.library.addLight(PaneSpotLightNode, PaneSpotLight);
 }
 
 const _origin = new THREE.Vector3();
@@ -47,7 +91,8 @@ export class LightLayer implements SceneLayer {
   /** Analytic lights for meshes and ellipsoids; SceneLighting enables the active one each frame. */
   readonly pointLight: THREE.PointLight;
   readonly directionalLight: THREE.DirectionalLight;
-  /** Child at local (0, 0, 1) so `directionalLight` always shines along local +Z (`lookAt` faces it). */
+  readonly spotLight: THREE.SpotLight;
+  /** Child at local (0, 0, 1) so `directionalLight` and `spotLight` shine along local +Z (`lookAt` faces it). */
   readonly directionalTarget = new THREE.Object3D();
   visible = true;
 
@@ -89,16 +134,27 @@ export class LightLayer implements SceneLayer {
     this.directionalTarget.position.set(0, 0, 1);
     this.directionalLight.target = this.directionalTarget;
     this.directionalLight.visible = false;
-    // three's own colour uniform is brought up to date once per browser frame, so it would give every
-    // pane of a split view the first one's: this one is, every render.
+    this.spotLight = new PaneSpotLight(0xffffff, 0, 0, Math.PI / 6, 0, 2);
+    this.spotLight.position.set(0, 0, 0);
+    this.spotLight.target = this.directionalTarget;
+    this.spotLight.visible = false;
     for (const light of [this.pointLight, this.directionalLight] as (THREE.Light & { colorNode?: unknown })[]) {
-      light.colorNode = uniform(new THREE.Color())
-        .setGroup(renderGroup)
-        .onRenderUpdate((_frame, { value }) => void value.copy(light.color).multiplyScalar(light.intensity));
+      light.colorNode = paneColor(light);
     }
 
-    this.object.add(this.markerGroup, this.pointLight, this.directionalLight, this.directionalTarget);
+    this.object.add(this.markerGroup, this.pointLight, this.directionalLight, this.spotLight, this.directionalTarget);
     this.set({});
+  }
+
+  /** Its three.js lights, one per kind. */
+  get threeLights(): [THREE.PointLight, THREE.DirectionalLight, THREE.SpotLight] {
+    return [this.pointLight, this.directionalLight, this.spotLight];
+  }
+
+  /** The three.js light of its kind: the one that shines, and casts. */
+  get shining(): THREE.PointLight | THREE.DirectionalLight | THREE.SpotLight {
+    const { kind } = this.settings;
+    return kind === "directional" ? this.directionalLight : kind === "spot" ? this.spotLight : this.pointLight;
   }
 
   /** Resize the light's marker when the scene's bounds change (recomputeBounds). */
@@ -111,12 +167,14 @@ export class LightLayer implements SceneLayer {
   set(params: LightParams): void {
     this.settings = mergeLight(this.settings, params);
     this.sphereMat.color.setHex(this.settings.color);
-    this.pointLight.color.setHex(this.settings.color);
-    this.directionalLight.color.setHex(this.settings.color);
-    this.arrowGroup.visible = this.settings.kind === "directional";
+    for (const light of this.threeLights) light.color.setHex(this.settings.color);
+    this.spotLight.angle = THREE.MathUtils.degToRad(this.settings.angle);
+    this.spotLight.penumbra = this.settings.penumbra;
+    this.arrowGroup.visible = aimed(this.settings.kind);
   }
 
-  /** Unit vector in world space pointing TOWARD the sun light (opposite its +Z travel direction). */
+  /** Unit vector in world space pointing TOWARD the sun light (opposite its +Z travel direction; a
+   *  spot's axis too). */
   worldDirectionToward(out: THREE.Vector3): THREE.Vector3 {
     this.object.updateWorldMatrix(true, true);
     _origin.setFromMatrixPosition(this.object.matrixWorld);
@@ -152,7 +210,6 @@ export class LightLayer implements SceneLayer {
     this.shaft.geometry.dispose();
     this.cone.geometry.dispose();
     this.sphereMat.dispose();
-    this.pointLight.dispose();
-    this.directionalLight.dispose();
+    for (const light of this.threeLights) light.dispose();
   }
 }

@@ -1,13 +1,15 @@
-// Shadows of the light items whose `castShadow` is on: a sun's in one map, a point light's in a
-// cube of six. three draws and filters each light's map; this adds the splats to it. `SplatCaster`
-// draws them into the map, `SplatReceiver` reads it where they are shaded (lighting.ts), and
-// `LightShadows` decides when a map is drawn and what it covers.
+// Shadows of the light items whose `castShadow` is on: a sun's in one map, seen along its rays; a
+// spot's in one, seen from it; a point light's in a cube of six. three draws and filters each
+// light's map; this adds the splats to it. `SplatCaster` draws them into the map, `SplatReceiver`
+// reads it where they are shaded (lighting.ts), and `LightShadows` decides when a map is drawn and
+// what it covers.
 import * as THREE from "three";
 import { CubeRenderTarget, MeshBasicNodeMaterial, MeshLambertNodeMaterial, type WebGPURenderer } from "three/webgpu";
 import {
-  Fn, If, abs, clamp, cross, dot, exp, float, floor, fract, instanceIndex, ivec2, log, max, mix, normalize, select,
-  sqrt, step, texture as sampleTexture, cubeTexture, uint, uniform, varyingProperty, vec2, vec3, vec4, vertexIndex,
-  viewZToPerspectiveDepth,
+  Fn, If, abs, clamp, cross, dot, exp, float, floor, fract, instanceIndex, int, ivec2, log, max, mix, normalize, select,
+  sin, sqrt, step, texture as sampleTexture, cubeTexture, uint, uniform, varyingProperty, vec2, vec3, vec4, vertexIndex,
+  viewZToPerspectiveDepth, vogelDiskSample, PCFShadowFilter, PointShadowFilter, interleavedGradientNoise, reference,
+  renderGroup, screenCoordinate,
 } from "three/tsl";
 import { GpuSplatReader } from "@sparkjsdev/radix";
 import type { AnyGpuSplatReader, GpuArrays, TslNode } from "@sparkjsdev/radix";
@@ -36,16 +38,66 @@ const DEPTH_BIAS = 0.0005;
 /** How fast light coming through a translucent body fades with its thickness: to 1/e over this
  *  much of the object's radius. */
 const GLOW_DEPTH = 0.1;
-/** A map's width and height. */
+/** A sun's or a spot's map: its width and height. */
 const MAP_SIZE = 2048;
 /** A point light's: of each of its six faces. */
 const CUBE_SIZE = 1024;
-/** A point light's depth margin, as a share of the distance to it. */
-const CUBE_BIAS = 0.002;
+/** A point or spot light's depth margin, as a share of the distance to it. */
+const DISTANCE_BIAS = 0.002;
+/** The blur of a light's shadows at `shadowSoftness` 1, as a share of its map's width. */
+const SOFT_SHARE = 1 / 32;
+/** Lookups of a soft shadow, on a Vogel disc turned per pixel (a mesh's) or per Gaussian: three's
+ *  PCF takes 5, too few for a wide blur. */
+const SOFT_TAPS = 16;
 
-/** The three.js light a light item shines with, and casts with. */
-export const shining = (light: LightLayer): THREE.DirectionalLight | THREE.PointLight =>
-  light.settings.kind === "directional" ? light.directionalLight : light.pointLight;
+/** The width of a light's map (of each face, a point light's). */
+const sizeOf = (three: THREE.Light) => (three instanceof THREE.PointLight ? CUBE_SIZE : MAP_SIZE);
+
+/** The blur radius, in texels of a map `size` wide, beyond the one texel a lookup filters anyway. */
+const softTexels = (light: LightLayer, size: number) => light.settings.shadowSoftness * SOFT_SHARE * size;
+
+// (three's types lag: its filters take one object, and a reference has setGroup.)
+const threeFilter = (filter: unknown) => filter as (inputs: object) => TslNode;
+const perRender = (name: string, type: string, shadow: unknown): TslNode =>
+  (reference(name, type, shadow) as unknown as TslNode).setGroup(renderGroup);
+/** A mesh's lookup in a light's map (`shadow.filterNode`): three's own PCF (`sharp`) while `radius`
+ *  is 1, else SOFT_TAPS `at` offsets on a disc `radius` texels wide (in map widths), turned per pixel. */
+const soften = (shadow: unknown, sharp: () => TslNode, at: (offset: TslNode) => TslNode) => {
+  const radius = perRender("radius", "float", shadow);
+  const result = float(0).toVar();
+  If(radius.lessThanEqual(1), () => {
+    result.assign(sharp());
+  }).Else(() => {
+    const width = perRender("mapSize", "vec2", shadow).x;
+    const spin = interleavedGradientNoise(screenCoordinate.xy).mul(2 * Math.PI);
+    let sum: TslNode = float(0);
+    for (let i = 0; i < SOFT_TAPS; i++) sum = sum.add(at(vogelDiskSample(int(i), int(SOFT_TAPS), spin).mul(radius.div(width))));
+    result.assign(sum.div(SOFT_TAPS));
+  });
+  return result;
+};
+
+/** A sun's or a spot's map. */
+const softFilter = Fn(({ depthTexture, shadowCoord, shadow, depthLayer }: any) =>
+  soften(
+    shadow,
+    () => threeFilter(PCFShadowFilter)({ depthTexture, shadowCoord, shadow, depthLayer }),
+    (o) => sampleTexture(depthTexture, vec3(shadowCoord).xy.add(o)).compare(vec3(shadowCoord).z)
+  )
+);
+
+/** A point light's cube: across a face, a texel is 2 / its width (at a distance of 1). */
+const softCubeFilter = Fn(({ depthTexture, bd3D, dp, shadow }: any) => {
+  const d = vec3(bd3D);
+  const a = abs(d);
+  const t1 = normalize(cross(d, select(a.x.greaterThan(a.z), vec3(0, 1, 0), vec3(1, 0, 0))));
+  const t2 = cross(d, t1);
+  return soften(
+    shadow,
+    () => threeFilter(PointShadowFilter)({ depthTexture, bd3D, dp, shadow }),
+    (o) => cubeTexture(depthTexture, d.add(t1.mul(o.x).add(t2.mul(o.y)).mul(2))).compare(dp)
+  );
+});
 
 /** What lights shade: meshes and splat ellipsoids; helpers, light markers, frustums and unlit twins
  *  have other materials. */
@@ -89,11 +141,14 @@ export class LightShadows {
     splats: ReadonlyMap<SplatObject, GpuArrays>, held: (object: SplatObject) => boolean
   ): void {
     for (const light of lights) {
-      for (const three of [light.directionalLight, light.pointLight]) {
-        const on = casting.includes(light) && three === shining(light);
+      for (const three of light.threeLights) {
+        const on = casting.includes(light) && three === light.shining;
         // One way. Turned off again, three disposes the light's shadow node, and a mesh not drawn
         // meanwhile (a hidden item, the primer) keeps a shader compiled around it, which throws
         // when next drawn. So off is an intensity of 0.
+        // The filter is part of the shader three builds when the light first casts: set before.
+        if (on) (three.shadow as THREE.LightShadow & { filterNode?: unknown }).filterNode ??=
+          three instanceof THREE.PointLight ? softCubeFilter : softFilter;
         three.castShadow ||= on;
         three.shadow.intensity = on ? 1 : 0;
         three.shadow.autoUpdate = false;
@@ -106,18 +161,19 @@ export class LightShadows {
     renderer.shadowMap.enabled = true;
     root.updateMatrixWorld();
     this.noted = 0;
-    this.changed = casting.some((l) => !shining(l).shadow.map);
+    this.changed = casting.some((l) => !l.shining.shadow.map);
     for (const light of casting) {
-      this.note(shining(light).id, ...light.object.matrixWorld.elements);
+      // Softness changes no map, only how it is read: three's `radius`, and SplatReceiver.bind.
+      light.shining.shadow.radius = 1 + softTexels(light, sizeOf(light.shining));
+      this.note(light.shining.id, light.settings.angle, ...light.object.matrixWorld.elements);
     }
     this.syncCasters(splats);
     this.measure(root);
     if (this.changed || this.noted !== this.drawn.length) {
       this.drawn.length = this.noted;
-      for (const light of casting) {
-        const three = shining(light);
+      for (const { shining: three } of casting) {
         if (three instanceof THREE.DirectionalLight) this.fit(renderer, three);
-        else this.fitCube(three);
+        else this.fitFrom(three);
       }
       this.drawMaps(renderer);
     }
@@ -213,12 +269,13 @@ export class LightShadows {
     shadow.bias = -DEPTH_BIAS;
   }
 
-  /** Put the point light's six cameras' near and far around that sphere. */
-  private fitCube(light: THREE.PointLight): void {
+  /** Put a point light's six cameras' (or a spot's one's) near and far around that sphere. */
+  private fitFrom(light: THREE.PointLight | THREE.SpotLight): void {
     const { shadow } = light;
     const { camera } = shadow;
+    const size = sizeOf(light);
     light.layers.enable(PRIMER_LAYER);
-    shadow.mapSize.set(CUBE_SIZE, CUBE_SIZE);
+    shadow.mapSize.set(size, size);
     shadow.needsUpdate = true;
     const r = this.sphere.radius;
     const d = this.center.setFromMatrixPosition(light.matrixWorld).distanceTo(this.sphere.center);
@@ -227,8 +284,12 @@ export class LightShadows {
     camera.far = d + r;
     camera.updateProjectionMatrix();
     camera.layers.enable(CASTER_LAYER);
+    // A texel's width at a distance of 1 (SplatCaster reads it): a cube's faces are 90° wide, a
+    // spot's map spans its cone (three sets its camera's fov).
+    const fov = light instanceof THREE.PointLight ? Math.PI / 2 : 2 * light.angle;
+    const spread = (camera.userData.spread = (2 * Math.tan(fov / 2)) / size);
     // A texel at the sphere's centre; three moves along the normal in world units.
-    shadow.normalBias = (TEXEL_LIFT * 2 * Math.max(d, r)) / CUBE_SIZE;
+    shadow.normalBias = TEXEL_LIFT * Math.max(d, r) * spread;
     shadow.bias = -DEPTH_BIAS;
   }
 
@@ -294,8 +355,8 @@ class SplatCaster {
   /** `lit`: for material splats, whose layout is another. */
   constructor(readonly lit: boolean) {
     const reader = (this.reader = lit ? GpuSplatReader.for("extSplats") : GpuSplatReader.for("packedSplats"));
-    // In the object's own units, per shadow camera: the way a sun's light goes, where a point
-    // light is, and a map texel (a sun's; a point light's per unit of distance from it).
+    // In the object's own units, per shadow camera: the way a sun's light goes, where a point or
+    // spot light is, and a map texel (a sun's; theirs per unit of distance from it).
     const perspective = uniform(0).onObjectUpdate(({ camera }) => ((camera as THREE.PerspectiveCamera).isPerspectiveCamera ? 1 : 0));
     const ray = uniform(new THREE.Vector3()).onObjectUpdate(({ camera, object }, self) =>
       camera!.getWorldDirection(self.value).applyMatrix3(_matrix3.setFromMatrix4(_matrix.copy(object!.matrixWorld).invert())).normalize()
@@ -304,7 +365,7 @@ class SplatCaster {
       self.value.setFromMatrixPosition(camera!.matrixWorld).applyMatrix4(_matrix.copy(object!.matrixWorld).invert())
     );
     const texel = uniform(0).onObjectUpdate(({ camera, object }) => {
-      if ((camera as THREE.PerspectiveCamera).isPerspectiveCamera) return 2 / CUBE_SIZE; // a 90° face
+      if ((camera as THREE.PerspectiveCamera).isPerspectiveCamera) return camera!.userData.spread as number;
       const { left, right } = camera as THREE.OrthographicCamera;
       return (right - left) / MAP_SIZE / object!.matrixWorld.getMaxScaleOnAxis();
     });
@@ -370,53 +431,69 @@ class SplatCaster {
   }
 }
 
+/** Which map a light slot reads (SplatReceiver's `kind`); 0: none. */
+const SUN = 1;
+const POINT = 2;
+const SPOT = 3;
+
 /** One light slot's shadow map as the splat shading reads it, at each Gaussian's centre. */
 export class SplatReceiver {
-  /** A sun's map is bound. */
-  private readonly on = uniform(0);
-  /** A point light's cube is bound. */
-  private readonly cubeOn = uniform(0);
+  /** What is bound: nothing, a sun's map, a point light's cube or a spot's map. */
+  private readonly kind = uniform(0);
   /** The light's share of the light on the scene: what its shadow takes from a baked colour. */
   readonly share = uniform(0);
+  /** A sun's or a spot's: world to map coordinates. */
   private readonly matrix = uniform(new THREE.Matrix4());
+  /** A sun's map texel, in world units. */
   private readonly texel = uniform(0);
-  /** The point light, and its cameras' near and far. */
+  /** A point or spot light: where it is, its cameras' near and far, and a texel's width at a distance of 1. */
   private readonly origin = uniform(new THREE.Vector3());
   private readonly near = uniform(1);
   private readonly far = uniform(2);
+  private readonly spread = uniform(0);
+  /** The blur's radius, in texels; 0: a single lookup. */
+  private readonly soft = uniform(0);
   private readonly none = new THREE.DepthTexture(1, 1);
+  private readonly noSpot = new THREE.DepthTexture(1, 1);
   private readonly noCube = new THREE.CubeDepthTexture(1);
   private readonly map;
+  private readonly spotMap;
   private readonly cube;
 
   constructor() {
-    this.none.compareFunction = THREE.LessEqualCompare;
-    this.noCube.compareFunction = THREE.LessEqualCompare;
+    for (const depth of [this.none, this.noSpot, this.noCube]) depth.compareFunction = THREE.LessEqualCompare;
     // In a target of its own: three takes a loose depth texture for a multisampled one.
     new THREE.RenderTarget(1, 1, { depthTexture: this.none });
+    new THREE.RenderTarget(1, 1, { depthTexture: this.noSpot });
     // (three's types predate CubeDepthTexture.)
     new CubeRenderTarget(1).depthTexture = this.noCube as unknown as THREE.DepthTexture;
     this.map = sampleTexture(this.none);
+    // A node of its own: a sun's map is loaded texel by texel, a spot's sampled with a comparison.
+    this.spotMap = sampleTexture(this.noSpot);
     // A direction of its own: the default one reads the camera, which a compute stage has not.
     this.cube = cubeTexture(this.noCube as unknown as THREE.CubeTexture, vec3(0, 0, 1));
   }
 
   /** After the maps are drawn, before the splats are shaded. */
   bind(light: LightLayer | undefined): void {
-    const three = light && shining(light);
+    const three = light?.shining;
     const depth = three?.visible && three.shadow.intensity > 0 ? three.shadow.map?.depthTexture : undefined;
-    const point = three instanceof THREE.PointLight;
-    this.on.value = depth && !point ? 1 : 0;
-    this.cubeOn.value = depth && point ? 1 : 0;
-    this.map.value = (!point && depth) || this.none;
-    this.cube.value = (point && depth) || (this.noCube as unknown as THREE.CubeTexture);
-    if (three instanceof THREE.DirectionalLight && depth) {
-      this.matrix.value.copy(three.shadow.matrix);
-      this.texel.value = texelOf(three.shadow);
-    } else if (point && depth) {
+    const kind = !depth ? 0 : three instanceof THREE.DirectionalLight ? SUN : three instanceof THREE.SpotLight ? SPOT : POINT;
+    this.kind.value = kind;
+    this.map.value = (kind === SUN && depth) || this.none;
+    this.spotMap.value = (kind === SPOT && depth) || this.noSpot;
+    this.cube.value = (kind === POINT && depth) || (this.noCube as unknown as THREE.CubeTexture);
+    if (!light || !three || !kind) return;
+    const { shadow } = three;
+    this.soft.value = softTexels(light, sizeOf(three));
+    if (kind !== POINT) this.matrix.value.copy(shadow.matrix);
+    if (kind === SUN) {
+      this.texel.value = texelOf(shadow as THREE.DirectionalLightShadow);
+    } else {
       this.origin.value.setFromMatrixPosition(three.matrixWorld);
-      this.near.value = three.shadow.camera.near;
-      this.far.value = three.shadow.camera.far;
+      this.near.value = shadow.camera.near;
+      this.far.value = shadow.camera.far;
+      this.spread.value = shadow.camera.userData.spread as number;
     }
   }
 
@@ -439,51 +516,96 @@ export class SplatReceiver {
         });
       const through = (fade: TslNode, thickness: TslNode) =>
         lit.y.assign(select(fade.greaterThan(0), exp(thickness.div(max(fade, float(1e-9))).negate()), lit.x));
+      // A soft shadow: what falls on it is the mean of lookups `at` offsets (in texels) on a disc
+      // `soft` wide, turned per Gaussian; what comes through stays the centre's.
+      const soften = (at: (texels: TslNode) => TslNode) =>
+        If(this.soft.greaterThan(0), () => {
+          const spin = fract(sin(dot(vec3(P), vec3(12.9898, 78.233, 37.719))).mul(43758.5453)).mul(2 * Math.PI).toVar();
+          let sum: TslNode = float(0);
+          for (let i = 0; i < SOFT_TAPS; i++) sum = sum.add(at(vogelDiskSample(int(i), int(SOFT_TAPS), spin).mul(this.soft)));
+          lit.x.assign(sum.div(SOFT_TAPS));
+        });
+
       const lifted = vec3(P).add(vec3(N).mul(this.texel.mul(TEXEL_LIFT).add(float(lift).mul(RECEIVER_LIFT))));
       const c = this.matrix.mul(vec4(lifted, 1)).xyz.toVar();
       const off = abs(c.sub(0.5)); // beyond the map's box nothing is known: lit
-      If(this.on.greaterThan(0.5).and(max(off.x, max(off.y, off.z)).lessThan(0.5)), () => {
+      If(this.kind.equal(SUN).and(max(off.x, max(off.y, off.z)).lessThan(0.5)), () => {
         const uv = vec2(c.x, c.y.oneMinus());
         const ref = c.z.sub(DEPTH_BIAS).toVar();
         const fade = float(glow).div(this.texel.mul(MAP_SIZE)).toVar(); // the box is as deep as wide
         const thickness = float(0).toVar();
         if (webgpu) {
           // Compute has no comparison sampling in three: the same 2x2 filter by hand.
-          const at = uv.mul(MAP_SIZE).sub(0.5).toVar();
-          const base = floor(at).toVar();
-          const f = fract(at).toVar();
-          const tap = (x: number, y: number) =>
-            (this.map.load(ivec2(clamp(base.add(vec2(x, y)), vec2(0), vec2(MAP_SIZE - 1)))) as TslNode).x;
-          const depths = vec4(tap(0, 0), tap(1, 0), tap(0, 1), tap(1, 1)).toVar();
-          const filtered = (v: TslNode) => mix(mix(v.x, v.y, f.x), mix(v.z, v.w, f.x), f.y);
+          const texels = (at: TslNode) => {
+            const p = vec2(at).mul(MAP_SIZE).sub(0.5).toVar();
+            const base = floor(p).toVar();
+            const f = fract(p).toVar();
+            const tap = (x: number, y: number) =>
+              (this.map.load(ivec2(clamp(base.add(vec2(x, y)), vec2(0), vec2(MAP_SIZE - 1)))) as TslNode).x;
+            const depths = vec4(tap(0, 0), tap(1, 0), tap(0, 1), tap(1, 1)).toVar();
+            const filtered = (v: TslNode) => mix(mix(v.x, v.y, f.x), mix(v.z, v.w, f.x), f.y);
+            return { depths, filtered };
+          };
+          const { depths, filtered } = texels(uv);
           lit.x.assign(filtered(step(vec4(ref), depths)));
           thickness.assign(filtered(max(vec4(ref).sub(depths), vec4(0))));
+          soften((o) => {
+            const at = texels(uv.add(vec2(o).div(MAP_SIZE)));
+            return at.filtered(step(vec4(ref), at.depths));
+          });
         } else {
           // A fragment stage: the GPU compares and filters, but does not tell the depth. Bisect it.
-          const passes = (depth: TslNode) => this.map.sample(uv).compare(depth) as TslNode;
+          const passes = (depth: TslNode, o?: TslNode) =>
+            this.map.sample(o ? uv.add(vec2(o).div(MAP_SIZE)) : uv).compare(depth) as TslNode;
           lit.x.assign(passes(ref));
           bisect(passes, ref, fade, thickness);
+          soften((o) => passes(ref, o));
         }
         through(fade, thickness);
       });
-      If(this.cubeOn.greaterThan(0.5), () => {
-        // A texel of a face, at P's distance: 90° over CUBE_SIZE.
-        const texel = vec3(P).sub(this.origin).length().mul(2 / CUBE_SIZE);
-        const v = vec3(P).add(vec3(N).mul(texel.mul(TEXEL_LIFT).add(float(lift).mul(RECEIVER_LIFT)))).sub(this.origin).toVar();
-        const a = abs(v);
-        const z = max(a.x, max(a.y, a.z)).toVar(); // the depth a face's camera gives it
-        If(z.greaterThanEqual(this.near).and(z.lessThanEqual(this.far)), () => {
-          const ref = z.mul(1 - CUBE_BIAS).toVar();
-          // The 2x2 texels around it, compared, averaged; a fragment stage filters them itself.
-          const passes = (depth: TslNode) => {
-            const at = this.cube.sample(v).compare(viewZToPerspectiveDepth(max(depth, this.near).negate(), this.near, this.far));
-            return webgpu ? dot(at.gather() as TslNode, vec4(0.25)) : (at as TslNode);
-          };
+
+      // A point or spot light: depths are distances along its camera's axis, compared in the map's
+      // own (perspective) depth. The 2x2 texels around a lookup are compared and averaged (by
+      // textureGatherCompare, the one comparison a compute stage has); a fragment stage filters them itself.
+      If(this.kind.greaterThanEqual(POINT), () => {
+        const texel = vec3(P).sub(this.origin).length().mul(this.spread);
+        const at = vec3(P).add(vec3(N).mul(texel.mul(TEXEL_LIFT).add(float(lift).mul(RECEIVER_LIFT)))).toVar();
+        const v = at.sub(this.origin).toVar();
+        const compared = (node: TslNode) => (webgpu ? dot(node.gather() as TslNode, vec4(0.25)) : node);
+        const depthOf = (depth: TslNode) => viewZToPerspectiveDepth(max(depth, this.near).negate(), this.near, this.far);
+        const lookUp = (z: TslNode, passes: (depth: TslNode, o?: TslNode) => TslNode) => {
+          const ref = z.mul(1 - DISTANCE_BIAS).toVar();
           lit.x.assign(passes(ref));
           const fade = float(glow).toVar(); // the depth is a distance here
           const thickness = float(0).toVar();
           bisect(passes, ref, fade, thickness);
+          soften((o) => passes(ref, o));
           through(fade, thickness);
+        };
+        If(this.kind.equal(SPOT), () => {
+          const clip = this.matrix.mul(vec4(at, 1)).toVar();
+          const z = clip.w; // the depth along its axis
+          const uv = vec2(clip.x, clip.w.sub(clip.y)).div(clip.w).toVar();
+          const edge = abs(uv.sub(0.5));
+          If(z.greaterThanEqual(this.near).and(z.lessThanEqual(this.far)).and(max(edge.x, edge.y).lessThan(0.5)), () => {
+            lookUp(z, (depth, o) =>
+              compared(this.spotMap.sample(o ? uv.add(vec2(o).div(MAP_SIZE)) : uv).compare(depthOf(depth)) as TslNode)
+            );
+          });
+        }).Else(() => {
+          const a = abs(v);
+          const z = max(a.x, max(a.y, a.z)).toVar(); // the depth a face's camera gives it
+          If(z.greaterThanEqual(this.near).and(z.lessThanEqual(this.far)), () => {
+            // Offsets across the face: a texel there is z * 2 / CUBE_SIZE wide (Duff et al. 2017's basis).
+            const d = normalize(v).toVar();
+            const sign = select(d.z.greaterThanEqual(0), float(1), float(-1));
+            const k = float(-1).div(sign.add(d.z));
+            const b = d.x.mul(d.y).mul(k);
+            const t1 = vec3(float(1).add(sign.mul(d.x).mul(d.x).mul(k)), sign.mul(b), sign.mul(d.x).negate());
+            const t2 = vec3(b, sign.add(d.y.mul(d.y).mul(k)), d.y.negate());
+            const across = (o: TslNode) => v.add(t1.mul(vec2(o).x).add(t2.mul(vec2(o).y)).mul(z.mul(2 / CUBE_SIZE)));
+            lookUp(z, (depth, o) => compared(this.cube.sample(o ? across(o) : v).compare(depthOf(depth)) as TslNode));
+          });
         });
       });
       return lit;

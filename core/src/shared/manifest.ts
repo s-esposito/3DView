@@ -174,18 +174,21 @@ export function buildSceneManifest(
     }
     const meta = sourcesById.get(item.id);
     if (item.type === "light" && item.light) {
-      const isDir = item.light.kind === "directional";
+      const { kind, color, intensity, castShadow, ...rest } = item.light;
+      // A sun's and a spot's rotation aims them: their whole matrix.
+      const aimed = kind === "directional" || kind === "spot";
       out.push({
         type: "addLight",
         id: item.id,
         label: item.label,
-        ...(isDir ? { kind: "directional" } : {}),
+        ...(kind && kind !== "point" ? { kind } : {}),
         position: roundVec3([item.matrix[3], item.matrix[7], item.matrix[11]]),
-        color: item.light.color,
-        intensity: round(item.light.intensity),
-        ...(item.light.castShadow ? { castShadow: true } : {}),
+        color,
+        intensity: round(intensity),
+        ...(castShadow ? { castShadow: true } : {}),
+        ...Object.fromEntries(Object.entries(rest).map(([k, v]) => [k, round(v)])),
       });
-      if (isDir && !isIdentity(item.matrix)) {
+      if (aimed && !isIdentity(item.matrix)) {
         out.push({ type: "setTransform", id: item.id, matrix: item.matrix.map(round) });
       }
       if (!item.visible) {

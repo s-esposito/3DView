@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import * as THREE from "three";
 
 import { replayLightMessages } from "../src/shared/messages";
-import { DEFAULT_LIGHT, LightLayer, mergeLight } from "../src/webview/lightLayer";
+import { DEFAULT_LIGHT, LightLayer, lightFields, mergeLight } from "../src/webview/lightLayer";
 import { cubeUvParams, DEFAULT_AMBIENT, DEFAULT_TONE_MAPPING, directionalLightIntensity, MAX_LIGHTS, pointLightIntensity, SceneLighting, threeToneMapping } from "../src/webview/lighting";
 
 test("a light's parameters merge field by field, a CSS colour becoming 0xRRGGBB", () => {
@@ -162,4 +162,48 @@ test("SceneLighting syncs directional (Sun) lights and matches Three.js Directio
 
   sun.dispose();
   assert.equal(sun.object.parent, null);
+});
+
+test("a spot's cone and a light's shadow softness are held to their ranges, and left out at their defaults", () => {
+  const spot = mergeLight(DEFAULT_LIGHT, { kind: "spot", angle: 120, penumbra: -1, shadowSoftness: 2 });
+  assert.deepEqual([spot.angle, spot.penumbra, spot.shadowSoftness], [89, 0, 1]);
+  assert.deepEqual(lightFields(DEFAULT_LIGHT), { color: "#ffffff", intensity: 3 });
+  assert.deepEqual(lightFields({ ...spot, angle: 25 }), {
+    kind: "spot", color: "#ffffff", intensity: 3, angle: 25, penumbra: 0, shadowSoftness: 1,
+  });
+  const msgs = replayLightMessages([
+    { id: "s", label: "Spot", kind: "spot", position: [0, 0, 0], rotation: [10, 0, 0], color: "#fff", intensity: 2, angle: 25, shadowSoftness: 0.5, visible: true },
+  ]);
+  assert.deepEqual(msgs, [
+    { type: "addLight", id: "s", label: "Spot", kind: "spot", position: [0, 0, 0], rotation: [10, 0, 0], color: "#fff", intensity: 2, angle: 25, shadowSoftness: 0.5 },
+  ]);
+});
+
+test("SceneLighting syncs a spot light: three's SpotLight, aimed along its local +Z, and the shader's cone", () => {
+  const lighting = new SceneLighting();
+  const root = new THREE.Group();
+  const spot = new LightLayer("spot", "Spot 1", mergeLight(DEFAULT_LIGHT, { kind: "spot", angle: 40, penumbra: 0.5 }), 0.2);
+  spot.object.position.set(0, 0, -2);
+  root.add(spot.object);
+  root.updateMatrixWorld(true);
+
+  lighting.update([spot], new THREE.Vector3(0, 0, 0), false);
+  assert.equal(spot.shining, spot.spotLight);
+  assert.deepEqual(spot.threeLights.map((l) => l.visible), [false, false, true]);
+  assert.ok(Math.abs(spot.spotLight.angle - THREE.MathUtils.degToRad(40)) < 1e-12);
+  assert.equal(spot.spotLight.penumbra, 0.5);
+  // As bright along its axis as a point light at that place.
+  assert.ok(Math.abs(spot.spotLight.intensity - pointLightIntensity(3, 4)) < 1e-9);
+  const u = lighting.lights[0];
+  assert.equal(u.directional.value, 0);
+  assert.equal(u.spot.value, 1);
+  assert.ok(Math.abs(u.axis.value.z - -1) < 1e-6, "toward the light, against its local +Z");
+  assert.ok(Math.abs(u.coneCos.value - Math.cos(THREE.MathUtils.degToRad(40))) < 1e-12);
+  assert.ok(Math.abs(u.penumbraCos.value - Math.cos(THREE.MathUtils.degToRad(20))) < 1e-12);
+
+  spot.set({ kind: "point" });
+  lighting.update([spot], new THREE.Vector3(0, 0, 0), false);
+  assert.equal(u.spot.value, 0);
+  assert.deepEqual(spot.threeLights.map((l) => l.visible), [true, false, false]);
+  spot.dispose();
 });

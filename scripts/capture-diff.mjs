@@ -354,6 +354,22 @@ function buildScenes(baseUrl) {
         { type: "setTransform", id: "splat-1", matrix: [0.5,0,0,0.6, 0,0.5,0,0.35, 0,0,0.5,0.1, 0,0,0,1] },
       ],
     },
+    // A spot light's soft shadows: the same balls and floor, under a spot aimed down at them.
+    "spot-shadows": {
+      waitIds: ["floor-1", "mat-1", "splat-1", "spot-1"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG, show: { ...BASE_CONFIG.show, studio: false }, ambient: 0.3 },
+        { type: "setView", position: [0.5, -2.6, -4.6], target: [0.2, 0.3, 0] },
+        { type: "addLight", id: "spot-1", label: "Spot", kind: "spot", position: [-0.4, -2.2, -0.6], rotation: [-70, 0, 0],
+          color: "#ffffff", intensity: 1.6, angle: 35, penumbra: 0.3, castShadow: true, shadowSoftness: 0.5 },
+        { type: "addAsset", id: "floor-1", label: "floor", asset: { uri: `${baseUrl}/fixtures/lambert-sphere.gltf`, name: "lambert-sphere.gltf" } },
+        { type: "addAsset", id: "mat-1", label: "material.ply", asset: { uri: `${baseUrl}/fixtures/lambert-splat.ply`, name: "lambert-splat.ply" } },
+        { type: "addAsset", id: "splat-1", label: "plain.ply", asset: { uri: `${baseUrl}/fixtures/plain.ply`, name: "plain.ply" } },
+        { type: "setTransform", id: "floor-1", matrix: [2.4,0,0,0.4, 0,0.04,0,1, 0,0,2.4,0, 0,0,0,1] },
+        { type: "setTransform", id: "mat-1", matrix: [0.5,0,0,-0.9, 0,0.5,0,0, 0,0,0.5,0, 0,0,0,1] },
+        { type: "setTransform", id: "splat-1", matrix: [0.5,0,0,0.6, 0,0.5,0,0.35, 0,0,0.5,0.1, 0,0,0,1] },
+      ],
+    },
     // The environment map, set through `configure`: reflections on a metal mesh and splats, and the skybox.
     environment: environmentScene("sunset"),
     "environment-hdr": environmentScene(`${baseUrl}/fixtures/env.hdr`),

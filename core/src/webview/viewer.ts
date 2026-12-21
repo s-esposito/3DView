@@ -51,9 +51,9 @@ import { ALL_PANES, gridOf, layout, paneAt, paneNumbers, paneSet, slices, splitL
 import { PaneEnvironments, SKY_BLUR } from "./paneEnvironments";
 import { fetchBytesWithProgress, type ProgressUpdate } from "./loadingTracker";
 import { MAX_LIGHTS, SceneLighting, threeToneMapping } from "./lighting";
-import { DEFAULT_LIGHT, LightLayer, lightFields, mergeLight, type LightSettings } from "./lightLayer";
+import { DEFAULT_LIGHT, LightLayer, aimed, lightFields, mergeLight, registerLightNodes, type LightSettings } from "./lightLayer";
 import { HistoryStack } from "./history";
-import { LightShadows, shining } from "./shadows";
+import { LightShadows } from "./shadows";
 import { SPLAT_RENDER_MODES, sameSplatLayout } from "./splats";
 import type { SplatCloud, SplatRenderMode } from "./splats";
 import { Bullets } from "./physics/bullets";
@@ -718,6 +718,7 @@ export class Viewer {
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.toneMapping = threeToneMapping(this.lighting.toneMapping);
     this.renderer = renderer;
+    registerLightNodes(renderer);
     this.lighting.webgpu = (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend === true;
     // Lighting for lit mesh materials (glTF PBR, PLY/OBJ) and material splats. The IBL
     // is load-bearing, not decoration: without it metalness/roughness maps render black.
@@ -1269,7 +1270,7 @@ export class Viewer {
     this.requestRender();
   }
 
-  /** Point lights have no orientation, so Rotate is locked when one is selected (Sun lights rotate). */
+  /** Point lights have no orientation, so Rotate is locked when one is selected (Sun and spot lights rotate). */
   private rotateLocked(): boolean {
     const layer = this.selectedId ? this.byId.get(this.selectedId) : undefined;
     return layer instanceof LightLayer && layer.settings.kind === "point";
@@ -2571,9 +2572,9 @@ export class Viewer {
   }
 
   /**
-   * Add a point or directional sun light (a scene item, lightLayer.ts). `position` / `rotation`
+   * Add a point, directional sun or spot light (a scene item, lightLayer.ts). `position` / `rotation`
    * (Euler XYZ degrees) are in the scene's frame; omitted, placed above the scene toward the
-   * camera (and directional lights auto-aim at the scene center).
+   * camera (and sun and spot lights auto-aim at the scene center).
    */
   addLight({ id, label, position, rotation, select = false, ...params }: LightParams & {
     id?: string; label?: string; position?: Vec3; rotation?: Vec3; select?: boolean;
@@ -2583,7 +2584,7 @@ export class Viewer {
     if (this.byId.has(id)) return;
     const { center, radius } = this.sceneSphere();
     const settings = mergeLight(DEFAULT_LIGHT, params);
-    const defaultLabel = settings.kind === "directional" ? `Sun ${this.lightCount}` : `Light ${this.lightCount}`;
+    const defaultLabel = `${{ point: "Light", directional: "Sun", spot: "Spot" }[settings.kind]} ${this.lightCount}`;
     const layer = new LightLayer(id, label ?? defaultLabel, settings, radius * 0.03);
     const worldCenter = center.clone(); // sceneSphere() reuses scratchCenter
     if (position) {
@@ -2603,7 +2604,7 @@ export class Viewer {
       const [rx, ry, rz] = rotation.map(THREE.MathUtils.degToRad);
       layer.object.rotation.set(rx, ry, rz);
       layer.object.updateMatrix();
-    } else if (settings.kind === "directional") {
+    } else if (aimed(settings.kind)) {
       this.root.updateMatrixWorld(true);
       layer.object.lookAt(worldCenter);
       layer.object.updateMatrix();
@@ -2611,7 +2612,7 @@ export class Viewer {
     this.loaded(id);
     if (select && this.allowed.select) {
       this.selectItem(id);
-      if (settings.kind === "directional") this.setGizmoMode("rotate");
+      if (aimed(settings.kind)) this.setGizmoMode("rotate");
     }
     this.requestRender();
   }
@@ -2637,11 +2638,11 @@ export class Viewer {
     const layer = this.byId.get(id);
     if (!(layer instanceof LightLayer)) return;
     const before = record ? { ...layer.settings } : null;
-    const prevKind = layer.settings.kind;
+    const { kind: prevKind, castShadow: prevCast } = layer.settings;
     layer.set(params);
     const kindChanged = prevKind !== layer.settings.kind;
-    if (kindChanged && layer.settings.kind === "directional") {
-      // Aim newly switched sun light at the scene center if still at identity rotation.
+    if (kindChanged && aimed(layer.settings.kind)) {
+      // Aim a light newly switched to sun or spot at the scene center if still at identity rotation.
       const r = layer.object.rotation;
       if (Math.abs(r.x) + Math.abs(r.y) + Math.abs(r.z) < 1e-6) {
         const { center } = this.sceneSphere();
@@ -2650,13 +2651,7 @@ export class Viewer {
         layer.object.updateMatrix();
       }
     }
-    if (
-      before &&
-      (before.kind !== layer.settings.kind ||
-        before.color !== layer.settings.color ||
-        before.intensity !== layer.settings.intensity ||
-        before.castShadow !== layer.settings.castShadow)
-    ) {
+    if (before && (Object.keys(before) as (keyof LightSettings)[]).some((k) => before[k] !== layer.settings[k])) {
       const after = { ...layer.settings };
       this.history.push({
         key: kindChanged || before.castShadow !== after.castShadow ? undefined : `light:${id}`,
@@ -2665,12 +2660,11 @@ export class Viewer {
         redo: () => this.setLight(id, { ...after, color: hexColor(after.color) }, false),
       });
     }
-    if (kindChanged) {
-      if (this.selectedId === id && this.rotateLocked() && this.gizmoMode === "rotate") {
-        this.setGizmoMode("translate");
-      }
-      this.onChange?.();
+    if (kindChanged && this.selectedId === id && this.rotateLocked() && this.gizmoMode === "rotate") {
+      this.setGizmoMode("translate");
     }
+    // The Inspector shows other rows (a spot's cone, the shadows' softness).
+    if (kindChanged || prevCast !== layer.settings.castShadow) this.onChange?.();
     this.requestRender();
     this.onLightsChange?.();
   }
@@ -2765,7 +2759,7 @@ export class Viewer {
     // Just the light's own matrix: it is not in the scene's bounds, grid or textures (placed()
     // runs once, on release, for the Inspector).
     light.object.position.copy(hit);
-    if (light.settings.kind === "directional") {
+    if (aimed(light.settings.kind)) {
       this.root.updateMatrixWorld(true);
       light.object.lookAt(center);
     }
@@ -2791,7 +2785,7 @@ export class Viewer {
       label: l.label,
       ...lightFields(l.settings),
       position: l.object.position.toArray() as Vec3,
-      ...(l.settings.kind === "directional" ? { rotation: readTransform(l.object).rotation } : {}),
+      ...(aimed(l.settings.kind) ? { rotation: readTransform(l.object).rotation } : {}),
       visible: l.visible,
     }));
   }
@@ -3516,7 +3510,7 @@ export class Viewer {
       this.lighting.update(lights, center, live && this.lightMarkers, (l) => here.includes(l));
       splats?.show(pane);
       if (this.shadows) {
-        const castingHere = here.filter((l) => casts(l) && shining(l).visible);
+        const castingHere = here.filter((l) => casts(l) && l.shining.visible);
         this.shadows.update(renderer, this.root, lights, castingHere, splats?.visible ?? new Map(), (o) => splats?.holds(o) ?? false);
         this.lighting.bindShadows(here);
       }

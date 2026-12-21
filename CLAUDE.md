@@ -195,8 +195,9 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          plain 3DGS relighting via `GpuSplats.normalOf` flipped toward
                          viewer, roughness 1, metallic 0, sss 0), and syncing up to
                          MAX_LIGHTS = 4 visible LightLayers to both their three.js
-                         PointLights (meshes + ellipsoids, intensity = intensity·π·reach
-                         at decay 2) and the splat GPU shader (Fn-isolated with
+                         lights (meshes + ellipsoids; a point's or spot's intensity =
+                         intensity·π·reach at decay 2, a spot's cone smoothstep(coneCos,
+                         penumbraCos) as three's) and the splat GPU shader (Fn-isolated with
                          warp-uniform If branches on shaded/studio/IBL/each point light
                          slot, GGX specular, wrapped Lambert, warm wrapped subsurface
                          `sss`, and compute-safe PMREM CubeUV IBL with single-fetch
@@ -206,16 +207,20 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          framebuffer for unified tone mapping). show.shaded (Shift+S)
                          toggles lit ↔ unlit albedo on lit/relit splats too
     shadows.ts           shadows of lights whose `castShadow` is on: three's own
-                         DirectionalLight map (a sun) or PointLight cube map (a point light,
-                         six faces), plus SplatCaster (a disc per Gaussian drawn
+                         DirectionalLight map (a sun), SpotLight map (a spot) or PointLight cube
+                         map (a point light, six faces), plus SplatCaster (a disc per Gaussian drawn
                          into it from Radix's GPU arrays, no sort) and SplatReceiver
                          (lighting.ts reads it at each Gaussian's centre; plain 3DGS goes
                          through bakedGenerator only while a light casts; a point light's cube
-                         is read by textureGatherCompare, the one compare a compute stage has).
+                         and a spot's map are read by textureGatherCompare, the one compare a
+                         compute stage has). `shadowSoftness`: three's `shadow.radius` through a
+                         filter of ours (`shadow.filterNode`, set before the light first casts:
+                         three's own PCF at radius 1, so sharp is unchanged, else 16 Vogel taps)
+                         and the same 16 taps per Gaussian in SplatReceiver
                          LightShadows (created with the first casting light) redraws the maps only
                          when `note` finds a light, mesh or splat object changed, with a "primer"
                          render before Radix shades, fitted to splatExtent (the bulk of a capture,
-                         not its far strays: a sun's box, a point light's near and far). Anything new that changes a silhouette without changing a
+                         not its far strays: a sun's box, a point or spot light's near and far). Anything new that changes a silhouette without changing a
                          matrix, geometry or SplatObject.version must be `note`d there. Never
                          set light.castShadow back to false: off is shadow.intensity 0
     split.ts             the split view's pure part: pane sets (bits; numbers 1-4 in the API),
@@ -226,12 +231,17 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          ("environment"): source (preset or .hdr/.exr URL; a dropped or picked
                          file is a blob: URL + `name`, never revoked so undo can load it again),
                          rotation, its baked maps. `visible` = in use
-    lightLayer.ts        LightLayer (SceneLayer): a point or directional (sun) light as a scene
-                         item (gizmo, setTransform, hide, rename, remove, Inspector, hold L to
-                         place/aim at pointer). Holds both a three.js PointLight and
-                         DirectionalLight (with local +Z target so `lookAt` aims rays) synced by
-                         SceneLighting, plus a colour-tinted marker (sphere + sun arrow, hidden
-                         in captures or when `show.lightMarkers` is off); excluded from scene bounds
+    lightLayer.ts        LightLayer (SceneLayer): a point, directional (sun) or spot light as a
+                         scene item (gizmo, setTransform, hide, rename, remove, Inspector, hold L
+                         to place/aim at pointer). Holds a three.js PointLight, DirectionalLight
+                         and SpotLight (sun and spot share a local +Z target so `lookAt` aims
+                         them; `shining` is the one of its kind) synced by SceneLighting, plus a
+                         colour-tinted marker (sphere + arrow for sun and spot, hidden in
+                         captures or when `show.lightMarkers` is off); excluded from scene bounds.
+                         Every one of them takes its colour per render (`paneColor`), or split
+                         panes would share the first one's: point and sun as `colorNode`, the
+                         spot through a node class of its own (`registerLightNodes`), since a
+                         SpotLight's `colorNode` is a projected texture
     history.ts           HistoryStack: bounded undo/redo stack (Ctrl+Z / Ctrl+Shift+Z) for
                          reversible scene edits (transforms, lights, materials, visibility,
                          renames) with time-windowed key coalescing; stores value snapshots only
@@ -929,7 +939,7 @@ Step-by-step playbook for cutting a release `vX.Y.Z` from `dev` to `main`.
 1. **Pre-flight on `dev`** — ensure working tree is clean and all checks pass:
    ```bash
    npm run lint && npm run check && npm run build && npm test
-   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,environment,environment-hdr,split --max-diff 1
+   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,spot-shadows,environment,environment-hdr,split --max-diff 1
    node scripts/capture-diff.mjs verify-embed
    ```
    (For a **major** bump, also freeze the outgoing major in `.github/workflows/deploy-demo.yml`'s `MAJORS` table and bump `API_VERSION` in `core/src/shared/messages.ts` if breaking.)
