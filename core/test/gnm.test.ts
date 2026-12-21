@@ -86,10 +86,14 @@ test("a GNM Head's mesh is the model's vertices, and follows it", async () => {
   const model = new GnmModel(await fixture("gnm_tiny.npz"));
   const head = new GnmHead(model, new GnmDecoder(await vendor("expression_decoder_model.npz")));
   const geometry = head.mesh.geometry;
-  const positions = () => geometry.getAttribute("position").array as Float32Array;
+  const positions = () => head.vertices;
   assert.ok(maxError(positions(), model.vertices()) === 0);
-  assert.equal(geometry.getIndex()!.count, model.triangles.length);
-  assert.equal(geometry.getAttribute("normal").count, model.vertexCount);
+  // A vertex per triangle corner (each has its own texture coordinates), with its normal.
+  const corners = geometry.getAttribute("position").array as Float32Array;
+  assert.equal(geometry.getAttribute("position").count, model.triangles.length);
+  assert.equal(geometry.getAttribute("normal").count, model.triangles.length);
+  assert.equal(geometry.getAttribute("uv").count, model.triangles.length);
+  model.triangles.forEach((v, c) => assert.deepEqual(Array.from(corners.subarray(3 * c, 3 * c + 3)), Array.from(positions().subarray(3 * v, 3 * v + 3))));
   const before = geometry.boundingBox!.clone();
   model.setPose([0, 0, 0, 0.5, 0, 0], [0, 0.1, 0]); // nod the head, lift it all 10 cm
   head.update();
@@ -182,7 +186,6 @@ test("an animation's frames are GNM's vertices for each frame's parameters", asy
   assert.ok(isGnmAnimation(arrays) && !isGnmAnimation(await fixture("gnm_tiny.npz")));
   const clip = new HeadAnimation(arrays, model);
   assert.equal(clip.frameCount, 3);
-  const position = head.mesh.geometry.getAttribute("position") as import("three").BufferAttribute;
   const ref = f32(await fixture("gnm_tiny_ref.npz"), "clip_vertices");
   const V3 = 3 * model.vertexCount;
   head.set({ head: [30, 0, 0] }); // the clip's rotations replace the head's pose
@@ -190,7 +193,7 @@ test("an animation's frames are GNM's vertices for each frame's parameters", asy
   for (const t of [0, 2, 1]) {
     head.setFrame(t);
     assert.equal(head.frame, t);
-    const error = maxError(position.array as Float32Array, ref.subarray(t * V3, (t + 1) * V3));
+    const error = maxError(head.vertices, ref.subarray(t * V3, (t + 1) * V3));
     assert.ok(error < 1e-6, `frame ${t}: max |error| ${error}`);
   }
   head.setFrame(99);
@@ -214,4 +217,31 @@ test("an animation that does not fit the model is refused with a reason", async 
   const one = new HeadAnimation(new Map(Object.entries({ rotations: f([5, 4, 3]), identity: f([253]) })), model);
   assert.equal(one.frameCount, 5);
   assert.equal(one.identity!.length, 1); // one identity, held for every frame
+});
+
+test("each triangle's UDIM tile is GNM's, and its texture coordinates land in that tile's cell", async () => {
+  const { triangleTiles, atlasUvs, atlasCell, tileOf, ATLAS } = await import("../src/webview/gnm/udim");
+  const model = new GnmModel(await fixture("gnm_tiny.npz"));
+  const tiles = triangleTiles(model.triangles, model.vertexCount, (n) => model.vertexGroup(n));
+  const expected = (await fixture("gnm_tiny_ref.npz")).get("triangle_tiles")!.data as Int32Array;
+  assert.deepEqual(Array.from(tiles), Array.from(expected));
+  const uvs = atlasUvs(model.triangleUvs!, tiles);
+  tiles.forEach((tile, t) => {
+    const { x, y, size } = atlasCell(tile);
+    for (let c = 0; c < 3; c++) {
+      const [u, v] = uvs.subarray(2 * (3 * t + c), 2 * (3 * t + c) + 2);
+      const px = u * ATLAS.width, py = (1 - v) * ATLAS.height; // from the atlas's top left
+      assert.ok(px > x && px < x + size && py > y && py < y + size, `triangle ${t} (tile ${tile}) corner ${c}`);
+    }
+  });
+  // The cells tile the atlas without overlapping.
+  for (const a of [1001, 1002, 1003, 1004, 1005, 1006, 1007]) {
+    const p = atlasCell(a);
+    assert.ok(p.x + p.size <= ATLAS.width && p.y + p.size <= ATLAS.height);
+    for (const b of [1001, 1002, 1003, 1004, 1005, 1006, 1007]) {
+      const q = atlasCell(b);
+      if (a !== b) assert.ok(p.x + p.size <= q.x || q.x + q.size <= p.x || p.y + p.size <= q.y || q.y + q.size <= p.y, `${a} / ${b}`);
+    }
+  }
+  assert.deepEqual(["head.1001.png", "skin_1007.jpg", "albedo-1003-v2.exr", "head.10010.png", "x.png"].map(tileOf), [1001, 1007, 1003, undefined, undefined]);
 });

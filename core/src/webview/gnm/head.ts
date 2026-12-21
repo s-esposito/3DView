@@ -8,6 +8,7 @@ import type { HeadParams } from "../../shared/messages";
 import type { HeadAnimation } from "./animation";
 import type { GnmDecoder } from "./decoder";
 import type { GnmModel } from "./model";
+import { atlasUvs, triangleTiles } from "./udim";
 import {
   NEUTRAL_HEAD, expressionCoefficients, headFields, identityCoefficients, jointRotations, mergeHead,
   type HeadState,
@@ -15,6 +16,9 @@ import {
 
 export class GnmHead {
   readonly mesh: THREE.Mesh;
+  /** The mesh over the model's own vertices, for its normals; drawn itself when the model has no
+   *  texture coordinates, else copied out to a vertex per triangle corner (they have their own UVs). */
+  private readonly shape: THREE.BufferGeometry;
   private current: HeadState = NEUTRAL_HEAD;
   /** The expression coefficients of `current`'s named expressions (decoded once per change). */
   private face: ArrayLike<number> = [];
@@ -24,13 +28,21 @@ export class GnmHead {
   private between = false;
 
   constructor(readonly model: GnmModel, private readonly decoder: GnmDecoder) {
-    const geometry = new THREE.BufferGeometry();
+    const dynamic = (count: number) => new THREE.BufferAttribute(new Float32Array(3 * count), 3).setUsage(THREE.DynamicDrawUsage);
+    this.shape = new THREE.BufferGeometry();
     // Both rewritten as the head changes (computeVertexNormals reuses the normals it finds).
-    for (const name of ["position", "normal"]) {
-      const attribute = new THREE.BufferAttribute(new Float32Array(3 * model.vertexCount), 3);
-      geometry.setAttribute(name, attribute.setUsage(THREE.DynamicDrawUsage));
+    this.shape.setAttribute("position", dynamic(model.vertexCount));
+    this.shape.setAttribute("normal", dynamic(model.vertexCount));
+    this.shape.setIndex(new THREE.BufferAttribute(model.triangles, 1));
+    let geometry = this.shape;
+    if (model.triangleUvs) {
+      const corners = model.triangles.length;
+      geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", dynamic(corners));
+      geometry.setAttribute("normal", dynamic(corners));
+      const tiles = triangleTiles(model.triangles, model.vertexCount, (name) => model.vertexGroup(name));
+      geometry.setAttribute("uv", new THREE.BufferAttribute(atlasUvs(model.triangleUvs, tiles), 2));
     }
-    geometry.setIndex(new THREE.BufferAttribute(model.triangles, 1));
     this.mesh = new THREE.Mesh(
       geometry,
       new THREE.MeshStandardMaterial({ color: 0xcccccc, metalness: 0, roughness: 1 })
@@ -46,6 +58,11 @@ export class GnmHead {
   /** Its parameters not at their default (ItemState.head, the manifest). */
   get fields(): HeadParams {
     return headFields(this.current);
+  }
+
+  /** The model's vertices as drawn (x y z each); the mesh may hold them once per triangle corner. */
+  get vertices(): Float32Array {
+    return this.shape.getAttribute("position").array as Float32Array;
   }
 
   /** The animation playing, if any. */
@@ -75,6 +92,11 @@ export class GnmHead {
     this.index = 0;
     this.current = { ...this.current, animation: clip ? url : null, animationName: clip ? name : null };
     this.apply();
+  }
+
+  /** Note the texture tiles in use (their atlas is the material's: AssetLayer.setAtlas). */
+  setTextures(textures: Record<string, string> | null, names: Record<string, string> | null): void {
+    this.current = { ...this.current, textures, textureNames: textures && names };
   }
 
   /** Draw the animation's frame `frame`, clamped to it. */
@@ -111,11 +133,27 @@ export class GnmHead {
 
   /** Rewrite the mesh from the model's current identity, expression and pose. */
   update(): void {
-    const { geometry } = this.mesh;
-    const position = geometry.getAttribute("position") as THREE.BufferAttribute;
+    const { shape } = this;
+    const position = shape.getAttribute("position") as THREE.BufferAttribute;
     this.model.vertices(position.array as Float32Array);
-    position.needsUpdate = true; // bumps its version: shadows.ts redraws the maps
-    geometry.computeVertexNormals();
+    shape.computeVertexNormals();
+    const { geometry } = this.mesh;
+    if (geometry !== shape) {
+      // Corner c of the triangles is vertex triangles[c].
+      const corners = this.model.triangles;
+      for (const name of ["position", "normal"]) {
+        const from = shape.getAttribute(name).array as Float32Array;
+        const to = geometry.getAttribute(name).array as Float32Array;
+        for (let c = 0; c < corners.length; c++) {
+          const v = 3 * corners[c];
+          to[3 * c] = from[v];
+          to[3 * c + 1] = from[v + 1];
+          to[3 * c + 2] = from[v + 2];
+        }
+      }
+    }
+    (geometry.getAttribute("position") as THREE.BufferAttribute).needsUpdate = true; // bumps its version: shadows.ts redraws the maps
+    geometry.getAttribute("normal").needsUpdate = true;
     geometry.computeBoundingBox();
     geometry.computeBoundingSphere();
   }

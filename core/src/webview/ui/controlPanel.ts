@@ -9,6 +9,7 @@ import type { Viewer, ViewerState, SceneItem, ShownAppearance, ItemType, ThemeNa
 import type { AppearanceParams, EnvironmentParams, EnvironmentPreset, HeadParams, LightKind, LightParams, MaterialParams, PanelName, PlaybackMode, SplitMode, ToneMappingMode } from "../../shared/messages";
 import { ENVIRONMENT_PRESETS, HEAD_EXPRESSIONS, isEnvironmentPreset, MAX_PANES, PRIMITIVE_SHAPES } from "../../shared/messages";
 import { NEUTRAL_HEAD, fullHead, type HeadState } from "../gnm/params";
+import { tileOf } from "../gnm/udim";
 import { linesByAxis, splitLines } from "../split";
 import { VIDEO_DEFAULTS } from "../../shared/configDefaults";
 import { hexColor } from "../config";
@@ -1176,12 +1177,40 @@ export class ControlPanel {
       ),
       input,
     ];
+    const tilesInput = document.createElement("input");
+    tilesInput.type = "file";
+    tilesInput.accept = "image/*";
+    tilesInput.multiple = true;
+    tilesInput.style.display = "none";
+    tilesInput.addEventListener("change", () => {
+      const files = Array.from(tilesInput.files ?? []);
+      // A tile is named by its UDIM number; one image alone without a number is the skin.
+      const tiles = files.map((file) => [tileOf(file.name) ?? (files.length === 1 ? 1001 : undefined), file] as const)
+        .filter((entry): entry is readonly [number, File] => entry[0] !== undefined);
+      if (tiles.length === 0) return;
+      set({
+        textures: { ...h.textures, ...Object.fromEntries(tiles.map(([tile, file]) => [tile, URL.createObjectURL(file)])) },
+        textureNames: { ...h.textureNames, ...Object.fromEntries(tiles.map(([tile, file]) => [tile, file.name])) },
+      }, true);
+    });
+    const loaded = Object.keys(h.textures ?? {}).sort();
+    const textures = [
+      hint(loaded.length > 0
+        ? `UDIM tiles ${loaded.join(", ")}.`
+        : "UDIM tiles, named by their number: 1001 skin, 1002-1005 the eyes, 1006 teeth and gums, 1007 tongue."),
+      buttons(
+        button(loaded.length > 0 ? "Add tiles…" : "Load tiles…", () => tilesInput.click(), true),
+        ...(loaded.length > 0 ? [button("Remove", () => set({ textures: null }, true), true)] : []),
+      ),
+      tilesInput,
+    ];
     const played = () => [hint("From the animation.")];
     return [
       section("Expression", animates?.expression ? played() : expression),
       section("Pose", animates?.pose ? played() : pose),
       section("Identity", animates?.identity ? played() : identity),
       section("Animation", animation),
+      section("Textures", textures),
     ];
   }
 

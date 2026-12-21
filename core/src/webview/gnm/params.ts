@@ -21,11 +21,15 @@ export interface HeadState {
    *  read, never by mergeHead. */
   animation: string | null;
   animationName: string | null;
+  /** The texture tiles in use (URLs and names, by tile), or null; as the animation, set once read. */
+  textures: Record<string, string> | null;
+  textureNames: Record<string, string> | null;
 }
 
 export const NEUTRAL_HEAD: HeadState = {
   expressions: {}, variation: 0, expression: null, identitySeed: 0, identity: null,
   neck: [0, 0, 0], head: [0, 0, 0], eyes: [0, 0], animation: null, animationName: null,
+  textures: null, textureNames: null,
 };
 
 const finite = (v: unknown, fallback = 0) => (typeof v === "number" && Number.isFinite(v) ? v : fallback);
@@ -36,7 +40,7 @@ const angles = <T extends number[]>(v: unknown, fallback: T): T =>
 const coefficients = (v: unknown): number[] | undefined => (Array.isArray(v) ? v.map((c) => finite(c)) : undefined);
 
 /** `params` merged into `state`: each field given replaces the head's, what is not valid is ignored.
- *  The animation is left as it is (its file is read first: Viewer.setHead). */
+ *  The animation and the textures are left as they are (their files are read first: Viewer.setHead). */
 export function mergeHead(state: HeadState, params: HeadParams): HeadState {
   const next = { ...state };
   if (params.expressions && typeof params.expressions === "object") {
@@ -68,6 +72,7 @@ export function fullHead(state: HeadState): HeadParams {
     expressions: { ...state.expressions }, variation: state.variation, identitySeed: state.identitySeed,
     neck: [...state.neck], head: [...state.head], eyes: [...state.eyes],
     animation: state.animation, ...(state.animationName && { animationName: state.animationName }),
+    textures: state.textures && { ...state.textures }, ...(state.textureNames && { textureNames: { ...state.textureNames } }),
     ...(state.expression && { expression: state.expression }),
     ...(state.identity && { identity: state.identity }),
   };
@@ -89,6 +94,10 @@ export function headFields(state: HeadState): HeadParams {
   if (state.animation) {
     out.animation = state.animation;
     if (state.animationName) out.animationName = state.animationName;
+  }
+  if (state.textures) {
+    out.textures = { ...state.textures };
+    if (state.textureNames) out.textureNames = { ...state.textureNames };
   }
   return out;
 }

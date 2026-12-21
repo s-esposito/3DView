@@ -25,6 +25,10 @@ export class GnmModel {
   readonly expressionCount: number;
   /** The mesh as triangles (GNM's own `triangles`: its quads, split). */
   readonly triangles: Uint32Array;
+  /** Each triangle corner's texture coordinates (GNM's `triangle_uvs`), if the model has them. */
+  readonly triangleUvs?: Float32Array;
+  /** Its vertex groups (a weight per vertex), by name. */
+  private readonly groups = new Map<string, Float32Array>();
 
   private readonly templateJoints: Float32Array;
   private readonly jointIdentityBasis: Float32Array;
@@ -72,6 +76,13 @@ export class GnmModel {
     if (this.parents.some((p, j) => (j === 0 ? p !== -1 : p < 0 || p >= j))) {
       throw new Error("GNM model: joint parents must come before their children, the root first");
     }
+    const uvs = arrays.get("triangle_uvs");
+    if (uvs?.dtype === "f4" && uvs.data.length === 2 * triangles.length) this.triangleUvs = uvs.data as Float32Array;
+    const groupNames = arrays.get("vertex_group_names")?.data;
+    const groups = arrays.get("vertex_groups");
+    if (Array.isArray(groupNames) && groups?.dtype === "f4" && groups.data.length === groupNames.length * V) {
+      groupNames.forEach((name, g) => this.groups.set(name, (groups.data as Float32Array).subarray(g * V, (g + 1) * V)));
+    }
     const names = arrays.get("joint_names")?.data;
     this.jointNames = Array.isArray(names) ? names : Array.from({ length: J }, (_, j) => `joint ${j}`);
 
@@ -84,6 +95,11 @@ export class GnmModel {
     this.bind.coefficients[0] = 1; // the template
     this.rotations = new Float32Array(3 * J);
     this.joints = this.templateJoints.slice();
+  }
+
+  /** A vertex group's weights, or undefined if the model has no such group. */
+  vertexGroup(name: string): Float32Array | undefined {
+    return this.groups.get(name);
   }
 
   get jointCount(): number {

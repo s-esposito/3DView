@@ -70,8 +70,16 @@ export function resolveDroppedManifest(
     if ((m.type === "addEnvironment" || m.type === "setEnvironment") && m.source && !isEnvironmentPreset(m.source)) {
       return { ...m, source: mapUri(m.source), name: m.name ?? basename(m.source) };
     }
-    if (m.type === "setHead" && m.animation) {
-      return { ...m, animation: mapUri(m.animation), animationName: m.animationName ?? basename(m.animation) };
+    if (m.type === "setHead" && (m.animation || m.textures)) {
+      const tiles = m.textures && Object.entries(m.textures);
+      return {
+        ...m,
+        ...(m.animation && { animation: mapUri(m.animation), animationName: m.animationName ?? basename(m.animation) }),
+        ...(tiles && {
+          textures: Object.fromEntries(tiles.map(([tile, uri]) => [tile, mapUri(uri)])),
+          textureNames: Object.fromEntries(tiles.map(([tile, uri]) => [tile, m.textureNames?.[tile] ?? basename(uri)])),
+        }),
+      };
     }
     return m;
   };
@@ -291,10 +299,12 @@ export function buildSceneManifest(
       });
     }
     if (item.head && Object.keys(item.head).length > 0) {
-      const { animation, animationName, ...shape } = item.head;
+      const { animation, animationName, textures, textureNames, ...shape } = item.head;
       out.push({
         type: "setHead", id: item.id, ...roundHead(shape),
         ...(animation && { animation: portableUri(animation, animationName ?? "animation.npz").uri }),
+        ...(textures && { textures: Object.fromEntries(Object.entries(textures).map(([tile, uri]) =>
+          [tile, portableUri(uri, textureNames?.[tile] ?? `${tile}.png`).uri])) }),
       });
       timeline(item); // its animation's
     }

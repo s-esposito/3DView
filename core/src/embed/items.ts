@@ -167,8 +167,14 @@ function resolveManifestMessage(raw: unknown, manifestUrl: string, index: number
       typeof obj.source === "string" && !isEnvironmentPreset(obj.source)) {
     return { ...obj, source: abs(obj.source) } as unknown as HostToWebview;
   }
-  if (obj.type === "setHead" && typeof obj.animation === "string") {
-    return { ...obj, animation: abs(obj.animation) } as unknown as HostToWebview;
+  if (obj.type === "setHead") {
+    const textures = obj.textures && typeof obj.textures === "object" ? obj.textures as Record<string, unknown> : undefined;
+    return {
+      ...obj,
+      ...(typeof obj.animation === "string" && { animation: abs(obj.animation) }),
+      ...(textures && { textures: Object.fromEntries(Object.entries(textures).map(([tile, uri]) =>
+        [tile, typeof uri === "string" ? abs(uri) : uri])) }),
+    } as unknown as HostToWebview;
   }
   return obj as unknown as HostToWebview;
 }

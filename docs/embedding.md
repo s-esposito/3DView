@@ -171,7 +171,7 @@ holds messages until then for you.
 | 5 | 2.8 | [configuration](#configuration): `splitMode` and `splitAt`, and the `split` panel in `ui.panels`; `split` on `syncLights` |
 | 6 | 2.9 | lights ([`addLight`](#addlight)): `castShadow` on point lights, `"spot"` lights (`angle`, `penumbra`), `shadowSoftness` |
 | 7 | 2.10 | primitives ([`addPrimitive`](#addprimitive)); [`setMaterial`](#setmaterial): `color`, `roughness`, `metalness`, `shadowOnly`, `shadowStrength`; `primitives` on `syncLights` |
-| 8 | 2.11 | GNM heads: item type `"head"`, [`setHead`](#sethead) (with animations), `items[].head`; glTF animations on the item timeline ([`setClip`](#setclip), `items[].clips`); [configuration](#configuration): `interpolate` |
+| 8 | 2.11 | GNM heads: item type `"head"`, [`setHead`](#sethead) (with animations and textures), `items[].head`; glTF animations on the item timeline ([`setClip`](#setclip), `items[].clips`); [configuration](#configuration): `interpolate` |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -613,6 +613,8 @@ differ from the neutral head in `items[].head`.
 | `eyes` | `[0, 0]` | where both eyes look, `[down, toward the head's left]` in degrees |
 | `animation` | `null` | an animation to play on the head's timeline: the URL of an `.npz` (below), relative to a manifest's own; `null` takes it away. Read before it applies: a file that cannot be read leaves the head as it was, and a `setFrame` / `setPlaying` sent meanwhile waits for it |
 | `animationName` | | the animation's file name, when its URL does not say it (a `blob:` URL) |
+| `textures` | `null` | the head's colour textures, one image URL per [UDIM tile](#udim-tiles) (`{ "1001": "skin.png" }`), relative to a manifest's own; `null` takes them away. Replaces the whole set; a tile left out is plain grey. Read before they apply: an image that cannot be read leaves the head as it was |
+| `textureNames` | | the tiles' file names, by tile, when their URLs do not say them (`blob:` URLs) |
 
 An animation is GNM's own parameters per frame, as GNM's `gnm(identity, expression, rotations,
 translation)` takes them batched, in an `.npz` (`np.savez("talk.npz", expression=..., rotations=...)`),
@@ -629,6 +631,19 @@ Each is optional, but one of `expression` and `rotations` is needed. What the an
 head's own fields give. While one plays, the head has a timeline as a sequence does: `frameCount`,
 [`setFrame`](#setframe), [`setPlaying`](#setplaying), `playbackFps`, `linkTimelines`. Opened as an item of
 its own, such an `.npz` fails: it needs a head.
+
+##### UDIM tiles
+
+GNM lays its UVs out in UDIM tiles, each a unit square of its own (any image size; drawn over the
+whole tile):
+
+| Tile | |
+|------|-|
+| `1001` | skin |
+| `1002`, `1003` | the left eye: inside, outside |
+| `1004`, `1005` | the right eye: inside, outside |
+| `1006` | teeth and gums |
+| `1007` | tongue |
 
 #### `setClip`
 

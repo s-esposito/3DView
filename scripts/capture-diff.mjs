@@ -56,7 +56,55 @@ function sphereGeometry(latSegs = 20, lonSegs = 32, radius = 1) {
   };
 }
 
-/** Minimal self-contained .gltf (embedded base64 buffer) for a PBR sphere. */
+// --- Pure-Node RGB PNG encoder (texture fixtures) -------------------------
+
+const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (const b of bytes) c = CRC_TABLE[(c ^ b) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+/** A PNG of `size` x `size` pixels, each `pixel(x, y)` = [r, g, b]. */
+function encodePng(size, pixel) {
+  const raw = Buffer.alloc(size * (1 + 3 * size));
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) raw.set(pixel(x, y), y * (1 + 3 * size) + 1 + 3 * x);
+  }
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
+    const out = Buffer.alloc(8 + data.length + 4);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc32(body), 8 + data.length);
+    return out;
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(size, 0);
+  header.writeUInt32BE(size, 4);
+  header.set([8, 2, 0, 0, 0], 8); // 8-bit RGB
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk("IHDR", header), chunk("IDAT", zlib.deflateSync(raw)), chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+/** GNM UDIM tiles: a checkered skin (its seams show where the layout is wrong), plain eyes and mouth. */
+function makeHeadTiles() {
+  const plain = (rgb) => encodePng(8, () => rgb);
+  return {
+    1001: encodePng(256, (x, y) => (((x >> 5) + (y >> 5)) % 2 ? [217, 163, 131] : [150, 96, 80])),
+    1002: plain([70, 110, 170]), 1003: plain([235, 232, 225]),
+    1004: plain([70, 110, 170]), 1005: plain([235, 232, 225]),
+    1006: plain([240, 234, 216]), 1007: plain([196, 106, 106]),
+  };
+}
+
 // The sphere with two node animations: "slide" (2 s along +x by 2) and "hop" (1 s, up 1 and back).
 function makeAnimatedGltf() {
   const gltf = JSON.parse(makeSphereGltf({ color: [0.9, 0.4, 0.2, 1] }).toString());
@@ -80,6 +128,7 @@ function makeAnimatedGltf() {
   return Buffer.from(JSON.stringify(gltf));
 }
 
+/** Minimal self-contained .gltf (embedded base64 buffer) for a PBR sphere. */
 function makeSphereGltf({ color = [0.75, 0.75, 0.75, 1], metallic = 0.2, roughness = 0.45 } = {}) {
   const { positions, normals, indices } = sphereGeometry();
   const posBytes = Buffer.from(positions.buffer, positions.byteOffset, positions.byteLength);
@@ -251,6 +300,7 @@ function buildFixtures() {
     ["/fixtures/plain.ply", { body: makeSplatPly({ material: false }), type: "application/octet-stream" }],
     // A few faces of GNM's head model (core/test/fixtures/gnm): enough to load one, too small to look at.
     ["/fixtures/gnm_tiny.npz", { body: fs.readFileSync(path.join(ROOT, "core/test/fixtures/gnm/gnm_tiny.npz")), type: "application/octet-stream" }],
+    ...Object.entries(makeHeadTiles()).map(([tile, body]) => [`/fixtures/head_${tile}.png`, { body, type: "image/png" }]),
     ["/fixtures/gnm_tiny_clip.npz", { body: fs.readFileSync(path.join(ROOT, "core/test/fixtures/gnm/gnm_tiny_clip.npz")), type: "application/octet-stream" }],
     ...(process.env.GNM_HEAD ? [["/fixtures/gnm_head.npz", { body: fs.readFileSync(process.env.GNM_HEAD), type: "application/octet-stream" }]] : []),
     ["/fixtures/material.ply", { body: makeSplatPly({ material: true }), type: "application/octet-stream" }],
@@ -448,6 +498,19 @@ function buildScenes(baseUrl) {
         { type: "addPrimitive", id: "floor", shape: "plane", color: "#7d8690" },
       ],
     },
+    // The same head with GNM's UDIM tiles: a checker on the skin, plain eyes, teeth and tongue.
+    "gnm-head-textured": {
+      needs: "GNM_HEAD",
+      waitIds: ["head"],
+      ready: "(state) => state.items.some((item) => item.head?.textures)",
+      messages: [
+        { type: "configure", ...BASE_CONFIG },
+        { type: "setView", position: [0.1, -0.3, -0.3], target: [0, -0.27, 0] },
+        { type: "addAsset", id: "head", label: "gnm_head.npz", asset: { uri: `${baseUrl}/fixtures/gnm_head.npz`, name: "gnm_head.npz" } },
+        { type: "setHead", id: "head", expressions: { smile_wide: 0.8 },
+          textures: Object.fromEntries([1001, 1002, 1003, 1004, 1005, 1006, 1007].map((t) => [t, `${baseUrl}/fixtures/head_${t}.png`])) },
+      ],
+    },
     // A glTF's animation on the item timeline: its second clip ("hop", 1 s up and back) at 0.5 s, its top.
     "gltf-anim": {
       waitIds: ["anim"],
@@ -557,7 +620,8 @@ const HARNESS_HTML = `<!doctype html>
 <head><meta charset="utf-8"><style>html,body{margin:0;padding:0;overflow:hidden;background:#000}</style></head>
 <body>
 <script>
-window.runScene = (embedSrc, messages, waitIds) => new Promise((resolve, reject) => {
+window.runScene = (embedSrc, messages, waitIds, ready) => new Promise((resolve, reject) => {
+  const isReady = ready ? eval(ready) : () => true;
   const existing = document.querySelector("iframe");
   if (existing) existing.remove();
   const frame = document.createElement("iframe");
@@ -577,6 +641,9 @@ window.runScene = (embedSrc, messages, waitIds) => new Promise((resolve, reject)
     clearTimeout(timer);
     clearTimeout(pollTimer);
     window.removeEventListener("message", onMsg);
+  }
+  function askState() {
+    frame.contentWindow.postMessage({ type: "getState", requestId: "ready" }, "*");
   }
   function askCapture() {
     reqId += 1;
@@ -618,10 +685,19 @@ window.runScene = (embedSrc, messages, waitIds) => new Promise((resolve, reject)
     if (m.type === "itemLoaded") {
       pending.delete(m.id);
       if (pending.size === 0 && stage === "loading") {
-        stage = "capturing";
-        // Poll until non-blank and two consecutive captures match (WebGL2 worker sort settled).
-        pollTimer = setTimeout(askCapture, 200);
+        stage = "ready";
+        askState();
       }
+      return;
+    }
+    if (m.type === "state" && stage === "ready") {
+      if (!isReady(m.state)) {
+        pollTimer = setTimeout(askState, 100);
+        return;
+      }
+      stage = "capturing";
+      // Poll until non-blank and two consecutive captures match (WebGL2 worker sort settled).
+      pollTimer = setTimeout(askCapture, 200);
       return;
     }
     if (m.type === "captured" && m.requestId === reqId) {
@@ -883,6 +959,22 @@ const api3 = async (base, gpu, at) => {
   viewer.setHead("head", { animation: null });
   await new Promise((r) => setTimeout(r, 100));
   expect("taken away", (await timeline()).slice(0, 2), [0, 0]);
+  // Textures (API 8): UDIM tiles, read into one atlas; one that cannot be read leaves them as they were.
+  const tiles = { 1001: base + "/fixtures/head_1001.png", 1006: base + "/fixtures/head_1006.png" };
+  const textures = async () => item(await viewer.getState(), "head").head.textures ?? null;
+  const settle = async (done) => { for (let i = 0; i < 100 && !done(await textures()); i++) await new Promise((r) => setTimeout(r, 20)); };
+  viewer.setHead("head", { textures: tiles });
+  await settle((t) => t !== null);
+  expect("textured", [await textures(), item(await viewer.getState(), "head").head.textureNames],
+    [tiles, { 1001: "head_1001.png", 1006: "head_1006.png" }]);
+  const texturesSaved = (await viewer.exportManifest()).sources.find((m) => m.type === "setHead");
+  expect("saved by URL", texturesSaved?.textures, tiles);
+  viewer.setHead("head", { textures: { 1001: base + "/fixtures/missing.png" } });
+  await new Promise((r) => setTimeout(r, 300));
+  expect("a tile that cannot be read changes nothing", await textures(), tiles);
+  viewer.setHead("head", { textures: null });
+  await settle((t) => t === null);
+  expect("textures taken away", await textures(), null);
   viewer.removeItem("head");
 
   // A glTF's animations (API 8): on the item timeline, a frame each 1/fps of them.
@@ -1376,7 +1468,7 @@ async function main() {
       }
       chrome.consoleErrors.length = 0;
 
-      const expr = `window.runScene(${JSON.stringify(embedSrc)}, ${JSON.stringify(scene.messages)}, ${JSON.stringify(scene.waitIds)})`;
+      const expr = `window.runScene(${JSON.stringify(embedSrc)}, ${JSON.stringify(scene.messages)}, ${JSON.stringify(scene.waitIds)}, ${JSON.stringify(scene.ready ?? null)})`;
       const res = await chrome.send("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true });
       if (res.exceptionDetails) {
         throw new Error(`Scene "${name}" failed: ${res.exceptionDetails.exception?.description || res.exceptionDetails.text}`);

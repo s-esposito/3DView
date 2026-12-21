@@ -365,7 +365,10 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                            rows a pass), rows in its own memory: 2 ms for a head's 144 MB, a JS
                            loop 18 ms. Needs 'wasm-unsafe-eval' (VS Code's CSP has it). Pure
       head.ts              GnmHead: a GnmModel as one three.js mesh (grey, lit), its positions,
-                           normals and bounds rewritten in place by update(). An .npz holding
+                           normals and bounds rewritten in place by update(): computed on an indexed
+                           `shape`, copied per corner into the drawn (non-indexed) geometry, whose
+                           `uv` is the UDIM layout packed into one atlas (a vertex per corner: UVs
+                           split at seams and tiles). An .npz holding
                            GNM's arrays loads as one (assetLayer loadNumpy, before tracks), and
                            the Viewer stands it up when it loads (GNM is +y up), as an item
                            transform, so a host's own setTransform replaces it. Type "head".
@@ -376,6 +379,13 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                            what it leaves out the head's own parameters give (GnmHead.apply). Played
                            through setHead's `animation` (a URL; read by Viewer.loadAnimation, the
                            last asked for winning; setFrame / setPlaying meanwhile wait). Pure
+      udim.ts              GNM's UDIM tiles (1001 skin … 1007 tongue): each triangle's tile (from the
+                           vertex groups, as GNM's own gnm_udim does), the atlas cell per tile, the
+                           atlas UVs, a file name's tile number. Pure
+      atlas.ts             buildAtlas(): setHead's `textures` (an image URL per tile) drawn into one
+                           3072x2048 canvas texture (each cell with a gutter: mip-mapping does not
+                           bleed); applied by AssetLayer.setAtlas. Read by Viewer.loadTextures, which
+                           shares the latest-wins read of loadAnimation (Viewer.headFile)
       params.ts            HeadParams (messages.ts) → GnmModel's input: mergeHead, the named
                            expressions decoded (mix = weights/Σ, scaled by min(Σ, 1): {} is neutral),
                            a seed → N(0,1) identity coefficients, degrees → axis-angle. Pure
@@ -998,10 +1008,10 @@ Step-by-step playbook for cutting a release `vX.Y.Z` from `dev` to `main`.
 1. **Pre-flight on `dev`** — ensure working tree is clean and all checks pass:
    ```bash
    npm run lint && npm run check && npm run build && npm test
-   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,spot-shadows,environment,environment-hdr,split,primitives,shadow-catcher,gnm-head,gltf-anim --max-diff 1
+   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,spot-shadows,environment,environment-hdr,split,primitives,shadow-catcher,gnm-head,gnm-head-textured,gltf-anim --max-diff 1
    node scripts/capture-diff.mjs verify-embed
    ```
-   (`gnm-head` needs `GNM_HEAD=<path to GNM's gnm_head.npz>`, 53 MB, from huggingface.co/google/gnm-v3
+   (`gnm-head` and `gnm-head-textured` need `GNM_HEAD=<path to GNM's gnm_head.npz>`, 53 MB, from huggingface.co/google/gnm-v3
    `v3_0/`; without it the scene says SKIP.)
    (For a **major** bump, also freeze the outgoing major in `.github/workflows/deploy-demo.yml`'s `MAJORS` table and bump `API_VERSION` in `core/src/shared/messages.ts` if breaking.)
 

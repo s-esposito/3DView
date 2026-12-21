@@ -11,7 +11,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, sys.argv[1])
-from gnm.shape import gnm_numpy, semantic_sampler  # noqa: E402
+from gnm.shape import gnm_numpy, gnm_udim, semantic_sampler  # noqa: E402
 
 model = gnm_numpy.GNM.from_custom_file(sys.argv[2])
 out = sys.argv[3]
@@ -69,5 +69,6 @@ clip = dict(expression=rng.normal(size=(3, model.expression_dim)) * 0.7,
             translation=rng.normal(size=(3, 3)) * 0.02)
 np.savez_compressed(f'{out}/gnm_tiny_clip.npz', **clip)
 ref['clip_vertices'] = np.asarray(model(**{k: v.astype('f4') for k, v in clip.items()}), 'f4')
+ref['triangle_tiles'] = gnm_udim.triangle_tiles(model)  # the UDIM tile of each triangle
 np.savez_compressed(f'{out}/gnm_tiny_ref.npz', **ref)
 print(f'{len(keep)} vertices, {len(data["quads"])} quads, {len(data["triangles"])} triangles')

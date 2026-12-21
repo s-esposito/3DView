@@ -56,6 +56,7 @@ import { DEFAULT_LIGHT, LightLayer, aimed, lightFields, mergeLight, registerLigh
 import { HistoryStack } from "./history";
 import { fullHead, type HeadState } from "./gnm/params";
 import { HeadAnimation } from "./gnm/animation";
+import { buildAtlas } from "./gnm/atlas";
 import { readNpz } from "./npz";
 import type { GnmHead } from "./gnm/head";
 import {
@@ -489,7 +490,9 @@ export class Viewer {
   /** Deferred setPlaying intents for temporal items that arrived while still loading (e.g. manifests). */
   private readonly pendingPlaying = new Map<string, boolean>();
   /** Heads whose animation is being read, and the frame / playback asked for meanwhile. */
-  private readonly clipsLoading = new Map<string, { token: object; frame?: number; playing?: boolean }>();
+  private readonly clipsLoading = new Map<string, { frame?: number; playing?: boolean }>();
+  /** What is being read for a head (headFile), by "kind:id": the last one asked for. */
+  private readonly loads = new Map<string, object>();
   /** The scene unit asked for (setPhysicsUnit), applied to the physics once the slider settles. */
   private unitWanted = 1;
   private unitTimer?: ReturnType<typeof setTimeout>;
@@ -2168,6 +2171,8 @@ export class Viewer {
     }
     this.playingLayers.delete(layer as Timeline);
     this.clipsLoading.delete(id);
+    this.loads.delete(`animation:${id}`);
+    this.loads.delete(`textures:${id}`);
     if (this.selectedId === id) {
       this.selectedId = null;
       this.gizmo.detach();
@@ -2869,9 +2874,12 @@ export class Viewer {
     const layer = this.byId.get(id);
     const head = layer instanceof AssetLayer ? layer.head : undefined;
     if (!head) return;
-    const { animation, animationName, ...shape } = params;
+    const { animation, animationName, textures, textureNames, ...shape } = params;
     if (animation !== undefined && (animation !== head.state.animation || this.clipsLoading.has(id))) {
       void this.loadAnimation(id, animation, animationName, record);
+    }
+    if (textures !== undefined && (JSON.stringify(textures) !== JSON.stringify(head.state.textures) || this.loads.has(`textures:${id}`))) {
+      void this.loadTextures(id, textures, textureNames, record);
     }
     const before = head.state;
     if (!head.set(shape)) return;
@@ -2893,45 +2901,77 @@ export class Viewer {
    *  for wins; a frame or playback asked for meanwhile waits for it. A file that cannot be read leaves the
    *  head as it was. */
   private async loadAnimation(id: string, url: string | null, name: string | undefined, record: boolean): Promise<void> {
+    const held: { frame?: number; playing?: boolean } = {};
+    this.clipsLoading.set(id, held);
+    const named = name ?? (url && urlName(url)) ?? null;
+    await this.headFile(id, `animation:${id}`, named ?? "Animation", record, async (head) => {
+      const clip = url === null ? undefined : new HeadAnimation(await readNpz(await fetchBytes(url)), head.model);
+      return (layer) => {
+        head.setAnimation(clip, url, named);
+        if (!clip) this.playingLayers.delete(layer);
+        else this.alignTimelines(layer);
+      };
+    });
+    if (this.clipsLoading.get(id) !== held) return; // removed, or another one asked for since
+    this.clipsLoading.delete(id);
+    if (held.frame !== undefined) this.setItemFrame(id, held.frame);
+    if (held.playing !== undefined) this.setItemPlaying(id, held.playing);
+  }
+
+  /** Read a head's texture tiles into its atlas (or take them away: null), as loadAnimation does a clip. */
+  private async loadTextures(
+    id: string, textures: Record<string, string> | null, names: Record<string, string> | undefined, record: boolean
+  ): Promise<void> {
+    const given = textures && Object.entries(textures).filter(([tile, url]) => typeof url === "string" && /^100[1-7]$/.test(tile));
+    const tiles = given?.length ? Object.fromEntries(given) : null; // none is no textures
+    const named = tiles && Object.fromEntries(Object.keys(tiles).map((tile) => [tile, names?.[tile] ?? urlName(tiles[tile])]));
+    await this.headFile(id, `textures:${id}`, "Textures", record, async () => {
+      const atlas = tiles ? await buildAtlas(tiles) : undefined;
+      return (layer) => {
+        layer.head?.setTextures(tiles, named);
+        layer.setAtlas(atlas);
+      };
+    });
+  }
+
+  /**
+   * Read one of a head's files (`read`), then apply what it read (the function it returns), recorded
+   * for undo. The last one asked for under `key` wins; a head removed meanwhile takes nothing. A file
+   * that cannot be read leaves the head as it was, and says so.
+   */
+  private async headFile(
+    id: string, key: string, what: string, record: boolean,
+    read: (head: GnmHead) => Promise<(layer: AssetLayer) => void>
+  ): Promise<void> {
     const token = {};
-    this.clipsLoading.set(id, { token });
-    const named = name ?? (url && decodeURIComponent(url.split(/[?#]/)[0].split("/").pop() ?? "")) ?? null;
-    let clip: HeadAnimation | undefined;
+    this.loads.set(key, token);
+    const head = this.headOf(id);
+    let apply: ((layer: AssetLayer) => void) | undefined;
     let error: unknown;
     try {
-      if (url !== null) {
-        const response = await fetch(url);
-        if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
-        const head = this.headOf(id);
-        if (head) clip = new HeadAnimation(await readNpz(new Uint8Array(await response.arrayBuffer())), head.model);
-      }
+      if (head) apply = await read(head);
     } catch (e) {
       error = e;
     }
-    const held = this.clipsLoading.get(id);
-    if (held?.token !== token) return; // removed, or another one asked for since
-    this.clipsLoading.delete(id);
-    const layer = this.byId.get(id) as AssetLayer | undefined;
-    const head = this.headOf(id);
-    if (!layer || !head) return;
-    if (error) {
-      this.onError?.(`${named ?? "Animation"}: ${error instanceof Error ? error.message : String(error)}`);
-    } else {
-      const before = head.state;
-      head.setAnimation(clip, url, named);
-      if (!clip) this.playingLayers.delete(layer);
-      if (record) {
-        const after = head.state;
-        this.history.push({
-          label: `Animation ${layer.label}`,
-          undo: () => this.setHead(id, fullHead(before), false, true),
-          redo: () => this.setHead(id, fullHead(after), false, true),
-        });
-      }
-      if (clip) this.alignTimelines(layer);
+    if (this.loads.get(key) !== token) return;
+    this.loads.delete(key);
+    const layer = this.byId.get(id);
+    if (!head || !(layer instanceof AssetLayer) || layer.head !== head) return;
+    if (!apply) {
+      this.onError?.(`${what}: ${error instanceof Error ? error.message : String(error)}`);
+      this.onChange?.();
+      return;
     }
-    if (held.frame !== undefined) this.setItemFrame(id, held.frame);
-    if (held.playing !== undefined) this.setItemPlaying(id, held.playing);
+    const before = head.state;
+    apply(layer);
+    if (record) {
+      const after = head.state;
+      this.history.push({
+        label: `${what} ${layer.label}`,
+        undo: () => this.setHead(id, fullHead(before), false, true),
+        redo: () => this.setHead(id, fullHead(after), false, true),
+      });
+    }
     this.requestRender();
     this.onChange?.();
   }
@@ -4006,6 +4046,17 @@ function drawnOf(item: SceneLayer): SceneLayer | undefined {
 /** What has a timeline: a sequence, or an asset with frames of its own (a head playing an animation, a
  *  glTF with clips: one layer, reshaped per frame). */
 type Timeline = TemporalLayer | AssetLayer;
+
+/** A URL's file name. */
+function urlName(url: string): string {
+  return decodeURIComponent(url.split(/[?#]/)[0].split("/").pop() ?? "");
+}
+
+async function fetchBytes(url: string): Promise<Uint8Array> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
+  return new Uint8Array(await response.arrayBuffer());
+}
 
 function timelineOf(l: SceneLayer | undefined): Timeline | undefined {
   return l instanceof TemporalLayer || (l instanceof AssetLayer && l.hasTimeline) ? l : undefined;

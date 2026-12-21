@@ -293,6 +293,18 @@ export class AssetLayer implements FrameSource {
     if (this.clips) this.setFrame(seconds * fps);
   }
 
+  /** Texture a head: its atlas (gnm/atlas.ts) on its lit and unlit materials, or none (grey again). */
+  setAtlas(atlas: THREE.Texture | undefined): void {
+    for (const { lit, unlit } of this.shadingPairs) {
+      for (const material of [lit, unlit].flat() as THREE.MeshStandardMaterial[]) {
+        if (material.map && material.map !== atlas) material.map.dispose();
+        material.map = atlas ?? null;
+        material.color.set(atlas ? 0xffffff : 0xcccccc);
+        material.needsUpdate = true;
+      }
+    }
+  }
+
   /** A glTF's clips, by name, and the one playing; undefined without any. */
   get clipNames(): string[] | undefined {
     return this.clips?.names;
