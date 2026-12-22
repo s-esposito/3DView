@@ -1,4 +1,4 @@
-// A GNM Head's parameters (messages.ts HeadParams) turned into what GnmModel takes: merged with what
+// A GNM Head's parameters (messages.ts HeadParams) turned into what its model takes: merged with what
 // the head has, the named expressions decoded, a seed turned into identity coefficients, degrees into
 // GNM's axis-angle joint rotations. Pure.
 import { HEAD_EXPRESSIONS, type HeadExpression, type HeadParams } from "../../shared/messages";

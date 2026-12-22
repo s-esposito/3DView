@@ -1,4 +1,4 @@
-// A GNM Head as a mesh: GnmModel's vertices in a three.js geometry, rewritten in place when the head
+// A GNM Head as a mesh: ParametricModel's vertices in a three.js geometry, rewritten in place when the head
 // changes (positions, normals, bounds), so the asset keeps one mesh, one material and its shading
 // pairs. Neutral grey, as every uncoloured mesh, in metres with +y up (the Viewer turns it upright).
 // An animation (animation.ts) gives it frames: what the clip holds for the frame drawn, the head's
@@ -7,7 +7,7 @@ import * as THREE from "three";
 import type { HeadParams } from "../../shared/messages";
 import type { HeadAnimation } from "./animation";
 import type { GnmDecoder } from "./decoder";
-import type { GnmModel } from "./model";
+import type { ParametricModel } from "../parametric/model";
 import { atlasUvs, triangleTiles } from "./udim";
 import {
   NEUTRAL_HEAD, expressionCoefficients, headFields, identityCoefficients, jointRotations, mergeHead,
@@ -27,7 +27,7 @@ export class GnmHead {
   /** Drawn between two frames (drawAt): setFrame draws a frame again even if it is the same one. */
   private between = false;
 
-  constructor(readonly model: GnmModel, private readonly decoder: GnmDecoder) {
+  constructor(readonly model: ParametricModel, private readonly decoder: GnmDecoder) {
     const dynamic = (count: number) => new THREE.BufferAttribute(new Float32Array(3 * count), 3).setUsage(THREE.DynamicDrawUsage);
     this.shape = new THREE.BufferGeometry();
     // Both rewritten as the head changes (computeVertexNormals reuses the normals it finds).
@@ -162,7 +162,7 @@ export class GnmHead {
 
 /** Each triangle corner's coordinates in the texture atlas; none when the model does not say where its
  *  tiles are (no UVs, or vertex groups that do not cover it): that head is drawn untextured. */
-function textureCoordinates(model: GnmModel): Float32Array | undefined {
+function textureCoordinates(model: ParametricModel): Float32Array | undefined {
   if (!model.triangleUvs) return undefined;
   try {
     return atlasUvs(model.triangleUvs, triangleTiles(model.triangles, model.vertexCount, (name) => model.vertexGroup(name)));

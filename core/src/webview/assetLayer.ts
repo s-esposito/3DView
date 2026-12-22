@@ -54,7 +54,8 @@ import {
   type ProgressCallback,
 } from "./loadingTracker";
 import { buildChunkedObject, decodeChunkedObject, isChunkedObject } from "./physics/chunkedObject";
-import { GnmModel, isGnmModel } from "./gnm/model";
+import { isGnmBody, isGnmModel, readGnmModel } from "./gnm/model";
+import { isSmplModel } from "./smplx/model";
 import { GnmHead } from "./gnm/head";
 import { expressionDecoder } from "./gnm/expressions";
 import { isGnmAnimation } from "./gnm/animation";
@@ -914,13 +915,15 @@ async function loadNumpy(
     return { object, bounds, physics: new PhysicsRun(chunked.scene, chunks) };
   }
   if (isGnmModel(arrays)) {
+    if (isGnmBody(arrays)) throw new Error("GNM Body is not supported yet, only GNM Head");
     const decoder = expressionDecoder(); // read while the model is built
-    const head = new GnmHead(new GnmModel(arrays), await decoder);
+    const head = new GnmHead(readGnmModel(arrays), await decoder);
     return { ...finalize(head.mesh), head };
   }
   if (isGnmAnimation(arrays)) {
     throw new Error("a GNM Head animation: open it from a head's Inspector (Animation)");
   }
+  if (isSmplModel(arrays)) throw new Error("SMPL-X is not supported yet");
   const set = decodeTracks(arrays);
   return { object: buildTrackLines(set, density, smoothing), bounds: set.bounds, tracks: set };
 }

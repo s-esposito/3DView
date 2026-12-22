@@ -4,7 +4,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { readNpz, type NpyArray } from "../src/webview/npz";
-import { GnmModel, isGnmModel } from "../src/webview/gnm/model";
+import { isGnmBody, isGnmModel, readGnmModel } from "../src/webview/gnm/model";
+import { isSmplModel, readSmplxModel } from "../src/webview/smplx/model";
+import type { ParametricModel } from "../src/webview/parametric/model";
 import { GnmDecoder } from "../src/webview/gnm/decoder";
 import { HEAD_EXPRESSIONS } from "../src/shared/messages";
 
@@ -24,14 +26,42 @@ test("a GNM model is told apart from other .npz content", async () => {
   assert.ok(!isGnmModel(new Map([["tracks", { dtype: "f4", shape: [1, 1, 3], data: new Float32Array(3) }]])));
 });
 
-test("a GNM Body is refused by name", async () => {
-  const body = await fixture("gnm_tiny.npz");
-  body.set("variant", { dtype: "U4", shape: [], data: ["body"] });
-  assert.throws(() => new GnmModel(body), /GNM Body is not supported yet/);
+/** Every case of a reference file, evaluated by `model`: the largest error, in metres. */
+function worstError(model: ParametricModel, ref: Map<string, NpyArray>, cases: string[]): number {
+  return Math.max(...cases.map((name) => {
+    const get = (key: string) => ref.get(`${name}_${key}`)?.data as Float32Array | undefined;
+    model.setIdentity(get("identity") ?? []);
+    model.setExpression(get("expression") ?? []);
+    model.setPose(get("rotations") ?? [], get("translation"));
+    return maxError(model.vertices(), f32(ref, `${name}_vertices`));
+  }));
+}
+
+test("GNM Body matches GNM's NumPy implementation", async () => {
+  const arrays = await fixture("gnm_body_tiny.npz");
+  assert.ok(isGnmModel(arrays) && isGnmBody(arrays));
+  assert.ok(!isGnmBody(await fixture("gnm_tiny.npz")));
+  const model = readGnmModel(arrays);
+  assert.deepEqual([model.jointCount, model.identityCount, model.expressionCount], [64, 352, 383]);
+  const cases = ["neutral", "identity", "expression", "twisted", "posed"]; // twisted: a limb's helper joints
+  const error = worstError(model, await fixture("gnm_body_tiny_ref.npz"), cases);
+  assert.ok(error < 1.5e-6, `max |error| ${error} m`);
+});
+
+test("SMPL-X's equations: a made-up model against an independent float64 evaluation", async () => {
+  const arrays = await read("../../test/fixtures/smplx/smplx_synthetic.npz");
+  assert.ok(isSmplModel(arrays) && !isGnmModel(arrays));
+  assert.deepEqual(arrays.get("part2num"), { dtype: "O", shape: [], data: [] }); // pickled: not read
+  const model = readSmplxModel(arrays);
+  assert.deepEqual([model.jointCount, model.identityCount, model.expressionCount], [55, 300, 100]);
+  const error = worstError(model, await read("../../test/fixtures/smplx/smplx_synthetic_ref.npz"), ["neutral", "identity", "expression", "posed"]);
+  assert.ok(error < 1.5e-6, `max |error| ${error} m`);
+  arrays.set("J_regressor", { dtype: "f8", shape: [24, 8], data: new Float64Array(24 * 8) });
+  assert.throws(() => readSmplxModel(arrays), /Only SMPL-X is supported .* 24/);
 });
 
 test("GNM Head matches GNM's NumPy implementation", async () => {
-  const model = new GnmModel(await fixture("gnm_tiny.npz"));
+  const model = readGnmModel(await fixture("gnm_tiny.npz"));
   const ref = await fixture("gnm_tiny_ref.npz");
   assert.deepEqual(model.jointNames, ["neck", "head", "left_eye", "right_eye"]);
   assert.deepEqual([model.vertexCount, model.identityCount, model.expressionCount], [61, 253, 383]);
@@ -52,7 +82,7 @@ test("moving one coefficient at a time ends where setting them all at once does"
   const arrays = await fixture("gnm_tiny.npz");
   const ref = await fixture("gnm_tiny_ref.npz");
   const target = f32(ref, "posed_expression");
-  const stepwise = new GnmModel(arrays);
+  const stepwise = readGnmModel(arrays);
   const expression = new Float32Array(target.length);
   for (let pass = 0; pass < 3; pass++) {      // more updates than a resum's interval
     for (let k = 0; k < target.length; k++) {
@@ -60,22 +90,24 @@ test("moving one coefficient at a time ends where setting them all at once does"
       stepwise.setExpression(expression);
     }
   }
-  const direct = new GnmModel(arrays);
+  const direct = readGnmModel(arrays);
   direct.setExpression(target);
   assert.ok(maxError(stepwise.vertices(), direct.vertices()) < 1e-6);
   // What is not a number counts as 0, as a coefficient left out does.
   direct.setExpression([NaN, Infinity]);
-  assert.ok(maxError(direct.vertices(), new GnmModel(arrays).vertices()) < 1e-7);
+  assert.ok(maxError(direct.vertices(), readGnmModel(arrays).vertices()) < 1e-7);
 });
 
 test("a model that is not what GNM writes is refused with a reason", async () => {
   const arrays = await fixture("gnm_tiny.npz");
   const broken = new Map(arrays);
   broken.set("skinning_weights", { dtype: "f4", shape: [4, 2], data: new Float32Array(8) });
-  assert.throws(() => new GnmModel(broken), /skinning_weights/);
-  const boneAligned = new Map(arrays);
-  boneAligned.set("rotation_frame", { dtype: "U12", shape: [], data: ["bone_aligned"] });
-  assert.throws(() => new GnmModel(boneAligned), /rotation frame/);
+  assert.throws(() => readGnmModel(broken), /skinning_weights/);
+  const otherFrame = new Map(arrays);
+  otherFrame.set("rotation_frame", { dtype: "U12", shape: [], data: ["camera_aligned"] });
+  assert.throws(() => readGnmModel(otherFrame), /rotation frame/);
+  const pickled = new Map(arrays).set("deformation_rig", { dtype: "O", shape: [], data: [] });
+  assert.throws(() => readGnmModel(pickled), /pickled/);
 });
 
 test("GNM's expression decoder matches its NumPy implementation", async () => {
@@ -89,7 +121,7 @@ test("GNM's expression decoder matches its NumPy implementation", async () => {
 
 test("a GNM Head's mesh is the model's vertices, and follows it", async () => {
   const { GnmHead } = await import("../src/webview/gnm/head");
-  const model = new GnmModel(await fixture("gnm_tiny.npz"));
+  const model = readGnmModel(await fixture("gnm_tiny.npz"));
   const head = new GnmHead(model, new GnmDecoder(await vendor("expression_decoder_model.npz")));
   const geometry = head.mesh.geometry;
   const positions = () => head.vertices;
@@ -152,7 +184,7 @@ test("named expressions: their sum moves the face linearly from neutral", async 
 
 test("a head reshaped by set, and not when nothing changed", async () => {
   const { GnmHead } = await import("../src/webview/gnm/head");
-  const model = new GnmModel(await fixture("gnm_tiny.npz"));
+  const model = readGnmModel(await fixture("gnm_tiny.npz"));
   const head = new GnmHead(model, new GnmDecoder(await vendor("expression_decoder_model.npz")));
   const position = head.mesh.geometry.getAttribute("position") as import("three").BufferAttribute;
   const neutral = Float32Array.from(position.array as Float32Array);
@@ -166,7 +198,7 @@ test("a head reshaped by set, and not when nothing changed", async () => {
 });
 
 test("the bind pose's sum (WebAssembly SIMD) is the plain sum, whatever the row count and length", async () => {
-  const { RowSum } = await import("../src/webview/gnm/rowSum");
+  const { RowSum } = await import("../src/webview/parametric/rowSum");
   for (const [count, n] of [[1, 1], [5, 7], [8, 12], [13, 183]]) {
     const sum = new RowSum(count, n);
     const expected = new Float64Array(n);
@@ -186,7 +218,7 @@ test("the bind pose's sum (WebAssembly SIMD) is the plain sum, whatever the row 
 test("an animation's frames are GNM's vertices for each frame's parameters", async () => {
   const { GnmHead } = await import("../src/webview/gnm/head");
   const { HeadAnimation, isGnmAnimation } = await import("../src/webview/gnm/animation");
-  const model = new GnmModel(await fixture("gnm_tiny.npz"));
+  const model = readGnmModel(await fixture("gnm_tiny.npz"));
   const head = new GnmHead(model, new GnmDecoder(await vendor("expression_decoder_model.npz")));
   const arrays = await fixture("gnm_tiny_clip.npz");
   assert.ok(isGnmAnimation(arrays) && !isGnmAnimation(await fixture("gnm_tiny.npz")));
@@ -212,7 +244,7 @@ test("an animation's frames are GNM's vertices for each frame's parameters", asy
 
 test("an animation that does not fit the model is refused with a reason", async () => {
   const { HeadAnimation } = await import("../src/webview/gnm/animation");
-  const model = new GnmModel(await fixture("gnm_tiny.npz"));
+  const model = readGnmModel(await fixture("gnm_tiny.npz"));
   const f = (shape: number[]) => ({ dtype: "f4", shape, data: new Float32Array(shape.reduce((a, b) => a * b, 1)) });
   const refused = (arrays: Record<string, ReturnType<typeof f>>, reason: RegExp) =>
     assert.throws(() => new HeadAnimation(new Map(Object.entries(arrays)), model), reason);
@@ -229,7 +261,7 @@ test("a GNM model whose UDIM tiles cannot be told is drawn untextured, not refus
   const { GnmHead } = await import("../src/webview/gnm/head");
   const arrays = await fixture("gnm_tiny.npz");
   arrays.delete("vertex_groups");
-  const model = new GnmModel(arrays);
+  const model = readGnmModel(arrays);
   const head = new GnmHead(model, new GnmDecoder(await vendor("expression_decoder_model.npz")));
   const geometry = head.mesh.geometry;
   assert.equal(geometry.getAttribute("uv"), undefined);
@@ -238,7 +270,7 @@ test("a GNM model whose UDIM tiles cannot be told is drawn untextured, not refus
 
 test("each triangle's UDIM tile is GNM's, and its texture coordinates land in that tile's cell", async () => {
   const { triangleTiles, atlasUvs, atlasCell, tileOf, ATLAS } = await import("../src/webview/gnm/udim");
-  const model = new GnmModel(await fixture("gnm_tiny.npz"));
+  const model = readGnmModel(await fixture("gnm_tiny.npz"));
   const tiles = triangleTiles(model.triangles, model.vertexCount, (n) => model.vertexGroup(n));
   const expected = (await fixture("gnm_tiny_ref.npz")).get("triangle_tiles")!.data as Int32Array;
   assert.deepEqual(Array.from(tiles), Array.from(expected));

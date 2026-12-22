@@ -12,12 +12,12 @@
 
 /** One decoded array: a typed view plus the shape/dtype it was stored with. */
 export interface NpyArray {
-  /** NumPy dtype without byte order — "f4", "f8", "i4", "i8", "u1", "b1", or "U<n>" (strings of at
-   *  most n characters). */
+  /** NumPy dtype without byte order — "f4", "f8", "i4", "i8", "u4", "u1", "b1", "U<n>" (strings of at
+   *  most n characters), or "O" (a pickled object, not read). */
   dtype: string;
   shape: number[];
   /** Row-major (C-order) elements. `b1` (bool) arrives as 0/1 bytes; `U<n>` as strings. */
-  data: Float32Array | Float64Array | Int32Array | BigInt64Array | Uint8Array | string[];
+  data: Float32Array | Float64Array | Int32Array | Uint32Array | BigInt64Array | Uint8Array | string[];
 }
 
 /** Total element count of a shape (an empty shape is a 0-d array: one element). */
@@ -25,7 +25,8 @@ function numel(shape: number[]): number {
   return shape.reduce((n, d) => n * d, 1);
 }
 
-/** Read every member of an `.npz` archive, keyed by member name without ".npy". */
+/** Read every member of an `.npz` archive, keyed by member name without ".npy". A pickled Python object
+ *  (SMPL-X files hold some beside their arrays) is not read: its entry has dtype "O" and no data. */
 export async function readNpz(bytes: Uint8Array): Promise<Map<string, NpyArray>> {
   const out = new Map<string, NpyArray>();
   for (const entry of listZipEntries(bytes)) {
@@ -33,7 +34,8 @@ export async function readNpz(bytes: Uint8Array): Promise<Map<string, NpyArray>>
       continue; // np.savez writes nothing else, but be tolerant of extras
     }
     const raw = await inflateEntry(bytes, entry);
-    out.set(entry.name.slice(0, -".npy".length), readNpy(raw));
+    const pickled = /'descr'\s*:\s*'\|O'/.test(latin1(raw.subarray(0, 128)));
+    out.set(entry.name.slice(0, -".npy".length), pickled ? { dtype: "O", shape: [], data: [] } : readNpy(raw));
   }
   return out;
 }
@@ -81,7 +83,7 @@ export function readNpy(bytes: Uint8Array): NpyArray {
 }
 
 function elementSize(dtype: string): number {
-  return /^[fi]8$/.test(dtype) ? 8 : /^([fi]4|U\d+)$/.test(dtype) ? 4 : 1;
+  return /^[fi]8$/.test(dtype) ? 8 : /^([fiu]4|U\d+)$/.test(dtype) ? 4 : 1;
 }
 
 function typedView(dtype: string, payload: Uint8Array, count: number): NpyArray["data"] {
@@ -107,6 +109,9 @@ function typedView(dtype: string, payload: Uint8Array, count: number): NpyArray[
     case "i4":
       need(4);
       return new Int32Array(buffer, at, count);
+    case "u4":
+      need(4);
+      return new Uint32Array(buffer, at, count);
     case "i8":
       need(8);
       return new BigInt64Array(buffer, at, count);

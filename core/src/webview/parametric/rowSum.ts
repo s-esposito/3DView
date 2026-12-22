@@ -1,4 +1,4 @@
-// out = Σ_r c[r] · row r: the one sum a GNM Head needs (its bind pose is linear in its coefficients),
+// out = Σ_r c[r] · row r: the sum behind a parametric model (its bind pose is linear in its coefficients),
 // in WebAssembly SIMD, four floats and four rows at a time. A head's 673 rows of 53k floats are 144 MB
 // read per sum: 2 ms here, 18 ms as a plain JavaScript loop. The rows live in the module's memory.
 // Pure: no DOM, so it runs under node too.

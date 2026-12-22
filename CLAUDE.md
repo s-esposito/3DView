@@ -366,14 +366,11 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          `configure` message; Viewer.configure applies it, ViewerState.ui /
                          .interaction carry the chrome and what a person may do to the panel
     gnm/                 GNM Head (google/GNM, Apache-2.0), in progress (TODO.md roadmap):
-      model.ts             GnmModel: a gnm_head.npz's parametric head, evaluated as GNM's NumPy
-                           code does (bind pose + pose correctives + linear blend skinning;
-                           world-aligned, no deformation rig); the bind pose + correctives is one
-                           sum over 673 rows (template, both bases, correctives), held by
-      rowSum.ts            RowSum: Σ c·row in a hand-assembled WebAssembly SIMD kernel (f32x4, four
-                           rows a pass), rows in its own memory: 2 ms for a head's 144 MB, a JS
-                           loop 18 ms. Needs 'wasm-unsafe-eval' (VS Code's CSP has it). Pure
-      head.ts              GnmHead: a GnmModel as one three.js mesh (grey, lit), its positions,
+      model.ts             readGnmModel: a gnm_head.npz or gnm_body.npz → ParametricModel (parametric/),
+                           giving what GNM's NumPy code does; the body's rotations are in each bone's frame,
+                           its limbs' twist spread over helper joints. assetLayer refuses a body until it
+                           has an item of its own (TODO.md). Pure
+      head.ts              GnmHead: a ParametricModel as one three.js mesh (grey, lit), its positions,
                            normals and bounds rewritten in place by update(): computed on an indexed
                            `shape`, copied per corner into the drawn (non-indexed) geometry, whose
                            `uv` is the UDIM layout packed into one atlas (a vertex per corner: UVs
@@ -395,16 +392,28 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                            3072x2048 canvas texture (each cell with a gutter: mip-mapping does not
                            bleed); applied by AssetLayer.setAtlas. Read by Viewer.loadTextures, which
                            shares the latest-wins read of loadAnimation (Viewer.headFile)
-      params.ts            HeadParams (messages.ts) → GnmModel's input: mergeHead, the named
+      params.ts            HeadParams (messages.ts) → its model's input: mergeHead, the named
                            expressions decoded (mix = weights/Σ, scaled by min(Σ, 1): {} is neutral),
                            a seed → N(0,1) identity coefficients, degrees → axis-angle. Pure
       decoder.ts           GnmDecoder: GNM's semantic expression sampler (20 named classes +
                            a 64-number latent → 383 coefficients), vendor/gnm. Pure
       expressions.ts       the vendored decoder, bundled (esbuild's `gnm-expression-decoder` plugin,
                            binary loader: +1.5 MB) and read on the first head's load
+    parametric/          what GNM Head, GNM Body and SMPL-X share (a reader per family makes the ModelData):
+      model.ts             ParametricModel: linear in identity and expression, posed by a skeleton (pose
+                           correctives, linear blend skinning, optional twist helper joints). Three sums, by
+                           what changes them: identity (kept until it changes; the template added last, for
+                           precision), expression (only the vertices it moves), correctives. Pure
+      rowSum.ts            RowSum: Σ c·row in a hand-assembled WebAssembly SIMD kernel (f32x4, four
+                           rows a pass), rows in its own memory: 9x a JS loop. Needs 'wasm-unsafe-eval'
+                           (VS Code's CSP has it). Pure
+    smplx/model.ts       readSmplxModel: the authors' SMPLX_*.npz → ParametricModel (not an item yet). Written
+                         from the paper: the smplx code and the model files are under a non-commercial
+                         licence, so never copy that code, commit a model file, or host one. Its test model
+                         is random numbers in the same layout (fixtures/smplx/make_fixture.py)
     npz.ts               dependency-free NumPy reader: .npy headers + the ZIP subset
                          np.savez writes (stored / raw-deflate via DecompressionStream); unicode
-                         (`U<n>`) arrays as string[]; each array read once, into a
+                         (`U<n>`) arrays as string[]; pickled entries kept as dtype "O", unread; each array read once, into a
                          buffer of its inflated size, and viewed in place (copied only
                          when misaligned): a GNM head is 150 MB of float32
     cameraLayer.ts       per-camera frustums (fat lines: LineSegments2/Line2NodeMaterial,
@@ -445,7 +454,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          embeddingDocs.test.ts, apiCoverage.test.ts (everything the panel and the keys
                          call on the Viewer has an API counterpart, or a reason), physics.test.ts, voxelize.test.ts,
                          rigid.test.ts, chunkedObject.test.ts, gnm.test.ts (GNM Head and its decoder vs
-                         GNM's NumPy outputs, fixtures/gnm: a pruned model, make_fixture.py writes it)
+                         GNM's NumPy outputs, fixtures/gnm: pruned models, make_fixture.py and make_body_fixture.py write them; SMPL-X's equations)
   scripts/check-boundaries.mjs   boundary guard (run by core's build)
 vscode/                3dview — VS Code extension (Node + vscode) → out/extension.js
   src/host/
