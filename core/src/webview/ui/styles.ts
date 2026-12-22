@@ -194,7 +194,10 @@ body:has(.viewer-editor) .viewer-panes span{bottom:calc(var(--viewer-bars) + 6px
 .viewer-tl-spans div{position:absolute;top:50%;height:2px;margin-top:-1px;background:color-mix(in srgb,var(--vscode-foreground,#ddd) 45%,transparent)}
 .viewer-tl-spans .holds{background:repeating-linear-gradient(90deg,color-mix(in srgb,var(--vscode-foreground,#ddd) 45%,transparent) 0 3px,transparent 3px 7px)}
 .viewer-tl-spans .on{height:10px;margin-top:-5px;border-radius:3px;background:color-mix(in srgb,var(--accent) 45%,transparent)}
-.viewer-tl-dot{position:absolute;top:50%;width:6px;height:6px;margin:-3px;background:var(--dim);rotate:45deg}
+.viewer-tl-dot{position:absolute;top:0;width:14px;height:100%;margin-left:-7px;padding:0;border:none;background:none;cursor:grab;touch-action:none}
+.viewer-tl-dot::before{content:"";position:absolute;inset:0;margin:auto;width:6px;height:6px;rotate:45deg;background:var(--dim)}
+.viewer-tl-dot:is(:hover,:focus-visible)::before{background:var(--vscode-foreground,#ddd);scale:1.3}
+.viewer-tl-band{position:absolute;z-index:3;border:1px solid var(--accent);background:color-mix(in srgb,var(--accent) 16%,transparent);pointer-events:none}
 /* A key: a hit area with its shape in it. A diamond eases, a square holds, a circle goes through; two at one time are halves. */
 .viewer-tl-key{position:absolute;top:0;width:18px;height:100%;margin-left:-9px;padding:0;border:none;background:none;cursor:grab;touch-action:none;outline:none}
 .viewer-tl-key:active{cursor:grabbing}
@@ -221,12 +224,23 @@ body:has(.viewer-editor) .viewer-panes span{bottom:calc(var(--viewer-bars) + 6px
 .viewer-tl-key:focus-visible::before{outline:2px solid var(--vscode-foreground,#ddd);outline-offset:3px}
 .viewer-tl-playhead{position:absolute;z-index:2;top:0;bottom:0;width:0;left:calc(var(--names) + 13px + var(--at,0)*(100% - var(--names) - 25px));border-left:1.5px solid var(--accent);translate:-.75px;pointer-events:none}
 .viewer-tl-playhead::before{content:"";position:sticky;top:0;display:block;width:11px;height:10px;margin-left:-6.25px;border-radius:3px 3px 6px 6px;background:var(--accent)}
+.viewer-tl-playhead.guide{border-left:1px dashed var(--vscode-foreground,#ddd)}
+.viewer-tl-playhead.guide::before{display:none}
+.viewer-tl-playhead[hidden]{display:none}
 .viewer-tl-empty{margin-left:var(--names);padding:14px 26px}
 .viewer-tl-side{flex:none;width:236px;box-sizing:border-box;padding:10px 12px;display:flex;flex-direction:column;gap:9px;overflow:hidden auto;border-left:1px solid var(--line)}
 .viewer-tl-side>*{flex:none;margin:0}
 .viewer-tl-side .viewer-xform-row{grid-template-columns:repeat(3,1fr)}
 .viewer-tl-side .viewer-xform-label{display:none}
 .viewer-tl-title{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.viewer-tl-curve{position:relative;height:116px;margin:0 6px;touch-action:none}
+.viewer-tl-curve svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.viewer-tl-curve path{fill:none;stroke-width:1.2;vector-effect:non-scaling-stroke;stroke:var(--dim)}
+.viewer-tl-curve .ends{stroke:var(--line)}
+.viewer-tl-curve .line{stroke:var(--accent);stroke-width:2}
+.viewer-tl-curve button{position:absolute;width:12px;height:12px;margin:-6px;padding:0;border:2px solid var(--accent);border-radius:50%;background:var(--vscode-editorWidget-background,#1e1e1e);cursor:grab;touch-action:none}
+.viewer-tl-side{position:relative}
+.viewer-tl-settings,.viewer-tl-side>.viewer-tl-close{display:none}
 .viewer-tl-eases{display:flex;gap:4px}
 .viewer-tl-eases .viewer-iconbtn{flex:1;height:26px;border-radius:6px;background:color-mix(in srgb,var(--vscode-foreground,#ddd) 8%,transparent)}
 .viewer-tl-eases [aria-pressed="true"]{color:var(--accent);background:color-mix(in srgb,var(--accent) 20%,transparent)}
@@ -236,6 +250,16 @@ body:has(.viewer-editor) .viewer-panes span{bottom:calc(var(--viewer-bars) + 6px
 .viewer-number{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .viewer-number .viewer-xform-field{width:96px}
 @media (max-width:760px){.viewer-editor{--names:128px}.viewer-tl-side{width:180px}}
+/* A phone: the side is a sheet over the rows, for what is selected. */
+@media (max-width:600px){
+body{--tl-h:min(440px,55vh)}
+.viewer-tl-main{position:relative}
+.viewer-tl-settings{display:inline-flex}
+.viewer-tl-side{display:none;z-index:4;position:absolute;inset:auto 0 0;width:auto;max-height:60%;border:none;border-top:1px solid var(--line);background:var(--vscode-editorWidget-background,#1e1e1e);box-shadow:0 -6px 18px color-mix(in srgb,#000 30%,transparent)}
+.viewer-editor.sheet .viewer-tl-side{display:flex}
+.viewer-tl-side>.viewer-tl-close{display:inline-flex;position:absolute;top:4px;right:6px}
+}
+@media (pointer:coarse){.viewer-tl-row{height:34px}.viewer-tl-key,.viewer-tl-dot{width:26px;margin-left:-13px}}
 /* What a click in the view did: the box and name of what it selected, or the hit and its reach. */
 .viewer-click-mark{position:fixed;z-index:2;pointer-events:none;box-sizing:border-box;border:2px solid var(--vscode-focusBorder,#0e639c);animation:viewer-mark 1.1s ease-out forwards}
 .viewer-click-mark.select{border-radius:8px}

@@ -46,6 +46,7 @@ Press **`?`** in the viewer for the live shortcut sheet.
 | View pie menu / Walk & Fly mode (WASD + Q/E) | **`** / **Shift+`** |
 | Fly to camera POV / Exit POV or cancel render | click frustum / **Esc** |
 | Move / Rotate / Scale selected item (gizmo) | **G** / **R** / **S** |
+| Timeline: play / pause · step · next / previous key · add a key | **Space** · **←** / **→** · **↑** / **↓** · **K** |
 | Undo / Redo scene edits | **Ctrl+Z** / **Ctrl+Shift+Z** |
 | Move point light (or aim sun light) to pointer | hold **L** |
 | Cycle Gaussians (Splats → Ellipsoids → Points) | **E** |

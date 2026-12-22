@@ -16,6 +16,17 @@ export function eased(ease: TimelineEase, x: number): number {
   }
 }
 
+/** The curve that is the same as a named ease, to begin an own one from. */
+export function curveOf(ease: TimelineEase): [number, number, number, number] {
+  if (Array.isArray(ease)) return ease;
+  switch (ease) {
+    case "linear": return [0.33, 0.33, 0.67, 0.67];
+    case "in": return [0.33, 0, 0.67, 0.33];
+    case "out": return [0.33, 0.67, 0.67, 1];
+    default: return [0.33, 0, 0.67, 1];
+  }
+}
+
 /** CSS's cubic-bezier(x1, y1, x2, y2) at `x`. x1 and x2 are in 0 to 1, so its x only grows: bisect it. */
 function bezier([x1, y1, x2, y2]: [number, number, number, number], x: number): number {
   if (x <= 0 || x >= 1) return x <= 0 ? 0 : 1;

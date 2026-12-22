@@ -345,6 +345,7 @@ def aim(position):
 def scene():
     top = HEIGHT + 0.10
     out = [18, 19.6]  # everything goes dark, and it starts again
+    flight = [(0, 0.5, 2.1, -1.9), (3, 1.9, 1.9, -1.7), (7.5, 2.7, 0.9, 1.5), (12, -1.2, 1.3, 3.9), (16, -4.3, 1.5, -0.6), (20, 0.5, 2.1, -1.9)]
     timeline = dict(duration=20, tracks=[
         # The star, then the garland from the bottom up, then the little lights; the night takes them back.
         track("intensity", ["star"], keys((0.6, 0), (1.3, 2.4, "out"), (2.2, 1.4), (out[0], 1.4), (out[1], 0))),
@@ -358,7 +359,9 @@ def scene():
         track("color", ["glow"], keys((7, "#ff9a4a"), (8.5, "#ff4a4a"), (10, "#4a8cff"), (11.5, "#48e08a"), (13.5, "#ffb060"))),
         track("intensity", ["fire"], keys((3, 0), (8, 0.06), (12.5, 0.06), (14.5, 0.2), (17, 0.2), (out[1], 0)), pattern=dict(kind="flicker", period=1.5, depth=0.2)),
         track("progress", ["snowfall"], keys((0, 0, "linear"), (10, 1), (10, 0, "linear"), (20, 1))),
-        track("cameraOrbit", None, keys((0, 0, "linear"), (20, 360))),
+        # One flight round the tree without a stop: by the star as it lights, down along the garland, out to all of it.
+        track("cameraPosition", None, keys(*((t, [x, -y, z], "through") for t, x, y, z in flight))),
+        track("cameraTarget", None, keys(*((t, [0, -y, 0], "through") for t, y in ((0, 2.0), (3, 1.75), (7.5, 0.8), (12, 1.05), (16, 1.12), (20, 2.0))))),
     ])
     light = lambda id, label, position, **more: dict(type="addLight", id=id, label=label, position=points([position])[0], **more)
     return dict(version=2, sources=[

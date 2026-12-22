@@ -7,10 +7,10 @@ import type { SceneTimeline, TimelineEase, TimelineTrack } from "../src/shared/m
 import { DEFAULT_LIGHT, LightLayer } from "../src/webview/lightLayer";
 import { bulbValues, DEFAULT_LIGHT_STRING, lightStringFields, mergeLightString } from "../src/webview/lightString";
 import type { SceneLayer } from "../src/webview/sceneLayer";
-import { addKey, animate, blockKeys, blockOf, changeKey, changeTrack, deleteKey, keyValue, moveKey, setDuration, setKey, sorted, stateAt, trackOf, valueAt, type Block } from "../src/webview/timeline/edit";
+import { addKey, animate, blockKeys, blockOf, changeKey, changeTrack, copyKeys, deleteKey, deleteKeys, keyValue, moveKey, moveKeys, pasteKeys, retime, setDuration, setKey, sorted, stateAt, trackOf, valueAt, type Block } from "../src/webview/timeline/edit";
 import { compileTimeline, TimelinePlayer } from "../src/webview/timeline/player";
 import { parseValue } from "../src/webview/timeline/properties";
-import { eased, keyed, patterned, type Key, type Pattern } from "../src/webview/timeline/sources";
+import { curveOf, eased, keyed, patterned, type Key, type Pattern } from "../src/webview/timeline/sources";
 
 const near = (a: number, b: number, what?: string) => assert.ok(Math.abs(a - b) < 1e-6, `${what ?? ""} ${a} is not ${b}`);
 const lerp = (a: number, b: number, f: number) => a + (b - a) * f;
@@ -272,6 +272,39 @@ test("editing: keys come, change, move past each other and go, and the timeline 
   const none = deleteKey(deleteKey(before, { track: 0, key: 0 }), { track: 0, key: 0 });
   assert.deepEqual(none.tracks.map((t) => t.items), [["b"]]);
   assert.equal(JSON.stringify(before), copy);
+});
+
+test("editing: several keys move, stretch, go and are pasted together", () => {
+  const at = (...times: number[]) => times.map((t) => ({ t, value: t }));
+  const before = sorted({ duration: 10, tracks: [
+    { property: "intensity", items: ["a"], keys: at(0, 2, 4) },
+    { property: "ambient", keys: [{ t: 1, value: 1, ease: "hold" }, { t: 6, value: 6 }], pattern: { kind: "blink" } },
+  ] });
+  const copy = JSON.stringify(before), times = (t: SceneTimeline) => t.tracks.map((x) => x.keys?.map((k) => k.t));
+  const some = [{ track: 0, key: 1 }, { track: 1, key: 0 }];
+  const moved = moveKeys(before, some, 3.5);
+  assert.deepEqual([times(moved.timeline), moved.refs], [[[0, 4, 5.5], [4.5, 6]], [{ track: 0, key: 2 }, { track: 1, key: 0 }]], "past another");
+  assert.deepEqual(times(moveKeys(before, some, -5).timeline), [[0, 1, 4], [0, 6]], "as far as the first can go");
+  assert.deepEqual(times(moveKeys(before, some, 50).timeline), [[0, 4, 10], [6, 9]], "and the last");
+  assert.deepEqual(times(retime(before, [{ track: 0, key: 0 }, { track: 0, key: 1 }, { track: 0, key: 2 }], (t) => 1 + t / 2).timeline)[0], [1, 2, 3]);
+
+  const gone = deleteKeys(before, [{ track: 0, key: 0 }, { track: 1, key: 0 }, { track: 0, key: 2 }, { track: 0, key: 1 }]);
+  assert.deepEqual([gone.tracks.length, times(gone)], [1, [[6]]]);
+
+  const copied = copyKeys(before, some);
+  assert.deepEqual(copied.map((t) => [t.property, "pattern" in t, t.keys!.map((k) => k.t)]), [["intensity", false, [1]], ["ambient", false, [0]]]);
+  const pasted = pasteKeys(before, copied, 3);
+  assert.deepEqual([times(pasted.timeline), pasted.refs], [[[0, 2, 4], [1, 3, 6]], [{ track: 0, key: 2 }, { track: 1, key: 1 }]], "in place of what is there");
+  assert.deepEqual([pasted.timeline.tracks[0].keys![2].value, pasted.timeline.tracks[1].keys![1].ease], [2, "hold"]);
+  assert.deepEqual(times(pasteKeys(before, copied, 9.5).timeline), [[0, 2, 4], [1, 6, 9.5]], "not after the end");
+  assert.deepEqual(times(pasteKeys(gone, copied, 0).timeline), [[0, 6], [1]], "a track that is gone comes back");
+  assert.equal(JSON.stringify(before), copy);
+});
+
+test("an own curve begins as the ease it replaces", () => {
+  for (const ease of ["linear", "smooth", "in", "out"] as const) {
+    for (const x of [0.1, 0.3, 0.5, 0.8]) assert.ok(Math.abs(eased(curveOf(ease), x) - eased(ease, x)) < 0.01, `${ease} at ${x}`);
+  }
 });
 
 test("editing: animating a property, on the track that says what it is or a new one", () => {

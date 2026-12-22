@@ -77,14 +77,62 @@ export function changeKey(timeline: SceneTimeline, { track, key }: KeyRef, chang
   return withTrack(timeline, track, { ...on, keys: on.keys!.map((k, i) => (i === key ? { ...k, ...change } : k)) });
 }
 
-/** A key at another time, within the timeline; past others, it changes places with them. Put on another's
- *  time it stays on the side it came from: a jump. */
-export function moveKey(timeline: SceneTimeline, { track, key }: KeyRef, t: number): { timeline: SceneTimeline; ref: KeyRef } {
-  const on = timeline.tracks[track], from = on.keys![key];
-  const moved = { ...from, t: tick(t, timeline) };
-  const rest = splice(on.keys!, key, 1);
-  const to = rest.filter((k, i) => k.t < moved.t || (k.t === moved.t && i < key)).length;
-  return { timeline: withTrack(timeline, track, { ...on, keys: splice(rest, to, 0, moved) }), ref: { track, key: to } };
+/** Keys at other times (`to`, of the one they have), within the timeline; past others, they change places with them.
+ *  Put on another's time a key stays on the side it came from: a jump. `refs`: where each is now. */
+export function retime(timeline: SceneTimeline, refs: readonly KeyRef[], to: (t: number) => number): { timeline: SceneTimeline; refs: KeyRef[] } {
+  const tracks = [...timeline.tracks], places = new Map<number, number[]>();
+  for (const track of new Set(refs.map((r) => r.track))) {
+    const moving = new Set(refs.filter((r) => r.track === track).map((r) => r.key));
+    const order = tracks[track].keys!.map((k, was) => ({ was, k: moving.has(was) ? { ...k, t: tick(to(k.t), timeline) } : k }))
+      .sort((a, b) => a.k.t - b.k.t); // stable
+    places.set(track, order.map(({ was }) => was));
+    tracks[track] = { ...tracks[track], keys: order.map(({ k }) => k) };
+  }
+  return { timeline: { ...timeline, tracks }, refs: refs.map(({ track, key }) => ({ track, key: places.get(track)!.indexOf(key) })) };
+}
+
+export function moveKey(timeline: SceneTimeline, ref: KeyRef, t: number): { timeline: SceneTimeline; ref: KeyRef } {
+  const moved = retime(timeline, [ref], () => t);
+  return { timeline: moved.timeline, ref: moved.refs[0] };
+}
+
+export const timeOf = (timeline: SceneTimeline, { track, key }: KeyRef): number => timeline.tracks[track].keys![key].t;
+
+/** Keys `by` seconds later, all alike: the first or last of them stops at the timeline's end. */
+export function moveKeys(timeline: SceneTimeline, refs: readonly KeyRef[], by: number): ReturnType<typeof retime> {
+  const times = refs.map((r) => timeOf(timeline, r));
+  const held = Math.max(-Math.min(...times), Math.min(timeline.duration - Math.max(...times), by));
+  return retime(timeline, refs, (t) => t + held);
+}
+
+export function deleteKeys(timeline: SceneTimeline, refs: readonly KeyRef[]): SceneTimeline {
+  // From the back, or those after would be others by then.
+  return [...refs].sort((a, b) => b.track - a.track || b.key - a.key).reduce(deleteKey, timeline);
+}
+
+/** Keys to paste: their tracks with those alone, timed from the first of them. */
+export function copyKeys(timeline: SceneTimeline, refs: readonly KeyRef[]): TimelineTrack[] {
+  const first = Math.min(...refs.map((r) => timeOf(timeline, r)));
+  return timeline.tracks.flatMap(({ pattern: _, ...on }, track) => {
+    const keys = (on.keys ?? []).filter((_, key) => refs.some((r) => r.track === track && r.key === key));
+    return keys.length > 0 ? [{ ...on, keys: keys.map((k) => ({ ...k, t: k.t - first })) }] : [];
+  });
+}
+
+/** Copied keys, the first at `t`, on the tracks they are of (again, if one is gone), in place of those there at
+ *  the same times. What would be after the end is left out. */
+export function pasteKeys(timeline: SceneTimeline, copied: readonly TimelineTrack[], t: number): { timeline: SceneTimeline; refs: KeyRef[] } {
+  const tracks = [...timeline.tracks], refs: KeyRef[] = [];
+  for (const { keys, ...on } of copied) {
+    const added = keys!.filter((k) => t + k.t < timeline.duration + TICK / 2).map((k) => ({ ...k, t: tick(t + k.t, timeline) }));
+    if (added.length === 0) continue;
+    const there = tracks.findIndex((o) => o.property === on.property && String(o.items) === String(on.items));
+    const track = there < 0 ? tracks.length : there, to = tracks[track] ?? on;
+    const all = [...(to.keys ?? []).filter((k) => !added.some((a) => near(a.t, k.t))), ...added].sort((a, b) => a.t - b.t);
+    tracks[track] = { ...to, keys: all };
+    refs.push(...added.map((k) => ({ track, key: all.indexOf(k) })));
+  }
+  return { timeline: { ...timeline, tracks }, refs };
 }
 
 /** Without a key; a track without keys or a pattern goes too. */

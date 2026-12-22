@@ -1356,6 +1356,33 @@ const api3 = async (base, gpu, at) => {
     film.iframe.contentWindow.dispatchEvent(new KeyboardEvent("keydown", { key: "z", code: "KeyZ", ctrlKey: true }));
     expect("in one step", (await film.getState()).timeline.tracks.length, 4);
   }
+  // Several keys at once, by the keyboard, wherever in the viewer it is.
+  {
+    const press = async (key, more = {}) => {
+      film.iframe.contentWindow.dispatchEvent(new KeyboardEvent("keydown", { key, ...more }));
+      return (await film.getState()).timeline;
+    };
+    const times = (t) => t.tracks.map((x) => x.keys.map((k) => k.t));
+    const were = tale.tracks.map((x) => x.keys.map((k) => k.t));
+    await press("a", { ctrlKey: true });
+    const count = were.flat().length;
+    expect("all keys", doc.querySelector(".viewer-tl-title").textContent, count + " keys");
+    expect("those at the ends hold the rest", times(await press("ArrowRight")), were);
+    await press("Escape");
+    expect("to the next key", (await press("ArrowUp")).time, 4);
+    expect("a key for the camera", times(await press("k"))[3], [0, 4, 8]);
+    await press("c", { ctrlKey: true });
+    film.timeline(undefined, 6);
+    await film.getState();
+    expect("pasted at the playhead", times(await press("v", { ctrlKey: true }))[3], [0, 4, 6, 8]);
+    expect("moved", times(await press("ArrowLeft", { shiftKey: true }))[3], [0, 4, 5.99, 8]);
+    expect("deleted", times(await press("Delete"))[3], [0, 4, 8]);
+    expect("played by the space bar", [(await press(" ")).playing, (await press(" ")).playing], [true, false]);
+    for (let i = 0; i < 4; i++) await press("z", { ctrlKey: true });
+    expect("undone", times((await film.getState()).timeline), were);
+    film.timeline(undefined, 2);
+    await film.getState();
+  }
   film.configure({ interaction: { edit: false } });
   await film.getState();
   expect("a page that lets nobody edit has the bar alone", [scrubber()?.value, unfold(), doc.querySelector(".viewer-editor")], ["2", null, null]);

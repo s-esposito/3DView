@@ -208,6 +208,10 @@ window.addEventListener("keydown", (e) => {
     else viewer.undo();
     return;
   }
+  if (panel.timelineKey(e)) {
+    e.preventDefault();
+    return;
+  }
   switch (e.code) {
     case "Backquote":
       e.preventDefault();

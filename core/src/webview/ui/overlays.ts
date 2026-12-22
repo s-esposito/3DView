@@ -74,6 +74,15 @@ export function showShortcuts(): void {
       ["Hold L", "Move the selected light (else the first) to the pointer"],
       ["Esc", "Back to Select; leave a camera's view; cancel a render"], ["?", "This list"],
     ]);
+    group("Timeline", [
+      ["Space", "Play / pause"],
+      ["← · →", "Playhead back · on by 0.1 s, or the selected keys (Shift: 0.01 s)"],
+      ["↑ · ↓", "To the next key · the key before"],
+      ["K", "A key at the playhead: on the selected track, or on all of the selected item's"],
+      ["Shift+click · drag a box", "Select several keys (Ctrl+A: all)"],
+      ["Ctrl+C · X · V", "Copy · cut · paste keys at the playhead"],
+      ["Delete · Esc", "Delete the selected keys · select none"],
+    ]);
   }
   const dismiss = () => {
     document.removeEventListener("keydown", onKey);

@@ -1532,6 +1532,27 @@ export class ControlPanel {
     if (!this.writing) for (const show of this.keyed) show();
   }
 
+  /** The keys of the scene's timeline, while its bar is there: whether `e` was one. */
+  timelineKey(e: KeyboardEvent): boolean {
+    const { timeline } = this.viewer.getState();
+    if (!timeline || !this.moveTimeline) return false;
+    if (this.editor.onKey(e)) return true;
+    if (e.ctrlKey || e.metaKey || e.altKey) return false;
+    // Space presses the button that Tab went to, not one that was clicked.
+    const on = e.target instanceof HTMLButtonElement && !e.target.matches(".viewer-tl-key") ? e.target : null;
+    if (e.key === " " && !on?.matches(":focus-visible")) {
+      on?.blur();
+      if (!e.repeat) this.viewer.playTimeline(!timeline.playing);
+    } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      const to = timeline.time + (e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 0.01 : 0.1);
+      this.viewer.seekTimeline(Math.max(0, Math.min(timeline.spec.duration, to)));
+    } else if (!this.editor.shown) return false;
+    else if (e.key === "ArrowUp" || e.key === "ArrowDown") this.editor.toKey(e.key === "ArrowUp" ? 1 : -1);
+    else if (e.key.toLowerCase() === "k") this.editor.keyHere();
+    else return false;
+    return true;
+  }
+
   /**
    * The row of a setting the timeline can animate, of an item (null: of the scene), `own` being what it was set to.
    * While the scene has a timeline: a diamond that sets or deletes its key at the playhead, and the value it is animated

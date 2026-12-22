@@ -909,6 +909,9 @@ A person plays, pauses and scrubs it in the bar at the bottom of the view (`conf
 (`interaction.edit`, API 13), the bar unfolds into an editor of its tracks and keys, and in a scene without a
 timeline the button begins one. `getState` and the scene manifest have the timeline as they left it.
 
+In the editor, keys are dragged one or several at a time (Shift-click, or a box around them) and stop at other keys and the
+playhead; copied and pasted; and eased by one of the names above or a curve drawn by its two handles. The **?** list has its keys.
+
 There, changing a setting that has keys, in the panel or with the gizmo, writes its key at the playhead instead of changing the
 item; and turning the view while the timeline moves the camera goes on freely from there, until **Back to camera** or play
 (`timeline`'s `view`).
