@@ -1,14 +1,15 @@
-// A GNM Head's parameters (messages.ts HeadParams) turned into what its model takes: merged with what
+// A GNM Head's or Body's parameters (messages.ts HeadParams, BodyParams) turned into what its model takes: merged with what
 // the head has, the named expressions decoded, a seed turned into identity coefficients, degrees into
 // GNM's axis-angle joint rotations. Pure.
 import { HEAD_EXPRESSIONS, type HeadExpression, type HeadParams } from "../../shared/messages";
+import type { ParametricModel } from "../parametric/model";
 import type { GnmDecoder } from "./decoder";
 
 type Angles3 = [number, number, number];
 
-/** A head's parameters, every field filled; `expression` / `identity` null while the named
+/** A figure's (a head's or a body's) parameters, every field filled; `expression` / `identity` null while the named
  *  expressions / the seed are in use. */
-export interface HeadState {
+export interface FigureState {
   expressions: Partial<Record<HeadExpression, number>>;
   variation: number;
   expression: number[] | null;
@@ -17,8 +18,8 @@ export interface HeadState {
   neck: Angles3;
   head: Angles3;
   eyes: [number, number];
-  /** The animation playing (its URL and name), or null. Changed by GnmHead.setAnimation once its file is
-   *  read, never by mergeHead. */
+  /** The animation playing (its URL and name), or null. Changed by GnmFigure.setAnimation once its file is
+   *  read, never by mergeFigure. */
   animation: string | null;
   animationName: string | null;
   /** The texture tiles in use (URLs and names, by tile), or null; as the animation, set once read. */
@@ -26,7 +27,7 @@ export interface HeadState {
   textureNames: Record<string, string> | null;
 }
 
-export const NEUTRAL_HEAD: HeadState = {
+export const NEUTRAL: FigureState = {
   expressions: {}, variation: 0, expression: null, identitySeed: 0, identity: null,
   neck: [0, 0, 0], head: [0, 0, 0], eyes: [0, 0], animation: null, animationName: null,
   textures: null, textureNames: null,
@@ -41,7 +42,7 @@ const coefficients = (v: unknown): number[] | undefined => (Array.isArray(v) ? v
 
 /** `params` merged into `state`: each field given replaces the head's, what is not valid is ignored.
  *  The animation and the textures are left as they are (their files are read first: Viewer.setHead). */
-export function mergeHead(state: HeadState, params: HeadParams): HeadState {
+export function mergeFigure(state: FigureState, params: HeadParams): FigureState {
   const next = { ...state };
   if (params.expressions && typeof params.expressions === "object") {
     next.expressions = {};
@@ -67,7 +68,7 @@ export function mergeHead(state: HeadState, params: HeadParams): HeadState {
 }
 
 /** Every field of `state`, as setHead takes them: merged into any head, it gives that head `state`. */
-export function fullHead(state: HeadState): HeadParams {
+export function fullFigure(state: FigureState): HeadParams {
   return {
     expressions: { ...state.expressions }, variation: state.variation, identitySeed: state.identitySeed,
     neck: [...state.neck], head: [...state.head], eyes: [...state.eyes],
@@ -79,7 +80,7 @@ export function fullHead(state: HeadState): HeadParams {
 }
 
 /** The fields of `state` not at their default: what `state` and the manifest carry. */
-export function headFields(state: HeadState): HeadParams {
+export function figureFields(state: FigureState): HeadParams {
   const out: HeadParams = {};
   if (state.expression) out.expression = state.expression;
   else {
@@ -106,7 +107,7 @@ export function headFields(state: HeadState): HeadParams {
  *  (normalised, as GNM's blend_expressions does) scaled by their sum up to 1, so one weight moves the
  *  face linearly from neutral (GNM is linear in its coefficients; the decoder is not, and its zero
  *  input is no neutral face). */
-export function expressionCoefficients(state: HeadState, decoder: GnmDecoder): ArrayLike<number> {
+export function expressionCoefficients(state: FigureState, decoder: GnmDecoder): ArrayLike<number> {
   if (state.expression) return state.expression;
   const weights = HEAD_EXPRESSIONS.map((name) => state.expressions[name] ?? 0);
   const sum = weights.reduce((a, b) => a + b, 0);
@@ -117,13 +118,13 @@ export function expressionCoefficients(state: HeadState, decoder: GnmDecoder): A
   return amount === 1 ? out : out.map((c) => c * amount);
 }
 
-/** The identity coefficients: the raw ones, else drawn from N(0, 1) by the seed (0: the average head). */
-export function identityCoefficients(state: HeadState, count: number): ArrayLike<number> {
-  return state.identity ?? (state.identitySeed === 0 ? [] : gaussians(state.identitySeed * 2, count));
+/** The identity coefficients: the raw ones, else drawn from N(0, 1) by the seed (0: the average one). */
+export function identityCoefficients(state: FigureState, model: Pick<ParametricModel, "identityCount" | "identityFrom">): ArrayLike<number> {
+  return state.identity ?? (state.identitySeed === 0 ? [] : model.identityFrom(gaussians(state.identitySeed * 2, model.identityCount)));
 }
 
-/** GNM's axis-angle rotations (radians, 3 per joint), by joint name: neck, head, and both eyes. */
-export function jointRotations(state: HeadState, jointNames: readonly string[]): Float32Array {
+/** Axis-angle rotations along the model's axes (radians, 3 per joint), by joint name: neck, head, and both eyes. */
+export function jointRotations(state: FigureState, jointNames: readonly string[]): Float32Array {
   const out = new Float32Array(3 * jointNames.length);
   const byName: Record<string, Angles3> = {
     neck: state.neck, head: state.head,

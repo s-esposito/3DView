@@ -1,33 +1,33 @@
-// A GNM Head as a mesh: ParametricModel's vertices in a three.js geometry, rewritten in place when the head
+// A GNM Head or Body as a mesh: ParametricModel's vertices in a three.js geometry, rewritten in place when the head
 // changes (positions, normals, bounds), so the asset keeps one mesh, one material and its shading
 // pairs. Neutral grey, as every uncoloured mesh, in metres with +y up (the Viewer turns it upright).
 // An animation (animation.ts) gives it frames: what the clip holds for the frame drawn, the head's
 // own parameters for the rest.
 import * as THREE from "three";
 import type { HeadParams } from "../../shared/messages";
-import type { HeadAnimation } from "./animation";
+import type { FigureAnimation } from "./animation";
 import type { GnmDecoder } from "./decoder";
 import type { ParametricModel } from "../parametric/model";
 import { atlasUvs, triangleTiles } from "./udim";
 import {
-  NEUTRAL_HEAD, expressionCoefficients, headFields, identityCoefficients, jointRotations, mergeHead,
-  type HeadState,
+  NEUTRAL, expressionCoefficients, figureFields, identityCoefficients, jointRotations, mergeFigure,
+  type FigureState,
 } from "./params";
 
-export class GnmHead {
+export class GnmFigure {
   readonly mesh: THREE.Mesh;
   /** The mesh over the model's own vertices, for its normals; drawn itself when the model has no
    *  texture coordinates, else copied out to a vertex per triangle corner (they have their own UVs). */
   private readonly shape: THREE.BufferGeometry;
-  private current: HeadState = NEUTRAL_HEAD;
+  private current: FigureState = NEUTRAL;
   /** The expression coefficients of `current`'s named expressions (decoded once per change). */
   private face: ArrayLike<number> = [];
-  private clip?: HeadAnimation;
+  private clip?: FigureAnimation;
   private index = 0;
   /** Drawn between two frames (drawAt): setFrame draws a frame again even if it is the same one. */
   private between = false;
 
-  constructor(readonly model: ParametricModel, private readonly decoder: GnmDecoder) {
+  constructor(readonly kind: "head" | "body", readonly model: ParametricModel, private readonly decoder: GnmDecoder) {
     const dynamic = (count: number) => new THREE.BufferAttribute(new Float32Array(3 * count), 3).setUsage(THREE.DynamicDrawUsage);
     this.shape = new THREE.BufferGeometry();
     // Both rewritten as the head changes (computeVertexNormals reuses the normals it finds).
@@ -50,13 +50,13 @@ export class GnmHead {
   }
 
   /** Its parameters, every field filled. */
-  get state(): HeadState {
+  get state(): FigureState {
     return this.current;
   }
 
   /** Its parameters not at their default (ItemState.head, the manifest). */
   get fields(): HeadParams {
-    return headFields(this.current);
+    return figureFields(this.current);
   }
 
   /** The model's vertices as drawn (x y z each); the mesh may hold them once per triangle corner. */
@@ -65,7 +65,7 @@ export class GnmHead {
   }
 
   /** The animation playing, if any. */
-  get animation(): HeadAnimation | undefined {
+  get animation(): FigureAnimation | undefined {
     return this.clip;
   }
 
@@ -76,9 +76,9 @@ export class GnmHead {
 
   /** Merge `params` in and reshape the head; false when nothing changed. */
   set(params: HeadParams): boolean {
-    const next = mergeHead(this.current, params);
+    const next = mergeFigure(this.current, params);
     if (JSON.stringify(next) === JSON.stringify(this.current)) return false;
-    const face = (s: HeadState) => JSON.stringify([s.expressions, s.variation, s.expression]);
+    const face = (s: FigureState) => JSON.stringify([s.expressions, s.variation, s.expression]);
     if (face(next) !== face(this.current)) this.face = expressionCoefficients(next, this.decoder);
     this.current = next;
     this.apply();
@@ -86,7 +86,7 @@ export class GnmHead {
   }
 
   /** Play `clip` (from `url`, called `name`) from its first frame, or none. */
-  setAnimation(clip: HeadAnimation | undefined, url: string | null, name: string | null): void {
+  setAnimation(clip: FigureAnimation | undefined, url: string | null, name: string | null): void {
     this.clip = clip;
     this.index = 0;
     this.current = { ...this.current, animation: clip ? url : null, animationName: clip ? name : null };
@@ -124,9 +124,9 @@ export class GnmHead {
       const r0 = rows[Math.min(a, rows.length - 1)], r1 = rows[Math.min(a + 1, rows.length - 1)];
       return f === 0 || r0 === r1 ? r0 : r0.map((v, i) => v + f * (r1[i] - v));
     };
-    model.setIdentity(at(clip?.identity) ?? identityCoefficients(s, model.identityCount));
+    model.setIdentity(at(clip?.identity) ?? identityCoefficients(s, model));
     model.setExpression(at(clip?.expression) ?? this.face);
-    model.setPose(at(clip?.rotations) ?? jointRotations(s, model.jointNames), at(clip?.translation));
+    model.setPose(at(clip?.rotations) ?? model.toJointFrames(jointRotations(s, model.jointNames)), at(clip?.translation));
     this.update();
   }
 

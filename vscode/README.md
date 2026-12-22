@@ -12,6 +12,7 @@ Try it without installing anything at the **[live web demo](https://s-esposito.g
 | **3D / 4D Gaussian Splats** | `.ply`, `.splat`, `.spz`, `.ksplat` | Per-view-sorted splats, solid ellipsoids, or bare centers (`E`); supports material relighting (`roughness`/`metallic`/`sss`) and opt-in **Relight** for plain 3DGS. |
 | **Meshes** | `.glb`, `.gltf`, `.obj`, `.ply` | Unlit albedo by default (incl. embedded textures, and an `.obj`'s `.mtl` textures), lit PBR (`Shift+S`), and wireframe (`W`); a glTF's animations play on its timeline. |
 | **GNM Head** | `.npz` | [GNM](https://github.com/google/GNM)'s parametric head: expression, pose, identity, animations and UDIM textures in the Inspector. |
+| **GNM Body** | `.npz` | GNM v4's parametric body, with the same controls. |
 | **Point Clouds** | `.ply` | Auto-detected; uncolored clouds get distinct per-item palette colors. |
 | **3D Point Tracks** | `.npz`, `.npy` | Colored trajectories with trail length, opacity, density, pixel width, and smoothing sliders. |
 | **Temporal (4D) Sequences** | Multi-file / folder | Scrub or play back per-frame captures with shared FPS and **Loop / Bounce** modes. |

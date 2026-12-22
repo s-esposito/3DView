@@ -365,25 +365,25 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          given as window.__viewerHost.config (read before the first render) or a
                          `configure` message; Viewer.configure applies it, ViewerState.ui /
                          .interaction carry the chrome and what a person may do to the panel
-    gnm/                 GNM Head (google/GNM, Apache-2.0), in progress (TODO.md roadmap):
+    gnm/                 GNM Head and GNM Body (google/GNM, Apache-2.0; roadmap in TODO.md):
       model.ts             readGnmModel: a gnm_head.npz or gnm_body.npz → ParametricModel (parametric/),
                            giving what GNM's NumPy code does; the body's rotations are in each bone's frame,
-                           its limbs' twist spread over helper joints. assetLayer refuses a body until it
-                           has an item of its own (TODO.md). Pure
-      head.ts              GnmHead: a ParametricModel as one three.js mesh (grey, lit), its positions,
+                           its limbs' twist spread over helper joints, and a random one's bone lengths are drawn
+                           together (`identityFrom`). Pure
+      figure.ts            GnmFigure: a head or a body (`kind`), a ParametricModel as one three.js mesh (grey, lit), its positions,
                            normals and bounds rewritten in place by update(): computed on an indexed
                            `shape`, copied per corner into the drawn (non-indexed) geometry, whose
                            `uv` is the UDIM layout packed into one atlas (a vertex per corner: UVs
                            split at seams and tiles). An .npz holding
                            GNM's arrays loads as one (assetLayer loadNumpy, before tracks), and
                            the Viewer stands it up when it loads (GNM is +y up), as an item
-                           transform, so a host's own setTransform replaces it. Type "head".
-                           set(HeadParams) reshapes it (Viewer.setHead, the `setHead` message, the
+                           transform, so a host's own setTransform replaces it. Type "head" / "body".
+                           set(HeadParams) reshapes it (Viewer.setFigure; the `setHead` / `setBody` messages, each for its kind; the
                            Inspector's Expression / Pose / Identity); decodes only when the face changed
-      animation.ts         HeadAnimation: a clip, GNM's call parameters batched over frames in an
+      animation.ts         FigureAnimation: a clip, GNM's call parameters batched over frames in an
                            .npz (expression / rotations / translation / identity, each optional);
-                           what it leaves out the head's own parameters give (GnmHead.apply). Played
-                           through setHead's `animation` (a URL; read by Viewer.loadAnimation, the
+                           what it leaves out the head's own parameters give (GnmFigure.apply). Played
+                           through setHead's / setBody's `animation` (a URL; read by Viewer.loadAnimation, the
                            last asked for winning; setFrame / setPlaying meanwhile wait). Pure
       udim.ts              GNM's UDIM tiles (1001 skin … 1007 tongue): each triangle's tile (from the
                            vertex groups, as GNM's own gnm_udim does), the atlas cell per tile, the
@@ -391,8 +391,8 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
       atlas.ts             buildAtlas(): setHead's `textures` (an image URL per tile) drawn into one
                            3072x2048 canvas texture (each cell with a gutter: mip-mapping does not
                            bleed); applied by AssetLayer.setAtlas. Read by Viewer.loadTextures, which
-                           shares the latest-wins read of loadAnimation (Viewer.headFile)
-      params.ts            HeadParams (messages.ts) → its model's input: mergeHead, the named
+                           shares the latest-wins read of loadAnimation (Viewer.figureFile)
+      params.ts            HeadParams (messages.ts) → its model's input: mergeFigure, the named
                            expressions decoded (mix = weights/Σ, scaled by min(Σ, 1): {} is neutral),
                            a seed → N(0,1) identity coefficients, degrees → axis-angle. Pure
       decoder.ts           GnmDecoder: GNM's semantic expression sampler (20 named classes +
@@ -511,7 +511,7 @@ tracks) under a single
 (`webview/ui/`) talks to the scene ONLY through the Viewer API (`addReconstruction`,
 `addAsset`, `addPrimitive`, `removeItem`,
 `renameItem`, `setItemVisible`, `setSplit`/`setItemPanes`, `setItemTransform`/`resetItemTransform`, `setItemMatrix`,
-`setGlobal`/`toggleGlobal`, `setAppearance`, `setHead`, `setSplatMode`/`toggleSplatMode`, `setFov`/`setRoll`/`resetCamera`,
+`setGlobal`/`toggleGlobal`, `setAppearance`, `setFigure`, `setSplatMode`/`toggleSplatMode`, `setFov`/`setRoll`/`resetCamera`,
 `setOrientation`, `setTheme`, `resetView`, `setHomeView`, `exitPov`, `saveViewpoint`, `renderCameraPath`/`cancelVideo`, `setAdaptivePointSize`, `getState`,
 `addTemporal`/`setItemFrame`/`setItemPlaying`/`setPlaybackFps`/`setPlaybackMode`, +
 `onSelect`/`onChange`/`onError`/`onFrame`/`onRequestAdd`/`onEvent`/`onSaveFile`
@@ -910,7 +910,7 @@ The API is `messages.ts` as embed.html, the SDK and the manifest expose it (refe
    release, never later.
 2. **Where it goes.** A setting → a `configure` field. An action → a message (with a reply message when it
    produces something). A property of an item → a field on its add message + a `set…` message + `ItemState`
-   (`setTransform`, `setMaterial`, `setAppearance`, `setHead` are only a `set…` message: it is held until the item is in).
+   (`setTransform`, `setMaterial`, `setAppearance`, `setHead`, `setBody` are only a `set…` message: it is held until the item is in).
    Something a person can cause → an event.
 3. **Round trip.** What the API can set, `getState` returns, and the scene manifest saves and replays
    (`MANIFEST_MESSAGE_TYPES` in `embed/items.ts`).
@@ -1033,11 +1033,11 @@ Step-by-step playbook for cutting a release `vX.Y.Z` from `dev` to `main`.
 1. **Pre-flight on `dev`** — ensure working tree is clean and all checks pass:
    ```bash
    npm run lint && npm run check && npm run build && npm test
-   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,spot-shadows,environment,environment-hdr,split,primitives,shadow-catcher,materials,splat-materials,gnm-head,gnm-head-textured,gltf-anim --max-diff 1
+   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,spot-shadows,environment,environment-hdr,split,primitives,shadow-catcher,materials,splat-materials,gnm-head,gnm-head-textured,gnm-body,gltf-anim --max-diff 1
    node scripts/capture-diff.mjs verify-embed
    ```
    (`gnm-head` and `gnm-head-textured` need `GNM_HEAD=<path to GNM's gnm_head.npz>`, 53 MB, from huggingface.co/google/gnm-v3
-   `v3_0/`; without it the scene says SKIP.)
+   `v3_0/`; without it the scene says SKIP. `gnm-body` likewise needs `GNM_BODY`, gnm-v4's `v4_0/gnm_body.npz`, 79 MB.)
    (For a **major** bump, also freeze the outgoing major in `.github/workflows/deploy-demo.yml`'s `MAJORS` table and bump `API_VERSION` in `core/src/shared/messages.ts` if breaking.)
 
 2. **Bump version to `X.Y.Z`** across all 8 version files (watch out for Kotlin's `version "2.0.21"` in `jetbrains/build.gradle.kts` — only change top-level `version = "..."`):

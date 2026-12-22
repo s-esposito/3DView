@@ -22,7 +22,7 @@ export function isGnmAnimation(arrays: Map<string, NpyArray>): boolean {
   return !arrays.has("template_vertex_positions") && (arrays.has("expression") || arrays.has("rotations"));
 }
 
-export class HeadAnimation {
+export class FigureAnimation {
   readonly frameCount: number;
   readonly expression?: Float32Array[];
   readonly rotations?: Float32Array[];

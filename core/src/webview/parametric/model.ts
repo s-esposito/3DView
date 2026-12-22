@@ -38,6 +38,8 @@ export interface ModelData {
   triangleUvs?: Float32Array;
   /** A weight per vertex, by name. */
   groups?: Map<string, Float32Array>;
+  /** Identity coefficients from draws of N(0, 1), where they are not such draws themselves. */
+  identityFrom?: (draws: number[]) => number[];
 }
 
 export class ParametricModel {
@@ -47,6 +49,7 @@ export class ParametricModel {
   readonly expressionCount: number;
   readonly triangles: Uint32Array;
   readonly triangleUvs?: Float32Array;
+  readonly identityFrom: (draws: number[]) => number[];
   private readonly groups?: Map<string, Float32Array>;
 
   private readonly templateJoints: Float32Array;
@@ -83,6 +86,7 @@ export class ParametricModel {
     this.triangles = data.triangles;
     this.triangleUvs = data.triangleUvs;
     this.groups = data.groups;
+    this.identityFrom = data.identityFrom ?? ((draws) => draws);
     this.templateJoints = data.templateJoints;
     this.jointIdentityBasis = data.jointIdentityBasis;
     this.jointExpressionBasis = data.jointExpressionBasis;
@@ -146,6 +150,17 @@ export class ParametricModel {
 
   get jointCount(): number {
     return this.jointNames.length;
+  }
+
+  /** Turn per-joint axis-angle rotations given along the model's axes into what setPose takes, in place. */
+  toJointFrames(rotations: Float32Array): Float32Array {
+    const { boneFrames } = this;
+    if (!boneFrames) return rotations;
+    for (let j = 0; j < this.jointCount; j++) {
+      const r = rotations.subarray(3 * j, 3 * j + 3), f = boneFrames.subarray(9 * j, 9 * j + 9);
+      r.set([0, 1, 2].map((c) => f[c] * r[0] + f[3 + c] * r[1] + f[6 + c] * r[2])); // the frame's transpose
+    }
+    return rotations;
   }
 
   /** Identity coefficients (missing ones 0, non-numbers 0). */

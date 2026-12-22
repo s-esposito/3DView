@@ -56,7 +56,7 @@ import {
 import { buildChunkedObject, decodeChunkedObject, isChunkedObject } from "./physics/chunkedObject";
 import { isGnmBody, isGnmModel, readGnmModel } from "./gnm/model";
 import { isSmplModel } from "./smplx/model";
-import { GnmHead } from "./gnm/head";
+import { GnmFigure } from "./gnm/figure";
 import { expressionDecoder } from "./gnm/expressions";
 import { isGnmAnimation } from "./gnm/animation";
 import { GltfClips } from "./gltfClips";
@@ -97,7 +97,7 @@ export class AssetLayer implements FrameSource {
    *  `cloud`/`tracks` rather than read back off the built object, so the answer does
    *  not depend on the scene graph's shape or on the current 3DGS render mode. */
   private isCloud = false;
-  private gnmHead?: GnmHead;
+  private gnmFigure?: GnmFigure;
   /** A glTF's animations, and where its timeline is: frame `clipFrame` at `rate` frames a second. */
   private clips?: GltfClips;
   private clipFrame = 0;
@@ -243,9 +243,9 @@ export class AssetLayer implements FrameSource {
   }
 
   /** What it holds, once loaded (the Scene list's type). */
-  get type(): "physics" | "splats" | "points" | "tracks" | "mesh" | "head" {
+  get type(): "physics" | "splats" | "points" | "tracks" | "mesh" | "head" | "body" {
     if (this.physicsRun) return "physics";
-    if (this.gnmHead) return "head";
+    if (this.gnmFigure) return this.gnmFigure.kind;
     if (this.cloud) return "splats";
     if (this.isCloud) return "points";
     return this.trackSteps > 0 ? "tracks" : "mesh";
@@ -268,9 +268,9 @@ export class AssetLayer implements FrameSource {
     this.object.add(this.box);
   }
 
-  /** The GNM Head it holds, once loaded; undefined for every other asset. */
-  get head(): GnmHead | undefined {
-    return this.gnmHead;
+  /** The GNM Head or Body it holds, once loaded; undefined for every other asset. */
+  get figure(): GnmFigure | undefined {
+    return this.gnmFigure;
   }
 
   /** True once loaded, if this asset is a chunked object: splats, always drawn as such. */
@@ -296,27 +296,27 @@ export class AssetLayer implements FrameSource {
     return this.isCloud;
   }
 
-  /** Frames in the splat sequence this layer holds, in its head's animation or its glTF clip (one
+  /** Frames in the splat sequence this layer holds, in its figure's (gnm/figure.ts) animation or its glTF clip (one
    *  each 1/fps of it); 0 when it holds a lone asset. */
   get frameCount(): number {
-    if (this.gnmHead) return this.gnmHead.animation?.frameCount ?? 0;
+    if (this.gnmFigure) return this.gnmFigure.animation?.frameCount ?? 0;
     if (this.clips) return Math.floor(this.clips.duration * this.rate + 1e-6) + 1;
     return this.clouds?.length ?? 0;
   }
 
-  /** Whether it is a timeline of its own, one layer reshaped per frame: a head playing an animation, a
+  /** Whether it is a timeline of its own, one layer reshaped per frame: a figure playing an animation, a
    *  glTF with clips (a splat sequence's timeline is its TemporalLayer's). */
   get hasTimeline(): boolean {
-    return !!(this.gnmHead?.animation || this.clips);
+    return !!(this.gnmFigure?.animation || this.clips);
   }
 
   get frame(): number {
-    return this.gnmHead?.frame ?? this.clipFrame;
+    return this.gnmFigure?.frame ?? this.clipFrame;
   }
 
   /** Draw frame `frame` of its own timeline, clamped. */
   setFrame(frame: number): void {
-    if (this.gnmHead) return this.gnmHead.setFrame(frame);
+    if (this.gnmFigure) return this.gnmFigure.setFrame(frame);
     if (!this.clips) return;
     this.clipFrame = Math.min(Math.max(Math.round(frame), 0), this.frameCount - 1);
     this.clips.pose(this.clipFrame / this.rate);
@@ -324,7 +324,7 @@ export class AssetLayer implements FrameSource {
 
   /** Draw it at a position between two frames (playback with interpolation); setFrame draws a frame again. */
   drawAt(position: number): void {
-    if (this.gnmHead) this.gnmHead.drawAt(position);
+    if (this.gnmFigure) this.gnmFigure.drawAt(position);
     else this.clips?.pose(position / this.rate);
   }
 
@@ -336,7 +336,7 @@ export class AssetLayer implements FrameSource {
     if (this.clips) this.setFrame(seconds * fps);
   }
 
-  /** Texture a head: its atlas (gnm/atlas.ts) on its lit and unlit materials, or none (grey again). */
+  /** Texture a figure: its atlas (gnm/atlas.ts) on its lit and unlit materials, or none (grey again). */
   setAtlas(atlas: THREE.Texture | undefined): void {
     for (const file of this.shadingPairs.flatMap((pair) => pair.file)) {
       if (file.maps.map !== atlas) file.maps.map?.dispose();
@@ -473,7 +473,7 @@ export class AssetLayer implements FrameSource {
     opts: AssetOptions,
     onProgress?: Progress
   ): Promise<void> {
-    const { object, bounds, cloud, tracks, isCloud, physics, head, clips } = await loadAsset(
+    const { object, bounds, cloud, tracks, isCloud, physics, figure, clips } = await loadAsset(
       uri,
       name,
       opts,
@@ -484,7 +484,7 @@ export class AssetLayer implements FrameSource {
     this.tracks = tracks;
     this.isCloud = isCloud ?? false;
     this.physicsRun = physics;
-    this.gnmHead = head;
+    this.gnmFigure = figure;
     this.clips = clips;
     this.opts = { ...opts };
     this.currentBounds = bounds;
@@ -591,7 +591,7 @@ export class AssetLayer implements FrameSource {
     this.physicsRun = undefined;
     this.frameBuffer = undefined;
     this.tracks = undefined;
-    this.gnmHead = undefined; // its model: ~150 MB
+    this.gnmFigure = undefined; // its model: 150 MB, a body's 200
     this.clips?.dispose();
     this.clips = undefined;
   }
@@ -692,8 +692,8 @@ interface LoadedAsset {
   isCloud?: boolean;
   /** Set only for a chunked object (an .npz from export_chunks.py): its physics. */
   physics?: PhysicsRun;
-  /** Set only for a GNM Head (an .npz of GNM's): the model behind its mesh. */
-  head?: GnmHead;
+  /** Set only for a GNM Head or Body (an .npz of GNM's): the model behind its mesh. */
+  figure?: GnmFigure;
   /** Set only for a glTF with animations. */
   clips?: GltfClips;
 }
@@ -915,13 +915,12 @@ async function loadNumpy(
     return { object, bounds, physics: new PhysicsRun(chunked.scene, chunks) };
   }
   if (isGnmModel(arrays)) {
-    if (isGnmBody(arrays)) throw new Error("GNM Body is not supported yet, only GNM Head");
     const decoder = expressionDecoder(); // read while the model is built
-    const head = new GnmHead(readGnmModel(arrays), await decoder);
-    return { ...finalize(head.mesh), head };
+    const figure = new GnmFigure(isGnmBody(arrays) ? "body" : "head", readGnmModel(arrays), await decoder);
+    return { ...finalize(figure.mesh), figure };
   }
   if (isGnmAnimation(arrays)) {
-    throw new Error("a GNM Head animation: open it from a head's Inspector (Animation)");
+    throw new Error("a GNM animation: open it from a GNM head's or body's Inspector (Animation)");
   }
   if (isSmplModel(arrays)) throw new Error("SMPL-X is not supported yet");
   const set = decodeTracks(arrays);

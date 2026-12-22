@@ -319,8 +319,10 @@ function buildFixtures() {
     ["/fixtures/plain.ply", { body: makeSplatPly({ material: false }), type: "application/octet-stream" }],
     // A few faces of GNM's head model (core/test/fixtures/gnm): enough to load one, too small to look at.
     ["/fixtures/gnm_tiny.npz", { body: fs.readFileSync(path.join(ROOT, "core/test/fixtures/gnm/gnm_tiny.npz")), type: "application/octet-stream" }],
+    ["/fixtures/gnm_body_tiny.npz", { body: fs.readFileSync(path.join(ROOT, "core/test/fixtures/gnm/gnm_body_tiny.npz")), type: "application/octet-stream" }],
     ...Object.entries(makeHeadTiles()).map(([tile, body]) => [`/fixtures/head_${tile}.png`, { body, type: "image/png" }]),
     ["/fixtures/gnm_tiny_clip.npz", { body: fs.readFileSync(path.join(ROOT, "core/test/fixtures/gnm/gnm_tiny_clip.npz")), type: "application/octet-stream" }],
+    ...(process.env.GNM_BODY ? [["/fixtures/gnm_body.npz", { body: fs.readFileSync(process.env.GNM_BODY), type: "application/octet-stream" }]] : []),
     ...(process.env.GNM_HEAD ? [["/fixtures/gnm_head.npz", { body: fs.readFileSync(process.env.GNM_HEAD), type: "application/octet-stream" }]] : []),
     ["/fixtures/material.ply", { body: makeSplatPly({ material: true }), type: "application/octet-stream" }],
     ["/fixtures/scene.json", {
@@ -566,6 +568,20 @@ function buildScenes(baseUrl) {
         { type: "addAsset", id: "head", label: "gnm_head.npz", asset: { uri: `${baseUrl}/fixtures/gnm_head.npz`, name: "gnm_head.npz" } },
         { type: "setHead", id: "head", expressions: { smile_wide: 0.8 },
           textures: Object.fromEntries(Object.keys(makeHeadTiles()).map((t) => [t, `${baseUrl}/fixtures/head_${t}.png`])) },
+      ],
+    },
+    // A GNM Body (GNM_BODY=<path> to gnm_body.npz, 79 MB, else skipped): someone else than the average, on
+    // the floor, a smile and a turned head (given along its axes: its joints have frames of their own).
+    "gnm-body": {
+      needs: "GNM_BODY",
+      waitIds: ["body", "floor", "sun-1"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG, show: { ...BASE_CONFIG.show, studio: false }, ambient: 0.5 },
+        { type: "setView", position: [0.7, -1.3, -2.3], target: [0, -0.85, 0] },
+        { type: "addLight", id: "sun-1", label: "Sun", kind: "directional", position: [0, 0, 0], rotation: [-55, -35, 0], color: "#fff2d6", intensity: 1.2, castShadow: true },
+        { type: "addAsset", id: "body", label: "gnm_body.npz", asset: { uri: `${baseUrl}/fixtures/gnm_body.npz`, name: "gnm_body.npz" } },
+        { type: "setBody", id: "body", expressions: { smile_wide: 0.8 }, head: [10, 40, 0], identitySeed: 3 },
+        { type: "addPrimitive", id: "floor", shape: "plane", color: "#7d8690" },
       ],
     },
     // A glTF's animation on the item timeline: its second clip ("hop", 1 s up and back) at 0.5 s, its top.
@@ -992,7 +1008,7 @@ const api3 = async (base, gpu, at) => {
   };
   const lookOf = (state) => Object.fromEntries(Object.keys(want).map((k) => [k, state.config[k]]));
   const viewer = await ThreeDView.mount(box, { src, config: look });
-  expect("apiVersion", viewer.apiVersion, 9);
+  expect("apiVersion", viewer.apiVersion, 10);
   expect("config at startup", lookOf(await viewer.getState()), want);
 
   at("load");
@@ -1165,6 +1181,18 @@ const api3 = async (base, gpu, at) => {
   await settle((t) => t === null);
   expect("textures taken away", await textures(), null);
   viewer.removeItem("head");
+
+  // A GNM Body (API 10): a type and a message of its own; a head's does not touch it.
+  at("gnm body");
+  await viewer.add({ url: base + "/fixtures/gnm_body_tiny.npz", id: "body" });
+  viewer.setHead("body", { identitySeed: 9 });
+  viewer.setBody("body", { expressions: { happy: 0.5 }, head: [0, 20, 0], identitySeed: 3 });
+  const body = item(await viewer.getState(), "body");
+  const bodyShape = { expressions: { happy: 0.5 }, identitySeed: 3, head: [0, 20, 0] };
+  expect("a body, shaped and posed", [body.type, body.head ?? null, body.body], ["body", null, bodyShape]);
+  const bodySent = (await viewer.exportManifest()).sources.filter((m) => m.id === "body" && /^set(Head|Body)$/.test(m.type));
+  expect("saved as setBody", bodySent, [{ type: "setBody", id: "body", ...bodyShape }]);
+  viewer.removeItem("body");
 
   // A glTF's animations (API 8): on the item timeline, a frame each 1/fps of them.
   at("gltf animations");

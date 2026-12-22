@@ -8,7 +8,7 @@
 import type { Viewer, ViewerState, SceneItem, ShownAppearance, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
 import type { AppearanceParams, EnvironmentParams, EnvironmentPreset, HeadParams, LightKind, LightParams, MaterialParams, PanelName, PlaybackMode, SplitMode, ToneMappingMode } from "../../shared/messages";
 import { ENVIRONMENT_PRESETS, HEAD_EXPRESSIONS, isEnvironmentPreset, MAX_PANES, PRIMITIVE_SHAPES } from "../../shared/messages";
-import { NEUTRAL_HEAD, fullHead, type HeadState } from "../gnm/params";
+import { NEUTRAL, fullFigure, type FigureState } from "../gnm/params";
 import { tileOf } from "../gnm/udim";
 import { linesByAxis, splitLines } from "../split";
 import { VIDEO_DEFAULTS } from "../../shared/configDefaults";
@@ -74,6 +74,7 @@ const TYPE_ICONS: Record<ItemType, string> = {
   physics: `<svg ${TYPE_SVG}><circle cx="12" cy="8" r="4"/><path d="M4 20h16M9 14.5l-1 2.5M15 14.5l1 2.5M12 15v2.5"/></svg>`,
   light: `<svg ${TYPE_SVG}><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/></svg>`,
   environment: `<svg ${TYPE_SVG}><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg>`,
+  body: `<svg ${TYPE_SVG}><circle cx="12" cy="4.5" r="2.5"/><path d="M12 7v7M5 10l7-1.5 7 1.5M8.5 21l3.5-7 3.5 7"/></svg>`,
   head: `<svg ${TYPE_SVG}><path d="M8 20v-3.5C5.5 15 5 12.5 5 10a7 7 0 0 1 14 0c0 1 .6 1.7 1.5 3L19 14v2.5c0 .8-.7 1.5-1.5 1.5H16v2"/></svg>`,
 };
 
@@ -1075,8 +1076,8 @@ export class ControlPanel {
     if (item.primitive && s.interaction.edit) {
       wrap.append(this.buildPrimitiveSection(item.id, item.primitive, s.shaded));
     }
-    if (item.head && s.interaction.edit) {
-      wrap.append(...this.buildHeadSections(item.id, item.head, item.animates));
+    if (item.figure && s.interaction.edit) {
+      wrap.append(...this.buildFigureSections(item, item.figure));
     }
     if (item.clips && item.clips.length > 1 && s.interaction.edit) {
       // One on the timeline at a time; its frames are 1/fps of it (Display, Playback).
@@ -1154,10 +1155,10 @@ export class ControlPanel {
     return section("Material", rows);
   }
 
-  /** A GNM Head's expression, pose and identity (Viewer.setHead). Sliders change what the closure
+  /** A GNM Head's or Body's expression, pose and identity (Viewer.setFigure). Sliders change what the closure
    *  holds and send it whole, as the Inspector is not rebuilt while one is dragged; a button rebuilds it. */
-  private buildHeadSections(id: string, h: HeadState, animates: SceneItem["animates"]): HTMLElement[] {
-    const set = (params: HeadParams, refresh = false) => this.viewer.setHead(id, params, true, refresh);
+  private buildFigureSections({ id, type, animates }: SceneItem, h: FigureState): HTMLElement[] {
+    const set = (params: HeadParams, refresh = false) => this.viewer.setFigure(id, params, true, refresh);
     const weights = { ...h.expressions };
     const head = [...h.head] as [number, number, number];
     const eyes = [...h.eyes] as [number, number];
@@ -1189,14 +1190,14 @@ export class ControlPanel {
       buttons(
         button("Random", () => set({ identitySeed: 1 + Math.floor(Math.random() * 999_999) }, true), true),
         button("Average", () => set({ identitySeed: 0 }, true), true),
-        button("Reset", () => set(fullHead(NEUTRAL_HEAD), true), true),
+        button("Reset", () => set(fullFigure(NEUTRAL), true), true),
       ),
     ];
     const input = filePicker(".npz", ([file]) => set({ animation: URL.createObjectURL(file), animationName: file.name }, true));
     const animation = [
       hint(h.animation
         ? `Playing ${h.animationName ?? "an animation"} on its timeline.`
-        : "GNM's parameters per frame, in an .npz: expression (frames, 383), rotations (frames, 4, 3), translation (frames, 3)."),
+        : `GNM's parameters per frame, in an .npz: expression (frames, 383), rotations (frames, ${type === "body" ? 64 : 4}, 3), translation (frames, 3).`),
       buttons(
         button(h.animation ? "Replace…" : "Load…", () => input.click(), true),
         ...(h.animation ? [button("Remove", () => set({ animation: null }, true), true)] : []),
@@ -1736,6 +1737,7 @@ const ITEM_TYPE_LABELS: Record<ItemType, string> = {
   light: "Point light",
   environment: "Environment map",
   head: "GNM head",
+  body: "GNM body",
 };
 
 /** "wink_left" → "Wink left". */

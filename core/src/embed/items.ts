@@ -92,6 +92,7 @@ export const MANIFEST_MESSAGE_TYPES = new Set([
   "setEnvironment",
   "setMaterial",
   "setHead",
+  "setBody",
   "setClip",
   "setAppearance",
   "setTransform",
@@ -167,7 +168,7 @@ function resolveManifestMessage(raw: unknown, manifestUrl: string, index: number
       typeof obj.source === "string" && !isEnvironmentPreset(obj.source)) {
     return { ...obj, source: abs(obj.source) } as unknown as HostToWebview;
   }
-  if (obj.type === "setHead") {
+  if (obj.type === "setHead" || obj.type === "setBody") {
     const textures = obj.textures && typeof obj.textures === "object" ? obj.textures as Record<string, unknown> : undefined;
     return {
       ...obj,

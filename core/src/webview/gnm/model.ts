@@ -82,7 +82,23 @@ export function readGnmModel(arrays: Map<string, NpyArray>): ParametricModel {
     triangles: new Uint32Array(triangles), // a negative index wraps past the last vertex: refused there
     triangleUvs: uvs?.dtype === "f4" && uvs.data.length === 2 * triangles.length ? (uvs.data as Float32Array) : undefined,
     groups,
+    identityFrom: skeletonSampler(arrays),
   });
+}
+
+/** A body's bone lengths (its `skel_` coefficients) vary together: GNM draws them through a matrix, z · M. */
+function skeletonSampler(arrays: Map<string, NpyArray>): ModelData["identityFrom"] {
+  const map = arrays.get("skeletal_pca_mapping");
+  const names = arrays.get("identity_names")?.data;
+  if (map?.dtype !== "f4" || !Array.isArray(names)) return undefined;
+  const bones = (names as string[]).flatMap((name, k) => (name.startsWith("skel_") ? [k] : []));
+  const m = map.data as Float32Array, n = bones.length;
+  if (m.length !== n * n) throw new Error(`GNM model: skeletal_pca_mapping is (${map.shape}), expected (${n}, ${n})`);
+  return (draws) => {
+    const out = [...draws];
+    bones.forEach((k, c) => { out[k] = bones.reduce((sum, z, r) => sum + draws[z] * m[r * n + c], 0); });
+    return out;
+  };
 }
 
 /** A single string an archive holds (a 0-d array), if it does. */

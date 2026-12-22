@@ -127,6 +127,7 @@ Formats:
 | Point tracks | `.npz` `.npy` | 3D tracks over time |
 | Breakable physics object | `.npz` | holding `physics_scene` + `physics_splats` (the README's Features) |
 | GNM Head | `.npz` | [GNM](https://github.com/google/GNM)'s `gnm_head.npz`: a parametric head, shaped and posed with [`setHead`](#sethead) (API 8) |
+| GNM Body | `.npz` | GNM's `gnm_body.npz`: a whole parametric body, face and hands included, with [`setBody`](#setbody) (API 10) |
 | COLMAP model | a folder with `cameras`, `images`, `points3D` (`.bin` or `.txt`) | photos from a separate folder |
 
 A `.ply` is told apart by what it holds, not by its name.
@@ -173,6 +174,7 @@ holds messages until then for you.
 | 7 | 2.10 | primitives ([`addPrimitive`](#addprimitive)); [`setMaterial`](#setmaterial): `color`, `roughness`, `metalness`, `shadowOnly`, `shadowStrength`; `primitives` on `syncLights` |
 | 8 | 2.11 | GNM heads: item type `"head"`, [`setHead`](#sethead) (with animations and textures), `items[].head`; glTF animations on the item timeline ([`setClip`](#setclip), `items[].clips`); [configuration](#configuration): `interpolate` |
 | 9 | 2.12 | [`setMaterial`](#setmaterial) on loaded meshes and GNM heads: `color`, `roughness`, `metalness` (`null`: the file's own), `textures`; on lit and relit splats: `roughness`, `metalness` |
+| 10 | 2.13 | GNM bodies: item type `"body"`, [`setBody`](#setbody), `items[].body` |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -267,6 +269,7 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `setMaterial(id, params)` | change an item's material: a splat's (`wrap`, `relight`; API 2; more in API 9), a primitive's (API 7) or a mesh's (API 9) |
 | `setAppearance(id, params)` | change how an item is drawn: points, frustums, tracks ([`setAppearance`](#setappearance), API 3) |
 | `setHead(id, params)` | shape and pose a GNM head ([`setHead`](#sethead), API 8) |
+| `setBody(id, params)` | shape and pose a GNM body ([`setBody`](#setbody), API 10) |
 | `setClip(id, clip)` | put another of a glTF's animations on its timeline ([`setClip`](#setclip), API 8) |
 | `selectItem(id \| null)` | selects an item, or nothing |
 | `setFrame(id, frame)` | shows a sequence's frame |
@@ -553,7 +556,7 @@ old one once it is loaded; if it cannot be, the old one stays. Not an environmen
 
 #### `setMaterial`
 
-API 2. Change the material of a splat item, a primitive (API 7), or a loaded mesh or GNM head (API 9): the
+API 2. Change the material of a splat item, a primitive (API 7), or a loaded mesh, GNM head (API 9) or GNM body (API 10): the
 fields given merge in, and each applies to the items it names. Non-asset or unknown ids are ignored; may
 arrive while the asset is still loading.
 
@@ -655,6 +658,28 @@ whole tile):
 | `1004`, `1005` | the right eye: inside, outside |
 | `1006` | teeth and gums |
 | `1007` | tongue |
+
+#### `setBody`
+
+API 10. Shape and pose a [GNM](https://github.com/google/GNM) body (an item of type `"body"`, from the
+`gnm_body.npz` of [GNM v4](https://huggingface.co/google/gnm-v4)). Its fields are [`setHead`](#sethead)'s,
+expressions, animations and textures included, and `getState` gives them in `items[].body`. Ignored for
+anything else, as `setHead` is for a body.
+
+```json
+{ "type": "setBody", "id": "body", "expressions": { "happy": 0.8 }, "head": [0, 20, 0], "identitySeed": 7 }
+```
+
+What differs from a head:
+
+| Field | |
+|-------|-|
+| `identity` | GNM Body's 352 coefficients: 61 bone lengths, then build, face, teeth, hands and eyes. A head's do not fit a body |
+| `identitySeed` | draws those, the bone lengths together as GNM does, so that limbs keep human proportions |
+| `animation` | `rotations` are (frames, 64, 3), each joint's in its bone's own frame, as GNM takes them; `identity` is (352) or (frames, 352) |
+| `textures` | tile `1001` is the skin of the whole body, laid out otherwise than a head's; the others are the same |
+
+It stands on the floor in GNM's rest pose, the arms held away from the sides.
 
 #### `setClip`
 
@@ -936,6 +961,7 @@ The reply to `getState`.
 - `items[].type`: `reconstruction`, `sequence`, `mesh`, `splats`, `points`, `tracks`, `physics` (a breakable
   object), `light`, `environment` or `head` (a GNM head, API 8).
 - `items[].head`: a GNM head's [`setHead`](#sethead) fields that differ from the neutral head (API 8).
+- `items[].body`: a GNM body's [`setBody`](#setbody) fields, likewise (API 10).
 - `items[].clips`, `items[].clip`: a glTF's animations by name, and the one on its timeline (API 8).
 - `items[].panes`: the panes it is in, as [`setItemPanes`](#setitempanes) takes them (API 3).
 - `items[].matrix`: row-major, as `setTransform` takes it.

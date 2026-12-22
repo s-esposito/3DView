@@ -70,7 +70,7 @@ export function resolveDroppedManifest(
     if ((m.type === "addEnvironment" || m.type === "setEnvironment") && m.source && !isEnvironmentPreset(m.source)) {
       return { ...m, source: mapUri(m.source), name: m.name ?? basename(m.source) };
     }
-    if (m.type === "setHead" && (m.animation || m.textures)) {
+    if ((m.type === "setHead" || m.type === "setBody") && (m.animation || m.textures)) {
       const tiles = m.textures && Object.entries(m.textures);
       return {
         ...m,
@@ -112,9 +112,9 @@ const round = (n: number) => Math.round(n * 1e5) / 1e5;
 const roundAll = <T extends object>(fields: T): T =>
   Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, typeof v === "number" ? round(v) : v])) as T;
 const roundVec3 = (v: [number, number, number]): [number, number, number] => [round(v[0]), round(v[1]), round(v[2])];
-/** A GNM Head's fields, numbers rounded as the rest are (its coefficient lists included). */
-const roundHead = (head: HeadParams): HeadParams =>
-  Object.fromEntries(Object.entries(head).map(([key, value]) => [
+/** A GNM Head's or Body's fields, numbers rounded as the rest are (its coefficient lists included). */
+const roundFigure = (figure: HeadParams): HeadParams =>
+  Object.fromEntries(Object.entries(figure).map(([key, value]) => [
     key,
     Array.isArray(value) ? value.map(round) : typeof value === "object" ? roundAll(value) : value,
   ])) as HeadParams;
@@ -300,10 +300,11 @@ export function buildSceneManifest(
         ...(wrap > 0 ? { wrap: round(wrap) } : {}),
       });
     }
-    if (item.head && Object.keys(item.head).length > 0) {
-      const { animation, animationName, textures, textureNames, ...shape } = item.head;
+    const figure = item.head ?? item.body;
+    if (figure && Object.keys(figure).length > 0) {
+      const { animation, animationName, textures, textureNames, ...shape } = figure;
       out.push({
-        type: "setHead", id: item.id, ...roundHead(shape),
+        type: item.head ? "setHead" : "setBody", id: item.id, ...roundFigure(shape),
         ...(animation && { animation: portableUri(animation, animationName ?? "animation.npz").uri }),
         ...(textures && { textures: Object.fromEntries(Object.entries(textures).map(([tile, uri]) =>
           [tile, portableUri(uri, textureNames?.[tile] ?? `${tile}.png`).uri])) }),
