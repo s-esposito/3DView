@@ -2,7 +2,9 @@
 // messages.ts TimelineProperty; the checks, the player and an editor read this list.
 import * as THREE from "three";
 import type { TimelineProperty } from "../../shared/messages";
+import { AssetLayer } from "../assetLayer";
 import { LightLayer } from "../lightLayer";
+import type { LightString } from "../lightString";
 import type { SceneLayer } from "../sceneLayer";
 
 /** What the values of a property are, as the player computes with them. */
@@ -34,12 +36,20 @@ interface Entry<T extends ValueType, On> {
   /** Whether it is a property of this item. */
   has?: (item: SceneLayer, stage: Stage) => boolean;
   read(on: On, stage: Stage): ValueTypes[T];
+  /** How many parts it can have a pattern run over (a string's bulbs), and scaling each by its factor. */
+  parts?(on: On): number;
+  applyToParts?(on: On, factors: Float32Array): void;
   /** Show `value`; `restore` in the player puts back what it changes. */
   apply(on: On, value: ValueTypes[T], stage: Stage, center?: THREE.Vector3): void;
 }
 const item = <T extends ValueType, L extends SceneLayer = SceneLayer>(e: Entry<T, L>) => ({ ...e, of: "item" as const });
 const scene = <T extends ValueType>(e: Entry<T, Stage>) => ({ ...e, of: "scene" as const });
 const isLight = (l: SceneLayer) => l instanceof LightLayer;
+const stringOf = (l: SceneLayer) => (l instanceof AssetLayer ? l.lightString : undefined);
+/** What a light and a string of lights share for the timeline: settings it replaces for the draw. */
+const lamp = (l: SceneLayer) => (l instanceof LightLayer ? l : stringOf(l)!);
+const glows = (l: SceneLayer) => isLight(l) || !!stringOf(l);
+const change = <K extends "reveal" | "shift" | "intensity">(s: LightString, key: K, value: number) => void (s.settings = { ...s.settings, [key]: value });
 const placed = (l: SceneLayer) => l.kind !== "environment"; // an environment has no place, and is in use, not visible
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -70,13 +80,35 @@ export const PROPERTIES = {
     type: "number", has: placed, read: () => 0,
     apply: (l, degrees, stage, center) => orbit(l.object.position, l.object.quaternion, center ?? stage.center, degrees),
   }),
-  intensity: item<"number", LightLayer>({
-    type: "number", has: isLight, read: (l) => l.settings.intensity,
-    apply: (l, v) => void (l.settings = { ...l.settings, intensity: Math.max(0, v) }),
+  intensity: item<"number">({
+    type: "number", has: glows, read: (l) => lamp(l).settings.intensity,
+    apply: (l, v) => {
+      const on = lamp(l), intensity = Math.max(0, v);
+      if (on instanceof LightLayer) on.settings = { ...on.settings, intensity };
+      else change(on, "intensity", intensity);
+    },
+    parts: (l) => stringOf(l)?.settings.count ?? 0,
+    applyToParts: (l, factors) => {
+      const string = stringOf(l)!, had = string.factors;
+      string.factors = had ? factors.map((f, i) => f * had[i]) : factors;
+    },
   }),
-  color: item<"color", LightLayer>({
-    type: "color", has: isLight, read: (l) => new THREE.Color(l.settings.color),
-    apply: (l, c) => void (l.settings = { ...l.settings, color: c.getHex() }),
+  color: item<"color">({
+    type: "color", has: glows,
+    read: (l) => new THREE.Color(l instanceof LightLayer ? l.settings.color : stringOf(l)!.settings.colors[0]),
+    apply: (l, c) => {
+      const on = lamp(l), color = c.getHex();
+      if (on instanceof LightLayer) on.settings = { ...on.settings, color };
+      else on.settings = { ...on.settings, colors: [color] };
+    },
+  }),
+  reveal: item<"number">({
+    type: "number", has: (l) => !!stringOf(l), read: (l) => stringOf(l)!.settings.reveal,
+    apply: (l, v) => change(stringOf(l)!, "reveal", v),
+  }),
+  shift: item<"number">({
+    type: "number", has: (l) => !!stringOf(l), read: (l) => stringOf(l)!.settings.shift,
+    apply: (l, v) => change(stringOf(l)!, "shift", v),
   }),
   // Not taken back after the draw: where an item is in its animation is playback, not how it was set.
   progress: item<"number">({

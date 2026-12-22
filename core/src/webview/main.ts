@@ -616,6 +616,17 @@ function handleHostMessage(msg: HostToWebview) {
       viewer.addPrimitive(primitive);
       break;
     }
+    case "addLightString": {
+      loading.done("host");
+      const { type: _type, panes: _panes, ...string } = msg;
+      viewer.addLightString(string);
+      break;
+    }
+    case "setLightString": {
+      const { type: _type, id, ...params } = msg;
+      viewer.setLightString(id, params, false, true);
+      break;
+    }
     case "setLight": {
       const { type: _type, id, ...params } = msg;
       viewer.setLight(id, params, false);

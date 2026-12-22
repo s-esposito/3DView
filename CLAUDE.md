@@ -266,6 +266,10 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          panes would share the first one's: point and sun as `colorNode`, the
                          spot through a node class of its own (`registerLightNodes`), since a
                          SpotLight's `colorNode` is a projected texture
+    lightString.ts       LightString: hundreds of glowing bulbs along a path (addLightString), held by an AssetLayer
+                         (adoptLightString). Instanced balls + additive halo sprites (no bloom) reading one
+                         attribute (colour, strength), which `update` works out before each draw: `factors` is the
+                         timeline's per-bulb scale. It lights nothing: MAX_LIGHTS stands, so a scene adds lights
     primitives.ts        Primitive: a plane / box / sphere / cylinder / cone (addPrimitive), one unit,
                          sized by the item's scale, held by an AssetLayer (adoptPrimitive: no file, no
                          shading pairs; its own lit / unlit materials follow Shaded and Wireframe).
@@ -1061,7 +1065,7 @@ Step-by-step playbook for cutting a release `vX.Y.Z` from `dev` to `main`.
 1. **Pre-flight on `dev`** — ensure working tree is clean and all checks pass:
    ```bash
    npm run lint && npm run check && npm run build && npm test
-   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,spot-shadows,room-shadows,environment,environment-hdr,split,primitives,shadow-catcher,materials,splat-materials,gnm-head,gnm-head-textured,gnm-body,gltf-anim --max-diff 1
+   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,spot-shadows,room-shadows,light-string,environment,environment-hdr,split,primitives,shadow-catcher,materials,splat-materials,gnm-head,gnm-head-textured,gnm-body,gltf-anim --max-diff 1
    node scripts/capture-diff.mjs verify-embed
    ```
    (`gnm-head` and `gnm-head-textured` need `GNM_HEAD=<path to GNM's gnm_head.npz>`, 53 MB, from huggingface.co/google/gnm-v3

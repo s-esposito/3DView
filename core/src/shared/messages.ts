@@ -339,7 +339,7 @@ export interface ViewerConfig {
 export type ConfigureMsg = { type: "configure" } & ViewerConfig;
 
 /** What a scene item holds: a COLMAP reconstruction, a sequence of frames, or one asset. */
-export type ItemType = "reconstruction" | "sequence" | "mesh" | "splats" | "points" | "tracks" | "physics" | "light" | "environment" | "head" | "body";
+export type ItemType = "reconstruction" | "sequence" | "mesh" | "splats" | "points" | "tracks" | "physics" | "light" | "environment" | "head" | "body" | "lightString";
 
 /** Whether an item takes part in the physics: not at all, as a static body (an environment that
  *  only stops others), or as a dynamic one that moves (a breakable object is always the last). */
@@ -372,6 +372,8 @@ export interface ItemState {
   };
   /** An environment item's parameters; undefined for anything else. `visible` says whether it is the one in use. */
   environment?: { source: string; name?: string; rotation: number };
+  /** A string of lights' parameters, those not at their default (API 12); undefined for anything else. */
+  lightString?: LightStringParams;
   /** A primitive's shape (API 7); undefined for anything else. */
   primitive?: { shape: PrimitiveShape };
   /** A lit or relit splat item's material parameters (`wrap`; `relight`, and from API 9 `roughness` and
@@ -570,6 +572,36 @@ export type AddLightMsg = {
   rotation?: [number, number, number];
 } & LightParams & AddOptions;
 
+/** A string of lights (API 12, experimental): bulbs in soft halos along a path. They glow whatever the scene's
+ *  lighting is, and light nothing themselves: add a light where they should. */
+export interface LightStringParams {
+  /** The path, two points or more, in the item's frame; the string runs smoothly through them. Default: a coil
+   *  up a cone one unit in size. */
+  points?: [number, number, number][];
+  /** Bulbs (default 120, at most 5000), evenly along the path. */
+  count?: number;
+  /** A bulb's diameter, in the item's units; null (the default): by the path's size. */
+  size?: number | null;
+  /** CSS colours the bulbs take in turn (default one, a warm white). */
+  colors?: string[];
+  /** Default 1. */
+  intensity?: number;
+  /** A halo's diameter, in bulbs' (default 6; 0: none). */
+  glow?: number;
+  /** The wire's CSS colour (default a dark green); null: no wire. */
+  wire?: string | null;
+  /** The share of the bulbs that is lit, from the first (default 1). */
+  reveal?: number;
+  /** How many bulbs along the colours have moved (default 0). */
+  shift?: number;
+}
+
+/** Add a string of lights. Without `points`, it is placed as a primitive is; with them, at the origin. */
+export type AddLightStringMsg = { type: "addLightString"; id: string; label?: string } & LightStringParams & AddOptions;
+
+/** Change a string of lights: the fields given merge in. An unknown id is ignored. */
+export type SetLightStringMsg = { type: "setLightString"; id: string } & LightStringParams;
+
 /** Change a light's parameters: the fields given merge in. An unknown id is ignored. */
 export type SetLightMsg = { type: "setLight"; id: string } & LightParams;
 
@@ -759,10 +791,10 @@ export interface ExportManifestMsg {
 }
 
 /** What a timeline can animate. Of its `items`: `visible`, `position`, `rotation` (degrees), `scale`, `orbit`
- *  (degrees about the vertical axis through the track's `center`), a light's `intensity` and `color`, and the
- *  `progress` of a sequence, an animated figure or glTF: 0 its first frame, 1 its last. Of the scene: `ambient`, `cameraPosition`, `cameraTarget`, and `cameraOrbit` (degrees around what it looks at). */
+ *  (degrees about the vertical axis through the track's `center`), a light's or a string of lights' `intensity`
+ *  and `color`, a string's `reveal` and `shift`, and the `progress` of a sequence, an animated figure or glTF: 0 its first frame, 1 its last. Of the scene: `ambient`, `cameraPosition`, `cameraTarget`, and `cameraOrbit` (degrees around what it looks at). */
 export type TimelineProperty =
-  | "visible" | "position" | "rotation" | "scale" | "orbit" | "intensity" | "color" | "progress"
+  | "visible" | "position" | "rotation" | "scale" | "orbit" | "intensity" | "color" | "reveal" | "shift" | "progress"
   | "ambient" | "cameraPosition" | "cameraTarget" | "cameraOrbit";
 
 /** How a value goes from a key to the next one: at one speed, gently at both ends, gently at the start or at the
@@ -785,7 +817,8 @@ export interface TimelinePattern {
   period?: number;
   /** How much of the value it takes away at the most (0 to 1, default 1). */
   depth?: number;
-  /** How many periods the last of the items is behind the first (default 0: all together). */
+  /** How many periods the last of the items (of a string of lights: of its bulbs) is behind the first (default
+   *  0: all together; a flicker is another for each anyway). */
   spread?: number;
   /** A blink's share of the period with all of the value (0 to 1, default 0.5). */
   duty?: number;
@@ -871,6 +904,8 @@ export type HostToWebview =
   | AddLightMsg
   | SetLightMsg
   | AddPrimitiveMsg
+  | AddLightStringMsg
+  | SetLightStringMsg
   | AddEnvironmentMsg
   | SetEnvironmentMsg
   | SetMaterialMsg

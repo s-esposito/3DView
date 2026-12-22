@@ -3,7 +3,7 @@
 // over the same messages and events the IDE hosts use (messages.ts), nothing of its own. Each
 // method is named after the message it sends. A plain script that defines the global `ThreeDView`.
 import type {
-  AddOptions, AddPrimitiveMsg, AppearanceParams, BodyParams, HeadParams, CaptureMsg, EnvironmentParams, HostToWebview, LightParams, MaterialParams, PhysicsMode, PhysicsMsg, SceneTimeline, PhysicsParams,
+  AddOptions, AddPrimitiveMsg, AppearanceParams, BodyParams, HeadParams, CaptureMsg, EnvironmentParams, HostToWebview, LightParams, LightStringParams, MaterialParams, PhysicsMode, PhysicsMsg, SceneTimeline, PhysicsParams,
   PrimitiveShape, SceneManifest, SetViewMsg, StandardView, VideoOptions, ViewerConfig, ViewerSnapshot, WebviewToHost,
 } from "../shared/messages";
 import { isEnvironmentPreset } from "../shared/messages";
@@ -138,6 +138,14 @@ export class EmbeddedViewer {
   /** Add a geometric primitive (an item, API 7), one unit in size: `setTransform` sizes and places it. */
   addPrimitive(id: string, shape: PrimitiveShape, primitive: Omit<AddPrimitiveMsg, "type" | "id" | "shape"> = {}): void {
     this.send({ type: "addPrimitive", id, shape, ...primitive });
+  }
+  /** Add a string of lights (an item; API 12, experimental). */
+  addLightString(id: string, string: LightStringParams & AddOptions & { label?: string } = {}): void {
+    this.send({ type: "addLightString", id, ...string });
+  }
+  /** Change a string of lights (the fields given; API 12, experimental). */
+  setLightString(id: string, params: LightStringParams): void {
+    this.send({ type: "setLightString", id, ...params });
   }
   /** Add an environment map (an item), and put it in use; a relative URL resolves against the page. */
   addEnvironment(id: string, environment: EnvironmentParams & AddOptions & { label?: string } = {}): void {

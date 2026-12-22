@@ -99,6 +99,8 @@ const API: Record<string, string> = {
   manifest: "exportManifest",
   saveManifest: "exportManifest",
   setTimeline: "setTimeline",
+  addLightString: "addLightString",
+  setLightString: "setLightString",
   playTimeline: "timeline",
   seekTimeline: "timeline",
 };

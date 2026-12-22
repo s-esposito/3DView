@@ -256,6 +256,10 @@ export function buildSceneManifest(
       });
     } else if (item.primitive) {
       out.push({ type: "addPrimitive", id: item.id, label: item.label, shape: item.primitive.shape, ...roundAll(item.material ?? {}) });
+    } else if (item.lightString) {
+      const { points, ...rest } = item.lightString;
+      const path = points?.map((p) => p.map(round) as [number, number, number]);
+      out.push({ type: "addLightString", id: item.id, label: item.label, ...(path && { points: path }), ...roundAll(rest) });
     } else if (item.type === "sequence") {
       const frames = meta?.frames ?? [];
       out.push({
@@ -280,8 +284,8 @@ export function buildSceneManifest(
       });
     }
 
-    // A primitive's always: without one it would be placed anew, under the content as it then stands.
-    if (!isIdentity(item.matrix) || item.primitive) {
+    // A primitive's or a string of lights' always: without one it would be placed anew, under the content as it then stands.
+    if (!isIdentity(item.matrix) || item.primitive || item.lightString) {
       out.push({ type: "setTransform", id: item.id, matrix: item.matrix.map(round) });
     }
     if (!item.visible) {

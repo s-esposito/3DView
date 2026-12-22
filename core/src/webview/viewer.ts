@@ -11,7 +11,7 @@ import type {
   CameraView, Bounds, ModelData, AddKind, ViewerConfig, ViewerEvent, ItemType, PhysicsMode, ViewerSnapshot,
   PanelName, ShowName, SplitMode, AppearanceParams, LightParams, MaterialParams, ToneMappingMode, PlaybackMode, SavedLight,
   EnvironmentParams, AddEnvironmentMsg, ConfigureMsg, SetItemPanesMsg, PhysicsParams, SceneManifest, ColmapModelRef,
-  AddPrimitiveMsg, PrimitiveShape, SceneTimeline, SetTransformMsg, SetItemVisibleMsg, BodyParams,
+  AddPrimitiveMsg, AddLightStringMsg, LightStringParams, PrimitiveShape, SceneTimeline, SetTransformMsg, SetItemVisibleMsg, BodyParams,
 } from "../shared/messages";
 import { API_VERSION, PRIMITIVE_SHAPES, isEnvironmentPreset } from "../shared/messages";
 import { buildSceneManifest, type ManifestItemSource } from "../shared/manifest";
@@ -53,6 +53,7 @@ import { PaneEnvironments, SKY_BLUR } from "./paneEnvironments";
 import { fetchBytesWithProgress, type ProgressUpdate } from "./loadingTracker";
 import { MAX_LIGHTS, SceneLighting, threeToneMapping } from "./lighting";
 import { TimelinePlayer } from "./timeline/player";
+import { DEFAULT_LIGHT_STRING, LightString, lightStringFields, mergeLightString, type LightStringSettings } from "./lightString";
 import { DEFAULT_LIGHT, LightLayer, aimed, lightFields, mergeLight, registerLightNodes, type LightSettings } from "./lightLayer";
 import { HistoryStack } from "./history";
 import { fullFigure, type FigureState } from "./gnm/params";
@@ -170,6 +171,8 @@ export interface SceneItem {
   material?: { wrap: number; relight: boolean; native: boolean };
   /** A mesh's or splat's colour, roughness, metalness and textures as drawn; undefined for anything else. */
   surface?: ShownSurface;
+  /** A string of lights; undefined for anything else. */
+  lightString?: LightStringSettings;
   /** A primitive's shape and material; undefined for anything else. */
   primitive?: { shape: PrimitiveShape } & PrimitiveMaterial;
   /** A GNM Head's or Body's parameters, every field filled; undefined for anything else. */
@@ -864,6 +867,7 @@ export class Viewer {
           lightDimmed: l instanceof LightLayer && dimmed.has(l) ? true : undefined,
           material: this.itemMaterialState(l),
           surface: this.drawnAsset(l)?.shownSurface,
+          ...(l instanceof AssetLayer && l.lightString && { lightString: l.lightString.settings }),
           ...(l instanceof AssetLayer && l.primitive && { primitive: { shape: l.primitive.shape, ...l.primitive.settings } }),
           ...(l instanceof AssetLayer && l.figure && { figure: l.figure.state }),
           ...(l instanceof AssetLayer && l.clipNames && { clips: l.clipNames, clip: l.clip }),
@@ -1035,8 +1039,57 @@ export class Viewer {
     const name = `${shapeName(shape)} ${this.primitiveCount}`;
     const layer = new AssetLayer(id, label ?? name, `primitive:${shape}`, 0); // no cloud to colour
     layer.adoptPrimitive(new Primitive(shape, mergePrimitiveMaterial(DEFAULT_PRIMITIVE_MATERIAL, params)));
-    if (this.loading.size > 0) this.unplaced.add(id); // under what is still loading, once it is in
-    else this.placePrimitive(layer);
+    this.addShape(layer, select);
+  }
+
+  /** Add a string of lights (lightString.ts), placed as a primitive is, or, along points given, at the origin. */
+  addLightString({ id, label, select = false, ...params }: Omit<AddLightStringMsg, "type" | "id" | "panes"> & {
+    id?: string; select?: boolean;
+  }): void {
+    let n = this.layers.filter((l) => l instanceof AssetLayer && l.lightString).length + 1;
+    if (!id) {
+      while (this.byId.has(`lights-${n}`)) n += 1;
+      id = `lights-${n}`;
+    }
+    if (this.byId.has(id)) return;
+    const layer = new AssetLayer(id, label ?? `Light string ${n}`, "lightString:", 0);
+    layer.adoptLightString(new LightString(mergeLightString(DEFAULT_LIGHT_STRING, params)));
+    this.addShape(layer, select, layer.lightString!.settings.points === DEFAULT_LIGHT_STRING.points);
+  }
+
+  /** Change a string of lights. `refresh`: the Inspector shows other values (a button's, not a slider's). */
+  setLightString(id: string, params: LightStringParams, record = true, refresh = false): void {
+    const layer = this.byId.get(id);
+    const before = layer instanceof AssetLayer ? layer.lightString?.settings : undefined;
+    if (!before) return;
+    const apply = (settings: LightStringSettings) => {
+      const l = this.byId.get(id);
+      if (!(l instanceof AssetLayer && l.lightString)) return;
+      const { bounds } = l.lightString;
+      l.setLightString(settings);
+      if (l.lightString.bounds !== bounds) this.placed(id, false, false);
+      this.requestRender();
+    };
+    const after = mergeLightString(before, params);
+    apply(after);
+    if (record) {
+      const redraw = (settings: LightStringSettings) => {
+        apply(settings);
+        this.onChange?.();
+      };
+      this.history.push({
+        key: refresh ? undefined : `string:${id}`, label: `Edit ${layer!.label}`,
+        undo: () => redraw(before), redo: () => redraw(after),
+      });
+    }
+    if (refresh) this.onChange?.();
+  }
+
+  /** Put in what needs no file, placed for it (`place`) under what is there or still loading. */
+  private addShape(layer: AssetLayer, select: boolean, place = true): void {
+    const { id } = layer;
+    if (place && this.loading.size > 0) this.unplaced.add(id); // once that is in
+    else if (place) this.placePrimitive(layer);
     this.attach(layer);
     this.syncLayerState(layer, id);
     this.loaded(id);
@@ -1052,7 +1105,7 @@ export class Viewer {
     if (this.contentCount() === 0) return;
     const { min, max } = this.bounds;
     const center = [(min[0] + max[0]) / 2, up < 0 ? max[1] : min[1], (min[2] + max[2]) / 2] as const;
-    if (layer.primitive!.shape === "plane") {
+    if (layer.primitive?.shape === "plane") {
       const side = Math.max(max[0] - min[0], max[2] - min[2], 1e-3);
       object.position.set(...center);
       object.scale.set(side, 1, side);
@@ -3182,6 +3235,7 @@ export class Viewer {
           physics: physics && { mode: physics.mode, modes: physics.modes, ...this.physicsParams(l) },
           ...(l instanceof EnvironmentLayer && { environment: { ...l.settings } }),
           ...(l instanceof LightLayer && { light: lightFields(l.settings) }),
+          ...(l instanceof AssetLayer && l.lightString && { lightString: lightStringFields(l.lightString.settings) }),
           ...(l instanceof AssetLayer && l.primitive && {
             primitive: { shape: l.primitive.shape },
             material: primitiveFields(l.primitive.settings),
@@ -3843,6 +3897,7 @@ export class Viewer {
   /** Render `camera`'s view, in each pane of a split, as the timeline has it. */
   private draw(camera: THREE.Camera, live = false): void {
     const back = this.showTimeline(camera);
+    for (const l of this.layers) if (l instanceof AssetLayer) l.lightString?.update();
     try {
       this.drawPanes(camera, live);
     } finally {

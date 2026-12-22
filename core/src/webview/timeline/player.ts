@@ -2,6 +2,7 @@
 // values over it and gives what takes them back: nothing else (undo, saving, getState, the gizmo) sees them.
 import * as THREE from "three";
 import type { SceneTimeline, TimelineProperty } from "../../shared/messages";
+import { AssetLayer } from "../assetLayer";
 import { LightLayer } from "../lightLayer";
 import type { SceneLayer } from "../sceneLayer";
 import { mixValues, parseValue, PROPERTIES, PROPERTY_NAMES, type Stage, type ValueType } from "./properties";
@@ -122,13 +123,17 @@ export class TimelinePlayer {
     for (const { property, items, keys, pattern, center } of this.tracks) {
       const entry = PROPERTIES[property] as {
         of: "item" | "scene"; has?: (l: SceneLayer, stage: Stage) => boolean;
+        parts?(on: unknown): number; applyToParts?(on: unknown, factors: Float32Array): void;
         read(on: unknown, stage: Stage): ReturnType<typeof parseValue>;
         apply(on: unknown, value: ReturnType<typeof parseValue>, stage: Stage, center?: THREE.Vector3): void;
       };
       const put = (on: SceneLayer | Stage, index: number, count: number) => {
         saved(on);
         let value = keys.length > 0 ? keyed(keys, this.time, mixValues) : entry.read(on, stage);
-        if (pattern) value = (value as number) * patterned(pattern, this.time, index, count, duration);
+        const parts = pattern ? (entry.parts?.(on) ?? 0) : 0;
+        if (parts > 0) {
+          entry.applyToParts!(on, Float32Array.from({ length: parts }, (_, i) => patterned(pattern!, this.time, index * parts + i, parts, duration)));
+        } else if (pattern) value = (value as number) * patterned(pattern, this.time, index, count, duration);
         entry.apply(on, value, stage, center);
       };
       if (entry.of === "item") {
@@ -151,6 +156,7 @@ function keepItem(layer: SceneLayer): () => void {
   const shown = object.visible;
   const position = object.position.clone(), quaternion = object.quaternion.clone(), scale = object.scale.clone();
   const settings = layer instanceof LightLayer ? layer.settings : undefined;
+  const string = layer instanceof AssetLayer ? layer.lightString : undefined, bulbs = string?.settings;
   if (layer instanceof LightLayer) {
     object.updateWorldMatrix(true, false);
     layer.home = new THREE.Vector3().setFromMatrixPosition(object.matrixWorld);
@@ -162,6 +168,10 @@ function keepItem(layer: SceneLayer): () => void {
     object.updateMatrix(); // the scene's bounds read it; the world one stays as drawn, for the pointer
     layer.visible = visible;
     object.visible = shown;
+    if (string) {
+      string.settings = bulbs!;
+      string.factors = null;
+    }
     if (layer instanceof LightLayer) {
       layer.settings = settings!;
       layer.home = undefined;

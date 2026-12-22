@@ -5,6 +5,7 @@ import * as THREE from "three";
 
 import type { SceneTimeline, TimelineEase, TimelineTrack } from "../src/shared/messages";
 import { DEFAULT_LIGHT, LightLayer } from "../src/webview/lightLayer";
+import { bulbValues, DEFAULT_LIGHT_STRING, lightStringFields, mergeLightString } from "../src/webview/lightString";
 import type { SceneLayer } from "../src/webview/sceneLayer";
 import { compileTimeline, TimelinePlayer } from "../src/webview/timeline/player";
 import { eased, keyed, patterned, type Key, type Pattern } from "../src/webview/timeline/sources";
@@ -171,4 +172,24 @@ test("a wrong timeline says what is wrong, and leaves the one there is", () => {
   const had = player.timeline;
   assert.throws(() => player.set({ duration: -1, tracks: [] }));
   assert.equal(player.timeline, had);
+});
+
+test("a string of lights: its bulbs' colours and strengths", () => {
+  const s = mergeLightString(DEFAULT_LIGHT_STRING, { count: 4, colors: ["#f00", "#00f"], intensity: 2, reveal: 0.625 });
+  const out = new Float32Array(16);
+  const strengths = () => [3, 7, 11, 15].map((i) => out[i]);
+  bulbValues(s, null, out);
+  assert.deepEqual(strengths(), [2, 2, 1, 0], "two and a half of the four");
+  assert.deepEqual([...out.slice(0, 3), ...out.slice(4, 7)], [1, 0, 0, 0, 0, 1]);
+  bulbValues({ ...s, shift: 1 }, [1, 0.5, 1, 1], out);
+  assert.deepEqual([...out.slice(0, 3)], [0, 0, 1], "moved by one");
+  assert.equal(strengths()[1], 1, "scaled by the timeline");
+});
+
+test("a string of lights: what is wrong is ignored, what is at its default left out", () => {
+  const d = DEFAULT_LIGHT_STRING;
+  assert.deepEqual(mergeLightString(d, { count: NaN, colors: ["nope"], size: -1, points: [[0, 0, 0]], reveal: 3 }), d);
+  const params = { count: 10, size: 0.1, colors: ["#ff0000"], wire: null, points: [[0, 0, 0], [1, 0, 0]] as [number, number, number][] };
+  assert.deepEqual(lightStringFields(mergeLightString(d, params)), params);
+  assert.deepEqual(lightStringFields(d), {});
 });

@@ -6,7 +6,7 @@
 // the Viewer: they read `getState()` to render and call Viewer setters on interaction; the
 // Viewer owns all state.
 import type { Viewer, ViewerState, SceneItem, ShownAppearance, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
-import type { AppearanceParams, EnvironmentParams, EnvironmentPreset, BodyParams, LightKind, LightParams, MaterialParams, PanelName, PlaybackMode, SplitMode, ToneMappingMode } from "../../shared/messages";
+import type { AppearanceParams, EnvironmentParams, EnvironmentPreset, BodyParams, LightKind, LightParams, LightStringParams, MaterialParams, PanelName, PlaybackMode, SplitMode, ToneMappingMode } from "../../shared/messages";
 import { ENVIRONMENT_PRESETS, HEAD_EXPRESSIONS, isEnvironmentPreset, MAX_PANES, PRIMITIVE_SHAPES } from "../../shared/messages";
 import { NEUTRAL, fullFigure, type FigureState } from "../gnm/params";
 import { BODY_POSES, TORSO_CONTROLS, controlValue, limbControls, withControl, type PoseControl } from "../gnm/pose";
@@ -16,6 +16,7 @@ import { VIDEO_DEFAULTS } from "../../shared/configDefaults";
 import { hexColor } from "../config";
 import { PRESET_NAMES, type EnvironmentSettings } from "../environmentLayer";
 import { DEFAULT_LIGHT, type LightSettings } from "../lightLayer";
+import { DEFAULT_LIGHT_STRING, type LightStringSettings } from "../lightString";
 import { DEFAULT_PRIMITIVE_MATERIAL, shapeName, type PrimitiveMaterial } from "../primitives";
 import { DEFAULT_AMBIENT, TONE_MAPPING_MODES } from "../lighting";
 import type { ShownSurface } from "../surface";
@@ -76,6 +77,7 @@ const TYPE_ICONS: Record<ItemType, string> = {
   light: `<svg ${TYPE_SVG}><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/></svg>`,
   environment: `<svg ${TYPE_SVG}><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg>`,
   body: `<svg ${TYPE_SVG}><circle cx="12" cy="4.5" r="2.5"/><path d="M12 7v7M5 10l7-1.5 7 1.5M8.5 21l3.5-7 3.5 7"/></svg>`,
+  lightString: `<svg ${TYPE_SVG}><path d="M3 5c4 5 14 5 18 0"/><path d="M6.5 8v2.5M12 9v2.5M17.5 8v2.5"/><circle cx="6.5" cy="13" r="2.3"/><circle cx="12" cy="14" r="2.3"/><circle cx="17.5" cy="13" r="2.3"/></svg>`,
   head: `<svg ${TYPE_SVG}><path d="M8 20v-3.5C5.5 15 5 12.5 5 10a7 7 0 0 1 14 0c0 1 .6 1.7 1.5 3L19 14v2.5c0 .8-.7 1.5-1.5 1.5H16v2"/></svg>`,
 };
 
@@ -924,6 +926,7 @@ export class ControlPanel {
         label: shapeName(shape),
         onClick: () => this.viewer.addPrimitive({ shape, select: true }),
       })),
+      { label: "String of lights", onClick: () => this.viewer.addLightString({ select: true }) },
       { label: "Point light", onClick: () => this.viewer.addLight({ kind: "point", select: true }) },
       { label: "Sun light", onClick: () => this.viewer.addLight({ kind: "directional", select: true }) },
       { label: "Spot light", onClick: () => this.viewer.addLight({ kind: "spot", select: true }) },
@@ -1080,6 +1083,9 @@ export class ControlPanel {
     if (item.primitive && s.interaction.edit) {
       wrap.append(this.buildPrimitiveSection(item.id, item.primitive, s.shaded));
     }
+    if (item.lightString && s.interaction.edit) {
+      wrap.append(this.buildLightStringSection(item.id, item.lightString));
+    }
     if (item.figure && s.interaction.edit) {
       wrap.append(...this.buildFigureSections(item, item.figure));
     }
@@ -1157,6 +1163,22 @@ export class ControlPanel {
     }
     if (!shaded) rows.push(hint(UNSHADED_HINT));
     return section("Material", rows);
+  }
+
+  /** A string of lights (Viewer.setLightString). */
+  private buildLightStringSection(id: string, l: LightStringSettings): HTMLElement {
+    const set = (params: LightStringParams, refresh = false) => this.viewer.setLightString(id, params, true, refresh);
+    const d = DEFAULT_LIGHT_STRING;
+    return section("Lights", [
+      buttons(...STRING_COLORS.map(([name, colors]) => button(name, () => set({ colors: [...colors] }, true), true))),
+      ...(l.colors.length === 1 ? [colorRow("Color", l.colors[0], (c) => set({ colors: [hexColor(c)] }))] : []),
+      slider("Brightness", 0, 4, 0.05, l.intensity, (intensity) => set({ intensity }), { reset: d.intensity }),
+      slider("Bulbs", 1, 1000, 1, l.count, (count) => set({ count }), { reset: d.count }),
+      slider("Glow", 0, 20, 0.5, l.glow, (glow) => set({ glow }), { reset: d.glow }),
+      slider("Lit", 0, 1, 0.01, l.reveal, (reveal) => set({ reveal }), { reset: d.reveal, info: "The share of the bulbs that is lit, from the first one." }),
+      checkbox("Wire", l.wire !== null, (on) => set({ wire: on ? hexColor(d.wire!) : null }),
+        "The bulbs light nothing themselves: add a light where they should."),
+    ]);
   }
 
   /** A GNM Head's or Body's expression, pose and identity (Viewer.setFigure). Sliders change what the closure
@@ -1743,7 +1765,15 @@ const ITEM_TYPE_LABELS: Record<ItemType, string> = {
   environment: "Environment map",
   head: "GNM head",
   body: "GNM body",
+  lightString: "String of lights",
 };
+
+/** Ready-made colours of a string of lights. */
+const STRING_COLORS: readonly (readonly [string, readonly string[]])[] = [
+  ["Warm", ["#ffc46b"]],
+  ["Cool", ["#bfdcff"]],
+  ["Festive", ["#ff3b30", "#ffb02e", "#34c759", "#2f7bff", "#ff4fd8"]],
+];
 
 /** "wink_left" → "Wink left". */
 function expressionLabel(name: string): string {

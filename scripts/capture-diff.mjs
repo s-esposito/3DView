@@ -453,6 +453,20 @@ function buildScenes(baseUrl) {
         { type: "setTransform", id: "splat-1", matrix: [0.5,0,0,0.6, 0,0.5,0,0.35, 0,0,0.5,0.1, 0,0,0,1] },
       ],
     },
+    // A string of lights on a cone, half lit, a pattern of the timeline running along its bulbs.
+    "light-string": {
+      waitIds: ["tree", "lights"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG, show: { ...BASE_CONFIG.show, studio: false }, ambient: 0.2 },
+        { type: "setView", position: [0, -0.5, -2], target: [0, 0, 0] },
+        { type: "addPrimitive", id: "tree", shape: "cone", color: "#1d5c34" },
+        { type: "setTransform", id: "tree", matrix: [0.9,0,0,0, 0,1,0,0, 0,0,0.9,0, 0,0,0,1] },
+        { type: "addLightString", id: "lights", count: 90, colors: ["#ff3b30", "#ffb02e", "#2f7bff"], reveal: 0.6 },
+        { type: "setTransform", id: "lights", matrix: [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1] },
+        { type: "setTimeline", timeline: { duration: 4, tracks: [{ property: "intensity", items: ["lights"], pattern: { kind: "pulse", spread: 3, depth: 0.9 } }] } },
+        { type: "timeline", time: 1.3 },
+      ],
+    },
     // A spot light's soft shadows: the same balls and floor, under a spot aimed down at them.
     "spot-shadows": {
       waitIds: ["floor-1", "mat-1", "splat-1", "spot-1"],
@@ -1289,6 +1303,21 @@ const api3 = async (base, gpu, at) => {
   film.timeline("pause");
   const went = (await film.getState()).timeline;
   expect("played", [went.time > 3, went.playing], [true, false]);
+  // A string of lights: a pattern runs along its bulbs; what it was set to stays, and is saved.
+  film.setTimeline(null);
+  film.addLightString("string", { count: 40, colors: ["red", "blue"], points: [[-1, -1, -1], [1, -1, -1]], wire: null, reveal: 0.5 });
+  film.setLightString("string", { reveal: 1, intensity: 2, size: 0.05 });
+  const strung = { points: [[-1, -1, -1], [1, -1, -1]], count: 40, size: 0.05, colors: ["#ff0000", "#0000ff"], intensity: 2, wire: null };
+  const stringNow = async () => (({ type, lightString }) => [type, lightString])((await film.getState()).items.find((i) => i.id === "string"));
+  expect("a string of lights", await stringNow(), ["lightString", strung]);
+  const evenly = await film.capture();
+  film.setTimeline({ duration: 4, tracks: [{ property: "intensity", items: ["string"], pattern: { kind: "blink", period: 4, spread: 1 } }] });
+  const chased = await shot(1), further = await shot(2);
+  expect("a chase along it", new Set([evenly, chased, further]).size, 3);
+  expect("as it was set", await stringNow(), ["lightString", strung]);
+  expect("saved", (await film.exportManifest()).sources.filter((m) => m.type === "addLightString").map(({ label, ...m }) => m), [{ type: "addLightString", id: "string", ...strung }]);
+  film.removeItem("string");
+
   // An item's own animation: the timeline has it, not its own playback.
   await film.add({ url: base + "/fixtures/animated.gltf", id: "anim" });
   film.setPlaying("anim", true);
