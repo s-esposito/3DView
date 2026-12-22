@@ -178,7 +178,7 @@ holds messages until then for you.
 | 9 | 2.12 | [`setMaterial`](#setmaterial) on loaded meshes and GNM heads: `color`, `roughness`, `metalness` (`null`: the file's own), `textures`; on lit and relit splats: `roughness`, `metalness` |
 | 10 | 2.13 | GNM bodies: item type `"body"`, [`setBody`](#setbody), `items[].body` |
 | 11 | 2.14 | [`setView`](#setview): `once`; [`syncScene`](#ide-host-messages), for a host that keeps the scene |
-| 12 | 2.15 | experimental: a [timeline](#the-scenes-timeline) for the scene ([`setTimeline`](#settimeline), [`timeline`](#timeline), [`renderTimeline`](#rendertimeline), `state.timeline`); strings of lights: item type `"lightString"`, [`addLightString`](#addlightstring), [`setLightString`](#setlightstring), `items[].lightString` |
+| 12 | 2.15 | experimental: a [timeline](#the-scenes-timeline) for the scene ([`setTimeline`](#settimeline), [`timeline`](#timeline), [`renderTimeline`](#rendertimeline), `state.timeline`); strings of lights: item type `"lightString"`, [`addLightString`](#addlightstring), [`setLightString`](#setlightstring), `items[].lightString`; [configuration](#configuration): `ui.timeline`, `ui.simulation` |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
