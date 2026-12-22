@@ -10,7 +10,7 @@ import type { GnmDecoder } from "./decoder";
 import type { ParametricModel } from "../parametric/model";
 import { atlasUvs, triangleTiles } from "./udim";
 import {
-  NEUTRAL, expressionCoefficients, figureFields, identityCoefficients, jointRotations, mergeFigure,
+  HEAD_JOINTS, NEUTRAL, expressionCoefficients, figureFields, identityCoefficients, jointRotations, mergeFigure,
   type FigureState,
 } from "./params";
 
@@ -24,13 +24,13 @@ export class GnmFigure {
   private face: ArrayLike<number> = [];
   private clip?: FigureAnimation;
   private index = 0;
-  /** The joints `joints` may turn: a body's, but those with fields of their own. */
+  /** The joints `joints` may turn: those without fields of their own (a head has none). */
   private readonly posable: Set<string>;
   /** Drawn between two frames (drawAt): setFrame draws a frame again even if it is the same one. */
   private between = false;
 
   constructor(readonly kind: "head" | "body", readonly model: ParametricModel, private readonly decoder: GnmDecoder) {
-    this.posable = new Set(kind === "body" ? model.jointNames.filter((n) => !["neck", "head", "left_eye", "right_eye"].includes(n)) : []);
+    this.posable = new Set(model.jointNames.filter((n) => !HEAD_JOINTS.includes(n)));
     const dynamic = (count: number) => new THREE.BufferAttribute(new Float32Array(3 * count), 3).setUsage(THREE.DynamicDrawUsage);
     this.shape = new THREE.BufferGeometry();
     // Both rewritten as the head changes (computeVertexNormals reuses the normals it finds).
@@ -57,7 +57,7 @@ export class GnmFigure {
     return this.current;
   }
 
-  /** Its parameters not at their default (ItemState.head, the manifest). */
+  /** Its parameters not at their default (ItemState.head / .body, the manifest). */
   get fields(): BodyParams {
     return figureFields(this.current);
   }

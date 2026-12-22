@@ -1043,6 +1043,12 @@ Step-by-step playbook for cutting a release `vX.Y.Z` from `dev` to `main`.
    `v3_0/`; without it the scene says SKIP. `gnm-body` likewise needs `GNM_BODY`, gnm-v4's `v4_0/gnm_body.npz`, 79 MB.)
    (For a **major** bump, also freeze the outgoing major in `.github/workflows/deploy-demo.yml`'s `MAJORS` table and bump `API_VERSION` in `core/src/shared/messages.ts` if breaking.)
 
+   **Gallery rule (owner, every release):** the release's new features show in the gallery (`demo/src/examples.ts`):
+   update an existing example where they fit, else add one. No redundancy: each example shows something the others
+   do not. Do it before the bump: scene in the bucket (`gs://3dview-examples-public/<id>/`, a new folder or file rather
+   than overwriting what the live demo reads), its entry, its README teaser (`docs/teasers/`), a renamed or merged id in
+   `MERGED_INTO`. Then check the example in the built demo, from the bucket.
+
 2. **Bump version to `X.Y.Z`** across all 8 version files (watch out for Kotlin's `version "2.0.21"` in `jetbrains/build.gradle.kts` — only change top-level `version = "..."`):
    - `package.json`
    - `package-lock.json` (all 5 entries: root, `""`, `"core"`, `"demo"`, `"vscode"`)

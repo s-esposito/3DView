@@ -315,7 +315,7 @@ its range is brought to the nearest end of it.
 | `playbackFps` | number (`1`–`60`) | `10` | playback frame rate for temporal sequences |
 | `playbackMode` | `"loop"` \| `"bounce"` | `"loop"` | wrap back to frame 0 (`loop`) or ping-pong (`bounce`) |
 | `linkTimelines` | boolean | `false` | every sequence plays, pauses and scrubs with the others, on the same frame; a shorter one stays on its last until the longest wraps (API 3) |
-| `interpolate` | boolean | `false` | playback draws between frames what can be drawn there: a glTF's animation, a GNM head's; sequences of files still step (API 8) |
+| `interpolate` | boolean | `false` | playback draws between frames what can be drawn there: a glTF's animation, a GNM head's or body's; sequences of files still step (API 8) |
 | `adaptivePointSize` | boolean | `true` | captures and videos size points by the cloud's own spacing, so that it fills in at their resolution (API 3) |
 | `camera.fov` | number (`5`–`150`) | `60` | vertical field of view, in degrees (API 3) |
 | `camera.roll` | number (`-180`–`180`) | `0` | tilt about the viewing direction, in degrees (API 3) |
@@ -644,7 +644,7 @@ float32 or float64:
 Each is optional, but one of `expression` and `rotations` is needed. What the animation leaves out, the
 head's own fields give. While one plays, the head has a timeline as a sequence does: `frameCount`,
 [`setFrame`](#setframe), [`setPlaying`](#setplaying), `playbackFps`, `linkTimelines`. Opened as an item of
-its own, such an `.npz` fails: it needs a head.
+its own, such an `.npz` fails: it needs a head or a body.
 
 ##### UDIM tiles
 
@@ -736,7 +736,7 @@ instead. Cheap to resend: an unchanged matrix costs nothing, so a page may strea
 { "type": "setFrame", "id": "run", "frame": 3 }
 ```
 
-Shows a sequence's frame (0-based, clamped), or the animation's of a head or a glTF (API 8); every sequence's with
+Shows a sequence's frame (0-based, clamped), or the animation's of a head, a body or a glTF (API 8); every sequence's with
 [`linkTimelines`](#configuration).
 
 #### `setPlaying`
@@ -745,7 +745,7 @@ Shows a sequence's frame (0-based, clamped), or the animation's of a head or a g
 { "type": "setPlaying", "id": "run", "playing": true }
 ```
 
-Plays a sequence (it loops), or a head's or a glTF's animation (API 8), or pauses it; every one with
+Plays a sequence (it loops), or a head's, a body's or a glTF's animation (API 8), or pauses it; every one with
 [`linkTimelines`](#configuration).
 
 ### Camera and look
@@ -802,7 +802,7 @@ The physics is experimental. Items are not in it by default, except breakable `.
 - `"dynamic"`: it falls, collides and can be hit.
 
 `getState()` lists the modes each item can take: reconstructions are `off` / `static`, breakable
-objects `off` / `dynamic`, and sequences and tracks none. A floor sits at the scene's bottom; the
+objects `off` / `dynamic`, and sequences, tracks, GNM heads and bodies none. A floor sits at the scene's bottom; the
 person can turn it off in the Physics panel.
 
 #### `physics`
@@ -976,7 +976,7 @@ By a click in a [split view](#setitempanes), it also has the `pane` clicked, fro
 
 The reply to `getState`.
 - `items[].type`: `reconstruction`, `sequence`, `mesh`, `splats`, `points`, `tracks`, `physics` (a breakable
-  object), `light`, `environment` or `head` (a GNM head, API 8).
+  object), `light`, `environment`, `head` (a GNM head, API 8) or `body` (a GNM body, API 10).
 - `items[].head`: a GNM head's [`setHead`](#sethead) fields that differ from the neutral head (API 8).
 - `items[].body`: a GNM body's [`setBody`](#setbody) fields, likewise (API 10).
 - `items[].clips`, `items[].clip`: a glTF's animations by name, and the one on its timeline (API 8).
@@ -993,7 +993,7 @@ While an item takes part, `items[].physics` also has its `shape` and, for a brea
 `items[]` also carries `light: { color, intensity, kind?, castShadow?, angle?, penumbra?, shadowSoftness? }` (a field at its default left out) on `"light"` items and `material: { wrap, relight?, roughness?, metalness? }`
 on lit and relit splat items (API 2; the last two, where set, API 9), `primitive: { shape }` and `material: { color, roughness?, metalness?,
 shadowOnly?, shadowStrength? }` (a field at its default left out) on primitives (API 7), `material: { color?, roughness?,
-metalness?, textures? }` on meshes and heads (what `setMaterial` changed, absent when nothing; API 9), and `environment: { source, name?, rotation }` on `"environment"` items, whose
+metalness?, textures? }` on meshes, heads and bodies (what `setMaterial` changed, absent when nothing; API 9), and `environment: { source, name?, rotation }` on `"environment"` items, whose
 `visible` says which one is in use (API 3). `config` includes `show.studio`, `ambient` and `toneMapping`.
 
 #### `captured`

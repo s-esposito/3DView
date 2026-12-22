@@ -494,7 +494,7 @@ export class Viewer {
   private readonly models = new Map<string, ColmapModelRef>();
   /** Deferred setPlaying intents for temporal items that arrived while still loading (e.g. manifests). */
   private readonly pendingPlaying = new Map<string, boolean>();
-  /** What is being read for a head (figureFile), by "kind:id": the last one asked for; for an animation,
+  /** What is being read for a figure (figureFile), by "kind:id": the last one asked for; for an animation,
    *  with the frame / playback asked for meanwhile. */
   private readonly loads = new Map<string, Held>();
   /** The scene unit asked for (setPhysicsUnit), applied to the physics once the slider settles. */
@@ -790,7 +790,7 @@ export class Viewer {
       hasCameras: recon.some((l) => l.cameraCount > 0),
       hasAssets: this.layers.some((l) => l.kind === "asset"),
       hasMeshes: this.assetLayers().some(
-        (l) => l.type === "mesh" || (l.isSplat && this.splatMode === "ellipsoids")
+        (l) => l.type === "mesh" || l.figure || (l.isSplat && this.splatMode === "ellipsoids")
       ),
       hasSplat: this.assetLayers().some((l) => l.isSplat),
       hasLights: this.lightLayers().length > 0,
@@ -2905,7 +2905,8 @@ export class Viewer {
     const before = figure.state;
     if (!figure.set(shape)) return;
     if (record) this.recordFigure(id, figure.kind === "head" ? "Head" : "Body", before, refresh ? undefined : `figure:${id}`);
-    this.requestRender();
+    this.recomputeBounds();
+    this.rebuildHelpers(); // requests a render
     if (refresh) this.onChange?.();
   }
 
@@ -2982,7 +2983,8 @@ export class Viewer {
       const before = figure.state;
       apply(layer);
       if (record) this.recordFigure(id, what, before);
-      this.requestRender();
+      this.recomputeBounds(); // an animation's first frame; not again as it plays
+      this.rebuildHelpers(); // requests a render
     } else {
       this.onError?.(`${what}: ${error instanceof Error ? error.message : String(error)}`);
     }

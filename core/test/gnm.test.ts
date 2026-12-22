@@ -341,6 +341,7 @@ test("a body's joints: GNM's own rotations in degrees; those it does not have, a
     right_leg: [0, 0, degrees(1)], head: [9, 9, 9], tail: [1, 2, 3], left_knee: [0, 0, 0] } });
   assert.ok(maxError(body.vertices, f32(ref, "twisted_vertices")) < 1.5e-6);
   assert.deepEqual(Object.keys(body.fields.joints!), ["left_hand", "right_foot", "left_arm", "right_leg"]);
+  assert.equal(body.set({ joints: [[1, 2, 3]] as never }), false); // no pose: ignored, not an empty one
   body.set({ joints: {} });
   assert.deepEqual(body.fields, {});
   const head = new GnmFigure("head", readGnmModel(await fixture("gnm_tiny.npz")), decoder);
@@ -357,5 +358,7 @@ test("the pose controls name the body's joints, and read back what they set", as
   all.forEach((c) => assert.equal(controlValue(joints, c), c.max, c.label)); // none undoes another
   all.forEach((c) => { joints = withControl(joints, c, 0); });
   assert.deepEqual(joints, {});
+  const curl = limbControls("left").find((c) => c.label === "Curl fingers")!;
+  assert.equal(withControl({}, curl, 240).left_hand_ring_2[1], 80); // shared by a finger's three joints, not by all twelve
   assert.deepEqual(BODY_POSES["T-pose"], { left_arm: [-45, 0, 0], right_arm: [-45, 0, 0] });
 });

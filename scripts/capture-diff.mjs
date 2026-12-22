@@ -1208,6 +1208,8 @@ const api3 = async (base, gpu, at) => {
   const bodyShape = { expressions: { happy: 0.5 }, identitySeed: 3, head: [0, 20, 0], joints: { left_elbow: [0, 90, 0] } };
   expect("a body, shaped and posed", [body.type, body.head ?? null, body.body], ["body", null, bodyShape]);
   const bodySent = (await viewer.exportManifest()).sources.filter((m) => m.id === "body" && /^set(Head|Body)$/.test(m.type));
+  viewer.setBody("body", { joints: { hips: [0, 0, 170], left_arm: [-90, 0, 0] } });
+  expect("its bounds follow the pose", JSON.stringify(item(await viewer.getState(), "body").bounds) !== JSON.stringify(body.bounds), true);
   expect("saved as setBody", bodySent, [{ type: "setBody", id: "body", ...bodyShape }]);
   viewer.removeItem("body");
 

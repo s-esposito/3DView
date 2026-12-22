@@ -131,7 +131,8 @@ export class AssetLayer implements FrameSource {
   ) {}
 
   bounds(): Bounds | undefined {
-    return this.currentBounds;
+    const shaped = this.gnmFigure?.mesh.geometry.boundingBox; // as it is posed now
+    return shaped ? { min: shaped.min.toArray(), max: shaped.max.toArray() } : this.currentBounds;
   }
 
   setVisible(visible: boolean): void {
@@ -490,6 +491,7 @@ export class AssetLayer implements FrameSource {
     this.currentBounds = bounds;
     this.attachCurrent(object);
     this.box = buildBox(bounds);
+    if (figure) this.box.box = figure.mesh.geometry.boundingBox!; // rewritten in place as it moves
     (this.holder ?? this.object).add(this.box);
   }
 

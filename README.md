@@ -25,7 +25,7 @@ Click any scene below to open it live in the browser (no install required):
   </tr>
   <tr>
     <td width="50%" align="center"><a href="https://s-esposito.github.io/3DView/?example=basketball"><img src="docs/teasers/basketball.jpg" alt="4D Basketball"></a><br><a href="https://s-esposito.github.io/3DView/?example=basketball">4D Basketball</a> — Dynamic 4DGS <code>.spz</code> sequence with bounce playback; a warm point lamp and a cool spot cast its sharp and soft shadows, each tinted by the other light</td>
-    <td width="50%" align="center"><a href="https://s-esposito.github.io/3DView/?example=head"><img src="docs/teasers/head.jpg" alt="Expressive Head (GNM)"></a><br><a href="https://s-esposito.github.io/3DView/?example=head">Expressive Head (GNM)</a> — Google's parametric GNM Head (<code>.npz</code>) playing a five-second performance on its timeline: smile, surprise, wink and pucker, with head and eye motion, drawn between frames; shape it yourself in the Inspector (Expression, Pose, Identity)</td>
+    <td width="50%" align="center"><a href="https://s-esposito.github.io/3DView/?example=body"><img src="docs/teasers/body.jpg" alt="Living Bronze (GNM Body)"></a><br><a href="https://s-esposito.github.io/3DView/?example=body">Living Bronze (GNM Body)</a> — Google's parametric GNM Body (<code>.npz</code>) as a bronze statue come alive: an eight-second loop of face, hands and body on its timeline, its soft shadow on the wall; repose, reshape or recast it in the Inspector (Pose, Expression, Identity, Material)</td>
   </tr>
 </table>
 

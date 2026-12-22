@@ -1,12 +1,12 @@
-// A GNM Head animation: an .npz of GNM's own call parameters, batched over T frames — what
+// A GNM Head's or Body's animation: an .npz of GNM's own call parameters, batched over T frames — what
 // `np.savez(path, expression=..., rotations=..., translation=...)` writes from a GNM fit:
 //
 //   expression   (T, 383)    expression coefficients
-//   rotations    (T, J, 3)   joint rotations, axis-angle (radians, world-aligned)
+//   rotations    (T, J, 3)   joint rotations, axis-angle (radians, as the model takes them: a body's in its bones' frames)
 //   translation  (T, 3)      the root joint's translation (metres)
 //   identity     (I) or (T, I)  identity coefficients
 //
-// each optional (but one of expression / rotations); what a clip leaves out, the head's own
+// each optional (but one of expression / rotations); what a clip leaves out, the figure's own
 // parameters give. float32 or float64. Pure.
 import type { NpyArray } from "../npz";
 

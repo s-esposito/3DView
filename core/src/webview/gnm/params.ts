@@ -29,6 +29,9 @@ export interface FigureState {
   textureNames: Record<string, string> | null;
 }
 
+/** The joints with fields of their own (`neck`, `head`, `eyes`). */
+export const HEAD_JOINTS: readonly string[] = ["neck", "head", "left_eye", "right_eye"];
+
 export const NEUTRAL: FigureState = {
   expressions: {}, variation: 0, expression: null, identitySeed: 0, identity: null,
   neck: [0, 0, 0], head: [0, 0, 0], eyes: [0, 0], joints: {}, animation: null, animationName: null,
@@ -42,8 +45,8 @@ const angles = <T extends number[]>(v: unknown, fallback: T): T =>
   Array.isArray(v) ? (fallback.map((d, i) => Math.max(-90, Math.min(90, finite(v[i], d)))) as T) : fallback;
 const coefficients = (v: unknown): number[] | undefined => (Array.isArray(v) ? v.map((c) => finite(c)) : undefined);
 
-/** `params` merged into `state`: each field given replaces the head's, what is not valid is ignored.
- *  The animation and the textures are left as they are (their files are read first: Viewer.setHead). */
+/** `params` merged into `state`: each field given replaces the figure's, what is not valid is ignored.
+ *  The animation and the textures are left as they are (their files are read first: Viewer.setFigure). */
 export function mergeFigure(state: FigureState, params: BodyParams): FigureState {
   const next = { ...state };
   if (params.expressions && typeof params.expressions === "object") {
@@ -66,7 +69,7 @@ export function mergeFigure(state: FigureState, params: BodyParams): FigureState
   next.neck = angles(params.neck, next.neck);
   next.head = angles(params.head, next.head);
   next.eyes = angles(params.eyes, next.eyes);
-  if (params.joints && typeof params.joints === "object") {
+  if (params.joints && typeof params.joints === "object" && !Array.isArray(params.joints)) {
     next.joints = {};
     for (const [name, v] of Object.entries(params.joints)) {
       if (!Array.isArray(v)) continue;
@@ -77,7 +80,7 @@ export function mergeFigure(state: FigureState, params: BodyParams): FigureState
   return next;
 }
 
-/** Every field of `state`, as setHead takes them: merged into any head, it gives that head `state`. */
+/** Every field of `state`, as setHead / setBody take them: merged into any figure, it gives that one `state`. */
 export function fullFigure(state: FigureState): BodyParams {
   return {
     expressions: { ...state.expressions }, variation: state.variation, identitySeed: state.identitySeed,
