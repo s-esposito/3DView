@@ -1,17 +1,17 @@
 // The timeline's bar unfolded: a row per track, grouped by the items they animate, with keys to drag, and at the
 // side what is selected: a key, a track, or the timeline itself. A thin view over timeline/edit.ts (each edit
 // gives another timeline) and the Viewer, which shows it and can undo it.
-import { TIMELINE_EASES, type SceneTimeline, type TimelineEase, type TimelineProperty, type TimelineTrack } from "../../shared/messages";
+import { TIMELINE_EASES, TIMELINE_PATTERNS, type SceneTimeline, type TimelineEase, type TimelinePattern, type TimelineProperty, type TimelineTrack } from "../../shared/messages";
 import { hexColor } from "../config";
 import {
-  addKey, animate, changeKey, deleteKey, keyAt, keyValue, moveKey, removeTrack, setDuration, sorted, TICK, trackOf, valueAt,
-  type KeyRef, type KeyValue,
+  addKey, animate, blockOf, changeKey, changeTrack, deleteKey, keyAt, keyValue, moveKey, removeTrack, setBlock, setDuration, sorted, TICK, trackOf, valueAt,
+  type Block, type KeyRef, type KeyValue,
 } from "../timeline/edit";
 import { compileTrack, DEFAULT_PATTERN } from "../timeline/player";
 import { entryOf } from "../timeline/properties";
 import { patterned, valueOfKeys } from "../timeline/sources";
-import type { Viewer, ViewerState } from "../viewer";
-import { button, checkbox, colorRow, hint, ICON_KEY, ICON_PAUSE, ICON_PLAY, iconButton, menuButton, numberRow, vectorRow } from "./components";
+import type { SceneItem, Viewer, ViewerState } from "../viewer";
+import { button, checkbox, choiceRow, colorRow, hint, ICON_KEY, ICON_PAUSE, ICON_PLAY, iconButton, menuButton, numberRow, vectorRow } from "./components";
 
 /** What a new timeline is, in seconds. */
 const NEW_DURATION = 10;
@@ -48,12 +48,19 @@ const EASES: Record<NamedEase, { title: string; path: string }> = {
   through: { title: "Smooth path: one curve through the keys, without a stop", path: "M3 15C6 3 10 3 12 10S18 17 21 5" },
 };
 
+const PATTERNS: Record<TimelinePattern["kind"], { label: string; title: string }> = {
+  pulse: { label: "Pulse", title: "Swell and fade, gently" },
+  blink: { label: "Blink", title: "On and off" },
+  flicker: { label: "Flicker", title: "Unsteady, as a candle" },
+};
+
 const SVG = "http://www.w3.org/2000/svg";
 const ICON = `viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"`;
 const DIAMOND = "M7 5l7 7-7 7-7-7z";
 const ICONS = {
   before: `<svg ${ICON}><path d="M5 12l6-5v10z"/><path transform="translate(11)" d="${DIAMOND}"/></svg>`,
   after: `<svg ${ICON}><path d="${DIAMOND}"/><path d="M20 12l-5-5v10z"/></svg>`,
+  view: `<svg ${ICON}><path d="M4 7h10v10H4zM15 11l5-3.5v9L15 13z"/></svg>`,
   unfold: `<svg ${ICON}><path d="M6 15l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2"/></svg>`,
   fold: `<svg ${ICON}><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2"/></svg>`,
 };
@@ -84,6 +91,8 @@ export class TimelineEditor {
   /** The groups folded away, by the items they are of. */
   private readonly folded = new Set<string>();
   private labels = new Map<string, string>();
+  private items: SceneItem[] = [];
+  private fps = 1;
   private item: string | null = null;
   private scrollTop = 0;
   /** Give the selected key the keyboard again once it is drawn. */
@@ -115,13 +124,31 @@ export class TimelineEditor {
     });
   }
 
+  /** The way back to the timeline's camera, while the view has been turned away from it. */
+  viewButton(s: ViewerState): HTMLElement[] {
+    if (s.timeline?.view !== "free") return [];
+    const back = button("Back to camera", "See with the timeline's camera again (Play does too)", () => this.viewer.backToCamera());
+    back.classList.add("viewer-tl-back");
+    back.insertAdjacentHTML("afterbegin", ICONS.view);
+    return [back];
+  }
+
+  private keyView(): void {
+    this.viewer.keyView();
+    const track = trackOf(this.timeline, "cameraPosition", null);
+    const key = track < 0 ? -1 : keyAt(this.timeline.tracks[track], this.time);
+    if (key >= 0) this.select({ track, key });
+  }
+
   build(s: ViewerState): HTMLElement {
     const { spec, time, playing } = s.timeline!;
     this.take(this.dropped(spec) ?? spec);
     this.time = time;
     const picked = s.selected !== null && s.selected !== this.item; // in the view or the list: its tracks come into sight
     this.item = s.selected;
+    this.items = s.items;
     this.labels = new Map(s.items.map((i) => [i.id, i.label]));
+    this.fps = s.playbackFps;
 
     this.playing = playing;
     this.play = pictured("", "", () => this.viewer.playTimeline(!this.playing));
@@ -137,7 +164,9 @@ export class TimelineEditor {
       this.clock,
       pictured(ICONS.before, "To the key before", () => this.toKey(-1)),
       pictured(ICONS.after, "To the next key", () => this.toKey(1)),
-      this.buildAnimateMenu(), spacer, this.foldButton());
+      this.buildAnimateMenu(),
+      button("Key this view", "A key at the playhead for the camera: what the view shows now", () => this.keyView(), true),
+      spacer, ...this.viewButton(s), this.foldButton());
     this.root = div("viewer-editor", top, div("viewer-tl-main", scroller, this.side));
     this.root.setAttribute("role", "region");
     this.root.setAttribute("aria-label", "Timeline editor");
@@ -228,6 +257,7 @@ export class TimelineEditor {
 
   /** The diamond of a track's row: a key at the playhead, or none any more. */
   private toggleHere(track: number): void {
+    this.time = this.viewer.pauseForKey();
     const key = keyAt(this.timeline.tracks[track], this.time);
     if (key >= 0) this.remove({ track, key });
     else this.add(track, this.time);
@@ -377,15 +407,19 @@ export class TimelineEditor {
     cell.append(here);
 
     const lane = div("viewer-tl-in");
-    lane.append(this.drawValue(track, this.timeline));
-    keys.forEach((key, i) => {
-      if (key.t <= this.timeline.duration) lane.append(this.buildKey({ track, key: i }, lane));
-    });
+    const block = blockOf(this.timeline.tracks[track]);
+    if (block) lane.append(this.buildBlock(track, block, lane));
+    else {
+      lane.append(this.drawValue(track, this.timeline));
+      keys.forEach((key, i) => {
+        if (key.t <= this.timeline.duration) lane.append(this.buildKey({ track, key: i }, lane));
+      });
+    }
     const outer = div("viewer-tl-lane", lane);
-    outer.title = "Double-click to add a key";
+    if (!block) outer.title = "Double-click to add a key";
     outer.addEventListener("click", (e) => (e.target as Element).closest(".viewer-tl-key") || this.select({ track }));
     outer.addEventListener("dblclick", (e) => {
-      if (!(e.target as Element).closest(".viewer-tl-key")) this.add(track, this.snap(this.timeOf(e, lane), e));
+      if (!block && !(e.target as Element).closest(".viewer-tl-key")) this.add(track, this.snap(this.timeOf(e, lane), e));
     });
     const row = div(`viewer-tl-row${group ? "" : " sub"}${selected ? " selected" : ""}`, cell, outer);
     row.dataset.track = String(track);
@@ -429,39 +463,47 @@ export class TimelineEditor {
     return typeof value === "boolean" ? (value ? "shown" : "hidden") : `${value}${PROPERTIES[property].unit ?? ""}`;
   }
 
-  /** Drag a key along its lane: shown as it goes, taken when let go. */
+  /** Drag a key along its lane. */
   private drag(e: PointerEvent, el: HTMLElement, from: KeyRef, lane: HTMLElement): void {
     if (e.button !== 0) return;
-    const before = this.timeline, offset = before.tracks[from.track].keys![from.key].t - this.timeOf(e, lane);
-    let to: { timeline: SceneTimeline; ref: KeyRef } | null = null;
     this.select(from);
+    const before = this.timeline, offset = before.tracks[from.track].keys![from.key].t - this.timeOf(e, lane);
+    this.follow(e, el, "Move a key", (m) => {
+      const { timeline, ref } = moveKey(before, from, this.snap(this.timeOf(m, lane) + offset, m));
+      el.style.left = `${(100 * timeline.tracks[ref.track].keys![ref.key].t) / before.duration}%`;
+      lane.firstElementChild!.replaceWith(this.drawValue(from.track, timeline));
+      this.selected = ref;
+      return timeline;
+    });
+  }
+
+  /** Follow a drag of `el`: what `to` makes of it is shown as it goes, and taken when it is let go. */
+  private follow(e: PointerEvent, el: HTMLElement, label: string, to: (e: PointerEvent) => SceneTimeline): void {
+    const before = this.timeline, { selected } = this;
+    let moved = false;
     el.setPointerCapture(e.pointerId);
     const move = (m: PointerEvent) => {
-      if (!to && Math.abs(m.clientX - e.clientX) < 4) return; // a click
-      if (to && !this.dragged) return; // the panel was built anew
-      to = moveKey(before, from, this.snap(this.timeOf(m, lane) + offset, m));
-      const { t } = to.timeline.tracks[from.track].keys![to.ref.key];
+      if (moved ? !this.dragged : Math.abs(m.clientX - e.clientX) < 4) return; // the panel was built anew; a click
+      moved = true;
       this.dragged = before;
-      this.viewer.previewTimeline(to.timeline);
-      el.style.left = `${(100 * t) / before.duration}%`;
-      lane.firstElementChild!.replaceWith(this.drawValue(from.track, to.timeline));
-      this.timeline = to.timeline;
-      this.selected = to.ref;
+      const timeline = to(m);
+      this.viewer.previewTimeline(timeline);
+      this.timeline = timeline;
       this.drawSide();
     };
     const end = (taken: boolean) => {
       el.removeEventListener("pointermove", move);
       el.removeEventListener("pointerup", up);
       el.removeEventListener("lostpointercapture", lost);
-      if (!to || !this.dragged) return;
+      if (!this.dragged) return;
       this.dragged = null;
       if (taken) {
         this.refocus = true;
-        this.edit(to.timeline, "Move a key", { before });
+        this.edit(this.timeline, label, { before });
         return;
       }
       this.timeline = before;
-      this.selected = from;
+      this.selected = selected;
       this.viewer.previewTimeline(before);
       this.drawRows();
       this.drawSide();
@@ -470,6 +512,48 @@ export class TimelineEditor {
     el.addEventListener("pointermove", move);
     el.addEventListener("pointerup", up);
     el.addEventListener("lostpointercapture", lost);
+  }
+
+  /** An animation's block: its middle moves it, its ends make it longer or shorter (slower or faster). */
+  private buildBlock(track: number, block: Block, lane: HTMLElement): HTMLElement {
+    const el = div("viewer-tl-block");
+    const { duration } = this.timeline;
+    const lay = ({ start, length, times }: Block) => {
+      el.style.left = `${(100 * start) / duration}%`;
+      el.style.width = `${(100 * Math.min(length * times, duration - start)) / duration}%`;
+    };
+    lay(block);
+    el.title = "Drag it to another time, or an end to make it slower or faster";
+    el.classList.toggle("back", block.to < block.from);
+    for (let i = 1; i < Math.min(block.times, 50); i++) {
+      const seam = div("viewer-tl-seam");
+      seam.style.left = `${(100 * i) / block.times}%`;
+      el.append(seam);
+    }
+    el.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      this.select({ track });
+      const before = this.timeline, { start, length, times } = block, total = length * times;
+      const { left, right, width } = el.getBoundingClientRect(), edge = Math.min(8, width / 4);
+      const end = e.clientX > right - edge, front = !end && e.clientX < left + edge;
+      const grabbed = this.timeOf(e, lane), least = Math.max(SNAP, times * TICK);
+      this.follow(e, el, end || front ? "Change an animation's speed" : "Move an animation", (m) => {
+        const by = this.timeOf(m, lane) - grabbed;
+        const to = { ...block };
+        if (end) to.length = Math.min(duration - start, Math.max(least, this.snap(start + total + by, m) - start)) / times;
+        else if (front) {
+          to.start = Math.max(0, Math.min(start + total - least, this.snap(start + by, m)));
+          to.length = (start + total - to.start) / times;
+        } else to.start = Math.max(0, Math.min(duration - Math.min(total, duration), this.snap(start + by, m)));
+        lay(to);
+        return this.withBlock(before, track, to);
+      });
+    });
+    return el;
+  }
+
+  private withBlock(timeline: SceneTimeline, track: number, block: Block): SceneTimeline {
+    return setBlock(timeline, timeline.tracks[track].items![0], block).timeline;
   }
 
   /** What a lane shows of its track: the line of a number, the colors, when it is there, or between which keys it
@@ -568,6 +652,7 @@ export class TimelineEditor {
     out.push(...this.smoothPath(ref.track));
     out.push(div("viewer-tl-actions",
       button("Copy here", "Another key with this value, where the playhead is", () => {
+        this.time = this.viewer.pauseForKey();
         const { timeline, ref: copy } = addKey(this.timeline, ref.track, this.time, this.timeline.tracks[ref.track].keys![this.ref!.key].value);
         this.selected = copy;
         this.edit(timeline, "Copy a key");
@@ -586,19 +671,90 @@ export class TimelineEditor {
   }
 
   private trackSide(track: number): HTMLElement[] {
-    const { keys = [], pattern, items = [] } = this.timeline.tracks[track];
-    const parts = [`${keys.length} ${keys.length === 1 ? "key" : "keys"}`];
-    if (pattern) parts.push(`a ${pattern.kind} every ${seconds(pattern.period ?? DEFAULT_PATTERN.period)}`);
-    if (items.length > 1) parts.push(`${items.length} items together`);
+    const { property, keys = [] } = this.timeline.tracks[track], block = blockOf(this.timeline.tracks[track]);
     return [
-      this.title(track), hint(`${parts.join(", ")}.`),
-      hint("Double-click the row to add a key; drag keys to move them."),
-      ...this.smoothPath(track),
+      this.title(track),
+      ...(block ? this.blockSide(track, block) : [
+        hint(`${keys.length} ${keys.length === 1 ? "key" : "keys"}. Double-click the row to add one; drag keys to move them.`),
+        ...this.smoothPath(track),
+        ...(entryOf(property).type === "number" && property !== "progress" ? this.patternSide(track) : []),
+      ]),
+      ...this.itemsSide(track),
       div("viewer-tl-actions", button("Remove track", "Stop animating this: it stays as the item was set", () => {
         this.selected = null;
         this.edit(removeTrack(this.timeline, track), "Remove a track");
       }, true)),
     ];
+  }
+
+  private blockSide(track: number, block: Block): HTMLElement[] {
+    let now = block;
+    const { duration } = this.timeline, natural = this.natural(this.timeline.tracks[track].items![0]);
+    const change = (to: Partial<Block>, key?: string) => {
+      now = { ...now, ...to };
+      this.edit(this.withBlock(this.timeline, track, now), "Change an animation", { key });
+    };
+    return [
+      numberRow("Starts at", block.start, (start) => change({ start }, "timeline:block:start"), { step: SNAP, min: 0, max: duration, unit: "s" }),
+      numberRow("Lasts", block.length, (length) => change({ length }, "timeline:block:length"), { step: SNAP, min: SNAP, max: 3600, unit: "s" }),
+      numberRow("Times", block.times, (times) => change({ times: Math.round(times) }, "timeline:block:times"), { step: 1, min: 1, max: 200 }),
+      checkbox("Backwards", block.to < block.from, () => change({ from: now.to, to: now.from })),
+      ...(natural && Math.abs(natural - block.length) > TICK
+        ? [button("Its own speed", `As long as it is: ${seconds(natural)}, at the playback rate in Display`, () => change({ length: natural }), true)] : []),
+    ];
+  }
+
+  /** How long an item's own animation lasts, in seconds. */
+  private natural(id: string): number {
+    return ((this.items.find((i) => i.id === id)?.frameCount ?? 1) - 1) / this.fps;
+  }
+
+  private patternSide(track: number): HTMLElement[] {
+    const { pattern, items = [], property } = this.timeline.tracks[track];
+    const change = (to: Partial<TimelinePattern>, key: string) => {
+      const has = this.timeline.tracks[track].pattern!;
+      this.edit(changeTrack(this.timeline, track, { pattern: { ...has, ...to } }), "Change a pattern", { key: `timeline:pattern:${key}` });
+    };
+    const choice = choiceRow(
+      [{ value: "none", label: "None", title: "What the keys say, as it is" }, ...TIMELINE_PATTERNS.map((value) => ({ value, ...PATTERNS[value] }))],
+      pattern?.kind ?? "none",
+      (kind) => {
+        const timeline = changeTrack(this.timeline, track, { pattern: kind === "none" ? undefined : { ...pattern, kind: kind as TimelinePattern["kind"] } });
+        if (timeline.tracks.length < this.timeline.tracks.length) this.selected = null;
+        this.edit(timeline, "Change a pattern");
+      });
+    const out = [div("viewer-tl-caption", "Pattern over the value"), choice];
+    if (!pattern) return out;
+    const p = { ...DEFAULT_PATTERN, ...pattern };
+    out.push(
+      numberRow("Every", p.period, (period) => change({ period }, "period"), { step: SNAP, min: 0.4, max: 600, unit: "s" }),
+      numberRow("Depth", 100 * p.depth, (depth) => change({ depth: depth / 100 }, "depth"), { step: 5, min: 0, max: 100, unit: "%" }));
+    if (p.kind === "blink") out.push(numberRow("On for", 100 * p.duty, (duty) => change({ duty: duty / 100 }, "duty"), { step: 5, min: 0, max: 100, unit: "%" }));
+    const bulbs = property === "intensity" && items.some((id) => this.items.find((i) => i.id === id)?.lightString);
+    if (items.length > 1 || bulbs) {
+      out.push(numberRow("Waves", p.spread, (spread) => change({ spread }, "spread"), { step: 0.5, min: -100, max: 100 }));
+      out[out.length - 1].title = `How many times it is under way at once, from the first ${bulbs ? "bulb" : "item"} to the last; 0: all together`;
+    }
+    return out;
+  }
+
+  /** The items a track animates together: take one out, or another in. */
+  private itemsSide(track: number): HTMLElement[] {
+    const { items, property } = this.timeline.tracks[track];
+    if (!items) return [];
+    const set = (to: string[], label: string) => this.edit(changeTrack(this.timeline, track, { items: to }), label);
+    const others = this.items.filter(({ id }) => !items.includes(id) && this.valueSet(property, id) !== undefined && trackOf(this.timeline, property, id) < 0);
+    if (items.length === 1 && others.length === 0) return [];
+    const chips = items.map((id) => {
+      const name = this.labels.get(id) ?? `${id} (not here)`;
+      const chip = div("viewer-tl-item", name);
+      if (items.length > 1) chip.append(iconButton("✕", `Take ${name} out of this track`, () => set(items.filter((i) => i !== id), "Take an item out")));
+      return chip;
+    });
+    const more = others.length === 0 ? [] : [menuButton("+", "Animate another item with these", others.map(({ id, label }) => ({
+      label, title: `Animate ${label} with them`, onClick: () => set([...items, id], "Animate another item"),
+    })))];
+    return [div("viewer-tl-caption", "Animates"), div("viewer-tl-items", ...chips, ...more)];
   }
 
   private timelineSide(): HTMLElement[] {
@@ -625,12 +781,23 @@ export class TimelineEditor {
       const { label } = PROPERTIES[property], animated = trackOf(this.timeline, property, id) >= 0;
       return {
         label: animated ? `${label} ✓` : label,
-        title: animated ? "Animated already: a key at the playhead" : "A first key at the playhead, with what it is now",
+        title: animated ? "Animated already: a key at the playhead" : property === "progress" ? "Play its animation from the playhead on" : "A first key at the playhead, with what it is now",
         onClick: () => {
           const value = this.valueSet(property, id);
           if (value === undefined) return;
-          const { timeline, ref } = animate(this.timeline, property, id, this.time, value);
-          this.selected = ref;
+          this.time = this.viewer.pauseForKey();
+          let timeline: SceneTimeline;
+          if (property === "progress" && !animated) { // once, from here on, at its own speed
+            const block = { start: this.time, length: Math.max(SNAP, this.natural(id!)), times: 1, from: 0, to: 1 };
+            const added = setBlock(this.timeline, id!, block);
+            timeline = added.timeline;
+            this.selected = { track: added.track };
+          } else {
+            const added = animate(this.timeline, property, id, this.time, value);
+            // Round the middle of the scene as it is now: it moves when anything does.
+            timeline = property === "orbit" && !animated ? changeTrack(added.timeline, added.ref.track, { center: this.viewer.sceneCenter() }) : added.timeline;
+            this.selected = added.ref;
+          }
           this.folded.delete(id ?? (property === "ambient" ? SCENE : CAMERA));
           this.refocus = true;
           this.edit(timeline, `Animate ${label.toLowerCase()}`);

@@ -1336,6 +1336,24 @@ const api3 = async (base, gpu, at) => {
   diamond().click();
   expect("deleted at its diamond", [(await places()), x().value], [tale.tracks[0].keys, "0.5"]);
   film.selectItem(null);
+  // The view goes its own way from the timeline's camera, and back; what it sees becomes the camera's keys.
+  {
+    const view = async () => (await film.getState()).timeline.view;
+    const back = () => doc.querySelector(".viewer-tl-back");
+    expect("the camera has the view", [await view(), back()], ["camera", null]);
+    film.timeline(undefined, undefined, "free");
+    expect("free", [await view(), !!back()], ["free", true]);
+    back().click();
+    expect("back to it", [await view(), back()], ["camera", null]);
+    film.timeline(undefined, undefined, "free");
+    await film.getState();
+    [...doc.querySelectorAll(".viewer-editor button")].find((b) => b.textContent === "Key this view").click();
+    const seen = (await film.getState()).timeline;
+    expect("keyed", [seen.view, ...seen.tracks.slice(4).map((t) => [t.property, t.keys.map((k) => k.t)])],
+      ["camera", ["cameraPosition", [2]], ["cameraTarget", [2]]]);
+    film.iframe.contentWindow.dispatchEvent(new KeyboardEvent("keydown", { key: "z", code: "KeyZ", ctrlKey: true }));
+    expect("in one step", (await film.getState()).timeline.tracks.length, 4);
+  }
   film.configure({ interaction: { edit: false } });
   await film.getState();
   expect("a page that lets nobody edit has the bar alone", [scrubber()?.value, unfold(), doc.querySelector(".viewer-editor")], ["2", null, null]);

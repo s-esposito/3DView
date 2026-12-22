@@ -359,7 +359,7 @@ export function buildSceneManifest(
   }
 
   if (snapshot.timeline) {
-    const { time, playing, ...timeline } = snapshot.timeline;
+    const { time, playing, view: _view, ...timeline } = snapshot.timeline;
     out.push({ type: "setTimeline", timeline });
     if (playing) out.push({ type: "timeline", action: "play" });
     else if (time > 0) out.push({ type: "timeline", time: round(time) });

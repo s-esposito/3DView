@@ -91,6 +91,8 @@ export function compileTimeline(timeline: SceneTimeline): Track[] {
   }).sort((a, b) => PROPERTY_NAMES.indexOf(a.property) - PROPERTY_NAMES.indexOf(b.property));
 }
 
+type Find = (id: string) => SceneLayer | undefined;
+
 export class TimelinePlayer {
   playing = false;
   /** Where it is, in seconds. */
@@ -160,10 +162,32 @@ export class TimelinePlayer {
     if (on && !this.loops && this.time >= this.spec.duration) this.time = 0; // again
   }
 
+  /** Whether it has the camera. */
+  get camera(): boolean {
+    return this.tracks.some((t) => entryOf(t.property).camera);
+  }
+
   /** Lay the tracks' values over the scene; call what it returns once it is drawn. `camera`: whether those of
    *  the camera count too. Within another `show`, nothing. */
-  show(find: (id: string) => SceneLayer | undefined, stage: Stage, camera: boolean): () => void {
-    if (this.tracks.length === 0 || this.shown) return () => {};
+  show(find: Find, stage: Stage, camera: boolean): () => void {
+    return this.lay(this.tracks, this.time, find, stage, camera);
+  }
+
+  /** What `read` gives at each of `times` with the place of the item `id` (null: `stage`'s camera) as it is then. */
+  trace<T>(id: string | null, times: readonly number[], find: Find, stage: Stage, read: () => T): T[] {
+    const its = this.tracks.filter((t) => (id === null ? entryOf(t.property).camera : t.items.includes(id) && isPlace(t.property)));
+    return times.map((time) => {
+      const back = this.lay(its, time, find, stage, id === null);
+      try {
+        return read();
+      } finally {
+        back();
+      }
+    });
+  }
+
+  private lay(tracks: readonly Track[], time: number, find: Find, stage: Stage, camera: boolean): () => void {
+    if (tracks.length === 0 || this.shown) return () => {};
     this.shown = true;
     const kept = new Map<unknown, Set<unknown>>(), undo: (() => void)[] = [];
     const back = () => {
@@ -172,19 +196,19 @@ export class TimelinePlayer {
     };
     const duration = this.loops ? this.spec!.duration : undefined;
     try {
-      for (const { property, items, keys, pattern, center, closed } of this.tracks) {
+      for (const { property, items, keys, pattern, center, closed } of tracks) {
         const entry = entryOf(property);
         const put = (on: SceneLayer | Stage, index: number, count: number) => {
           if (entry.keep && !kept.get(on)?.has(entry.keep)) {
             kept.set(on, (kept.get(on) ?? new Set()).add(entry.keep));
             undo.push(entry.keep(on));
           }
-          let value = keys.length > 0 ? valueOfKeys(keys, this.time, closed) : entry.read(on, stage);
+          let value = keys.length > 0 ? valueOfKeys(keys, time, closed) : entry.read(on, stage);
           const parts = pattern ? (entry.parts?.(on) ?? 0) : 0;
           if (parts > 0) {
             entry.applyToParts!(on, Float32Array.from({ length: parts }, (_, i) =>
-              patterned(pattern!, this.time, index * parts + i, parts, duration)));
-          } else if (pattern) value = (value as number) * patterned(pattern, this.time, index, count, duration);
+              patterned(pattern!, time, index * parts + i, parts, duration)));
+          } else if (pattern) value = (value as number) * patterned(pattern, time, index, count, duration);
           entry.apply(on, value, stage, center);
         };
         if (entry.of === "item") {

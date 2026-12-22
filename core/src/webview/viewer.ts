@@ -11,7 +11,7 @@ import type {
   CameraView, Bounds, ModelData, AddKind, ViewerConfig, ViewerEvent, ItemType, PhysicsMode, ViewerSnapshot,
   PanelName, ShowName, SplitMode, AppearanceParams, LightParams, MaterialParams, ToneMappingMode, PlaybackMode, SavedLight,
   EnvironmentParams, AddEnvironmentMsg, ConfigureMsg, SetItemPanesMsg, PhysicsParams, SceneManifest, ColmapModelRef,
-  AddPrimitiveMsg, AddLightStringMsg, LightStringParams, TimelineVideoOptions, PrimitiveShape, SceneTimeline, TimelineProperty,
+  AddPrimitiveMsg, AddLightStringMsg, LightStringParams, TimelineVideoOptions, PrimitiveShape, SceneTimeline, TimelineProperty, TimelineView,
   SetTransformMsg, SetItemVisibleMsg, BodyParams,
 } from "../shared/messages";
 import { API_VERSION, PRIMITIVE_SHAPES, isEnvironmentPreset } from "../shared/messages";
@@ -53,7 +53,8 @@ import { ALL_PANES, gridOf, layout, paneAt, paneNumbers, paneSet, slices, splitL
 import { PaneEnvironments, SKY_BLUR } from "./paneEnvironments";
 import { fetchBytesWithProgress, type ProgressUpdate } from "./loadingTracker";
 import { MAX_LIGHTS, SceneLighting, threeToneMapping } from "./lighting";
-import { animate, deleteKey, keyAt, keyValue, setValues, sorted, stateAt, tick, trackOf, type KeyValue } from "./timeline/edit";
+import { animate, deleteKey, keyAt, keyValue, setKey, sorted, stateAt, tick, trackOf, type KeyValue } from "./timeline/edit";
+import { STEPS, TimelinePaths, type Way } from "./timeline/paths";
 import { TimelinePlayer } from "./timeline/player";
 import { entryOf, parseValue, PROPERTY_NAMES, type Stage } from "./timeline/properties";
 import { DEFAULT_LIGHT_STRING, LightString, lightStringFields, mergeLightString, type LightStringSettings } from "./lightString";
@@ -285,7 +286,7 @@ export interface ViewerState {
   /** Playback draws between frames what can be (a glTF's animation, a GNM Head's). */
   interpolate: boolean;
   /** The scene's timeline; null without one. */
-  timeline: { spec: SceneTimeline; time: number; playing: boolean } | null;
+  timeline: { spec: SceneTimeline; time: number; playing: boolean; view: TimelineView | undefined } | null;
   splitMode: SplitMode;
   /** Where the lines between the slices lie (split.ts splitLines). */
   splitAt: number[];
@@ -544,6 +545,13 @@ export class Viewer {
   onTimeline?: (time: number, playing: boolean) => void;
   /** The item being moved by hand where the timeline has a say in its place (`hold`). */
   private held: { layer: SceneLayer; own: Place; drawn: Place } | null = null;
+  /** The view's own camera as it was when it was freed from the timeline's; null while it is not (freeView). */
+  private away: ViewPose | null = null;
+  /** The pointer went down on the view, which is free from here once it turns: a click leaves it as it was. */
+  private taking: ViewPose | null = null;
+  /** The timeline is being edited: its ways are drawn, by what they were last drawn for. */
+  private paths: TimelinePaths | null = null;
+  private pathsOf: unknown[] = [];
   private splitMode: SplitMode = CONFIG_DEFAULTS.splitMode;
   private splitAt: number[] = [];
   private lastStep = 0;
@@ -630,7 +638,14 @@ export class Viewer {
     canvas.addEventListener("auxclick", (e) => {
       if (e.button === 1) e.preventDefault();
     });
+    this.controls.addEventListener("start", () => {
+      if (this.timelineView !== "camera" || this.ui.timeline !== true) return;
+      this.taking = this.drawnView();
+      this.leaveCamera(this.taking);
+    });
     this.controls.addEventListener("end", () => {
+      this.viewTurned();
+      if (this.taking) this.returnToCamera();
       if (this.altSnappedDuringOrbit) {
         this.altSnappedDuringOrbit = false;
         this.snapToNearestCardinal();
@@ -681,30 +696,28 @@ export class Viewer {
     }
     // Around the gizmo's own: a drag starts from where the item is by then.
     canvas.addEventListener("pointerdown", (e) => {
-      if (e.button === 0 && this.gizmo.object) this.hold(this.byId.get(this.selectedId ?? ""));
+      if (e.button === 0 && this.gizmo.object && this.gizmo.enabled) this.hold(this.byId.get(this.selectedId ?? ""));
     }, true);
     canvas.addEventListener("pointerdown", () => {
       if (!this.held || this.placingLight) return;
-      if (this.gizmo.dragging) this.stopOnTick();
-      else this.letGo();
+      if (this.gizmo.dragging) this.pauseForKey();
+      else this.dropHeld();
     });
+    canvas.addEventListener("pointercancel", () => this.gizmo.pointerUp(null)); // it knows of none itself
     this.gizmo.addEventListener("change", () => this.requestRender());
     this.gizmo.addEventListener("mouseDown", () => {
       this.gizmoPressed = true;
     });
-    this.gizmo.addEventListener("mouseUp", () => {
-      setTimeout(() => (this.gizmoPressed = false), 0); // after this pointerup's click handler
-    });
     this.gizmo.addEventListener("dragging-changed", (e) => {
       this.controls.enabled = !e.value; // the gizmo's drag is not an orbit
+      if (!e.value) setTimeout(() => (this.gizmoPressed = false), 0); // after this pointerup's click handler
       const object = this.gizmo.object;
       if (e.value && object) {
         this.scaleBefore.copy(object.scale);
         this.dragBefore = readTransform(object);
       } else if (this.held) {
-        this.dragBefore = null;
         this.letGo();
-      } else if (this.selectedId) {
+      } else if (this.selectedId && this.dragBefore) {
         const id = this.selectedId;
         const before = this.dragBefore;
         this.dragBefore = null;
@@ -747,6 +760,7 @@ export class Viewer {
       locate: (x, y) => this.locate(x, y),
       boundsDiagonal: () => diagonalOf(this.bounds),
       onEnterPov: () => {
+        this.takeView();
         if (this.projection === "orthographic") {
           this.setProjection("perspective");
         }
@@ -841,7 +855,7 @@ export class Viewer {
       playbackFps: this.playbackFps,
       playbackMode: this.playbackMode,
       linkTimelines: this.linkTimelines,
-      timeline: this.timeline.timeline && { spec: this.timeline.timeline, time: this.timeline.time, playing: this.timeline.playing },
+      timeline: this.timeline.timeline && { spec: this.timeline.timeline, time: this.timeline.time, playing: this.timeline.playing, view: this.timelineView },
       interpolate: this.interpolate,
       splitMode: this.splitMode,
       splitAt: [...this.splitAt],
@@ -1385,10 +1399,12 @@ export class Viewer {
 
   /** `edit`: another version of the one it has, whose clock goes on. */
   private putTimeline(timeline: SceneTimeline | null, edit: boolean): void {
+    this.dropHeld();
     const driven = this.layers.filter((l) => this.timeline.drives(l.id));
     if (edit && timeline && this.timeline.timeline) this.timeline.replace(timeline);
     else this.timeline.set(timeline);
     for (const l of driven) timelineOf(l)?.setFrame(timelineOf(l)!.frame); // back on a frame
+    if (!edit || !this.timeline.camera) this.away = this.taking = null; // the view stays where it is
     this.requestRender();
     this.tellTimeline();
   }
@@ -1412,31 +1428,45 @@ export class Viewer {
    *  playhead, which stops. False when none has: they are the item's own to change. As one keyed `editTimeline`,
    *  so a slider can stream it. */
   writeKeys(id: string | null, values: Partial<Record<TimelineProperty, KeyValue>>): boolean {
-    const names = (Object.keys(values) as TimelineProperty[]).filter((p) => this.animated(id, p)?.value !== undefined);
+    const names = (Object.keys(values) as TimelineProperty[]).filter((p) => this.hasKeys(id, p));
     if (names.length === 0) return false;
-    const t = this.stopOnTick();
-    this.editTimeline(setValues(this.timeline.timeline!, id, t, values), `Change ${names.join(" and ")}`, { key: `timeline:${id}:${names}` });
+    this.editTimeline(this.withKeys(id, values, this.timeline.timeline!), `Change ${names.join(" and ")}`, { key: `timeline:${id}:${names}` });
     return true;
+  }
+
+  /** `timeline` with these values at the playhead, which stops, for what has keys. */
+  private withKeys(id: string | null, values: Partial<Record<TimelineProperty, KeyValue>>, timeline: SceneTimeline): SceneTimeline {
+    const t = this.pauseForKey();
+    return Object.entries(values).reduce((to, [name, value]) => {
+      const property = name as TimelineProperty;
+      if (!this.hasKeys(id, property)) return to;
+      const taken = property === "scale" ? ((value as Vec3).map((v) => Math.max(MIN_SCALE, v)) as Vec3) : value;
+      return setKey(to, property, id, t, taken).timeline;
+    }, sorted(timeline));
+  }
+
+  /** Whether the timeline has keys for a setting of an item (null: of the scene). */
+  hasKeys(id: string | null, property: TimelineProperty): boolean {
+    return this.animated(id, property)?.value !== undefined;
   }
 
   /** A key at the playhead for a setting, with the value it has; the one that is there goes. */
   toggleKey(id: string | null, property: TimelineProperty): void {
     const value = this.animatable(id).find((p) => p.property === property)?.value;
     if (value === undefined || !this.timeline.timeline) return;
-    const t = this.stopOnTick(), timeline = sorted(this.timeline.timeline);
+    const t = this.pauseForKey(), timeline = sorted(this.timeline.timeline);
     const track = trackOf(timeline, property, id), key = track < 0 ? -1 : keyAt(timeline.tracks[track], t);
     if (key >= 0) this.editTimeline(deleteKey(timeline, { track, key }), "Delete a key");
     else this.editTimeline(animate(timeline, property, id, t, value).timeline, "Add a key");
   }
 
   /** Stop the timeline for a key, at a time one can have: the time. */
-  private stopOnTick(): number {
+  pauseForKey(): number {
     const t = tick(this.timeline.time, this.timeline.timeline!);
-    if (this.timeline.playing) {
-      this.timeline.play(false);
-      this.refreshTextures();
-      this.seekTimeline(t);
-    } else if (t !== this.timeline.time) this.seekTimeline(t);
+    if (!this.timeline.playing && t === this.timeline.time) return t;
+    if (this.timeline.playing) this.refreshTextures();
+    this.timeline.play(false);
+    this.goToTime(t);
     return t;
   }
 
@@ -1466,7 +1496,156 @@ export class Viewer {
     });
   }
 
+  /** Whether the view goes with the timeline's camera; undefined when it has none. */
+  get timelineView(): TimelineView | undefined {
+    return !this.timeline.camera ? undefined : this.away && !this.taking ? "free" : "camera";
+  }
+
+  /** Go on from what the timeline's camera sees with the view's own: a person turns it, or a page asks. */
+  freeView(): void {
+    if (this.timelineView !== "camera") return;
+    if (this.taking) this.taking = null;
+    else this.leaveCamera(this.drawnView());
+    this.onChange?.();
+  }
+
+  private leaveCamera(to: ViewPose): void {
+    this.away = { position: this.activeCamera.position.clone(), target: this.controls.target.clone() };
+    this.putView(to);
+  }
+
+  /** Tell, once, that a person has turned the view away from the timeline's camera. */
+  private viewTurned(): void {
+    if (!this.taking) return;
+    const { position, target } = this.taking, least = 1e-6 * position.distanceTo(target);
+    if (this.activeCamera.position.distanceTo(position) <= least && this.controls.target.distanceTo(target) <= least) return;
+    this.freeView();
+  }
+
+  /** See with the timeline's camera again. */
+  backToCamera(): void {
+    if (!this.away) return;
+    this.returnToCamera();
+    this.refreshTextures();
+    this.onChange?.();
+  }
+
+  private returnToCamera(): void {
+    this.putView(this.away!); // what an orbit of the camera, alone, goes round from
+    this.away = this.taking = null;
+  }
+
+  /** A person is about to change the view. Where there is no bar to go back with, the timeline keeps it. */
+  private takeView(): void {
+    if (this.ui.timeline === true) this.freeView();
+  }
+
+  private putView({ position, target }: ViewPose): void {
+    this.snapControls(() => {
+      this.activeCamera.position.copy(position);
+      this.controls.target.copy(target);
+    });
+    this.requestRender();
+  }
+
+  /** What the view shows now: the camera's place and what it looks at, in the world. */
+  private drawnView(): ViewPose {
+    const camera = this.activeCamera.clone(), stage = this.stage(camera);
+    if (this.away) return { position: camera.position, target: stage.target };
+    return this.timeline.trace(null, [this.timeline.time], (id) => this.byId.get(id), stage,
+      () => ({ position: camera.position.clone(), target: stage.target.clone() }))[0];
+  }
+
+  /** Keys at the playhead for the timeline's camera, which then sees what the view shows now. */
+  keyView(): void {
+    if (!this.timeline.timeline) return;
+    const t = this.pauseForKey();
+    const { position, target } = this.drawnView();
+    // An orbit of the camera goes over its keys: they are what it turns.
+    const turned = this.animated(null, "cameraOrbit")?.value as number | undefined;
+    const camera = this.activeCamera.clone();
+    camera.position.copy(position);
+    if (turned) entryOf("cameraOrbit").apply({ ...this.stage(camera), camera, target }, -turned, this.stage(camera));
+    const inScene = (v: THREE.Vector3) => keyValue(this.root.worldToLocal(v.clone()));
+    const timeline = setKey(sorted(this.timeline.timeline), "cameraPosition", null, t, inScene(camera.position)).timeline;
+    this.editTimeline(setKey(timeline, "cameraTarget", null, t, inScene(target)).timeline, "Key the view");
+    this.backToCamera();
+  }
+
+  /** While the timeline is edited, draw the ways it has the camera (seen from outside) and the selected item go. */
+  showTimelinePaths(on: boolean): void {
+    if (on === !!this.paths) return;
+    this.pathsOf = [];
+    if (on) this.scene.add((this.paths = new TimelinePaths()).group);
+    else {
+      this.paths!.clear();
+      this.paths!.group.removeFromParent();
+      this.paths = null;
+    }
+    this.requestRender();
+  }
+
+  /** Draw the ways again if anything they are of has changed. */
+  private updatePaths(): void {
+    const { timeline: spec, time } = this.timeline, { paths } = this;
+    if (!paths) return;
+    const size = 0.06 * diagonalOf(this.bounds);
+    // Not from where the camera is itself.
+    const away = this.timelineView === "free" && this.outOfCamera(2 * size);
+    const item = this.held ? undefined : this.byId.get(this.selectedId ?? "");
+    const its = item?.visible && this.timeline.places(item.id) ? item : undefined;
+    const color = themeColor("--vscode-focusBorder", 0x0e639c);
+    const now = [spec, away, this.bounds, this.root.rotation.x, color.getHex(), its, ...(its?.object.matrix.elements ?? []), away && time, away && this.camera.fov, away && this.camera.aspect];
+    if (now.length === this.pathsOf.length && now.every((x, i) => x === this.pathsOf[i])) return;
+    this.pathsOf = now;
+    if (!spec) return paths.clear();
+    this.root.updateMatrixWorld(true);
+    const find = (id: string) => this.byId.get(id), ways: Way[] = [];
+    const even = Array.from({ length: STEPS + 1 }, (_, i) => (spec.duration * i) / STEPS);
+    const way = (id: string | null, stage: Stage, properties: TimelineProperty[], place: () => THREE.Vector3) => {
+      const keys = properties.flatMap((p) => spec.tracks[trackOf(spec, p, id)]?.keys ?? []).map((k) => k.t).filter((t) => t <= spec.duration);
+      const points = this.timeline.trace(id, even, find, stage, place);
+      if (points.some((p) => p.distanceTo(points[0]) > 1e-6)) ways.push({ points, keys: this.timeline.trace(id, keys, find, stage, place) });
+    };
+    let seen: THREE.PerspectiveCamera | THREE.OrthographicCamera | null = null;
+    if (away) {
+      seen = this.timelineCamera();
+      const camera = seen, stage = this.stage(camera);
+      way(null, stage, ["cameraPosition"], () => camera.position.clone());
+      const pose = this.timeline.trace(null, [time], find, stage, () => [camera.position.clone(), camera.quaternion.clone()] as const)[0];
+      seen.position.copy(pose[0]);
+      seen.quaternion.copy(pose[1]);
+    }
+    if (its) {
+      way(its.id, this.stage(this.activeCamera), ["position"], () => {
+        its.object.updateWorldMatrix(false, false);
+        return its.object.getWorldPosition(new THREE.Vector3());
+      });
+      its.object.updateMatrixWorld(true);
+    }
+    paths.show(ways, seen, size, color);
+  }
+
+  /** The camera the timeline moves, where it is without it; of the whole view. */
+  private timelineCamera(): THREE.PerspectiveCamera | THREE.OrthographicCamera {
+    const camera = this.activeCamera.clone();
+    if (this.away) camera.position.copy(this.away.position);
+    camera.clearViewOffset();
+    return camera;
+  }
+
+  /** Whether the freed view is this far from where the timeline's camera is. */
+  private outOfCamera(least: number): boolean {
+    const camera = this.timelineCamera();
+    const at = this.timeline.trace(null, [this.timeline.time], (id) => this.byId.get(id), this.stage(camera), () => camera.position.clone())[0];
+    return at.distanceTo(this.activeCamera.position) > least;
+  }
+
   playTimeline(on: boolean): void {
+    if (on) {
+      this.dropHeld();
+      this.backToCamera();
+    }
     this.timeline.play(on);
     if (!on) this.refreshTextures(); // of the frames it stopped on
     this.requestRender();
@@ -1474,6 +1653,11 @@ export class Viewer {
   }
 
   seekTimeline(time: number): void {
+    this.dropHeld();
+    this.goToTime(time);
+  }
+
+  private goToTime(time: number): void {
     this.timeline.seek(time);
     this.requestRender();
     this.tellTimeline();
@@ -1483,7 +1667,7 @@ export class Viewer {
   private showTimeline(camera: THREE.Camera): () => void {
     if (!this.timeline.timeline) return () => {};
     // A fly-through has a camera path of its own.
-    const itsCamera = camera === this.activeCamera || camera === this.videoRender?.timed;
+    const itsCamera = (camera === this.activeCamera && !this.away) || camera === this.videoRender?.timed;
     return this.timeline.show((id) => this.byId.get(id), this.stage(camera), itsCamera);
   }
 
@@ -1491,7 +1675,8 @@ export class Viewer {
   private stage(camera: THREE.Camera): Stage {
     const { lighting, scene, controls, root } = this;
     return {
-      camera, target: controls.target.clone(), root,
+      // Not where the freed view has gone: that is not the timeline's.
+      camera, target: (this.away && camera !== this.activeCamera ? this.away.target : controls.target).clone(), root,
       center: root.worldToLocal(this.sceneSphere().center.clone()),
       get ambient() {
         return lighting.ambient;
@@ -1540,32 +1725,70 @@ export class Viewer {
   /** The hand lets go: what it changed goes to the keys at the playhead, or, of what has none, to the item. */
   private letGo(): void {
     const { layer, own, drawn } = this.held!, { id, object } = layer, to = placeOf(object);
-    this.held = this.timeline.held = null;
-    putPlace(object, own);
-    if (layer instanceof LightLayer) layer.home = undefined;
+    this.dropHeld();
     if (this.byId.get(id) !== layer) return; // removed meanwhile
-    this.requestRender();
-    const keyed = (property: TimelineProperty) => this.animated(id, property)?.value;
     // An orbit turns what the keys (or the item) say: the change is made before that turn.
-    const position = new THREE.Vector3(...((keyed("position") as Vec3 | undefined) ?? own.position.toArray()));
-    const angles = keyed("rotation");
+    const at = this.animated(id, "position")?.value as Vec3 | undefined, angles = this.animated(id, "rotation")?.value;
+    const position = at ? new THREE.Vector3(...at) : own.position;
     const rotation = angles ? (parseValue("rotation", angles) as THREE.Quaternion) : own.quaternion;
     const unturn = rotation.clone().multiply(drawn.quaternion.clone().invert());
-    const values: Partial<Record<"position" | "rotation" | "scale", Vec3>> = {};
+    const values: Partial<ItemTransform> = {};
     if (!to.position.equals(drawn.position)) {
       values.position = keyValue(to.position.clone().sub(drawn.position).applyQuaternion(unturn).add(position)) as Vec3;
     }
     if (!to.quaternion.equals(drawn.quaternion)) values.rotation = keyValue(unturn.multiply(to.quaternion)) as Vec3;
     if (!to.scale.equals(drawn.scale)) values.scale = keyValue(to.scale) as Vec3;
+    if (Object.keys(values).length === 0) return;
     this.changePlace(id, values);
     this.onChange?.();
   }
 
-  /** A person placed an item: its keys at the playhead, where it has them, and else its own place. */
+  /** The held item is where it was set to be again, and any drag of it over. */
+  private dropHeld(): void {
+    if (!this.held) return;
+    const { layer, own } = this.held;
+    this.held = this.timeline.held = null;
+    putPlace(layer.object, own);
+    if (layer instanceof LightLayer) layer.home = undefined;
+    this.dragBefore = null;
+    this.gizmo.dragging = false;
+    if (this.placingLight === layer) this.stopPlacing();
+    this.requestRender();
+  }
+
+  /** Read or change an item's own place, also while it is held somewhere else. */
+  private atOwn<T>(id: string | undefined, use: () => T): T {
+    const { held } = this;
+    if (!held || held.layer.id !== id) return use();
+    const { object } = held.layer, hand = placeOf(object);
+    putPlace(object, held.own);
+    try {
+      return use();
+    } finally {
+      held.own = placeOf(object);
+      putPlace(object, hand);
+    }
+  }
+
+  /** A person placed an item: its keys at the playhead, where it has them, and else its own place; one step to undo. */
   changePlace(id: string, values: Partial<ItemTransform>): void {
-    const own = Object.entries(values).filter(([p]) => this.animated(id, p as TimelineProperty)?.value === undefined);
-    this.writeKeys(id, values);
-    if (own.length > 0) this.setItemTransform(id, Object.fromEntries(own));
+    const layer = this.byId.get(id), entries = Object.entries(values);
+    if (!layer) return;
+    const own = Object.fromEntries(entries.filter(([p]) => !this.hasKeys(id, p as TimelineProperty)));
+    if (Object.keys(own).length === 0) return void this.writeKeys(id, values);
+    const spec = this.timeline.timeline!, before = readTransform(layer.object);
+    // An orbit without a center goes round the scene's middle, which this moves: it keeps the one it has.
+    const center = this.sceneCenter();
+    const tracks = spec.tracks.map((t) => (t.property === "orbit" && t.items?.includes(id) && !t.center ? { ...t, center } : t));
+    const timeline = this.withKeys(id, values, { ...spec, tracks });
+    const put = (to: SceneTimeline, at: ItemTransform) => {
+      this.putTimeline(to, true);
+      this.applyTransformSnapshot(id, at);
+    };
+    this.setItemTransform(id, own, false);
+    const after = readTransform(layer.object);
+    this.putTimeline(timeline, true);
+    this.history.push({ label: `Transform ${layer.label}`, of: "timeline", undo: () => put(spec, before), redo: () => put(timeline, after) });
   }
 
   /** Play another of a glTF's animations (setClip); its timeline stays where it is. */
@@ -2316,7 +2539,11 @@ export class Viewer {
     if (!layer) {
       return;
     }
-    const before = record ? readTransform(layer.object) : null;
+    this.atOwn(id, () => this.changeTransform(layer, patch, record));
+  }
+
+  private changeTransform(layer: SceneLayer, patch: Partial<ItemTransform>, record: boolean): void {
+    const { id } = layer, before = record ? readTransform(layer.object) : null;
     if (patch.position) {
       layer.object.position.fromArray(patch.position);
     }
@@ -2326,7 +2553,7 @@ export class Viewer {
     }
     const rescaled = patch.scale !== undefined && !this.scaleLockedFor(layer);
     if (rescaled) {
-      layer.object.scale.fromArray(patch.scale!.map((v) => Math.max(1e-3, v)));
+      layer.object.scale.fromArray(patch.scale!.map((v) => Math.max(MIN_SCALE, v)));
     }
     this.placed(id, rescaled, false); // no onChange: the field being typed in keeps its focus
     if (layer instanceof LightLayer || (layer instanceof AssetLayer && layer.primitive)) {
@@ -2346,6 +2573,7 @@ export class Viewer {
   }
 
   private applyTransformSnapshot(id: string, xform: ItemTransform): void {
+    this.dropHeld(); // undone in the middle of a drag
     const layer = this.byId.get(id);
     if (!layer) return;
     const scaleBefore = layer.object.scale.clone();
@@ -2353,7 +2581,7 @@ export class Viewer {
     const [x, y, z] = xform.rotation.map(THREE.MathUtils.degToRad);
     layer.object.rotation.set(x, y, z);
     if (!this.scaleLockedFor(layer)) {
-      layer.object.scale.fromArray(xform.scale.map((v) => Math.max(1e-3, v)));
+      layer.object.scale.fromArray(xform.scale.map((v) => Math.max(MIN_SCALE, v)));
     }
     this.placed(id, !layer.object.scale.equals(scaleBefore), true);
     if (layer instanceof LightLayer || (layer instanceof AssetLayer && layer.primitive)) {
@@ -2368,6 +2596,10 @@ export class Viewer {
    * the target already has costs nothing, so a host may resend it every pass.
    */
   setItemMatrix(id: string, rowMajor: number[], node?: string): void {
+    this.atOwn(id, () => this.changeMatrix(id, rowMajor, node));
+  }
+
+  private changeMatrix(id: string, rowMajor: number[], node?: string): void {
     const layer = this.byId.get(id);
     const target = node ? layer?.object.getObjectByName(node) : layer?.object;
     const key = rowMajor.join();
@@ -2391,6 +2623,11 @@ export class Viewer {
     this.rebuildHelpers();
     this.refreshTextures();
     this.requestRender();
+  }
+
+  /** The middle of the scene, in its own frame: what an orbit goes round if it is told nothing else. */
+  sceneCenter(): Vec3 {
+    return keyValue(this.stage(this.activeCamera).center) as Vec3;
   }
 
   /** Put a scene item back at the origin, unrotated. */
@@ -3300,18 +3537,20 @@ export class Viewer {
    *  camera, pulled back along the pointer's ray (so it stays under it) by a fifth of the
    *  scene's size. */
   setPlacingLight(on: boolean): void {
+    if (on && this.gizmo.dragging) return;
     const was = this.placingLight;
     const lights = this.lightLayers();
     const selected = lights.find((l) => l.id === this.selectedId);
     const next = on ? (selected ?? lights[0] ?? null) : null;
     if (next && !was) {
       this.hold(next);
-      if (this.held) this.stopOnTick();
+      if (this.held) this.pauseForKey();
       else this.placeLightBefore = readTransform(next.object);
     }
     this.placingLight = next;
-    if (this.placingLight) this.placeLight();
-    else if (this.held) this.letGo();
+    this.gizmo.enabled = !next; // it is under the pointer
+    if (next) this.placeLight();
+    else if (was && this.held) this.letGo();
     else if (was) {
       this.placed(was.id, false); // said once, when placed: not on every move
       const before = this.placeLightBefore;
@@ -3328,6 +3567,11 @@ export class Viewer {
         }
       }
     }
+  }
+
+  private stopPlacing(): void {
+    this.placingLight = null;
+    this.gizmo.enabled = true;
   }
 
   private placeLight(): void {
@@ -3377,6 +3621,11 @@ export class Viewer {
 
   /** The state an embedding host reads (messages.ts ViewerSnapshot, the `getState` reply). */
   snapshot(): ViewerSnapshot {
+    return this.atOwn(this.held?.layer.id, () => this.readSnapshot());
+  }
+
+  private readSnapshot(): ViewerSnapshot {
+    const view = this.timelineView;
     this.root.updateMatrixWorld(true);
     const toScene = this.root.matrixWorld.clone().invert(); // undo the Upright turn
     const environment = this.environmentInUse()?.settings;
@@ -3461,7 +3710,7 @@ export class Viewer {
         interaction: { ...this.allowed },
       },
       physics: this.physics.runs.length > 0 ? { running: this.physics.running } : null,
-      timeline: this.timeline.timeline && { ...this.timeline.timeline, time: this.timeline.time, playing: this.timeline.playing },
+      timeline: this.timeline.timeline && { ...this.timeline.timeline, time: this.timeline.time, playing: this.timeline.playing, ...(view && { view }) },
     };
   }
 
@@ -3475,6 +3724,7 @@ export class Viewer {
   }
 
   resetView(): void {
+    this.takeView();
     if (this.homeView?.once) this.homeView = null;
     this.fitCamera();
   }
@@ -3540,6 +3790,7 @@ export class Viewer {
 
   /** Jump to one of Blender's 6 cardinal views (Numpad 1/3/7 and Ctrl+1/3/7). */
   setStandardView(view: StandardView): void {
+    this.takeView();
     const cam = this.activeCamera;
     const dir = standardViewDirection(view);
     const wasRolled = this.rollDeg !== 0;
@@ -3564,6 +3815,7 @@ export class Viewer {
 
   /** Flip 180° to the opposite side of the pivot (Numpad 9). */
   flipView(): void {
+    this.takeView();
     const cam = this.activeCamera;
     this.snapControls(() => {
       const offset = cam.position.clone().sub(this.controls.target);
@@ -3575,6 +3827,7 @@ export class Viewer {
 
   /** Step-orbit by 15° increments around the pivot (Numpad 4/6/2/8). */
   stepOrbit(yawSteps: number, pitchSteps: number): void {
+    this.takeView();
     const cam = this.activeCamera;
     this.snapControls(() => {
       const offset = cam.position.clone().sub(this.controls.target);
@@ -3595,6 +3848,7 @@ export class Viewer {
 
   /** Discrete zoom in (+1) or out (-1) (Numpad + / -). */
   stepZoom(dir: 1 | -1): void {
+    this.takeView();
     this.snapControls(() => {
       if (this.projection === "orthographic") {
         const factor = dir > 0 ? ZOOM_STEP_FACTOR : 1 / ZOOM_STEP_FACTOR;
@@ -3617,6 +3871,7 @@ export class Viewer {
 
   /** Frame an item, preserving the viewing direction; falls back to framing the entire scene. */
   frameItem(id: string | null): void {
+    this.takeView();
     const layer = id ? this.byId.get(id) : undefined;
     const local = layer ? itemBounds(layer) : undefined;
     if (!local) {
@@ -3650,6 +3905,7 @@ export class Viewer {
   /** Enter Blender-style first-person Walk / Fly mode (Shift+~). */
   enterWalkMode(): void {
     if (this.walk.active || this.videoRender) return;
+    this.takeView();
     const prevProjection = this.projection;
     if (this.projection === "orthographic") {
       this.setProjection("perspective");
@@ -3859,7 +4115,20 @@ export class Viewer {
         meta.set(l.id, { id: l.id, source: l.source, model: this.models.get(l.id) });
       }
     }
-    return buildSceneManifest(this.snapshot(), meta);
+    // Saved, it opens with the timeline's camera, going from where it did.
+    const { away, activeCamera, controls } = this, seen = away && { position: activeCamera.position.clone(), target: controls.target.clone() };
+    if (away) {
+      activeCamera.position.copy(away.position);
+      controls.target.copy(away.target);
+    }
+    try {
+      return buildSceneManifest(this.snapshot(), meta);
+    } finally {
+      if (seen) {
+        activeCamera.position.copy(seen.position);
+        controls.target.copy(seen.target);
+      }
+    }
   }
 
   /**
@@ -4034,8 +4303,7 @@ export class Viewer {
     }
     const size = { width: even(width), height: even(height), wide: width >= height };
     const { time, playing } = this.timeline;
-    const camera = this.activeCamera.clone();
-    camera.clearViewOffset();
+    const camera = this.timelineCamera();
     const inWindow = this.viewRects()[0].height;
     const now = performance.now();
     let points: ReturnType<Viewer["adaptPoints"]> | undefined;
@@ -4158,6 +4426,10 @@ export class Viewer {
 
   /** Render `camera`'s view, in each pane of a split, as the timeline has it. */
   private draw(camera: THREE.Camera, live = false): void {
+    if (this.paths) {
+      if (live) this.updatePaths();
+      this.paths.group.visible = live;
+    }
     const back = this.showTimeline(camera);
     for (const l of this.layers) if (l instanceof AssetLayer) l.lightString?.update();
     try {
@@ -4461,6 +4733,7 @@ export class Viewer {
       // OrbitControls.update() returns true while the camera is still moving
       // (incl. damping glide); render then, or whenever a redraw was requested.
       moving = this.controls.update();
+      if (moving) this.viewTurned();
       // Roll is a pure tilt about the view axis, layered on top of the orientation
       // OrbitControls just wrote. Re-applied every frame (update() re-derives the
       // un-rolled orientation from target + up each call, so this never accumulates),
@@ -4531,6 +4804,12 @@ function readTransform(object: THREE.Object3D): ItemTransform {
     scale: object.scale.toArray() as Vec3,
   };
 }
+
+/** The least an item is scaled to: at 0 it has no shape to come back from. */
+const MIN_SCALE = 1e-3;
+
+/** A camera's place and what it looks at, in the world. */
+interface ViewPose { position: THREE.Vector3; target: THREE.Vector3 }
 
 /** Where an object is, exactly. */
 interface Place { position: THREE.Vector3; quaternion: THREE.Quaternion; scale: THREE.Vector3 }

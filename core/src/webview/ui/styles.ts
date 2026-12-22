@@ -201,6 +201,18 @@ body:has(.viewer-editor) .viewer-panes span{bottom:calc(var(--viewer-bars) + 6px
 .viewer-tl-key.from{clip-path:inset(0 calc(50% + .5px) 0 0)}
 .viewer-tl-key.to{clip-path:inset(0 0 0 calc(50% + .5px))}
 .viewer-tl-key:hover::before{scale:1.2}
+.viewer-tl-block{position:absolute;top:3px;bottom:3px;box-sizing:border-box;min-width:6px;overflow:hidden;border-radius:5px;cursor:grab;touch-action:none;background:color-mix(in srgb,var(--accent) 45%,transparent);border:solid color-mix(in srgb,var(--accent) 80%,var(--vscode-foreground,#ddd));border-width:0 3px}
+.viewer-tl-block::before,.viewer-tl-block::after{content:"";position:absolute;top:0;bottom:0;width:8px;cursor:ew-resize}
+.viewer-tl-block::before{left:-3px}
+.viewer-tl-block::after{right:-3px}
+.viewer-tl-block:active{cursor:grabbing}
+.viewer-tl-row.selected .viewer-tl-block{background:color-mix(in srgb,var(--accent) 75%,transparent)}
+.viewer-tl-seam{position:absolute;top:0;bottom:0;width:1px;background:var(--vscode-editorWidget-background,#1e1e1e)}
+.viewer-tl-items{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+.viewer-tl-item{display:inline-flex;align-items:center;gap:2px;max-width:100%;padding:2px 4px 2px 8px;border-radius:99em;background:color-mix(in srgb,var(--vscode-foreground,#ddd) 10%,transparent)}
+.viewer-tl-item .viewer-iconbtn{min-width:16px;min-height:16px;padding:2px;font-size:9px}
+.viewer-btn.viewer-tl-back{width:auto;flex:none;margin:0;display:inline-flex;align-items:center;gap:5px;padding:4px 12px;white-space:nowrap}
+.viewer-tl-top>.viewer-btn{width:auto;flex:none;margin:0;padding:4px 12px;white-space:nowrap}
 .viewer-tl-key.selected{z-index:1}
 .viewer-tl-key.selected::before{background:var(--accent);box-shadow:0 0 0 1.5px var(--vscode-editorWidget-background,#1e1e1e),0 0 0 3px var(--accent)}
 .viewer-tl-key:focus-visible::before{outline:2px solid var(--vscode-foreground,#ddd);outline-offset:3px}
@@ -216,7 +228,8 @@ body:has(.viewer-editor) .viewer-panes span{bottom:calc(var(--viewer-bars) + 6px
 .viewer-tl-eases .viewer-iconbtn{flex:1;height:26px;border-radius:6px;background:color-mix(in srgb,var(--vscode-foreground,#ddd) 8%,transparent)}
 .viewer-tl-eases [aria-pressed="true"]{color:var(--accent);background:color-mix(in srgb,var(--accent) 20%,transparent)}
 .viewer-tl-side>.viewer-tl-actions{display:flex;gap:6px;margin-top:auto;padding-top:2px}
-.viewer-tl-side .viewer-btn{flex:1;margin-top:0}
+.viewer-tl-side>.viewer-btn,.viewer-tl-actions .viewer-btn{margin-top:0}
+.viewer-tl-actions .viewer-btn{flex:1}
 .viewer-number{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .viewer-number .viewer-xform-field{width:96px}
 @media (max-width:760px){.viewer-editor{--names:128px}.viewer-tl-side{width:180px}}

@@ -17,7 +17,10 @@ export interface KeyRef {
 /** Two times closer than this (seconds) are one: the least the editor sets. */
 export const TICK = 0.01;
 const round = (x: number, digits = 4) => Number(x.toFixed(digits));
-const near = (a: number, b: number) => Math.abs(a - b) < TICK / 2;
+/** Four digits, of a small number too (a scene can be tiny); what is left of a zero is zero. */
+const digits = (x: number) => (Math.abs(x) < 1e-9 ? 0 : Math.abs(x) < 1 ? Number(x.toPrecision(4)) : round(x));
+/** Not less than, by more than floating point: 0.125 is the key of the tick 0.13. */
+const near = (a: number, b: number) => Math.abs(a - b) < TICK / 2 + 1e-9;
 /** A time to set a key at: a whole tick within the timeline, or its very end, which a closed path must reach. */
 export const tick = (t: number, { duration }: SceneTimeline) => (t > duration - TICK / 2 ? duration : Math.max(0, round(t, 2)));
 /** `list` with `added` in place of the `n` at `at`. */
@@ -34,10 +37,10 @@ export const keyAt = ({ keys = [] }: TimelineTrack, t: number): number => lastWh
 
 /** A property's value as a key has it: what parseValue reads back. */
 export function keyValue(value: Value): KeyValue {
-  if (typeof value === "number") return round(value);
+  if (typeof value === "number") return digits(value);
   if (typeof value === "boolean") return value;
   if (value instanceof THREE.Color) return hexColor(value.getHex());
-  if (value instanceof THREE.Vector3) return [round(value.x), round(value.y), round(value.z)];
+  if (value instanceof THREE.Vector3) return [digits(value.x), digits(value.y), digits(value.z)];
   const { x, y, z } = new THREE.Euler().setFromQuaternion(value);
   return [x, y, z].map((a) => round(THREE.MathUtils.radToDeg(a), 2)) as [number, number, number];
 }
@@ -116,24 +119,61 @@ export function stateAt(
   return { value: said ? track.keys[key].value : keyValue(valueAt(timeline, at, t)!), here: key >= 0 };
 }
 
-/** The keys at `t` of what is animated already take these values; the rest is left out. */
-export function setValues(
-  timeline: SceneTimeline, id: string | null, t: number, values: Partial<Record<TimelineProperty, KeyValue>>
-): SceneTimeline {
-  return Object.entries(values).reduce((to, [property, value]) => {
-    const track = trackOf(to, property as TimelineProperty, id);
-    return track >= 0 && to.tracks[track].keys?.length ? addKey(to, track, t, value).timeline : to;
-  }, sorted(timeline));
-}
-
-/** A key at `t` for `property` of the item `id` (null: the scene), on its track or a new one. */
-export function animate(
+/** A key at `t` with `value` for `property` of the item `id` (null: the scene), on its track or a new one. */
+export function setKey(
   timeline: SceneTimeline, property: TimelineProperty, id: string | null, t: number, value: KeyValue
 ): { timeline: SceneTimeline; ref: KeyRef } {
   const track = trackOf(timeline, property, id);
-  if (track >= 0) return addKey(timeline, track, t, timeline.tracks[track].keys?.length ? undefined : value);
+  if (track >= 0) return addKey(timeline, track, t, value);
   const added: TimelineTrack = { property, ...(entryOf(property).of === "item" && { items: [id!] }), keys: [] };
   return addKey({ ...timeline, tracks: [...timeline.tracks, added] }, timeline.tracks.length, t, value);
+}
+
+/** The same, but where the track has keys, with what they give there; `value`: what the property is without them. */
+export function animate(
+  timeline: SceneTimeline, property: TimelineProperty, id: string | null, t: number, value: KeyValue
+): { timeline: SceneTimeline; ref: KeyRef } {
+  return setKey(timeline, property, id, t, (stateAt(timeline, property, id, t)?.value ?? value));
+}
+
+/** Another pattern (undefined: none) or other items for a track; one left with nothing to say, or of no item, goes. */
+export function changeTrack(timeline: SceneTimeline, track: number, change: Partial<Pick<TimelineTrack, "pattern" | "items" | "center">>): SceneTimeline {
+  const { pattern, ...on } = { ...timeline.tracks[track], ...change };
+  if ((!on.keys?.length && !pattern) || on.items?.length === 0) return removeTrack(timeline, track);
+  return withTrack(timeline, track, { ...on, ...(pattern && { pattern }) });
+}
+
+/** An animation played over and over, evenly: what a `progress` track mostly says. */
+export interface Block {
+  /** Seconds; `length`: once through. */
+  start: number;
+  length: number;
+  times: number;
+  /** Where in it (0 to 1) it goes from, and to. */
+  from: number;
+  to: number;
+}
+
+/** A track as a block; null when it is none, or its keys say something else. */
+export function blockOf({ property, keys = [], pattern }: TimelineTrack): Block | null {
+  if (property !== "progress" || pattern || keys.length < 2 || keys.length % 2) return null;
+  const times = keys.length / 2, start = keys[0].t, length = (keys[keys.length - 1].t - start) / times;
+  const from = keys[0].value as number, to = keys[1].value as number;
+  const even = keys.every(({ t, value, ease }, i) => {
+    const pass = i >> 1, end = i % 2;
+    return near(t, start + (pass + end) * length) && value === (end ? to : from) && (end === 1 || ease === "linear");
+  });
+  return even && length >= TICK && from !== to ? { start, length, times, from, to } : null;
+}
+
+/** The keys of a block for the item `id`, on its `progress` track or a new one. */
+export function setBlock(timeline: SceneTimeline, id: string, { start, length, times, from, to }: Block): { timeline: SceneTimeline; track: number } {
+  const keys = Array.from({ length: times }, (_, i): TimelineKey[] => [
+    { t: round(start + i * length), value: from, ease: "linear" }, { t: round(start + (i + 1) * length), value: to },
+  ]).flat();
+  const track = trackOf(timeline, "progress", id);
+  if (track >= 0) return { timeline: withTrack(timeline, track, { ...timeline.tracks[track], keys }), track };
+  return { timeline: { ...timeline, tracks: [...timeline.tracks, { property: "progress", items: [id], keys }] }, track: timeline.tracks.length };
 }
 
 /** Another length. The keys keep their times, those past the end too (a longer one has them again), or

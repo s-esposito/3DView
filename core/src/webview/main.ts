@@ -691,6 +691,8 @@ function handleHostMessage(msg: HostToWebview) {
     case "timeline":
       if (msg.time !== undefined) viewer.seekTimeline(msg.time);
       if (msg.action) viewer.playTimeline(msg.action === "play");
+      if (msg.view === "free") viewer.freeView();
+      else if (msg.view === "camera") viewer.backToCamera();
       break;
     case "setPhysicsMode":
       physicsSettled = Promise.all([viewer.setPhysicsMode(msg.id, msg.mode), physicsSettled])

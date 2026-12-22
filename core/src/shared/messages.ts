@@ -413,7 +413,7 @@ export interface ViewerSnapshot {
   /** The simulation; null while no item takes part in it. */
   physics: { running: boolean } | null;
   /** The scene's timeline (setTimeline), where it is, in seconds, and whether it plays; null without one (API 12). */
-  timeline?: (SceneTimeline & { time: number; playing: boolean }) | null;
+  timeline?: (SceneTimeline & { time: number; playing: boolean; view?: TimelineView }) | null;
 }
 
 /** The embedding API's version, in `ready`: raised whenever a message, event or field is added
@@ -884,7 +884,10 @@ export interface TimelineMsg {
   type: "timeline";
   action?: "play" | "pause";
   time?: number;
+  /** See with the camera the timeline moves, or go freely from there (API 13). Playing goes back to the camera. */
+  view?: TimelineView;
 }
+export type TimelineView = "camera" | "free";
 
 /** What `physics` can do to one item (`id`): put it back at rest, drop it, or break it. */
 export const PHYSICS_ITEM_ACTIONS = ["reset", "drop", "shatter", "explode", "volley", "crumble"] as const;

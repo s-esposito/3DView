@@ -7,7 +7,7 @@ import type { SceneTimeline, TimelineEase, TimelineTrack } from "../src/shared/m
 import { DEFAULT_LIGHT, LightLayer } from "../src/webview/lightLayer";
 import { bulbValues, DEFAULT_LIGHT_STRING, lightStringFields, mergeLightString } from "../src/webview/lightString";
 import type { SceneLayer } from "../src/webview/sceneLayer";
-import { addKey, animate, changeKey, deleteKey, keyValue, moveKey, setDuration, setValues, sorted, stateAt, trackOf, valueAt } from "../src/webview/timeline/edit";
+import { addKey, animate, blockOf, changeKey, changeTrack, deleteKey, keyValue, moveKey, setBlock, setDuration, setKey, sorted, stateAt, trackOf, valueAt } from "../src/webview/timeline/edit";
 import { compileTimeline, TimelinePlayer } from "../src/webview/timeline/player";
 import { parseValue } from "../src/webview/timeline/properties";
 import { eased, keyed, patterned, type Key, type Pattern } from "../src/webview/timeline/sources";
@@ -327,10 +327,44 @@ test("a setting's place in the timeline: its value and whether a key is there; w
   assert.equal(stateAt(timeline, "scale", "a", 1), undefined);
 
   const copy = JSON.stringify(timeline);
-  const { tracks } = setValues(timeline, "a", 4, { position: [9, 0, 0], rotation: [0, 0, 5], scale: [2, 2, 2] });
+  const moved = setKey(sorted(timeline), "position", "a", 4, [9, 0, 0]).timeline;
+  const { tracks } = setKey(moved, "rotation", "a", 4, [0, 0, 5]).timeline;
   assert.deepEqual(tracks[0].keys!.map((k) => [k.t, k.value]), [[0, [0, 0, 0]], [4, [9, 0, 0]], [8, [4, 0, 0]]]);
   assert.deepEqual(tracks[1].keys!.map((k) => k.t), [2, 4]);
-  assert.equal(tracks.length, 4, "no track of its own for the scale");
-  assert.equal(setValues(timeline, "l", 4, { intensity: 2 }).tracks[3].keys, undefined, "a pattern alone goes over the light's own");
+  assert.equal(setKey(timeline, "scale", "a", 4, [2, 2, 2]).timeline.tracks.length, 5);
   assert.equal(JSON.stringify(timeline), copy);
+});
+
+test("an animation as a block: over and over, backwards; other keys are none", () => {
+  const empty: SceneTimeline = { duration: 20, tracks: [] };
+  const twice = { start: 1, length: 3.3333, times: 3, from: 0, to: 1 };
+  const { timeline, track } = setBlock(empty, "a", twice);
+  assert.equal(track, 0);
+  assert.equal(timeline.tracks[0].keys!.length, 6);
+  const read = blockOf(timeline.tracks[0])!;
+  near(read.length, 3.3333, "its length");
+  assert.deepEqual({ ...read, length: 0 }, { ...twice, length: 0 });
+  assert.deepEqual(blockOf(setBlock(timeline, "a", { ...twice, from: 1, to: 0 }).timeline.tracks[0])!.to, 0);
+  assert.equal(setBlock(timeline, "a", twice).timeline.tracks.length, 1, "on the track it has");
+  compileTimeline(timeline);
+
+  // The gallery's snowfall: twice through 20 s.
+  const snow = [{ t: 0, value: 0, ease: "linear" as const }, { t: 10, value: 1 }, { t: 10, value: 0, ease: "linear" as const }, { t: 20, value: 1 }];
+  assert.deepEqual(blockOf({ property: "progress", items: ["s"], keys: snow }), { start: 0, length: 10, times: 2, from: 0, to: 1 });
+  const not = (keys: SceneTimeline["tracks"][0]["keys"]) => assert.equal(blockOf({ property: "progress", items: ["s"], keys }), null);
+  not(snow.slice(0, 3));
+  not([snow[0], { t: 7, value: 1 }, { ...snow[2], t: 7 }, snow[3]]);
+  not([{ t: 0, value: 0 }, { t: 10, value: 1 }]);
+  assert.equal(blockOf({ property: "intensity", items: ["s"], keys: snow }), null);
+});
+
+test("a track's pattern and items; one with nothing left goes", () => {
+  const timeline: SceneTimeline = { duration: 5, tracks: [{ property: "intensity", items: ["a", "b"], keys: [{ t: 0, value: 1 }] }] };
+  const blinking = changeTrack(timeline, 0, { pattern: { kind: "blink" } });
+  assert.deepEqual(blinking.tracks[0].pattern, { kind: "blink" });
+  assert.equal("pattern" in changeTrack(blinking, 0, { pattern: undefined }).tracks[0], false);
+  const alone = deleteKey(blinking, { track: 0, key: 0 });
+  assert.equal(changeTrack(alone, 0, { pattern: undefined }).tracks.length, 0);
+  assert.deepEqual(changeTrack(timeline, 0, { items: ["b"] }).tracks[0].items, ["b"]);
+  assert.equal(changeTrack(timeline, 0, { items: [] }).tracks.length, 0);
 });

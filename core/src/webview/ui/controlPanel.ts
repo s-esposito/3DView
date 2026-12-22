@@ -45,6 +45,7 @@ import {
   infoTip,
   hideTooltip,
   isTouchOnly,
+  hexToNum,
   withKey,
   type Showing,
 } from "./components";
@@ -181,6 +182,7 @@ export class ControlPanel {
   private moveTimeline?: (time: number, playing: boolean) => void;
   /** Has the rows of what the timeline can animate show it as it is now. */
   private keyed: (() => void)[] = [];
+  private writing = false;
   /** The timeline's bar unfolded. */
   private readonly editor: TimelineEditor;
   /** "Render video" settings, kept across panel re-renders; `item` is unset until
@@ -277,6 +279,7 @@ export class ControlPanel {
   /** The unfolded timeline covers the bottom of the view, over its whole width. */
   private makeWay(): void {
     const editor = document.querySelector(".viewer-editor");
+    this.viewer.showTimelinePaths(!!editor);
     this.viewer.coverBottom(editor ? Math.round(window.innerHeight - editor.getBoundingClientRect().top) : 0);
   }
 
@@ -1517,6 +1520,7 @@ export class ControlPanel {
     bar.element.classList.add("viewer-transport");
     bar.element.setAttribute("role", "toolbar");
     bar.element.setAttribute("aria-label", "Scene timeline");
+    bar.element.append(...this.editor.viewButton(s));
     if (s.interaction.edit) bar.element.append(this.editor.foldButton());
     return bar.element;
   }
@@ -1525,7 +1529,7 @@ export class ControlPanel {
    *  animates. */
   setTimelineTime(time: number, playing: boolean): void {
     this.moveTimeline?.(time, playing);
-    for (const show of this.keyed) show();
+    if (!this.writing) for (const show of this.keyed) show();
   }
 
   /**
@@ -1539,8 +1543,12 @@ export class ControlPanel {
   ): HTMLElement {
     const color = property === "color"; // a number to the panel, "#rrggbb" to a key
     const row = build(own, (value) => {
-      if (this.viewer.writeKeys(id, { [property]: color ? hexColor(value as number) : value })) this.editor.refresh();
-      else set(value);
+      this.writing = true; // the playhead stops first, which is no reason to show the value from before
+      const written = this.viewer.writeKeys(id, { [property]: color ? hexColor(value as number) : value });
+      this.writing = false;
+      if (!written) return set(value);
+      this.editor.refresh();
+      for (const show of this.keyed) show();
     });
     if (!this.viewer.sceneTimeline) return row;
     const diamond = iconButton("", "", () => this.viewer.toggleKey(id, property));
@@ -1550,7 +1558,7 @@ export class ControlPanel {
       diamond.className = `viewer-key${now ? (now.here ? " animated on" : " animated") : ""}`;
       diamond.title = now?.here ? "Delete the key at the playhead" : now ? "Add a key at the playhead" : "Animate: a first key at the playhead";
       diamond.setAttribute("aria-label", `${diamond.title}: ${property}`);
-      if (now?.value !== undefined) row.show((color ? parseInt((now.value as string).slice(1), 16) : now.value) as T);
+      if (now?.value !== undefined) row.show((color ? hexToNum(now.value as string) : now.value) as T);
     };
     show();
     this.keyed.push(show);
@@ -1575,7 +1583,7 @@ export class ControlPanel {
     reset.textContent = "Reset placement";
     reset.title = isLight ? "Move this light back to the origin" : "Back to the origin, unrotated, its own size";
     reset.addEventListener("click", () => {
-      const keyed = (["position", "rotation", "scale"] as const).some((p) => this.viewer.animated(item.id, p)?.value !== undefined);
+      const keyed = (["position", "rotation", "scale"] as const).some((p) => this.viewer.hasKeys(item.id, p));
       if (keyed) this.viewer.changePlace(item.id, { position: [0, 0, 0], rotation: [0, 0, 0], ...(!scaleLocked && { scale: [1, 1, 1] }) });
       else this.viewer.resetItemTransform(item.id);
       this.render(); // a click, not a keystroke — re-reading the fields is safe here

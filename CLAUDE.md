@@ -380,6 +380,10 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                            clock, and `show`, which lays the values over the scene and returns what takes them back
       edit.ts              editing a timeline: pure functions from one SceneTimeline to the next (keys, tracks, length); a KeyRef
                            is a key's place in tracks whose keys are `sorted`. The editor (ui/timelineEditor.ts) and its undo use these
+                           A block (`blockOf` / `setBlock`) is how evenly repeated linear `progress` keys are shown and changed: what is
+                           saved is the keys, and keys that do not fit one show as keys
+      paths.ts             the way of the timeline's camera (seen from outside it) and of the selected item, drawn in the view while
+                           the editor is unfolded; live drawing only, never in a capture
     config.ts            the embedding configuration (messages.ts ViewerConfig: look, chrome,
                          interaction) — presets "full" (default) / "presentation", expand();
                          given as window.__viewerHost.config (read before the first render) or a
@@ -786,6 +790,10 @@ routinely carries `dense/fused.ply` and friends.
   A new `PROPERTIES` entry with a row in the panel gets a `keyable` there.
   The exception is `progress` (an item's own animation: `Viewer.timelineOf`): playback, so it really moves the frame
   and is not put back; such an item is `driven`: it leaves its own playback and Link timelines, and has no bar.
+  What ends such a drag without its release (blur, removal, another timeline) goes through `dropHeld`; what reads or changes the
+  item's own place meanwhile through `atOwn`.
+  A view that the timeline's camera has goes free when a person turns it: `Viewer.away` is then the view's own pose from before.
+  A new way to move the view calls `takeView` first; what saves or films the view uses that own pose, not the free one.
   Unfolded, the editor covers the bottom of the view: `Viewer.coverBottom` has the camera fit and centre what is above
   it (`fitAspect`'s view offset); captures and videos are of the whole view, so a new one must leave it out too.
   A timeline that a page or another example sets (`setTimeline`) drops the edits of the one before from undo.

@@ -179,7 +179,7 @@ holds messages until then for you.
 | 10 | 2.13 | GNM bodies: item type `"body"`, [`setBody`](#setbody), `items[].body` |
 | 11 | 2.14 | [`setView`](#setview): `once`; [`syncScene`](#ide-host-messages), for a host that keeps the scene |
 | 12 | 2.15 | experimental: a [timeline](#the-scenes-timeline) for the scene ([`setTimeline`](#settimeline), [`timeline`](#timeline), [`renderTimeline`](#rendertimeline), `state.timeline`); strings of lights: item type `"lightString"`, [`addLightString`](#addlightstring), [`setLightString`](#setlightstring), `items[].lightString`; [configuration](#configuration): `ui.timeline`, `ui.simulation` |
-| 13 | 2.16 | experimental: the [timeline](#settimeline)'s ease `"through"`; its bar unfolds into an editor where `interaction.edit` allows |
+| 13 | 2.16 | experimental: the [timeline](#settimeline)'s ease `"through"`; its bar unfolds into an editor where `interaction.edit` allows; `timeline`'s `view` |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -284,7 +284,7 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `setPhysics(id, params)` | an item's `strength`, `shatterSpeed`, `shape` ([`setPhysics`](#setphysics), API 3) |
 | `physics(action, options?)` | `"play"` \| `"pause"` \| `"restoreAll"`; with `{ id, height? }` (API 3), one item's: `"reset"`, `"drop"`, `"shatter"`, ... ([`physics`](#physics)); `{ clickMode }` |
 | `setTimeline(timeline \| null)` | give the scene a timeline, or none ([`setTimeline`](#settimeline), API 12) |
-| `timeline(action?, time?)` | `"play"` or `"pause"` it, go to a time in it ([`timeline`](#timeline), API 12) |
+| `timeline(action?, time?, view?)` | `"play"` or `"pause"` it, go to a time in it, free the view from its camera or go back to it ([`timeline`](#timeline), API 12) |
 | `getState() → Promise<ViewerSnapshot>` | the viewer's state |
 | `capture(options?) → Promise<dataURL>` | a PNG of the view; `{ scale?, transparent? }` |
 | `renderVideo(id, options?, onProgress?) → Promise<{ data, extension }>` | a video through a reconstruction's cameras ([`renderVideo`](#rendervideo)); `onProgress(frame, frames)` (API 3) |
@@ -909,7 +909,9 @@ A person plays, pauses and scrubs it in the bar at the bottom of the view (`conf
 (`interaction.edit`, API 13), the bar unfolds into an editor of its tracks and keys, and in a scene without a
 timeline the button begins one. `getState` and the scene manifest have the timeline as they left it.
 
-There, changing what is animated in the panel or with the gizmo also writes a key at the playhead.
+There, changing a setting that has keys, in the panel or with the gizmo, writes its key at the playhead instead of changing the
+item; and turning the view while the timeline moves the camera goes on freely from there, until **Back to camera** or play
+(`timeline`'s `view`).
 Your own messages (`setTransform`, `setLight`…) always change the item itself, which shows once nothing animates it.
 
 #### `timeline`
@@ -920,6 +922,10 @@ Your own messages (`setTransform`, `setLight`…) always change the item itself,
 
 Play or pause the scene's timeline (`action`: `"play"` or `"pause"`), go to a `time` in it, in seconds, or both.
 Without a timeline nothing happens.
+
+`view` (API 13), for a timeline that moves the camera: `"free"` lets the view go its own way from where the camera is, as a
+person does by turning it (while the bar is shown, to go back with), and `"camera"` goes back, as playing does. A video is
+always the camera's.
 
 ### Physics
 
@@ -1134,7 +1140,8 @@ The reply to `getState`.
 - `camera`: in the [scene's frame](#the-scenes-frame), as `setView` takes it.
 - `physics`: `{ "running": boolean }`, or `null` while no item is in the physics.
 - `timeline`: the scene's, as [`setTimeline`](#settimeline) takes it, with the `time` it is at and whether it is
-  `playing`; `null` without one (API 12).
+  `playing`; `null` without one (API 12). While it moves the camera, `view` says whether that has the view (`"camera"`) or it
+  is `"free"` (API 13).
 
 While an item takes part, `items[].physics` also has its `shape` and, for a breakable object, its
 `strength` and `shatterSpeed`, as [`setPhysics`](#setphysics) takes them (API 3).

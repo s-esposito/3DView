@@ -296,7 +296,7 @@ export function slider(
     const edit = document.createElement("input");
     edit.type = "text";
     edit.className = "viewer-slider-edit";
-    edit.value = val.textContent ?? "";
+    const had = (edit.value = val.textContent ?? "");
     edit.setAttribute("aria-label", label);
     let done = false;
     const finish = (take: boolean) => {
@@ -304,9 +304,10 @@ export function slider(
         return;
       }
       done = true;
+      document.removeEventListener("pointerdown", outside, true);
       const v = parse(edit.value);
       edit.replaceWith(val);
-      if (take && Number.isFinite(v)) {
+      if (take && edit.value !== had && Number.isFinite(v)) {
         set(v);
       }
     };
@@ -317,6 +318,9 @@ export function slider(
       }
     });
     edit.addEventListener("blur", () => finish(true));
+    // Before what is pressed does its own: the timeline's ruler would take the value to another time.
+    const outside = (e: Event) => e.target !== edit && finish(true);
+    document.addEventListener("pointerdown", outside, true);
     val.replaceWith(edit);
     edit.focus();
     edit.select();
@@ -358,7 +362,7 @@ export function colorRow(
 }
 
 /** "#rrggbb" → 0xRRGGBB. */
-function hexToNum(s: string): number {
+export function hexToNum(s: string): number {
   return parseInt(s.replace(/^#/, ""), 16) || 0;
 }
 
@@ -523,9 +527,9 @@ export function vectorRow(
     input.title = `${label} ${axis}`;
     input.setAttribute("aria-label", `${label} ${axis}`);
     input.addEventListener("input", () => {
-      const v = Number(input.value);
+      const v = input.valueAsNumber;
       if (!Number.isFinite(v)) {
-        return; // mid-edit ("-", "1e") — wait for a complete number
+        return; // mid-edit ("", "-", "1e") — wait for a complete number
       }
       current[i] = v;
       onInput([...current]);
