@@ -2,7 +2,9 @@ import * as vscode from "vscode";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { ASSET_EXTS, ASSET_KIND_EXTS, ASSET_KIND_LABELS, type AssetKind } from "@3dview/core";
-import { ViewerPanel, pathOf, type OpenTarget } from "./panel";
+import { openInTab, registerEditors, setDefaultViewer } from "./editors";
+import { ViewerPanel, nextId, reveal, viewerTheme, type Kept } from "./panel";
+import { addMessage, group, isEnvironmentFile, isSceneFile, labelOf, pathOf, type AddMessage, type OpenTarget } from "./scene";
 import { findModelDirs, findImagesDir } from "./colmapLoad";
 import { RecentsProvider } from "./recents";
 
@@ -14,55 +16,80 @@ function assetKindOf(value: unknown): AssetKind | undefined {
 
 export function activate(context: vscode.ExtensionContext) {
   // The Activity Bar "3DView" view is a recents launcher (drag-drop + click to
-  // re-open). The 3D scene itself opens in a separate editor webview panel.
-  const recents = new RecentsProvider(context, (uris) => openDropped(context, recents, uris));
+  // re-open). The 3D scene itself opens in an editor tab.
+  const recents = new RecentsProvider(context, (uris) => void openUris(uris));
+  /** The viewer things are added to unless another one asked: the shared one. */
+  const shared = () => ViewerPanel.open(context);
+  const openUris = (uris: vscode.Uri[], viewer = shared) => openDropped(recents, uris, viewer);
+  const command = (name: string, run: (...args: any[]) => unknown) => vscode.commands.registerCommand(`3dview.${name}`, run);
 
   context.subscriptions.push(
-    vscode.window.createTreeView("3dview.welcome", {
-      treeDataProvider: recents,
-      dragAndDropController: recents,
+    vscode.window.createTreeView("3dview.welcome", { treeDataProvider: recents, dragAndDropController: recents }),
+    ...registerEditors(context, recents),
+    vscode.window.registerWebviewPanelSerializer(ViewerPanel.viewType, {
+      async deserializeWebviewPanel(panel, state?: Kept) {
+        ViewerPanel.share(context, panel, state?.scene ?? []);
+      },
     }),
-    vscode.commands.registerCommand("3dview.openReconstruction", () =>
-      openReconstruction(context, recents)
-    ),
-    // The Scene "+" passes the kind it asked for; the palette entry passes nothing.
-    vscode.commands.registerCommand("3dview.openAsset", (kind?: unknown) =>
-      openAsset(context, recents, assetKindOf(kind))
-    ),
-    vscode.commands.registerCommand("3dview.openAssetFolder", () =>
-      openAssetFolder(context, recents)
-    ),
-    vscode.commands.registerCommand("3dview.openViewer", () => ViewerPanel.open(context)),
-    // Explorer right-click. VS Code passes the clicked resource plus the whole
-    // selection, so a multi-select opens as one action.
-    vscode.commands.registerCommand(
-      "3dview.openFromExplorer",
-      (uri: vscode.Uri, uris?: vscode.Uri[]) =>
-        openDropped(context, recents, uris?.length ? uris : [uri])
-    ),
-    vscode.commands.registerCommand("3dview.openRecent", (t: OpenTarget) => {
-      ViewerPanel.open(context, t);
-      recents.add(t); // bump to front
+    vscode.window.onDidChangeActiveColorTheme(() => ViewerPanel.all.forEach((v) => v.post({ type: "configure", theme: viewerTheme() }))),
+    command("openReconstruction", () => openReconstruction(recents, shared)),
+    command("openAsset", () => openAsset(recents, shared)),
+    command("openAssetFolder", () => openAssetFolder(recents, shared)),
+    command("openScene", async () => {
+      const picked = await vscode.window.showOpenDialog({
+        openLabel: "Open Scene", title: "Select a scene saved by 3DView (scene.json)", filters: { "3DView scene": ["json"] },
+      });
+      if (picked) openInTab(picked[0]);
     }),
-    vscode.commands.registerCommand("3dview.removeRecent", (t: OpenTarget) => recents.remove(t)),
-    vscode.commands.registerCommand("3dview.clearRecents", () => recents.clear()),
-    vscode.commands.registerCommand("3dview.revealRecent", (t: OpenTarget) =>
-      vscode.commands.executeCommand("revealFileInOS", vscode.Uri.file(pathOf(t)))
-    )
+    command("openViewer", shared),
+    // Explorer right-click. VS Code passes the clicked resource plus the whole selection, so a
+    // multi-select opens as one action.
+    command("openFromExplorer", (uri: vscode.Uri, uris?: vscode.Uri[]) => openUris(uris?.length ? uris : [uri])),
+    command("reload", () => ViewerPanel.active?.reload()),
+    command("setDefaultViewer", setDefaultViewer),
+    command("openRecent", (t: OpenTarget) => openRecent(recents, shared, t)),
+    command("removeRecent", (t: OpenTarget) => recents.remove(t)),
+    command("clearRecents", () => recents.clear()),
+    command("revealRecent", (t: OpenTarget) => reveal(vscode.Uri.file(pathOf(t))))
   );
 
-  // A drop the webview could only read as URIs — it hands them here to be opened
-  // by path (the same funnel the Recents-tree drop and the Explorer entry use).
-  ViewerPanel.onOpenUris = (uris) => {
-    void openDropped(
-      context,
-      recents,
-      uris.map((u) => vscode.Uri.parse(u))
-    );
+  // "+" in a viewer, and a drop it could only read as URIs, add to that viewer. Asset kinds ride along so
+  // the dialog opens filtered to what was asked for.
+  ViewerPanel.onRequestAdd = (viewer, kind) => {
+    if (kind === "colmap") void openReconstruction(recents, () => viewer);
+    else if (kind === "assetFolder") void openAssetFolder(recents, () => viewer);
+    else void openAsset(recents, () => viewer, assetKindOf(kind));
   };
+  ViewerPanel.onOpenUris = (viewer, uris) => void openUris(uris.map((u) => vscode.Uri.parse(u)), () => viewer);
+
+  // What the integration test (scripts/verify-vscode.mjs) looks at.
+  return context.extensionMode === vscode.ExtensionMode.Production ? undefined : { ViewerPanel, recents };
 }
 
-async function openReconstruction(context: vscode.ExtensionContext, recents: RecentsProvider) {
+/** The viewer to add to, brought up when it is needed: not before a picker was answered. */
+type Into = () => ViewerPanel;
+
+/** Open again what Recents lists; what the shared viewer already has is selected there. */
+async function openRecent(recents: RecentsProvider, into: Into, t: OpenTarget) {
+  const uri = vscode.Uri.file(t.kind === "sequence" ? t.files[0] : pathOf(t));
+  if (!(await statOf(uri))) {
+    const choice = await vscode.window.showWarningMessage(`3DView: ${labelOf(t)} is no longer there.`, "Remove from Recents");
+    if (choice) recents.remove(t);
+    return;
+  }
+  recents.add(t); // bump to front
+  if (t.kind === "scene") {
+    openInTab(uri);
+    return;
+  }
+  const viewer = into();
+  const message = addMessage(t, nextId(t.kind));
+  const there = viewer.find(message);
+  if (there) viewer.select(there);
+  else viewer.add([message]);
+}
+
+async function openReconstruction(recents: RecentsProvider, into: Into) {
   const picked = await vscode.window.showOpenDialog({
     canSelectFolders: true,
     canSelectFiles: false,
@@ -73,13 +100,13 @@ async function openReconstruction(context: vscode.ExtensionContext, recents: Rec
   if (!picked || picked.length === 0) {
     return;
   }
-  await openReconstructionFromRoot(context, recents, picked[0].fsPath);
+  await openReconstructionFromRoot(recents, into, picked[0].fsPath);
 }
 
 /** Discover the model(s) under `root` (prompting on ambiguity) and open one. */
 async function openReconstructionFromRoot(
-  context: vscode.ExtensionContext,
   recents: RecentsProvider,
+  into: Into,
   root: string
 ) {
   const dirs = findModelDirs(root);
@@ -112,18 +139,18 @@ async function openReconstructionFromRoot(
 
   // Opened as one action: the webview asks whether several models are one
   // capture's timesteps. Each still gets its own Recents entry.
-  const targets: OpenTarget[] = selected.map((modelDir) => ({
-    kind: "colmap",
+  const targets = selected.map((modelDir) => ({
+    kind: "colmap" as const,
     modelDir,
     imagesDir: findImagesDir(root, modelDir),
   }));
   targets.forEach((target) => recents.add(target));
-  ViewerPanel.openMany(context, targets);
+  into().add([targets.length > 1 ? group(targets, nextId("group")) : addMessage(targets[0], nextId("colmap"))]);
 }
 
 async function openAsset(
-  context: vscode.ExtensionContext,
   recents: RecentsProvider,
+  into: Into,
   kind?: AssetKind
 ) {
   // The requested kind leads the filter list (so the dialog opens on it), with the
@@ -153,7 +180,7 @@ async function openAsset(
   if (!picked || picked.length === 0) {
     return;
   }
-  openAssetFiles(context, recents, picked.map((p) => p.fsPath));
+  openAssetFiles(recents, into, picked.map((p) => p.fsPath));
 }
 
 /**
@@ -167,7 +194,7 @@ async function openAsset(
  * files and folders at the same time — asking for both would silently turn the
  * file picker into a folder-only one.
  */
-async function openAssetFolder(context: vscode.ExtensionContext, recents: RecentsProvider) {
+async function openAssetFolder(recents: RecentsProvider, into: Into) {
   const picked = await vscode.window.showOpenDialog({
     canSelectFolders: true,
     canSelectFiles: false,
@@ -186,7 +213,7 @@ async function openAssetFolder(context: vscode.ExtensionContext, recents: Recent
     );
     return;
   }
-  openAssetFiles(context, recents, files);
+  openAssetFiles(recents, into, files);
 }
 
 /** The asset files directly inside `dir`. Not recursive: the folder you pick is the
@@ -204,14 +231,10 @@ function assetFilesIn(dir: string): string[] {
     .map((e) => path.join(dir, e.name));
 }
 
-function openAssetFiles(context: vscode.ExtensionContext, recents: RecentsProvider, files: string[]) {
-  const targets: OpenTarget[] = files.map((file) => ({ kind: "asset", file }));
-  // Recents holds ten entries, so a sequence would flush it — and its rows re-open
-  // one file each, which is not what was opened. Only a single pick is recorded.
-  if (targets.length === 1) {
-    recents.add(targets[0]);
-  }
-  ViewerPanel.openMany(context, targets);
+function openAssetFiles(recents: RecentsProvider, into: Into, files: string[]) {
+  const target: OpenTarget = files.length === 1 ? { kind: "asset", file: files[0] } : { kind: "sequence", files };
+  recents.add(target);
+  into().add([addMessage(target, nextId(files.length === 1 ? "asset" : "group"))]);
 }
 
 /**
@@ -228,45 +251,40 @@ function localUri(uri: vscode.Uri): vscode.Uri | undefined {
   return uri.scheme === "vscode-remote" ? vscode.Uri.file(uri.path) : undefined;
 }
 
-/** Open dropped resources: a folder → reconstruction, an asset file → asset. Asset
- *  files open as ONE action, so a multi-select arrives as a single group and gets
- *  the temporal question, exactly like a multi-file pick. */
-async function openDropped(
-  context: vscode.ExtensionContext,
-  recents: RecentsProvider,
-  uris: vscode.Uri[]
-) {
+/** Open dropped resources: a folder → reconstruction, an asset file → asset, an .hdr / .exr → environment,
+ *  a `scene.json` → a tab of its own. Asset files open as ONE action, so a multi-select arrives as a single
+ *  group and gets the temporal question, exactly like a multi-file pick. */
+async function openDropped(recents: RecentsProvider, uris: vscode.Uri[], into: Into) {
   const locals = uris.map(localUri);
   // One round-trip each over a remote connection, and an Explorer selection can be
   // a whole per-frame capture — so ask about them together, not one after another.
   const stats = await Promise.all(locals.map(statOf));
-  const dirs: string[] = [];
-  const assets: string[] = [];
-  locals.forEach((uri, i) => {
-    const stat = stats[i];
-    if (!uri || !stat) {
-      return;
-    }
-    if (stat.type & vscode.FileType.Directory) {
-      dirs.push(uri.fsPath);
-    } else if (ASSET_EXTS.includes(path.extname(uri.fsPath).slice(1).toLowerCase())) {
-      assets.push(uri.fsPath);
-    }
-  });
-  if (assets.length === 0 && dirs.length === 0) {
+  const found = locals.flatMap((uri, i) => (uri && stats[i] ? [{ file: uri.fsPath, dir: !!(stats[i]!.type & vscode.FileType.Directory) }] : []));
+  const files = found.filter((f) => !f.dir).map((f) => f.file);
+  const dirs = found.filter((f) => f.dir).map((f) => f.file);
+  const assets = files.filter((f) => ASSET_EXTS.includes(path.extname(f).slice(1).toLowerCase()));
+  const environments = files.filter(isEnvironmentFile);
+  const scenes = files.filter(isSceneFile);
+  if (assets.length + environments.length + scenes.length + dirs.length === 0) {
     // Nothing here was ours: an unreadable path, a resource with no file behind it
     // (an untitled tab, a diff, a link), or a file of a kind we don't load. The
     // webview stays quiet about a drop it handed over, so say so here.
     void vscode.window.showErrorMessage(
-      `3DView: nothing to open there — a folder (a COLMAP reconstruction) or an asset file (${ASSET_EXTS.map((e) => `.${e}`).join(" / ")}).`
+      `3DView: nothing to open there — a folder (a COLMAP reconstruction), an asset file (${ASSET_EXTS.map((e) => `.${e}`).join(" / ")}), an environment (.hdr / .exr) or a scene.json.`
     );
     return;
   }
   if (assets.length > 0) {
-    openAssetFiles(context, recents, assets);
+    openAssetFiles(recents, into, assets);
   }
+  if (environments.length > 0) {
+    const targets = environments.map((file) => ({ kind: "environment" as const, file }));
+    targets.forEach((t) => recents.add(t));
+    into().add(targets.map((t): AddMessage => addMessage(t, nextId("env"))));
+  }
+  scenes.forEach((file) => openInTab(vscode.Uri.file(file)));
   for (const dir of dirs) {
-    await openReconstructionFromRoot(context, recents, dir);
+    await openReconstructionFromRoot(recents, into, dir);
   }
 }
 

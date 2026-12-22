@@ -1,7 +1,7 @@
 // Pure serializer turning a ViewerSnapshot (+ per-item source hints) into a
 // replayable `scene.json` manifest (parseManifest-compatible, embed.html?manifest=...).
 import type {
-  AddAssetMsg, AddGroupMsg, AddItem, ColmapModelRef, HostToWebview, ItemState, LoadColmapMsg, SceneManifest, ViewerSnapshot,
+  AddItem, ColmapModelRef, HostToWebview, ItemState, LoadColmapMsg, SceneManifest, ViewerSnapshot,
 } from "./messages";
 import { APPEARANCE_DEFAULTS, CONFIG_DEFAULTS, PHYSICS_DEFAULTS } from "./configDefaults";
 import { isEnvironmentPreset, MAX_PANES } from "./messages";
@@ -9,6 +9,42 @@ import { parseManifest } from "../embed/items";
 
 const basename = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? "";
 const DROP_ORIGIN = "https://drop.local/";
+
+/** The message with every file it names passed through `map` (an environment preset is no file). What
+ *  is known by its URL's file name keeps that name. */
+export function mapManifestUris(m: HostToWebview, map: (uri: string) => string): HostToWebview {
+  const mapAll = (uris: Record<string, string>) => Object.fromEntries(Object.entries(uris).map(([k, uri]) => [k, map(uri)]));
+  switch (m.type) {
+    case "addAsset":
+      return { ...m, asset: { ...m.asset, uri: map(m.asset.uri) } };
+    case "loadColmap":
+      return {
+        ...m,
+        urls: { cameras: map(m.urls.cameras), images: map(m.urls.images), points3d: map(m.urls.points3d) },
+        ...(m.imageBaseUrl && { imageBaseUrl: map(m.imageBaseUrl) }),
+        ...(m.imageUrls && { imageUrls: mapAll(m.imageUrls) }),
+      };
+    case "addGroup":
+      return { ...m, members: m.members.map((member) => mapManifestUris(member, map) as AddItem) };
+    case "configure":
+      return m.environment && !isEnvironmentPreset(m.environment) ? { ...m, environment: map(m.environment) } : m;
+    case "addEnvironment":
+    case "setEnvironment":
+      return m.source && !isEnvironmentPreset(m.source) ? { ...m, source: map(m.source), name: m.name ?? basename(m.source) } : m;
+    case "setHead":
+    case "setBody":
+      return {
+        ...m,
+        ...(m.animation && { animation: map(m.animation), animationName: m.animationName ?? basename(m.animation) }),
+        ...(m.textures && {
+          textures: mapAll(m.textures),
+          textureNames: Object.fromEntries(Object.entries(m.textures).map(([tile, uri]) => [tile, m.textureNames?.[tile] ?? basename(uri)])),
+        }),
+      };
+    default:
+      return m;
+  }
+}
 
 /**
  * Resolve a dropped `scene.json` manifest against sibling dropped files (mapped by path relative
@@ -36,52 +72,14 @@ export function resolveDroppedManifest(
   };
 
   const rewrite = (m: HostToWebview): HostToWebview => {
-    if (m.type === "addAsset") {
-      return { ...m, asset: { ...m.asset, uri: mapUri(m.asset.uri) } } satisfies AddAssetMsg;
+    if (m.type === "addGroup") return { ...m, members: m.members.map((member) => rewrite(member) as AddItem) };
+    if (m.type === "loadColmap" && m.imageBaseUrl?.startsWith(DROP_ORIGIN)) {
+      // The images dropped beside the model, by name: a folder of blob: URLs has no URL.
+      const { imageBaseUrl: _folder, ...model } = m;
+      const images = allDroppedImages?.() ?? {};
+      return { ...(Object.keys(images).length > 0 && { imageUrls: images }), ...(mapManifestUris(model, mapUri) as LoadColmapMsg) };
     }
-    if (m.type === "loadColmap") {
-      const next: LoadColmapMsg = {
-        ...m,
-        urls: {
-          cameras: mapUri(m.urls.cameras),
-          images: mapUri(m.urls.images),
-          points3d: mapUri(m.urls.points3d),
-        },
-      };
-      if (m.imageBaseUrl?.startsWith(DROP_ORIGIN)) {
-        delete next.imageBaseUrl;
-        const imgs = allDroppedImages?.();
-        if (imgs && Object.keys(imgs).length > 0) next.imageUrls = imgs;
-      }
-      if (m.imageUrls) {
-        next.imageUrls = Object.fromEntries(Object.entries(m.imageUrls).map(([k, v]) => [k, mapUri(v)]));
-      }
-      return next;
-    }
-    if (m.type === "addGroup") {
-      return {
-        ...m,
-        members: m.members.map((member) => rewrite(member) as AddGroupMsg["members"][number]),
-      };
-    }
-    if (m.type === "configure" && m.environment && !isEnvironmentPreset(m.environment)) {
-      return { ...m, environment: mapUri(m.environment) };
-    }
-    if ((m.type === "addEnvironment" || m.type === "setEnvironment") && m.source && !isEnvironmentPreset(m.source)) {
-      return { ...m, source: mapUri(m.source), name: m.name ?? basename(m.source) };
-    }
-    if ((m.type === "setHead" || m.type === "setBody") && (m.animation || m.textures)) {
-      const tiles = m.textures && Object.entries(m.textures);
-      return {
-        ...m,
-        ...(m.animation && { animation: mapUri(m.animation), animationName: m.animationName ?? basename(m.animation) }),
-        ...(tiles && {
-          textures: Object.fromEntries(tiles.map(([tile, uri]) => [tile, mapUri(uri)])),
-          textureNames: Object.fromEntries(tiles.map(([tile, uri]) => [tile, m.textureNames?.[tile] ?? basename(uri)])),
-        }),
-      };
-    }
-    return m;
+    return mapManifestUris(m, mapUri);
   };
 
   return msgs.map(rewrite);

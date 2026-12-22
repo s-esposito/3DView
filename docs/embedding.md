@@ -175,6 +175,7 @@ holds messages until then for you.
 | 8 | 2.11 | GNM heads: item type `"head"`, [`setHead`](#sethead) (with animations and textures), `items[].head`; glTF animations on the item timeline ([`setClip`](#setclip), `items[].clips`); [configuration](#configuration): `interpolate` |
 | 9 | 2.12 | [`setMaterial`](#setmaterial) on loaded meshes and GNM heads: `color`, `roughness`, `metalness` (`null`: the file's own), `textures`; on lit and relit splats: `roughness`, `metalness` |
 | 10 | 2.13 | GNM bodies: item type `"body"`, [`setBody`](#setbody), `items[].body` |
+| 11 | 2.14 | [`setView`](#setview): `once`; [`syncScene`](#ide-host-messages), for a host that keeps the scene |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -255,7 +256,7 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `add(item) → Promise<id>` | adds an item; resolves once it is drawn. Rejects if it fails to load, or is removed first |
 | `removeItem(id)` | removes an item |
 | `configure(config)` | changes the configuration; the fields given merge in |
-| `setView(position, target)` | moves the camera; also the home view |
+| `setView(position, target, once?)` | moves the camera; also the home view, unless `once` (API 11) |
 | `setStandardView(view)` | looks along an axis: `"front"`, `"top"`, ... (API 3) |
 | `resetView(id?)` | back to the home view, or frames an item (API 3) |
 | `setTransform(id, matrix, node?)` | places an item (or a named node of a glTF) |
@@ -610,7 +611,8 @@ after the message that adds the item. `getState` gives the fields that apply in 
 
 API 8. Shape and pose a [GNM](https://github.com/google/GNM) head (an item of type `"head"`): the fields
 given merge in. Held until the head is in; ignored for anything else. `getState` gives the fields that
-differ from the neutral head in `items[].head`.
+differ from the neutral head in `items[].head`. Where to get the models and how to make an animation:
+the [GNM guide](https://github.com/s-esposito/3DView/blob/main/docs/gnm.md).
 
 ```json
 { "type": "setHead", "id": "head", "expressions": { "happy": 0.8 }, "head": [10, -20, 0], "identitySeed": 7 }
@@ -664,7 +666,7 @@ whole tile):
 API 10. Shape and pose a [GNM](https://github.com/google/GNM) body (an item of type `"body"`, from the
 `gnm_body.npz` of [GNM v4](https://huggingface.co/google/gnm-v4)). Its fields are [`setHead`](#sethead)'s,
 expressions, animations and textures included, and `getState` gives them in `items[].body`. Ignored for
-anything else, as `setHead` is for a body.
+anything else, as `setHead` is for a body. See also the [GNM guide](https://github.com/s-esposito/3DView/blob/main/docs/gnm.md).
 
 ```json
 { "type": "setBody", "id": "body", "expressions": { "happy": 0.8 }, "head": [0, 20, 0], "identitySeed": 7 }
@@ -758,7 +760,7 @@ Plays a sequence (it loops), or a head's, a body's or a glTF's animation (API 8)
 
 The camera at `position`, looking at `target`, in the [scene's frame](#the-scenes-frame). It
 becomes the home view, where Reset view and fitting the scene go back to. It may arrive
-before any item.
+before any item. With `"once": true` (API 11) the camera only starts there: Reset view fits the scene.
 
 #### `setStandardView`
 
@@ -1047,6 +1049,7 @@ the 3DView web app. A page embedding the viewer does not need them.
 | `openUris` `{ uris }` | to host | files dropped as paths; sent only when the bridge has `opensUris` |
 | `saveFile` `{ suggestedName, data }` | to host | a capture to save; sent only when the bridge has `savesFiles` |
 | `syncLights` `{ lights, environment?, primitives?, split? }` | to host | current scene lights, the environment in use when it is a preset, the primitives as the `addPrimitive`, `setTransform` and `setItemVisible` messages that bring them back (API 7), and the split view as the `configure` and `setItemPanes` messages that bring it back (API 5), to replay on panel recreate; sent only when the bridge has `syncsLights` |
+| `syncScene` `{ manifest }` | to host | API 11. The whole scene, as [`exportManifest`](#exportmanifest) gives it, to bring it back later: at most once a second after it changes, never while something loads; sent only when the bridge has `syncsScene` |
 
 ## Recipes
 

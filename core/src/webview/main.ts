@@ -69,10 +69,31 @@ function syncLightsToHost() {
     host.postMessage({ type: "syncLights", ...saved });
   }
 }
+/** Tell a host that keeps the scene (syncsScene) what it is now, at most once a second. */
+let lastSyncedScene = "";
+let sceneSync: ReturnType<typeof setTimeout> | undefined;
+function syncSceneToHost() {
+  if (!host.syncsScene || sceneSync !== undefined) return;
+  sceneSync = setTimeout(() => {
+    sceneSync = undefined;
+    // Half a scene would replace the whole one the host has: what is in flight changes it when it lands.
+    if (loading.summary() || viewer.isRenderingVideo) {
+      syncSceneToHost();
+      return;
+    }
+    const manifest = viewer.manifest();
+    const key = JSON.stringify(manifest);
+    if (key === lastSyncedScene) return;
+    lastSyncedScene = key;
+    host.postMessage({ type: "syncScene", manifest });
+  }, 1000);
+}
+viewer.onDrawn = syncSceneToHost;
 viewer.onChange = () => {
   panel.render();
   updateStatus();
   syncLightsToHost();
+  syncSceneToHost();
 };
 viewer.onLightsChange = syncLightsToHost;
 viewer.onError = (message) => showError(message);
@@ -554,7 +575,7 @@ function handleHostMessage(msg: HostToWebview) {
       );
       break;
     case "setView":
-      viewer.setHomeView(msg.position, msg.target);
+      viewer.setHomeView(msg.position, msg.target, msg.once);
       break;
     case "setTransform":
       viewer.setItemMatrix(msg.id, msg.matrix, msg.node);

@@ -570,6 +570,21 @@ function buildScenes(baseUrl) {
           textures: Object.fromEntries(Object.keys(makeHeadTiles()).map((t) => [t, `${baseUrl}/fixtures/head_${t}.png`])) },
       ],
     },
+    // Lights inside a large room, close to their maps' near plane: a post's soft shadows start at its foot, and
+    // the floor does not shade itself.
+    "room-shadows": {
+      waitIds: ["floor", "post", "spot-1", "point-1"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG, show: { ...BASE_CONFIG.show, studio: false }, ambient: 0.3 },
+        { type: "setView", position: [0.6, -1.6, -3], target: [0.2, -0.4, 0] },
+        { type: "addPrimitive", id: "floor", shape: "plane", color: "#8a8f98" },
+        { type: "setTransform", id: "floor", matrix: [14, 0, 0, 0, 0, 1, 0, 0, 0, 0, 14, 0, 0, 0, 0, 1] },
+        { type: "addPrimitive", id: "post", shape: "cylinder", color: "#b0713f" },
+        { type: "setTransform", id: "post", matrix: [0.15, 0, 0, 0, 0, 1, 0, -0.5, 0, 0, 0.15, 0, 0, 0, 0, 1] },
+        { type: "addLight", id: "spot-1", label: "Spot", kind: "spot", position: [-1.5, -2.5, -2], rotation: [-36.87, 30.97, 0], color: "#ffdcb0", intensity: 2, angle: 50, penumbra: 0.5, castShadow: true, shadowSoftness: 0.35 },
+        { type: "addLight", id: "point-1", label: "Point", position: [2, -2, -1], color: "#a0c0ff", intensity: 1, castShadow: true, shadowSoftness: 0.35 },
+      ],
+    },
     // A GNM Body (GNM_BODY=<path> to gnm_body.npz, 79 MB, else skipped): someone else than the average, on
     // the floor, a smile and a turned head (given along its axes: its joints have frames of their own).
     "gnm-body": {
@@ -1025,7 +1040,7 @@ const api3 = async (base, gpu, at) => {
   };
   const lookOf = (state) => Object.fromEntries(Object.keys(want).map((k) => [k, state.config[k]]));
   const viewer = await ThreeDView.mount(box, { src, config: look });
-  expect("apiVersion", viewer.apiVersion, 10);
+  expect("apiVersion", viewer.apiVersion, 11);
   expect("config at startup", lookOf(await viewer.getState()), want);
 
   at("load");

@@ -40,10 +40,10 @@ Open **[s-esposito.github.io/3DView](https://s-esposito.github.io/3DView/)** and
 Install the latest release in one command:
 
 ```bash
-curl -fsSL https://github.com/s-esposito/3DView/releases/download/v2.13.0/3dview-2.13.0.vsix -o /tmp/3dview.vsix && code --install-extension /tmp/3dview.vsix --force && rm /tmp/3dview.vsix
+curl -fsSL https://github.com/s-esposito/3DView/releases/download/v2.14.0/3dview-2.14.0.vsix -o /tmp/3dview.vsix && code --install-extension /tmp/3dview.vsix --force && rm /tmp/3dview.vsix
 ```
 
-Open files via the **3DView** Activity Bar icon, Command Palette (*Open Reconstruction* / *Open Asset* / *Open Asset Folder* / *Open Empty Viewer*), right-click in the Explorer (**Open in 3DView**), or drag-and-drop (**hold Shift** when dragging from VS Code's own Explorer). **Open Asset Folder** opens every asset inside a directory at once — useful for 4D sequences and Remote-SSH windows where multi-file dialogs aren't available.
+Click a `.glb`, `.splat`, `.spz` or `.ksplat` in the Explorer and it opens in 3DView. For the other formats, right-click → **Open in 3DView**, or make 3DView their default viewer with *3DView: Set as Default Viewer for…* in the Command Palette. You can also open files from the **3DView** Activity Bar icon or by drag-and-drop (**hold Shift** when dragging from VS Code's own Explorer). Scenes come back when VS Code restarts, and files reload when they change on disk. **Open Asset Folder** opens every asset inside a directory at once — useful for 4D sequences and Remote-SSH windows where multi-file dialogs aren't available.
 
 ### PyCharm / JetBrains Plugin
 Build and install from source via `./jetbrains_build.sh` — see [jetbrains/README.md](jetbrains/README.md).
@@ -68,8 +68,8 @@ Or drive the viewer programmatically with the JS SDK (`/v2/dist/embed.js`: `Thre
 | **3D Gaussian Splats** | `.ply`, `.splat`, `.spz`, `.ksplat` | Decoded via [Spark](https://sparkjs.dev), rendered via [Radix](https://sparkjs.dev/radix/) (incl. SuperSplat compressed `.ply`). Switch between **Splats**, **Ellipsoids**, and **Points** (`E`). |
 | **Material 3DGS (Relightable)** | `.ply` (`roughness` / `metallic` + `nx ny nz`, optional `sss`) | Full PBR shading (GGX specular, wrapped diffuse, subsurface scattering, PMREM IBL) synced with scene lights and tone mapping. |
 | **3D Meshes** | `.glb`, `.gltf`, `.obj`, `.ply` | Unlit albedo by default (incl. embedded textures, and an `.obj`'s `.mtl` textures), with lit PBR (`Shift+S`) and wireframe (`W`) modes. A glTF's animations (skinned, morph-target or node) play on its timeline; pick one in the Inspector. |
-| **GNM Head** | `.npz` ([GNM](https://github.com/google/GNM)'s `gnm_head.npz`) | Google's parametric head: shape its **Expression** (20 named ones, mixed), **Pose** and **Identity** in the Inspector, play an **Animation** (GNM's parameters per frame, in an `.npz`) on its timeline, and give it **Textures** (GNM's UDIM tiles). |
-| **GNM Body** | `.npz` ([GNM v4](https://huggingface.co/google/gnm-v4)'s `gnm_body.npz`) | Google's parametric body, with the head's face and controls: **Expression**, **Pose** (ready-made ones, or a slider per movement), random **Identity** in human proportions, **Animation** and **Textures**. |
+| **GNM Head** | `.npz` ([GNM](https://github.com/google/GNM)'s `gnm_head.npz`) | Google's parametric head: shape its **Expression** (20 named ones, mixed), **Pose** and **Identity** in the Inspector, play an **Animation** (GNM's parameters per frame, in an `.npz`) on its timeline, and give it **Textures** (GNM's UDIM tiles). See the [guide](docs/gnm.md). |
+| **GNM Body** | `.npz` ([GNM v4](https://huggingface.co/google/gnm-v4)'s `gnm_body.npz`) | Google's parametric body, with the head's face and controls: **Expression**, **Pose** (ready-made ones, or a slider per movement), random **Identity** in human proportions, **Animation** and **Textures**. See the [guide](docs/gnm.md). |
 | **Point Clouds** | `.ply` (without faces/SH) | Auto-detected; uncolored clouds get distinct palette colors per scene item, and each has its own **Point size**. |
 | **3D Point Tracks** | `.npz`, `.npy` | `(steps, tracks, 3)` positions + optional `(steps, tracks)` visibility mask; sliders for trail length, opacity, density, pixel width, and temporal smoothing. |
 | **Breakable 3DGS Physics** | `.npz` (`physics_scene` + `physics_splats`) | Voxel-chunked rigid-body splats simulated in [Box3D](https://github.com/erincatto/box3d) WASM (Drop, Shoot, Blast, Shatter, Crumble). |

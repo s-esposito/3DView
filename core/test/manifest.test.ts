@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { buildSceneManifest, resolveDroppedManifest } from "../src/shared/manifest";
+import { buildSceneManifest, mapManifestUris, resolveDroppedManifest } from "../src/shared/manifest";
 import { CONFIG_DEFAULTS } from "../src/shared/configDefaults";
 import { parseManifest } from "../src/embed/items";
 import type { ViewerSnapshot } from "../src/shared/messages";
@@ -358,4 +358,27 @@ test("a head's texture tiles are saved by file name and resolved on replay", () 
   assert.deepEqual((dropped[0] as { textures: object; textureNames: object }).textures,
     { 1001: "blob:dropped", 1006: "https://cdn.example.org/teeth.png" });
   assert.deepEqual((dropped[0] as { textureNames: object }).textureNames, { 1001: "skin_1001.png", 1006: "teeth.png" });
+});
+
+test("mapManifestUris passes every file a message names through the map, and nothing else", () => {
+  const map = (uri: string) => `mapped:${uri}`;
+  assert.deepEqual(mapManifestUris({
+    type: "addGroup", id: "g", label: "g", members: [
+      { type: "addAsset", id: "a", label: "a", asset: { uri: "a.ply", name: "a.ply" } },
+      { type: "loadColmap", id: "c", label: "c", format: "bin", urls: { cameras: "1", images: "2", points3d: "3" }, imageBaseUrl: "i/" },
+    ],
+  }, map), {
+    type: "addGroup", id: "g", label: "g", members: [
+      { type: "addAsset", id: "a", label: "a", asset: { uri: "mapped:a.ply", name: "a.ply" } },
+      { type: "loadColmap", id: "c", label: "c", format: "bin", urls: { cameras: "mapped:1", images: "mapped:2", points3d: "mapped:3" }, imageBaseUrl: "mapped:i/" },
+    ],
+  });
+  assert.deepEqual(mapManifestUris({ type: "addEnvironment", id: "e", source: "x/sky.hdr" }, map), { type: "addEnvironment", id: "e", source: "mapped:x/sky.hdr", name: "sky.hdr" });
+  const room = { type: "addEnvironment", id: "e", source: "room" } as const;
+  assert.deepEqual(mapManifestUris(room, map), room);
+  assert.deepEqual(mapManifestUris({ type: "setBody", id: "b", animation: "m.npz", textures: { 1001: "s.png" } }, map), {
+    type: "setBody", id: "b", animation: "mapped:m.npz", animationName: "m.npz", textures: { 1001: "mapped:s.png" }, textureNames: { 1001: "s.png" },
+  });
+  const hidden = { type: "setItemVisible", id: "a", visible: false } as const;
+  assert.equal(mapManifestUris(hidden, map), hidden);
 });

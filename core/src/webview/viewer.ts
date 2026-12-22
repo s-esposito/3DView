@@ -342,6 +342,8 @@ export class Viewer {
   /** Fired when a light's parameters or the split's lines change (for hosts persisting them without
    *  rebuilding the UI). */
   onLightsChange?: () => void;
+  /** Fired after a frame was drawn: anything that shows has a frame of its own. */
+  onDrawn?: () => void;
   /** Fired when async content (e.g. an asset) fails to load. */
   onError?: (message: string) => void;
   /** Fired with structured loading progress (`update` null clears task `id`). */
@@ -414,7 +416,7 @@ export class Viewer {
   private bounds: Bounds = { min: [-1, -1, -1], max: [1, 1, 1] };
   /** The host's starting viewpoint (see SetViewMsg), in the scene's own frame;
    *  null fits the camera to the scene's bounds instead. */
-  private homeView: { position: Vec3; target: Vec3 } | null = null;
+  private homeView: { position: Vec3; target: Vec3; once: boolean } | null = null;
 
   // Scene-wide display state.
   private readonly opts: DisplayToggles = {
@@ -3075,7 +3077,7 @@ export class Viewer {
     return { center: this.scratchCenter, radius: Math.max(this.scratchLo.distanceTo(this.scratchHi) / 2, 1e-9) };
   }
 
-  /** Current scene lights in replayable form (for hosts with syncsLights, e.g. VS Code). */
+  /** Current scene lights in replayable form (for hosts with syncsLights). */
   savedLights(): SavedLight[] {
     return this.lightLayers().map((l) => ({
       id: l.id,
@@ -3185,6 +3187,7 @@ export class Viewer {
   }
 
   resetView(): void {
+    if (this.homeView?.once) this.homeView = null;
     this.fitCamera();
   }
 
@@ -3378,8 +3381,8 @@ export class Viewer {
   }
 
   /** Make `position` looking at `target` (scene frame) the home view, and go there. */
-  setHomeView(position: Vec3, target: Vec3): void {
-    this.homeView = { position, target };
+  setHomeView(position: Vec3, target: Vec3, once = false): void {
+    this.homeView = { position, target, once };
     this.fitCamera();
   }
 
@@ -4051,6 +4054,7 @@ export class Viewer {
       this.draw(this.activeCamera, !this.walk.active);
       this.needsRender = false;
       this.fpsFrames++;
+      this.onDrawn?.();
     }
     if (now - this.fpsSince >= 500) {
       this.onFps?.(this.fpsFrames ? Math.round((1000 * this.fpsFrames) / (now - this.fpsSince)) : null);

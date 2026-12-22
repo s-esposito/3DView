@@ -94,9 +94,9 @@ export class EmbeddedViewer {
   configure(config: ViewerConfig): void {
     this.send({ type: "configure", ...config });
   }
-  /** Move the camera and make that the scene's home view (scene frame). */
-  setView(position: SetViewMsg["position"], target: SetViewMsg["target"]): void {
-    this.send({ type: "setView", position, target });
+  /** Move the camera and make that the scene's home view (scene frame); with `once` (API 11), only move it. */
+  setView(position: SetViewMsg["position"], target: SetViewMsg["target"], once = false): void {
+    this.send({ type: "setView", position, target, ...(once && { once }) });
   }
   /** Look along an axis ("front", "top", ...), at the point the camera looks at now. */
   setStandardView(view: StandardView): void {
