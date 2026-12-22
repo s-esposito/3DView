@@ -19,15 +19,18 @@ export interface ImageDims {
 export class ThumbnailLoader {
   private readonly queue: Array<() => Promise<void>> = [];
   private active = 0;
+  private stop = new AbortController();
 
   constructor(
     private readonly maxConcurrent = 8,
     private readonly maxSize = 256
   ) {}
 
-  /** Drop not-yet-started loads. In-flight loads still complete. */
+  /** Drop the loads not yet started, and stop those under way. */
   clear(): void {
     this.queue.length = 0;
+    this.stop.abort();
+    this.stop = new AbortController();
   }
 
   /** Queue a load; `onReady` receives a small, GPU-ready texture. */
@@ -75,10 +78,12 @@ export class ThumbnailLoader {
   }
 
   private async decode(uri: string, opts: ImageBitmapOptions): Promise<ImageBitmap> {
+    const { signal } = this.stop;
     try {
-      const res = await fetch(uri);
+      const res = await fetch(uri, { signal });
       return await createImageBitmap(await res.blob(), opts);
-    } catch {
+    } catch (err) {
+      if (signal.aborted) throw err;
       // Fallback: load via <img> (img-src is always allowed), then resize-decode.
       return await new Promise<ImageBitmap>((resolve, reject) => {
         const img = new Image();

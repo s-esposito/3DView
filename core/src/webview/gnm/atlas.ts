@@ -3,12 +3,14 @@
 import * as THREE from "three";
 import { ATLAS, atlasCell } from "./udim";
 
-/** The atlas of `textures` (tile number → image URL). Rejects, naming the tile, if one cannot be read. */
-export async function buildAtlas(textures: Record<string, string>): Promise<THREE.CanvasTexture> {
+/** The atlas of `textures` (tile number → image URL). Rejects, naming the tile, if one cannot be read;
+ *  `signal` stops their download. */
+export async function buildAtlas(textures: Record<string, string>, signal: AbortSignal): Promise<THREE.CanvasTexture> {
   const images = await Promise.all(Object.entries(textures).map(async ([tile, url]) => {
     const image = new Image();
     image.crossOrigin = "anonymous";
     image.src = url;
+    signal.addEventListener("abort", () => (image.src = ""));
     try {
       await image.decode();
     } catch {

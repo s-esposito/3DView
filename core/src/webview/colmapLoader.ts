@@ -38,7 +38,8 @@ export async function loadColmapFromUrls(
   format: "bin" | "txt",
   imageBaseUrl?: string,
   imageUrls?: Record<string, string>,
-  onProgress?: ProgressCallback
+  onProgress?: ProgressCallback,
+  signal?: AbortSignal
 ): Promise<ModelData> {
   const tracked = [
     { loaded: 0, total: 0, known: false },
@@ -52,9 +53,9 @@ export async function loadColmapFromUrls(
     onProgress(downloadProgress(loaded, total));
   };
   const [cam, img, pts] = await Promise.all([
-    fetchTracked(urls.cameras, tracked[0], emitDownload),
-    fetchTracked(urls.images, tracked[1], emitDownload),
-    fetchTracked(urls.points3d, tracked[2], emitDownload),
+    fetchTracked(urls.cameras, tracked[0], emitDownload, signal),
+    fetchTracked(urls.images, tracked[1], emitDownload, signal),
+    fetchTracked(urls.points3d, tracked[2], emitDownload, signal),
   ]);
   onProgress?.({ phase: "Parsing COLMAP", fraction: null });
   await yieldToPaint();
@@ -110,9 +111,10 @@ export async function loadColmapFromUrls(
 async function fetchTracked(
   url: string,
   slot: { loaded: number; total: number; known: boolean },
-  emit: () => void
+  emit: () => void,
+  signal?: AbortSignal
 ): Promise<Uint8Array<ArrayBuffer>> {
-  const res = await fetch(url);
+  const res = await fetch(url, { signal });
   if (!res.ok) {
     throw new Error(`Failed to fetch ${url} (${res.status})`);
   }

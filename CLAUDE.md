@@ -776,6 +776,11 @@ routinely carries `dense/fused.ply` and friends.
   view's own camera only, not a fly-through's.
   The exception is `progress` (an item's own animation: `Viewer.timelineOf`): playback, so it really moves the frame
   and is not put back; such an item is `driven`: it leaves its own playback and Link timelines, and has no bar.
+- **Removing an item stops its downloads.** `Viewer.expectItem` gives each load an `AbortSignal` (`loading`, by id),
+  which `removeItem` aborts: pass it to whatever fetches (`fetchBytesWithProgress`, `loadColmapFromUrls`,
+  `AssetLayer.load`), and after any `await` check it before touching the scene or the progress bar, as an item of the same
+  id may be loading by then. An environment's source and a figure's files have one of their own (`EnvironmentLayer.load`,
+  `Held.stop`), also aborted by the next one asked for; frustum images stop in `ThumbnailLoader.clear`.
 - **At most one environment is in use in a pane** (`Viewer.useEnvironment`, the one place `visible` changes on
   an `EnvironmentLayer`; `applyEnvironment` binds its maps to the scene and `SceneLighting`). With none,
   or while its file loads, the scene has the built-in Room, which is no item: it lights, but is a backdrop only in a scene

@@ -51,8 +51,8 @@ export class EnvironmentLayer implements SceneLayer {
   baked: BakedEnvironment | null = null;
   /** The settings whose source is what it has: where a file that cannot be loaded goes back to. */
   loaded?: EnvironmentSettings;
-  /** Loads begun: one that is no longer the last is dropped. */
-  loads = 0;
+  /** Stops the last load begun. */
+  load = new AbortController();
   /** Added by `configure`'s short form: the host is not told of it. */
   quiet = false;
   /** Puts those it replaced when it was added back in use; until it has loaded. */
@@ -86,7 +86,7 @@ export class EnvironmentLayer implements SceneLayer {
   applyAssetOptions(): void {}
 
   dispose(): void {
-    this.loads++;
+    this.load.abort();
     this.baked?.dispose();
   }
 }

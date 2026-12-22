@@ -257,7 +257,7 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | Member | Does |
 |--------|------|
 | `add(item) → Promise<id>` | adds an item; resolves once it is drawn. Rejects if it fails to load, or is removed first |
-| `removeItem(id)` | removes an item |
+| `removeItem(id)` | removes an item; one still loading stops downloading |
 | `configure(config)` | changes the configuration; the fields given merge in |
 | `setView(position, target, once?)` | moves the camera; also the home view, unless `once` (API 11) |
 | `setStandardView(view)` | looks along an axis: `"front"`, `"top"`, ... (API 3) |

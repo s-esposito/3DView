@@ -810,21 +810,22 @@ async function addItems(
     updateStatus(); // drop a host's "loading" message: nothing is coming
     return;
   }
-  viewer.expectItem(groupId); // removable while its members are fetched
+  const signal = viewer.expectItem(groupId); // removable while its members are fetched
   const frames: TemporalFrame[] = [];
   for (const m of ordered) {
-    const frame = await toFrame(m);
+    const frame = await toFrame(m, signal);
+    if (signal.aborted) return;
     if (frame) {
       frames.push(frame);
     }
   }
-  await viewer.addTemporal(groupId, label, frames);
+  await viewer.addTemporal(groupId, label, frames, signal);
 }
 
 /** One group member as a frame the Viewer can build, fetching the model first for
  *  the URL-served kind. Undefined when that fetch failed — the sequence goes on
  *  without it, as it does for a frame the Viewer itself can't build. */
-async function toFrame(m: AddItem): Promise<TemporalFrame | undefined> {
+async function toFrame(m: AddItem, signal: AbortSignal): Promise<TemporalFrame | undefined> {
   const { id, label } = m;
   if (m.type === "addAsset") {
     return { kind: "asset", id, label, uri: m.asset.uri, name: m.asset.name };
@@ -842,11 +843,11 @@ async function toFrame(m: AddItem): Promise<TemporalFrame | undefined> {
       data: await loadColmapData(m, (u) => {
         loading.update(id, u, label);
         updateStatus();
-      }),
+      }, signal),
       source: m.source,
     };
   } catch (err) {
-    showError(err instanceof Error ? err.message : String(err));
+    if (!signal.aborted) showError(err instanceof Error ? err.message : String(err));
     return undefined;
   } finally {
     loading.done(id);
@@ -878,9 +879,9 @@ function nextGroupId(): string {
  * frustum textures load lazily and re-fetch after eviction (and the map is shared
  * across a chooser's models).
  */
-function loadColmapData(m: ColmapModelRef, onProgress?: ProgressCallback) {
+function loadColmapData(m: ColmapModelRef, onProgress: ProgressCallback, signal: AbortSignal) {
   viewer.rememberModel(m);
-  return loadColmapFromUrls(m.urls, m.format, m.imageBaseUrl, m.imageUrls, onProgress).finally(() =>
+  return loadColmapFromUrls(m.urls, m.format, m.imageBaseUrl, m.imageUrls, onProgress, signal).finally(() =>
     revokeColmapTrio(m.urls)
   );
 }
@@ -889,16 +890,17 @@ function loadColmapData(m: ColmapModelRef, onProgress?: ProgressCallback) {
 function loadColmapModel(m: ColmapModelRef) {
   loading.start(m.id, m.label, "Loading", null);
   updateStatus();
-  viewer.expectItem(m.id); // removable while it is fetched
+  const signal = viewer.expectItem(m.id); // removable while it is fetched
   loadColmapData(m, (u) => {
     loading.update(m.id, u, m.label);
     updateStatus();
-  })
+  }, signal)
     .then(
-      (data) => viewer.addReconstruction(m.id, m.label, data, m.source),
-      (err) => viewer.fail(m.id, err instanceof Error ? err.message : String(err))
+      (data) => viewer.addReconstruction(m.id, m.label, data, m.source, signal),
+      (err) => viewer.fail(m.id, err instanceof Error ? err.message : String(err), signal)
     )
     .finally(() => {
+      if (signal.aborted) return; // removed: one of the same name may be loading by now
       loading.done(m.id);
       updateStatus();
     });

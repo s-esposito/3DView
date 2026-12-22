@@ -496,11 +496,9 @@ export class Viewer {
   /** setPhysicsMode calls by item id: one awaiting a big voxelization drops out if a later call
    *  came meanwhile. */
   private readonly modeCalls = new Map<string, number>();
-  /** Items on their way (expectItem), and those of them removed meanwhile (landed), by id. */
-  private readonly pending = new Set<string>();
-  private readonly cancelled = new Set<string>();
-  /** Items whose content is not all there yet, and what waits for it (whenLoaded), by id. */
-  private readonly loading = new Set<string>();
+  /** Items whose content is not all there yet, with what stops their load (expectItem), and what waits
+   *  for it (whenLoaded), by id. */
+  private readonly loading = new Map<string, AbortController>();
   private readonly afterLoad = new Map<string, (() => void)[]>();
   /** Play was asked for while items were loading: ask again once they are in, as a World with
    *  nothing moving in it yet puts itself to sleep. */
@@ -886,17 +884,20 @@ export class Viewer {
     };
   }
 
-  addReconstruction(id: string, label: string, data: ModelData, source?: string): void {
-    if (!this.landed(id)) return; // removed while it was fetched
+  addReconstruction(id: string, label: string, data: ModelData, source?: string, signal?: AbortSignal): void {
+    if (signal?.aborted) return; // removed while it was fetched
     this.attach(this.buildReconstruction(id, id, label, data, source));
     this.loaded(id);
   }
 
   /** An item is on its way and not yet in the scene (main.ts: a COLMAP model being fetched, a
-   *  group's members; addTemporal: its frames decoding). removeItem can cancel it meanwhile. */
-  expectItem(id: string): void {
-    this.pending.add(id);
-    this.loading.add(id);
+   *  group's members; addTemporal: its frames decoding). removeItem stops it meanwhile: the signal, which
+   *  goes to its downloads, and after which it must not enter the scene, nor anything be said about it. */
+  expectItem(id: string): AbortSignal {
+    this.loading.get(id)?.abort();
+    const load = new AbortController();
+    this.loading.set(id, load);
+    return load.signal;
   }
 
   /** Hold ``run`` until item ``id`` is loaded, if it is on its way; false when there is nothing to
@@ -930,19 +931,13 @@ export class Viewer {
     }
   }
 
-  /** The item ``id`` arrived, or failed: no longer on its way. False when it was removed meanwhile
-   *  (then it must not enter the scene, and nothing more is said about it). */
-  private landed(id: string): boolean {
-    this.pending.delete(id);
-    return !this.cancelled.delete(id);
-  }
-
-  /** ``id`` could not be loaded: the host hears itemFailed (unless it was removed meanwhile), the
-   *  person sees ``message``. */
-  fail(id: string, message: string): void {
+  /** ``id`` could not be loaded: the host hears itemFailed, the person sees ``message``;
+   *  neither if it was removed meanwhile (``signal``). */
+  fail(id: string, message: string, signal?: AbortSignal): void {
+    if (signal?.aborted) return;
     this.settleLoad(id, false);
     if (!this.byId.has(id)) this.panes.delete(id);
-    if (this.landed(id)) this.onEvent?.({ type: "itemFailed", id, message });
+    this.onEvent?.({ type: "itemFailed", id, message });
     this.onError?.(message);
   }
 
@@ -975,7 +970,7 @@ export class Viewer {
   }
 
   addAsset(id: string, label: string, uri: string, name: string): void {
-    this.loading.add(id);
+    const signal = this.expectItem(id);
     const layer = new AssetLayer(id, label, uri, cloudColor(this.colorTurn++));
     this.layers.push(layer);
     this.byId.set(id, layer);
@@ -983,12 +978,13 @@ export class Viewer {
     this.onEvent?.({ type: "itemAdded", id, label });
     this.onProgress?.(id, label, { phase: "Loading", fraction: null });
     layer
-      .load(uri, name, this.assetOptions(id), (u) => this.onProgress?.(id, label, u))
+      .load(uri, name, this.assetOptions(id), (u) => signal.aborted || this.onProgress?.(id, label, u), signal)
       .then(() => {
+        if (signal.aborted) return layer.dispose(); // removed while it decoded
         layer.setVisible(layer.visible); // as wanted: a host or the eye may have hidden it meanwhile
-        if (layer.physics && this.byId.get(id) === layer) {
+        if (layer.physics) {
           layer.physics.setEnabled(layer.visible); // hidden while loading: nothing hits it
-          this.physics.add(layer.physics); // not if it was removed while loading
+          this.physics.add(layer.physics);
           if (this.pendingClickMode) {
             const m = this.pendingClickMode;
             this.pendingClickMode = undefined;
@@ -1013,7 +1009,7 @@ export class Viewer {
         this.loaded(id);
       })
       .catch((err: Error) => {
-        if (this.byId.get(id) !== layer) return; // removed while loading: nothing failed
+        if (signal.aborted) return; // removed while loading: nothing failed
         this.onEvent?.({ type: "itemFailed", id, message: err.message });
         this.removeItem(id);
         this.onError?.(err.message);
@@ -1022,7 +1018,7 @@ export class Viewer {
       // (a dropped / demo file) afterward so it isn't pinned for the session. A
       // no-op on non-blob host URLs (VS Code / PyCharm).
       .finally(() => {
-        this.onProgress?.(id, label, null);
+        if (!signal.aborted) this.onProgress?.(id, label, null);
         URL.revokeObjectURL(uri);
       });
   }
@@ -1147,9 +1143,9 @@ export class Viewer {
    * frame rather than fifty concurrent Spark decodes, and a frame that fails is
    * skipped instead of taking the sequence down with it.
    */
-  async addTemporal(id: string, label: string, frames: TemporalFrame[]): Promise<void> {
+  async addTemporal(id: string, label: string, frames: TemporalFrame[], signal = this.expectItem(id)): Promise<void> {
     if (frames.length === 0) {
-      this.fail(id, `${label}: no frame could be loaded.`); // every member failed to fetch
+      this.fail(id, `${label}: no frame could be loaded.`, signal); // every member failed to fetch
       return;
     }
     const first = frames[0];
@@ -1165,12 +1161,11 @@ export class Viewer {
     // A 3DGS sequence whose frames share a layout is taken in as ONE layer that
     // swaps between them, which is the only way the splat renderer shows a new
     // frame without first re-sorting it (see AssetLayer.showFrame).
-    this.expectItem(id);
     this.onProgress?.(id, label, { phase: `Frame 1/${frames.length}`, fraction: 0 });
     try {
-      const clouds = await this.decodeSplatFrames(id, label, frames);
+      const clouds = await this.decodeSplatFrames(id, label, frames, signal);
+      if (signal.aborted) return;
       if (clouds) {
-        if (!this.landed(id)) return; // removed while it decoded
         this.attachSplatSequence(id, label, source, frames, clouds, color);
         this.loaded(id);
         return;
@@ -1179,33 +1174,31 @@ export class Viewer {
       const layer = new TemporalLayer(id, label, first.kind, source);
       for (const [at, frame] of frames.entries()) {
         const progress = (u: ProgressUpdate) =>
-          this.onProgress?.(id, label, {
+          signal.aborted || this.onProgress?.(id, label, {
             phase: `Frame ${at + 1}/${frames.length} — ${u.phase}`,
             fraction: (at + (u.fraction ?? 0.5)) / frames.length,
             detail: u.detail,
           });
         let built: SceneLayer;
         try {
-          built = await this.buildFrame(id, frame, progress, color);
+          built = await this.buildFrame(id, frame, progress, color, signal);
         } catch (err) {
+          if (signal.aborted) break;
           this.onError?.(`${frame.label}: ${err instanceof Error ? err.message : String(err)}`);
           continue;
         }
-        if (layer.frameCount > 0 && !this.byId.has(id)) {
-          built.dispose(); // removed from the Scene list while this frame was loading
-          return;
+        if (signal.aborted) {
+          built.dispose(); // removed while this frame was loading
+          break;
         }
         layer.addFrame(built);
         if (layer.frameCount === 1) {
-          if (!this.landed(id)) {
-            layer.dispose(); // removed while its first frame loaded
-            return;
-          }
           // Show the sequence as soon as it has content, so fit-to-view lands on
           // something real and the remaining frames have somewhere to appear.
           this.attach(layer);
         }
       }
+      if (signal.aborted) return; // what it had is disposed of (removeItem)
       if (layer.frameCount === 0) {
         this.fail(id, `${label}: no frame could be loaded.`);
         return;
@@ -1215,7 +1208,7 @@ export class Viewer {
       this.refreshScene(fitWhenLoaded);
       this.loaded(id);
     } finally {
-      this.onProgress?.(id, label, null);
+      if (!signal.aborted) this.onProgress?.(id, label, null);
     }
   }
 
@@ -1229,7 +1222,8 @@ export class Viewer {
   private async decodeSplatFrames(
     id: string,
     label: string,
-    frames: TemporalFrame[]
+    frames: TemporalFrame[],
+    signal: AbortSignal
   ): Promise<SplatCloud[] | undefined> {
     const splatFile = (name: string) => ASSET_KIND_EXTS.splat.includes(extOf(name));
     // flatMap, not filter: it narrows the frames to the asset shape as it goes.
@@ -1242,15 +1236,15 @@ export class Viewer {
       try {
         clouds.push(
           await loadSplatCloud(asset.uri, asset.name, (u) =>
-            this.onProgress?.(id, label, {
+            signal.aborted || this.onProgress?.(id, label, {
               phase: `Frame ${at + 1}/${assets.length} — ${u.phase}`,
               fraction: (at + (u.fraction ?? 0.5)) / assets.length,
               detail: u.detail,
-            })
+            }), signal
           )
         );
       } catch {
-        return undefined; // not 3DGS after all, or unreadable — fall back
+        return undefined; // stopped, not 3DGS after all, or unreadable — fall back
       }
     }
     // The bytes are ours now: free a dropped / demo blob so it isn't pinned for the
@@ -1301,14 +1295,15 @@ export class Viewer {
     item: string,
     frame: TemporalFrame,
     onProgress: (update: ProgressUpdate) => void,
-    fallbackColor: number
+    fallbackColor: number,
+    signal: AbortSignal
   ): Promise<SceneLayer> {
     if (frame.kind === "reconstruction") {
       return this.buildReconstruction(item, frame.id, frame.label, frame.data, frame.source);
     }
     const layer = new AssetLayer(frame.id, frame.label, frame.uri, fallbackColor);
     try {
-      await layer.load(frame.uri, frame.name, this.assetOptions(item), onProgress);
+      await layer.load(frame.uri, frame.name, this.assetOptions(item), onProgress, signal);
     } finally {
       // Fetched exactly once above; free a blob: URL (a dropped / demo file) so it
       // isn't pinned for the session. A no-op on non-blob host URLs.
@@ -2303,15 +2298,13 @@ export class Viewer {
 
   removeItem(id: string): void {
     this.onProgress?.(id, "", null);
-    const layer = this.byId.get(id);
+    const layer = this.byId.get(id), load = this.loading.get(id);
+    load?.abort();
     this.settleLoad(id, false);
     this.models.delete(id);
     if (!layer) {
       this.panes.delete(id);
-      if (this.pending.delete(id)) {
-        this.cancelled.add(id); // still on its way: it will not enter the scene
-        this.onEvent?.({ type: "removed", id });
-      }
+      if (load) this.onEvent?.({ type: "removed", id }); // still on its way
       return;
     }
     this.interaction.handleRemoved(id);
@@ -2320,8 +2313,10 @@ export class Viewer {
       layer.frames.forEach((f) => this.interaction.handleRemoved(f.id));
     }
     this.playingLayers.delete(layer as Timeline);
-    this.loads.delete(`animation:${id}`);
-    this.loads.delete(`textures:${id}`);
+    for (const key of [`animation:${id}`, `textures:${id}`]) {
+      this.loads.get(key)?.stop?.abort();
+      this.loads.delete(key);
+    }
     if (this.selectedId === id) {
       this.selectedId = null;
       this.gizmo.detach();
@@ -2647,7 +2642,7 @@ export class Viewer {
       this.panes.delete(id);
     }
     this.takePanes(layer, panes);
-    this.loading.add(id);
+    this.expectItem(id);
     this.attach(layer);
     void this.loadEnvironment(layer);
     if (select && this.allowed.select) this.selectItem(id);
@@ -2738,8 +2733,9 @@ export class Viewer {
    *  back. `done`: once it is there. */
   private async loadEnvironment(layer: EnvironmentLayer, done?: () => void): Promise<void> {
     const { id, settings } = layer;
-    const load = ++layer.loads;
-    const current = () => load === layer.loads;
+    layer.load.abort(); // of what it was loading before
+    const { signal } = (layer.load = new AbortController());
+    const current = () => !signal.aborted;
     const take = (baked: BakedEnvironment | null) => {
       const old = layer.baked;
       layer.baked = baked;
@@ -2759,7 +2755,7 @@ export class Viewer {
     const progress = (u: ProgressUpdate) => current() && this.onProgress?.(id, layer.label, u);
     progress({ phase: "Downloading", fraction: null });
     try {
-      const bytes = await fetchBytesWithProgress(settings.source, progress);
+      const bytes = await fetchBytesWithProgress(settings.source, progress, signal);
       await this.rendererUp;
       if (!current()) return;
       progress({ phase: "Filtering IBL", fraction: null });
@@ -3061,8 +3057,8 @@ export class Viewer {
   private async loadAnimation(id: string, url: string | null, name: string | undefined, record: boolean): Promise<void> {
     const held: Held = {};
     const named = name ?? (url && urlName(url)) ?? null;
-    const current = await this.figureFile(id, `animation:${id}`, held, named ?? "Animation", record, async (figure) => {
-      const clip = url === null ? undefined : new FigureAnimation(await readNpz(await fetchBytesWithProgress(url)), figure.model);
+    const current = await this.figureFile(id, `animation:${id}`, held, named ?? "Animation", record, async (figure, signal) => {
+      const clip = url === null ? undefined : new FigureAnimation(await readNpz(await fetchBytesWithProgress(url, undefined, signal)), figure.model);
       return (layer) => {
         figure.setAnimation(clip, url, named);
         if (!clip) this.playingLayers.delete(layer);
@@ -3082,8 +3078,8 @@ export class Viewer {
     const given = textures && Object.entries(textures).filter(([tile, url]) => typeof url === "string" && UDIM_TILES.includes(Number(tile)));
     const tiles = given?.length ? Object.fromEntries(given) : null; // none is no textures
     const named = tiles && Object.fromEntries(Object.keys(tiles).map((tile) => [tile, names?.[tile] ?? urlName(tiles[tile])]));
-    await this.figureFile(id, `textures:${id}`, {}, "Textures", record, async () => {
-      const atlas = tiles ? await buildAtlas(tiles) : undefined;
+    await this.figureFile(id, `textures:${id}`, {}, "Textures", record, async (_, signal) => {
+      const atlas = tiles ? await buildAtlas(tiles, signal) : undefined;
       return (layer) => {
         layer.figure?.setTextures(tiles, named);
         layer.setAtlas(atlas);
@@ -3098,14 +3094,16 @@ export class Viewer {
    */
   private async figureFile(
     id: string, key: string, token: Held, what: string, record: boolean,
-    read: (figure: GnmFigure) => Promise<(layer: AssetLayer) => void>
+    read: (figure: GnmFigure, signal: AbortSignal) => Promise<(layer: AssetLayer) => void>
   ): Promise<boolean> {
+    this.loads.get(key)?.stop?.abort();
+    const { signal } = (token.stop = new AbortController());
     this.loads.set(key, token);
     const figure = this.figureOf(id);
     let apply: ((layer: AssetLayer) => void) | undefined;
     let error: unknown;
     try {
-      if (figure) apply = await read(figure);
+      if (figure) apply = await read(figure, signal);
     } catch (e) {
       error = e;
     }
@@ -4327,6 +4325,7 @@ type Timeline = TemporalLayer | AssetLayer;
 /** What waits for a head's file (Viewer.loads): its identity is the request; an animation's also holds
  *  the frame and playback asked for meanwhile. */
 interface Held {
+  stop?: AbortController;
   frame?: number;
   playing?: boolean;
 }
