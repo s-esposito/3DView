@@ -418,7 +418,7 @@ export interface ViewerSnapshot {
 
 /** The embedding API's version, in `ready`: raised whenever a message, event or field is added
  *  (additions only; an embedder feature-detects with it). */
-export const API_VERSION = 12;
+export const API_VERSION = 13;
 
 /** Remove an item from the scene, or one still loading (it never appears); answered by `removed`. */
 export interface RemoveItemMsg {
@@ -820,10 +820,11 @@ export type TimelineProperty =
   | "visible" | "position" | "rotation" | "scale" | "orbit" | "intensity" | "color" | "reveal" | "shift" | "progress"
   | "ambient" | "cameraPosition" | "cameraTarget" | "cameraOrbit";
 
-export const TIMELINE_EASES = ["linear", "smooth", "in", "out", "hold"] as const;
+export const TIMELINE_EASES = ["linear", "smooth", "in", "out", "hold", "through"] as const;
 
 /** How a value goes from a key to the next one: at one speed, gently at both ends, gently at the start or at the
- *  end only; "hold" stays, then jumps at the next key; four numbers are CSS's `cubic-bezier`. */
+ *  end only; "hold" stays, then jumps at the next key; four numbers are CSS's `cubic-bezier`. "through" (API 13;
+ *  for [x, y, z] but a rotation): the keys that have it are on one curve, run without a stop at each. */
 export type TimelineEase = (typeof TIMELINE_EASES)[number] | [number, number, number, number];
 
 export interface TimelineKey {

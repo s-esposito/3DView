@@ -179,6 +179,7 @@ holds messages until then for you.
 | 10 | 2.13 | GNM bodies: item type `"body"`, [`setBody`](#setbody), `items[].body` |
 | 11 | 2.14 | [`setView`](#setview): `once`; [`syncScene`](#ide-host-messages), for a host that keeps the scene |
 | 12 | 2.15 | experimental: a [timeline](#the-scenes-timeline) for the scene ([`setTimeline`](#settimeline), [`timeline`](#timeline), [`renderTimeline`](#rendertimeline), `state.timeline`); strings of lights: item type `"lightString"`, [`addLightString`](#addlightstring), [`setLightString`](#setlightstring), `items[].lightString`; [configuration](#configuration): `ui.timeline`, `ui.simulation` |
+| 13 | 2.16 | the [timeline](#settimeline)'s ease `"through"` |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -886,6 +887,9 @@ A track has `keys`, a `pattern`, or both.
 - `ease` (default `"smooth"`): how it goes from this key to the next. `"linear"`: at one speed; `"smooth"`:
   gently at both ends; `"in"`: gently at the start; `"out"`: gently at the end; `"hold"`: it stays, and jumps at
   the next key; `[x1, y1, x2, y2]`: CSS's `cubic-bezier`.
+- `ease` `"through"` (API 13; for values `[x, y, z]` other than `rotation`): the way goes in one curve through the
+  keys that have it, without a stop or a corner at each, as a camera flight wants. It starts and ends at rest, unless
+  it covers a looping timeline from its start to its end and comes back to its first value: then it just goes on.
 - For a jump in the middle of a movement, give two keys the same `t`. `visible` always jumps.
 
 A **pattern** scales a number over and over: the keys' value, or without keys, the value the item has.

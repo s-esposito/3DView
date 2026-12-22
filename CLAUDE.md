@@ -378,6 +378,8 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                            order they apply. A new one is an entry here + its name in TimelineProperty
       player.ts            compileTimeline (checks, with errors that name the track and key) + TimelinePlayer: the
                            clock, and `show`, which lays the values over the scene and returns what takes them back
+      edit.ts              editing a timeline: pure functions from one SceneTimeline to the next (keys, tracks, length); a KeyRef
+                           is a key's place in tracks whose keys are `sorted`. The editor (ui/timelineEditor.ts) and its undo use these
     config.ts            the embedding configuration (messages.ts ViewerConfig: look, chrome,
                          interaction) — presets "full" (default) / "presentation", expand();
                          given as window.__viewerHost.config (read before the first render) or a
