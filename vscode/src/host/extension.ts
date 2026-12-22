@@ -1,9 +1,9 @@
 import * as vscode from "vscode";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { ASSET_EXTS, ASSET_KIND_EXTS, ASSET_KIND_LABELS, type AssetKind, type HostToWebview } from "@3dview/core";
+import { ASSET_EXTS, ASSET_KIND_EXTS, ASSET_KIND_LABELS, type AssetKind } from "@3dview/core";
 import { openInTab, registerEditors, setDefaultViewer } from "./editors";
-import { ViewerPanel, nextId, reveal, viewerTheme } from "./panel";
+import { ViewerPanel, nextId, reveal, viewerTheme, type Kept } from "./panel";
 import { addMessage, group, isEnvironmentFile, isSceneFile, labelOf, pathOf, type AddMessage, type OpenTarget } from "./scene";
 import { findModelDirs, findImagesDir } from "./colmapLoad";
 import { RecentsProvider } from "./recents";
@@ -27,7 +27,7 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.window.createTreeView("3dview.welcome", { treeDataProvider: recents, dragAndDropController: recents }),
     ...registerEditors(context, recents),
     vscode.window.registerWebviewPanelSerializer(ViewerPanel.viewType, {
-      async deserializeWebviewPanel(panel, state?: { scene: HostToWebview[] }) {
+      async deserializeWebviewPanel(panel, state?: Kept) {
         ViewerPanel.share(context, panel, state?.scene ?? []);
       },
     }),

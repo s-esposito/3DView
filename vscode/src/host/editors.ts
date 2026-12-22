@@ -13,6 +13,10 @@ import { assetMessage, parseScene } from "./scene";
 const BINARY_EDITOR = "3dview.binary";
 const FILE_EDITOR = "3dview.file";
 const BINARY_EXTS = ["glb", "splat", "spz", "ksplat"];
+/** What a click can open here: the asset extensions, and a scene by its whole name (not every .json). */
+const SCENE = "scene.json";
+const FORMATS = [...ASSET_EXTS, SCENE];
+const globOf = (format: string) => (format === SCENE ? SCENE : `*.${format}`);
 
 const editorOf = (ext: string) => (BINARY_EXTS.includes(ext) ? BINARY_EDITOR : FILE_EDITOR);
 const extOf = (uri: vscode.Uri) => path.extname(uri.path).slice(1).toLowerCase();
@@ -59,8 +63,8 @@ export function registerEditors(context: vscode.ExtensionContext, recents: Recen
 
 /** Which of our formats open in 3DView, given the user's `workbench.editorAssociations`. */
 export function defaultsIn(associations: Record<string, string>): string[] {
-  return ASSET_EXTS.filter((ext) => {
-    const editor = associations[`*.${ext}`];
+  return FORMATS.filter((ext) => {
+    const editor = associations[globOf(ext)];
     return editor === undefined ? BINARY_EXTS.includes(ext) : editor === editorOf(ext);
   });
 }
@@ -70,8 +74,8 @@ export function defaultsIn(associations: Record<string, string>): string[] {
 export function withDefaults(associations: Record<string, string>, chosen: readonly string[]): Record<string, string> {
   const out = { ...associations };
   const before = defaultsIn(associations);
-  for (const ext of ASSET_EXTS) {
-    const glob = `*.${ext}`;
+  for (const ext of FORMATS) {
+    const glob = globOf(ext);
     // Said even where it is so by default: another extension may claim the format too.
     if (chosen.includes(ext)) out[glob] = editorOf(ext);
     else if (BINARY_EXTS.includes(ext) && before.includes(ext)) out[glob] = "default";
@@ -84,7 +88,7 @@ const NAMES: Record<string, string> = {
   glb: "glTF mesh, binary", gltf: "glTF mesh; text otherwise", obj: "OBJ mesh; text otherwise",
   ply: "Mesh, point cloud or 3D Gaussian splats", splat: "3D Gaussian splats", spz: "3D Gaussian splats, compressed",
   ksplat: "3D Gaussian splats, compressed", npz: "NumPy archive: point tracks, GNM Head or Body, breakable object",
-  npy: "NumPy array: point tracks",
+  npy: "NumPy array: point tracks", [SCENE]: "Scene saved by 3DView; text otherwise",
 };
 
 /** The command: tick the formats a click opens in 3DView. */
@@ -93,10 +97,10 @@ export async function setDefaultViewer(): Promise<void> {
   const associations = config.inspect<Record<string, string>>("editorAssociations")?.globalValue ?? {};
   const now = defaultsIn(associations);
   const picked = await vscode.window.showQuickPick(
-    ASSET_EXTS.map((ext) => {
-      const other = associations[`*.${ext}`];
+    FORMATS.map((ext) => {
+      const other = associations[globOf(ext)];
       const taken = other && !now.includes(ext) && other !== "default" ? `now: ${other}` : undefined;
-      return { label: `.${ext}`, description: NAMES[ext], detail: taken, ext, picked: now.includes(ext) };
+      return { label: ext === SCENE ? ext : `.${ext}`, description: NAMES[ext], detail: taken, ext, picked: now.includes(ext) };
     }),
     { canPickMany: true, title: "Open these files in 3DView", placeHolder: "Ticked formats open in 3DView when clicked" }
   );

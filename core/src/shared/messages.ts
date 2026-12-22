@@ -910,7 +910,7 @@ export type WebviewToHost =
   // `HostBridge.savesFiles` is sent this; elsewhere the webview downloads it itself.
   | { type: "saveFile"; suggestedName: string; data: string }
   // Current scene lights, and the environment in use when it is a preset (a dropped file is gone
-  // with the panel), sent only when the bridge advertises `HostBridge.syncsLights` (VS Code) so
+  // with the panel), sent only when the bridge advertises `HostBridge.syncsLights` so
   // they survive a webview panel recreate. `split` (API 5): the messages that bring a split view back,
   // its configuration and the panes of each item not in all of them; absent without a split.
   // `primitives` (API 7): the messages that bring the primitives back.

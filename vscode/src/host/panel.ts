@@ -13,7 +13,7 @@ let idCounter = 0;
 export const nextId = (kind: string) => `${kind}-${++idCounter}`;
 
 /** What a tab keeps across a reload of the window (the webview's own state). */
-interface Kept {
+export interface Kept {
   scene: HostToWebview[];
 }
 
@@ -57,12 +57,12 @@ export class ViewerPanel {
   private readonly reads = new Map<string, number>();
 
   /** The shared viewer, brought up if there is none. */
-  static open(context: vscode.ExtensionContext, reveal = true): ViewerPanel {
-    const column = vscode.window.activeTextEditor?.viewColumn ?? vscode.window.tabGroups.activeTabGroup.viewColumn;
+  static open(context: vscode.ExtensionContext): ViewerPanel {
     if (ViewerPanel.shared) {
-      if (reveal) ViewerPanel.shared.panel.reveal();
+      ViewerPanel.shared.panel.reveal();
       return ViewerPanel.shared;
     }
+    const column = vscode.window.activeTextEditor?.viewColumn ?? vscode.window.tabGroups.activeTabGroup.viewColumn;
     const panel = vscode.window.createWebviewPanel(ViewerPanel.viewType, "3DView", column, { retainContextWhenHidden: true });
     return ViewerPanel.share(context, panel, []);
   }

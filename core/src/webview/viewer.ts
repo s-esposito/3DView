@@ -3077,7 +3077,7 @@ export class Viewer {
     return { center: this.scratchCenter, radius: Math.max(this.scratchLo.distanceTo(this.scratchHi) / 2, 1e-9) };
   }
 
-  /** Current scene lights in replayable form (for hosts with syncsLights, e.g. VS Code). */
+  /** Current scene lights in replayable form (for hosts with syncsLights). */
   savedLights(): SavedLight[] {
     return this.lightLayers().map((l) => ({
       id: l.id,
