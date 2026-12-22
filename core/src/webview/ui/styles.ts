@@ -26,6 +26,7 @@ body[data-viewer-theme="dim"]{--vscode-editor-background:#152433;--vscode-editor
 .viewer-rail-btn{display:grid;place-items:center;width:32px;height:32px;padding:0;border:none;border-radius:8px;background:transparent;color:var(--vscode-foreground,#ddd);opacity:.7;cursor:pointer;transition:background .15s ease,opacity .15s ease}
 .viewer-rail-btn:hover{opacity:1;background:var(--vscode-toolbar-hoverBackground,rgba(255,255,255,.13))}
 .viewer-rail-btn[aria-pressed="true"]{opacity:1;color:var(--vscode-focusBorder,#0e639c);background:color-mix(in srgb,var(--vscode-focusBorder,#0e639c) 18%,transparent)}
+.viewer-rail-line{height:1px;margin:2px 6px;background:var(--vscode-foreground,#ddd);opacity:.2}
 .viewer-rail-btn:focus-visible{outline:2px solid var(--vscode-focusBorder,#0e639c);outline-offset:1px}
 .viewer-panel{display:flex;flex-direction:column;max-height:100%;width:272px;--viewer-label-w:116px;font:12px var(--vscode-font-family,sans-serif);color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 80%,transparent);backdrop-filter:var(--viewer-blur);-webkit-backdrop-filter:var(--viewer-blur);border:1px solid color-mix(in srgb,var(--vscode-widget-border,#ffffff) 55%,transparent);border-radius:12px;box-shadow:var(--glass-shadow);user-select:none}
 .viewer-header{flex:none;display:flex;align-items:center;gap:8px;padding:9px 12px}

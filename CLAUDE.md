@@ -466,8 +466,9 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          the ONE panel it has open — Scene list + per-item timeline + the
                          Inspector of the selected item (what it is, Placement, Material, Physics),
                          Display, Physics, Capture — the footer with the theme, and
-                         the bars at the bottom, `#viewer-bars`: the scene's timeline (`ui.timeline`) over the
-                         simulation's playback bar; what else sits down there clears `--viewer-bars`), overlays.ts (InfoPopup, model
+                         the bars at the bottom, `#viewer-bars` (BARS: the scene's timeline, `ui.timeline`, over the
+                         simulation's playback bar, `ui.simulation`; each has a button on the rail, under the panels', that
+                         shows and hides it: true / "hidden" / false = not offered); what else sits down there clears `--viewer-bars`), overlays.ts (InfoPopup, model
                          chooser, temporal-grouping prompt)
   test/                  pure unit tests, run under `node --test`: colmap.test.ts
                          (parsers/poses/grouping), builders.test.ts (bounds + scene
@@ -618,6 +619,11 @@ WebGL2 backend sorts on a worker and fires `onInvalidate` when it lands — wire
 writing depth, so a camera's image plane (`buildImagePlane`) is drawn before them
 (`renderOrder` -1) and writes depth while it shows an image: splats behind it are hidden,
 splats in front blend over it.
+
+**The scene is a flat list, and may become a tree** (plan: TODO.md, "Scene graph"). In new code: take an
+item's placement in the scene from its `matrixWorld` under the root, not from `object.matrix`, unless its own frame
+is what is meant; do not assume `object.parent` is the root; and say "the frame the item is placed in" in the
+API for what `setTransform` takes.
 
 **Each layer carries its own placement.** `Viewer.setItemTransform` writes position /
 rotation onto the layer's root group, so sources that don't share a coordinate frame
@@ -864,6 +870,7 @@ routinely carries `dense/fused.ply` and friends.
   physics is on (its welds are calibrated to its size).
 - **The status message** (empty-scene hint, loading, errors) is styled by `.viewer-status` in `styles.ts`, as a
   panel; a host's page only places its `#status`. Hint and errors have a ✕; a closed hint does not come back.
+- **Every button says what it does on hover** (`title`; `button()` and the "+" menu's entries require it).
 - **One panel at a time, scrolling in its body and nowhere else.** Every host sets
   `html,body{overflow:hidden}`, so anything a panel pushes past the viewport is
   unreachable. The rail opens one panel (`ControlPanel.open`); the column runs from top

@@ -2,7 +2,7 @@
 // of it — the chrome (UiConfig) and what a person may do (InteractionConfig). The look (theme,
 // background, helpers, upright, splat mode) goes straight to the Viewer's own setters.
 import * as THREE from "three";
-import { MAX_PANES, type AppearanceParams, type PanelName, type ViewerConfig } from "../shared/messages";
+import { MAX_PANES, type AppearanceParams, type BarState, type PanelName, type ViewerConfig } from "../shared/messages";
 import type { Appearance } from "./sceneLayer";
 
 /** Every panel, in the rail's order. */
@@ -17,7 +17,8 @@ export interface UiConfig {
   help: boolean;
   keyboard: boolean;
   paneLabels: boolean;
-  timeline: boolean;
+  timeline: BarState;
+  simulation: BarState;
 }
 
 export interface InteractionConfig {
@@ -29,7 +30,7 @@ export interface InteractionConfig {
 /** Everything, as in VS Code: what a viewer with no configuration has. */
 export const FULL_UI: UiConfig = {
   panels: [...ALL_PANELS], footer: true, fps: true, themeSwitcher: true, help: true, keyboard: true,
-  paneLabels: true, timeline: true,
+  paneLabels: true, timeline: true, simulation: true,
 };
 export const FULL_INTERACTION: InteractionConfig = { select: true, edit: true, physics: true };
 

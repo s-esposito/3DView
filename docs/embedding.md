@@ -341,7 +341,8 @@ its range is brought to the nearest end of it.
 | `ui.help` | boolean | `true` | the "?" shortcuts overlay |
 | `ui.keyboard` | boolean | `true` | keyboard shortcuts; off, keys do nothing in the viewer |
 | `ui.paneLabels` | boolean | `true` | the number in each pane of a split view (API 3); where the `split` or `display` panel is offered, with a button that closes the pane (2.7) |
-| `ui.timeline` | boolean | `true` | the bar at the bottom of the view that plays and scrubs the scene's [timeline](#the-scenes-timeline), while it has one (API 12, experimental) |
+| `ui.timeline` | boolean \| `"hidden"` | `true` | the bar at the bottom of the view that plays and scrubs the scene's [timeline](#the-scenes-timeline), while it has one, with a button on the rail that shows and hides it. `"hidden"`: until that button is pressed; `false`: neither bar nor button (API 12, experimental) |
+| `ui.simulation` | boolean \| `"hidden"` | `true` | the simulation's playback bar, in the same way, while an item is in the [physics](#physics) and `interaction.physics` is on (API 12) |
 | `interaction.select` | boolean | `true` | a click selects an item (in the view or the Scene list) and opens its Inspector |
 | `interaction.edit` | boolean | `true` | the scene can be changed: gizmo, placement fields, rename, remove, "+" add menu, file drops |
 | `interaction.physics` | boolean | `true` | physics: the Physics panel, the playback bar, Shoot / Blast, an item's physics mode |
@@ -867,10 +868,10 @@ A track has `keys`, a `pattern`, or both.
 
 | `property` | Of | Value |
 |------------|----|-------|
-| `position` | any item but an environment | `[x, y, z]`, in the [scene's frame](#the-scenes-frame) |
+| `position` | any item but an environment | `[x, y, z]`, in the frame the item is placed in, as [`setTransform`](#settransform)'s: the [scene's](#the-scenes-frame) |
 | `rotation` | the same | `[x, y, z]`: Euler XYZ degrees; between keys, the short way round |
 | `scale` | the same, but lights | `[x, y, z]` |
-| `orbit` | the same | degrees about a vertical axis, from where the item is, clockwise seen from above; the track's `center` is a point on the axis (default: the scene's centre) |
+| `orbit` | the same | degrees about a vertical axis, from where the item is, clockwise seen from above; the track's `center` is a point on the axis, in the frame of `position` (default: the scene's centre) |
 | `visible` | the same | `true` or `false`; an item that is hidden (`setItemVisible`) stays hidden |
 | `intensity` | lights, strings of lights | a number, as in [`addLight`](#addlight) and [`addLightString`](#addlightstring) |
 | `color` | the same | a CSS colour |
@@ -900,7 +901,8 @@ A **pattern** scales a number over and over: the keys' value, or without keys, t
 Of two tracks with keys on the same property of an item, the later one counts; patterns multiply.
 
 A person plays, pauses and scrubs it in the bar at the bottom of the view (`configure`'s
-`ui.timeline`; the `presentation` preset hides it). The viewer has no editor for it yet.
+`ui.timeline`; the `presentation` preset has none), which its button on the rail shows and hides. The viewer has
+no editor for it yet.
 
 #### `timeline`
 

@@ -216,6 +216,10 @@ export interface SetTransformMsg {
   matrix: number[];
 }
 
+/** A bar at the bottom of the view: shown, "hidden" until the person presses its button on the rail, or
+ *  (false) not offered at all. */
+export type BarState = boolean | "hidden";
+
 /** The panels the icon rail can open. Where "split" (API 5) is not offered, "display" has its switch. */
 export type PanelName = "scene" | "display" | "split" | "physics" | "capture";
 
@@ -324,7 +328,9 @@ export interface ViewerConfig {
     /** The number in each pane of a split view. */
     paneLabels?: boolean;
     /** The bar that plays and scrubs the scene's timeline, while there is one (API 12). */
-    timeline?: boolean;
+    timeline?: BarState;
+    /** The simulation's playback bar, while an item is in the physics (API 12). */
+    simulation?: BarState;
   };
   /** What a person may do. */
   interaction?: {
@@ -852,7 +858,7 @@ export interface TimelineTrack {
   items?: string[];
   keys?: TimelineKey[];
   pattern?: TimelinePattern;
-  /** A point on the axis of an `orbit`, in the scene's frame (default: the scene's centre). */
+  /** A point on the axis of an `orbit`, in the frame the item is placed in (default: the scene's centre). */
   center?: [number, number, number];
 }
 
