@@ -50,6 +50,8 @@ export class GnmModel {
       }
       return array.data;
     };
+    const variant = arrays.get("variant")?.data;
+    if (Array.isArray(variant) && variant[0] === "body") throw new Error("GNM Body is not supported yet, only GNM Head");
     const frame = arrays.get("rotation_frame")?.data;
     if (Array.isArray(frame) && frame[0] !== "world_aligned") {
       throw new Error(`GNM model: rotation frame "${frame[0]}" is not supported (only "world_aligned")`);
