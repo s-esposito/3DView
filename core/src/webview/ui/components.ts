@@ -173,6 +173,7 @@ export function subsection(
   const heading = document.createElement("button");
   heading.type = "button";
   heading.className = "viewer-section-title viewer-subsection-title";
+  heading.title = `Fold or unfold ${title}`;
   heading.setAttribute("aria-expanded", String(open));
   const chevron = document.createElement("span");
   chevron.className = "viewer-chevron";
@@ -363,10 +364,12 @@ export function filePicker(accept: string, onFiles: (files: File[]) => void, mul
   return input;
 }
 
-export function button(label: string, onClick: () => void, quiet = false): HTMLButtonElement {
+/** `title`: what it does, on hover. */
+export function button(label: string, title: string, onClick: () => void, quiet = false): HTMLButtonElement {
   const el = document.createElement("button");
   el.className = quiet ? "viewer-btn quiet" : "viewer-btn";
   el.textContent = label;
+  el.title = title;
   el.addEventListener("click", onClick);
   return el;
 }
@@ -429,7 +432,7 @@ export function iconButton(
 export function menuButton(
   symbol: string,
   title: string,
-  entries: Array<{ label: string; onClick: () => void }>
+  entries: Array<{ label: string; title: string; onClick: () => void }>
 ): HTMLElement {
   const wrap = document.createElement("div");
   wrap.className = "viewer-menuwrap";
@@ -453,6 +456,7 @@ export function menuButton(
     const item = document.createElement("button");
     item.className = "viewer-menu-item";
     item.textContent = entry.label;
+    item.title = entry.title;
     item.addEventListener("click", (e) => {
       e.stopPropagation();
       close();
@@ -533,6 +537,7 @@ function withStepper(input: HTMLInputElement): HTMLElement {
     const arrow = document.createElement("button");
     arrow.type = "button";
     arrow.tabIndex = -1;
+    arrow.title = `${up ? "Raise" : "Lower"} ${input.title} (hold to repeat)`;
     arrow.innerHTML = `<svg viewBox="0 0 10 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="${up ? "M2 4.5l3-3 3 3" : "M2 1.5l3 3 3-3"}"/></svg>`;
     let timer = 0;
     const step = (wait: number): void => {

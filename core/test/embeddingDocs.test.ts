@@ -91,6 +91,7 @@ test("the parameters of an item match the table of the message that takes them",
     ["MaterialParams", "setMaterial", []],
     ["AppearanceParams", "setAppearance", []],
     ["PhysicsParams", "setPhysics", []],
+    ["LightStringParams", "addLightString", []],
   ];
   for (const [params, message, own] of tables) {
     const documented = tableKeys(section(DOC, `#### \`${message}\``)).filter((k) => !own.includes(k));
@@ -98,6 +99,17 @@ test("the parameters of an item match the table of the message that takes them",
     assert.ok(fields.length > 0, `${params} fields read`);
     assert.deepEqual(documented.sort(), fields.sort(), message);
   }
+});
+
+test("every property, ease and pattern field of a timeline is documented", () => {
+  const doc = section(DOC, "#### `setTimeline`");
+  for (const type of ["TimelineProperty", "TIMELINE_EASES"]) {
+    const names = all(new RegExp(`export (?:type|const) ${type} =[^;]*;`).exec(MESSAGES)![0], /"(\w+)"/g);
+    assert.ok(names.length >= 5, `${type} read`);
+    assert.deepEqual(missing(names, (n) => doc.includes(`\`${n}\``) || doc.includes(`\`"${n}"\``)), [], type);
+  }
+  const pattern = all(block(MESSAGES, "export interface TimelinePattern {"), /^ {2}(\w+)\??:/gm);
+  assert.deepEqual(missing(pattern, (f) => tableKeys(doc).includes(f)), []);
 });
 
 test("every message's own fields are mentioned in its Messages section", () => {

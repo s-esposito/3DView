@@ -26,6 +26,7 @@ body[data-viewer-theme="dim"]{--vscode-editor-background:#152433;--vscode-editor
 .viewer-rail-btn{display:grid;place-items:center;width:32px;height:32px;padding:0;border:none;border-radius:8px;background:transparent;color:var(--vscode-foreground,#ddd);opacity:.7;cursor:pointer;transition:background .15s ease,opacity .15s ease}
 .viewer-rail-btn:hover{opacity:1;background:var(--vscode-toolbar-hoverBackground,rgba(255,255,255,.13))}
 .viewer-rail-btn[aria-pressed="true"]{opacity:1;color:var(--vscode-focusBorder,#0e639c);background:color-mix(in srgb,var(--vscode-focusBorder,#0e639c) 18%,transparent)}
+.viewer-rail-line{height:1px;margin:2px 6px;background:var(--vscode-foreground,#ddd);opacity:.2}
 .viewer-rail-btn:focus-visible{outline:2px solid var(--vscode-focusBorder,#0e639c);outline-offset:1px}
 .viewer-panel{display:flex;flex-direction:column;max-height:100%;width:272px;--viewer-label-w:116px;font:12px var(--vscode-font-family,sans-serif);color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 80%,transparent);backdrop-filter:var(--viewer-blur);-webkit-backdrop-filter:var(--viewer-blur);border:1px solid color-mix(in srgb,var(--vscode-widget-border,#ffffff) 55%,transparent);border-radius:12px;box-shadow:var(--glass-shadow);user-select:none}
 .viewer-header{flex:none;display:flex;align-items:center;gap:8px;padding:9px 12px}
@@ -110,7 +111,7 @@ body[data-viewer-theme="dim"]{--vscode-editor-background:#152433;--vscode-editor
 .viewer-panes .viewer-iconbtn:hover,.viewer-panes .viewer-iconbtn:focus-visible{opacity:1}
 /* Above the playback bar, which would cover the number of a pane in the middle. */
 @media (max-width:1000px){body:has(.viewer-foot) .viewer-panes span{bottom:46px}} /* nor the footer */
-body:has(.viewer-transport) .viewer-panes span{bottom:calc(58px + env(safe-area-inset-bottom,0px))}
+body:has(.viewer-transport) .viewer-panes span{bottom:calc(var(--viewer-bars) + 6px + env(safe-area-inset-bottom,0px))}
 .viewer-scene-empty{color:var(--vscode-descriptionForeground,#999);font-style:italic;margin-top:6px}
 /* In the corner, straight on the view: a halo in the theme's background keeps it readable on any scene. */
 .viewer-foot{flex:none;align-self:flex-end;margin-top:auto;display:flex;align-items:center;gap:6px;color:var(--vscode-foreground,#ddd);filter:drop-shadow(0 0 .8px var(--vscode-editor-background,#1e1e1e)) drop-shadow(0 0 .8px var(--vscode-editor-background,#1e1e1e)) drop-shadow(0 0 .8px var(--vscode-editor-background,#1e1e1e))}
@@ -124,9 +125,14 @@ body:has(.viewer-transport) .viewer-panes span{bottom:calc(58px + env(safe-area-
 .viewer-foot .viewer-seg-thumb{top:2px;bottom:2px;left:2px;width:calc((100% - 4px)/3)}
 .viewer-foot .viewer-seg-opt{height:20px}
 .viewer-foot .viewer-seg-opt svg{width:13px;height:13px}
-/* The simulation's playback bar, bottom centre. */
-.viewer-transport{position:fixed;left:50%;bottom:calc(12px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:10;display:flex;align-items:center;gap:6px;max-width:calc(100vw - 24px);box-sizing:border-box;padding:5px 6px 5px 8px;font:12px var(--vscode-font-family,sans-serif);color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 80%,transparent);backdrop-filter:var(--viewer-blur);-webkit-backdrop-filter:var(--viewer-blur);border:1px solid color-mix(in srgb,var(--vscode-widget-border,#ffffff) 55%,transparent);border-radius:99em;box-shadow:var(--glass-shadow);user-select:none;touch-action:manipulation}
+/* Bottom centre: the scene's timeline, and under it the simulation's playback bar. What else is down there goes
+   above them, by --viewer-bars. */
+.viewer-bars{position:fixed;left:50%;bottom:calc(12px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:10;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none}
+body:has(.viewer-transport){--viewer-bars:52px}
+body:has(.viewer-transport+.viewer-transport){--viewer-bars:100px}
+.viewer-transport{pointer-events:auto;display:flex;align-items:center;gap:6px;max-width:calc(100vw - 24px);box-sizing:border-box;padding:5px 6px 5px 8px;font:12px var(--vscode-font-family,sans-serif);color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 80%,transparent);backdrop-filter:var(--viewer-blur);-webkit-backdrop-filter:var(--viewer-blur);border:1px solid color-mix(in srgb,var(--vscode-widget-border,#ffffff) 55%,transparent);border-radius:99em;box-shadow:var(--glass-shadow);user-select:none;touch-action:manipulation}
 .viewer-transport .viewer-iconbtn{width:28px;height:28px;justify-content:center}
+.viewer-transport .viewer-iconbtn svg{width:15px;height:15px}
 .viewer-transport .viewer-iconbtn:disabled{opacity:.4;cursor:default}
 .viewer-transport-lines{flex:0 1 auto;min-width:0;width:16em;padding:0 4px;display:flex;flex-direction:column;line-height:1.3}
 .viewer-transport-line,.viewer-transport-hint{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -150,8 +156,18 @@ body:has(.viewer-transport) .viewer-panes span{bottom:calc(58px + env(safe-area-
 .viewer-xform{display:flex;flex-direction:column;gap:4px;padding:6px 6px 7px;border-radius:7px;background:color-mix(in srgb,var(--vscode-input-background,rgba(255,255,255,.14)) 45%,transparent);box-shadow:var(--glass-shadow-sm)}
 .viewer-scene-item .kind.temporal{opacity:.7;letter-spacing:0}
 .viewer-timeline{display:flex;align-items:center;gap:6px;margin:2px 0 6px 22px}
-.viewer-timeline input[type=range]{flex:1;min-width:0}
-.viewer-timeline-at{color:var(--vscode-descriptionForeground,#999);font-size:10px;font-variant-numeric:tabular-nums}
+.viewer-timeline.viewer-transport{width:min(520px,calc(100vw - 24px));margin:0;gap:10px;padding-right:16px}
+.viewer-timeline.viewer-transport .viewer-timeline-at{font-size:11px}
+/* A scrubber: a slim track, filled as far as it is (--at), with the switches' knob. */
+.viewer-timeline input[type=range]{--thumb:12px;--fill:calc(var(--at,0)*(100% - var(--thumb)) + var(--thumb)/2);flex:1;min-width:0;height:20px;margin:0;appearance:none;-webkit-appearance:none;background:none;border-radius:99em;cursor:pointer}
+.viewer-timeline input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:99em;background:linear-gradient(90deg,var(--vscode-focusBorder,#0e639c) var(--fill),color-mix(in srgb,var(--vscode-foreground,#ddd) 18%,transparent) var(--fill))}
+.viewer-timeline input[type=range]::-moz-range-track{height:4px;border-radius:99em;background:linear-gradient(90deg,var(--vscode-focusBorder,#0e639c) var(--fill),color-mix(in srgb,var(--vscode-foreground,#ddd) 18%,transparent) var(--fill))}
+.viewer-timeline input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:var(--thumb);height:var(--thumb);margin-top:-4px;border:none;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.45);transition:scale .12s ease}
+.viewer-timeline input[type=range]::-moz-range-thumb{width:var(--thumb);height:var(--thumb);border:none;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.45);transition:scale .12s ease}
+.viewer-timeline input[type=range]:hover::-webkit-slider-thumb,.viewer-timeline input[type=range]:active::-webkit-slider-thumb{scale:1.25}
+.viewer-timeline input[type=range]:hover::-moz-range-thumb,.viewer-timeline input[type=range]:active::-moz-range-thumb{scale:1.25}
+.viewer-timeline input[type=range]:focus-visible{outline:2px solid var(--vscode-focusBorder,#0e639c);outline-offset:1px}
+.viewer-timeline-at{flex:none;text-align:right;white-space:nowrap;color:var(--vscode-descriptionForeground,#999);font-size:10px;font-variant-numeric:tabular-nums}
 .viewer-xform-row{display:grid;grid-template-columns:64px repeat(3,1fr);align-items:center;gap:4px}
 .viewer-xform-label{color:var(--vscode-descriptionForeground,#999);font-size:10px;text-transform:uppercase;letter-spacing:.4px}
 .viewer-xform-field{position:relative;display:block;min-width:0}
@@ -253,6 +269,7 @@ body:has(.viewer-transport) .viewer-panes span{bottom:calc(58px + env(safe-area-
 @keyframes viewer-squish{0%{scale:1 1}45%{scale:1.32 1}100%{scale:1 1}}
 @keyframes viewer-seg-squish{0%{scale:1 1}45%{scale:1.12 1}100%{scale:1 1}}
 #status{z-index:20}
+body:has(.viewer-transport) #status{translate:0 calc(-1*var(--viewer-bars))}
 /* The host places #status; what it looks like is the message's own, as a panel's. */
 #status:has(.viewer-status){padding:0;background:transparent;border:none;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
 .viewer-status{display:inline-flex;flex-direction:column;align-items:stretch;gap:7px;max-width:min(480px,calc(100vw - 48px));box-sizing:border-box;padding:9px 14px;font:12px/1.45 var(--vscode-font-family,sans-serif);color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 80%,transparent);backdrop-filter:var(--viewer-blur);-webkit-backdrop-filter:var(--viewer-blur);border:1px solid color-mix(in srgb,var(--vscode-widget-border,#ffffff) 55%,transparent);border-radius:12px;box-shadow:var(--glass-shadow)}
@@ -274,7 +291,7 @@ body:has(.viewer-transport) .viewer-panes span{bottom:calc(58px + env(safe-area-
 .viewer-pie-item{position:absolute;transform:translate(-50%,-50%);display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:99em;cursor:pointer;white-space:nowrap;font:12px var(--vscode-font-family,sans-serif);color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 86%,transparent);backdrop-filter:var(--viewer-blur);-webkit-backdrop-filter:var(--viewer-blur);border:1px solid color-mix(in srgb,var(--vscode-widget-border,#fff) 45%,transparent);box-shadow:var(--glass-shadow-sm);transition:background .1s ease,border-color .1s ease,transform .1s ease}
 .viewer-pie-item:hover{background:color-mix(in srgb,var(--vscode-focusBorder,#03d5ff) 24%,var(--vscode-editorWidget-background,#1e1e1e));border-color:var(--vscode-focusBorder,#03d5ff);transform:translate(-50%,-50%) scale(1.05)}
 .viewer-pie-key{font-size:10px;opacity:.6;font-variant-numeric:tabular-nums}
-.viewer-walk-hud{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:25;padding:7px 14px;border-radius:99em;pointer-events:none;white-space:nowrap;max-width:calc(100vw - 24px);overflow:hidden;text-overflow:ellipsis;font:12px var(--vscode-font-family,sans-serif);color:var(--vscode-foreground,#e6e6e6);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 84%,transparent);backdrop-filter:var(--viewer-blur);-webkit-backdrop-filter:var(--viewer-blur);border:1px solid color-mix(in srgb,var(--vscode-focusBorder,#03d5ff) 55%,transparent);box-shadow:var(--glass-shadow-sm)}
+.viewer-walk-hud{position:fixed;left:50%;bottom:calc(16px + var(--viewer-bars,0px) + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:25;padding:7px 14px;border-radius:99em;pointer-events:none;white-space:nowrap;max-width:calc(100vw - 24px);overflow:hidden;text-overflow:ellipsis;font:12px var(--vscode-font-family,sans-serif);color:var(--vscode-foreground,#e6e6e6);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 84%,transparent);backdrop-filter:var(--viewer-blur);-webkit-backdrop-filter:var(--viewer-blur);border:1px solid color-mix(in srgb,var(--vscode-focusBorder,#03d5ff) 55%,transparent);box-shadow:var(--glass-shadow-sm)}
 .viewer-drop.active{display:flex}
 .viewer-drop-inner{padding:28px 40px;border-radius:14px;border:2px dashed color-mix(in srgb,var(--vscode-focusBorder,#0e639c) 80%,transparent);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 78%,transparent);color:var(--vscode-foreground,#ddd);font:600 14px var(--vscode-font-family,sans-serif);text-align:center;box-shadow:0 10px 40px rgba(0,0,0,0.45)}
 @keyframes viewer-fade{from{opacity:0}to{opacity:1}}
@@ -295,7 +312,7 @@ body:has(.viewer-transport) .viewer-panes span{bottom:calc(58px + env(safe-area-
    web app, viewport-fit=cover); env() is 0 everywhere else, so desktop is unchanged. */
 .viewer-ui{top:calc(12px + env(safe-area-inset-top,0px));right:calc(12px + env(safe-area-inset-right,0px));bottom:calc(12px + env(safe-area-inset-bottom,0px))}
 /* While the playback bar is up, the column ends above it (on a narrow window they would meet). */
-@media (max-width:1160px){body:has(#viewer-transport) .viewer-ui{bottom:calc(64px + env(safe-area-inset-bottom,0px))}} /* wider, the bar is beside the column */
+@media (max-width:1240px){body:has(.viewer-transport) :is(.viewer-ui,.viewer-popup){bottom:calc(var(--viewer-bars) + 12px + env(safe-area-inset-bottom,0px))}} /* wider, the bars are beside the column */
 .viewer-popup{left:calc(12px + env(safe-area-inset-left,0px));bottom:calc(12px + env(safe-area-inset-bottom,0px))}
 .viewer-status-cancel{pointer-events:auto;flex:none;padding:5px 12px;cursor:pointer;color:inherit;background:color-mix(in srgb,currentColor 14%,transparent);border:1px solid color-mix(in srgb,currentColor 20%,transparent);border-radius:99em;font:inherit}
 /* Touch browsers keep :hover on the last element tapped, which would leave a header
@@ -306,6 +323,10 @@ body:has(.viewer-transport) .viewer-panes span{bottom:calc(58px + env(safe-area-
    in the text fields so iOS doesn't zoom the page when one is focused. */
 @media (pointer:coarse){
 .viewer-rail-btn{width:38px;height:38px}
+body:has(.viewer-transport){--viewer-bars:60px}
+body:has(.viewer-transport+.viewer-transport){--viewer-bars:116px}
+.viewer-timeline input[type=range]{--thumb:18px;height:36px}
+.viewer-timeline input[type=range]::-webkit-slider-thumb{margin-top:-7px}
 .viewer-transport .viewer-iconbtn{width:36px;height:36px}
 .viewer-iconbtn{min-width:32px;min-height:32px}
 .viewer-menu-item{padding:12px 14px}

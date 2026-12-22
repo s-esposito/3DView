@@ -453,6 +453,20 @@ function buildScenes(baseUrl) {
         { type: "setTransform", id: "splat-1", matrix: [0.5,0,0,0.6, 0,0.5,0,0.35, 0,0,0.5,0.1, 0,0,0,1] },
       ],
     },
+    // A string of lights on a cone, half lit, a pattern of the timeline running along its bulbs.
+    "light-string": {
+      waitIds: ["tree", "lights"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG, show: { ...BASE_CONFIG.show, studio: false }, ambient: 0.2 },
+        { type: "setView", position: [0, -0.5, -2], target: [0, 0, 0] },
+        { type: "addPrimitive", id: "tree", shape: "cone", color: "#1d5c34" },
+        { type: "setTransform", id: "tree", matrix: [0.9,0,0,0, 0,1,0,0, 0,0,0.9,0, 0,0,0,1] },
+        { type: "addLightString", id: "lights", count: 90, colors: ["#ff3b30", "#ffb02e", "#2f7bff"], reveal: 0.6 },
+        { type: "setTransform", id: "lights", matrix: [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1] },
+        { type: "setTimeline", timeline: { duration: 4, tracks: [{ property: "intensity", items: ["lights"], pattern: { kind: "pulse", spread: 3, depth: 0.9 } }] } },
+        { type: "timeline", time: 1.3 },
+      ],
+    },
     // A spot light's soft shadows: the same balls and floor, under a spot aimed down at them.
     "spot-shadows": {
       waitIds: ["floor-1", "mat-1", "splat-1", "spot-1"],
@@ -720,10 +734,11 @@ window.runScene = (embedSrc, messages, waitIds, ready) => new Promise((resolve, 
   let stage = "init";
   let reqId = 0;
   let lastData = null;
+  let blanks = 0;
   let pollTimer = null;
   const timer = setTimeout(() => {
     cleanup();
-    reject(new Error("timeout in stage " + stage + " (pending: " + [...pending].join(",") + ")"));
+    reject(new Error("timeout in stage " + stage + " (pending: " + [...pending].join(",") + "; " + reqId + " captures asked for, " + blanks + " blank) " + errors.join("; ")));
   }, 30000);
 
   function cleanup() {
@@ -797,6 +812,7 @@ window.runScene = (embedSrc, messages, waitIds, ready) => new Promise((resolve, 
           resolve({ dataUrl: m.data, errors });
           return;
         }
+        if (blank) blanks += 1;
         lastData = blank ? null : m.data;
         pollTimer = setTimeout(askCapture, 250);
       });
@@ -1040,7 +1056,7 @@ const api3 = async (base, gpu, at) => {
   };
   const lookOf = (state) => Object.fromEntries(Object.keys(want).map((k) => [k, state.config[k]]));
   const viewer = await ThreeDView.mount(box, { src, config: look });
-  expect("apiVersion", viewer.apiVersion, 11);
+  expect("apiVersion", viewer.apiVersion, 12);
   expect("config at startup", lookOf(await viewer.getState()), want);
 
   at("load");
@@ -1257,6 +1273,142 @@ const api3 = async (base, gpu, at) => {
   expect("frame and playback held while it loaded", [anim2.frame >= 12, anim2.playing], [true, true]);
   expect("an animated mesh can take part in the physics", anim2.physics?.modes, ["off", "static", "dynamic"]);
   viewer.removeItem("anim2");
+
+  // The scene's timeline (API 12): it changes what is drawn, never the items.
+  at("timeline");
+  const film = await ThreeDView.mount(document.body.appendChild(document.createElement("div")), { src, config: { show: { shaded: true, grid: false, axes: false } } });
+  const filmed = loaded(film, ["cube", "lamp"]);
+  film.addPrimitive("cube", "box");
+  film.addLight("lamp", { position: [0, -2, -2], intensity: 3 });
+  await filmed;
+  const still = await film.capture();
+  const base0 = await film.getState();
+  const tale = { duration: 8, tracks: [
+    { property: "position", items: ["cube", "not-there"], keys: [{ t: 0, value: [0, 0, 0] }, { t: 4, value: [1, 0, 0] }, { t: 8, value: [0, 0, 0] }] },
+    { property: "color", items: ["lamp"], keys: [{ t: 0, value: "red", ease: "hold" }, { t: 5, value: "blue" }] },
+    { property: "visible", items: ["lamp"], keys: [{ t: 0, value: true }, { t: 7, value: false }] },
+    { property: "cameraOrbit", keys: [{ t: 0, value: 0, ease: "linear" }, { t: 8, value: 360 }] },
+  ] };
+  film.setTimeline(tale);
+  const shot = async (time) => (film.timeline(undefined, time), film.capture());
+  const scrubber = () => film.iframe.contentDocument.querySelector("#viewer-bars .viewer-timeline input");
+  film.timeline(undefined, 2);
+  await film.getState();
+  expect("its bar, below the view, where it is", scrubber()?.value, "2");
+  film.configure({ ui: { timeline: false } });
+  await film.getState();
+  expect("no bar when the page wants none", scrubber(), null);
+  const press = async (bar) => (film.iframe.contentDocument.querySelector('[aria-label="' + bar + ' bar"]')?.click(), (await film.getState()).config.ui);
+  expect("nor a button", film.iframe.contentDocument.querySelector('[aria-label="Timeline bar"]'), null);
+  film.configure({ ui: { timeline: "hidden" } });
+  await film.getState();
+  expect("hidden: its button alone", scrubber(), null);
+  expect("which shows it", [(await press("Timeline")).timeline, scrubber()?.value], [true, "2"]);
+  expect("and hides it", [(await press("Timeline")).timeline, scrubber()], ["hidden", null]);
+  film.configure({ ui: { timeline: true } });
+  const simulation = () => film.iframe.contentDocument.querySelector('#viewer-bars [aria-label="Simulation"]');
+  film.setPhysicsMode("cube", "static");
+  film.physics(undefined, { clickMode: "shoot" });
+  await film.getState();
+  expect("the simulation's bar too", [!!simulation(), film.iframe.contentDocument.querySelector("canvas").style.cursor], [true, "crosshair"]);
+  expect("hidden, a click selects again", [(await press("Simulation")).simulation, simulation(), film.iframe.contentDocument.querySelector("canvas").style.cursor], ["hidden", null, ""]);
+  film.setPhysicsMode("cube", "off");
+  const three = await shot(3), five = await shot(5), dark = await shot(7.5);
+  expect("the same picture at the same time", await shot(3) === three, true);
+  expect("another at another", new Set([still, three, five, dark]).size, 4);
+  const base1 = await film.getState();
+  expect("where it is", [base1.timeline.time, base1.timeline.playing, base1.timeline.tracks.length], [3, false, 4]);
+  expect("the items and the view as they were", [base1.items, base1.camera], [base0.items, base0.camera]);
+  expect("saved", (await film.exportManifest()).sources.slice(-2), [{ type: "setTimeline", timeline: tale }, { type: "timeline", time: 3 }]);
+  film.setTimeline({ duration: 1, tracks: [{ property: "nothing" }] });
+  expect("a wrong one changes nothing", (await film.getState()).timeline.tracks.length, 4);
+  film.timeline("play");
+  await new Promise((r) => setTimeout(r, 500));
+  film.timeline("pause");
+  const went = (await film.getState()).timeline;
+  expect("played", [went.time > 3, went.playing], [true, false]);
+  // The pointer acts on what is on screen: the cube out at x = 1, seen from behind (so on the left).
+  film.setView([0, 0, -4], [0, 0, 0], true);
+  film.setTimeline({ duration: 1, tracks: [
+    { property: "position", items: ["cube"], keys: [{ t: 0, value: [1, 0, 0] }] },
+    { property: "cameraOrbit", keys: [{ t: 0, value: 180 }] },
+  ] });
+  await film.capture();
+  await new Promise((r) => setTimeout(r, 100)); // the view's own loop has had its turn
+  const filmCanvas = film.iframe.contentDocument.querySelector("canvas"), { width: cw, height: ch } = filmCanvas.getBoundingClientRect();
+  const aside = ch / 2 / (4 * Math.tan((base0.camera.fov * Math.PI) / 360));
+  const clickAt = async (x) => {
+    film.selectItem(null);
+    await film.getState(); // that message arrived
+    for (const type of ["pointerdown", "pointerup"]) {
+      filmCanvas.dispatchEvent(new film.iframe.contentWindow.PointerEvent(type, { clientX: x, clientY: ch / 2, button: 0, pointerId: 1, bubbles: true }));
+    }
+    return (await film.getState()).selected;
+  };
+  expect("a click where the cube is drawn, and where it would be without", [await clickAt(cw / 2 - aside), await clickAt(cw / 2 + aside)], ["cube", null]);
+  film.selectItem(null);
+  film.setView(base0.camera.position, base0.camera.target, true);
+  // A string of lights: a pattern runs along its bulbs; what it was set to stays, and is saved.
+  film.setTimeline(null);
+  film.addLightString("string", { count: 40, colors: ["red", "blue"], points: [[-1, -1, -1], [1, -1, -1]], wire: null, reveal: 0.5 });
+  film.setLightString("string", { reveal: 1, intensity: 2, size: 0.05 });
+  const strung = { points: [[-1, -1, -1], [1, -1, -1]], count: 40, size: 0.05, colors: ["#ff0000", "#0000ff"], intensity: 2, wire: null };
+  const stringNow = async () => (({ type, lightString }) => [type, lightString])((await film.getState()).items.find((i) => i.id === "string"));
+  expect("a string of lights", await stringNow(), ["lightString", strung]);
+  const evenly = await film.capture();
+  film.setTimeline({ duration: 4, tracks: [{ property: "intensity", items: ["string"], pattern: { kind: "blink", period: 4, spread: 1 } }] });
+  const chased = await shot(1), further = await shot(2);
+  expect("a chase along it", new Set([evenly, chased, further]).size, 3);
+  expect("as it was set", await stringNow(), ["lightString", strung]);
+  expect("saved", (await film.exportManifest()).sources.filter((m) => m.type === "addLightString").map(({ label, ...m }) => m), [{ type: "addLightString", id: "string", ...strung }]);
+  film.removeItem("string");
+
+  // An item's own animation: the timeline has it, not its own playback.
+  await film.add({ url: base + "/fixtures/animated.gltf", id: "anim" });
+  film.setPlaying("anim", true);
+  film.setTimeline({ duration: 4, tracks: [{ property: "progress", items: ["anim"], keys: [{ t: 0, value: 0, ease: "linear" }, { t: 4, value: 1 }] }] });
+  const animAt = async (time) => (await shot(time), (await film.getState()).items.find((i) => i.id === "anim"));
+  const half = await animAt(2), whole = await animAt(4);
+  await new Promise((r) => setTimeout(r, 300));
+  expect("halfway, at its end, and staying there", [half.frame, whole.frame, (await animAt(4)).frame], [Math.round((whole.frameCount - 1) / 2), whole.frameCount - 1, whole.frameCount - 1]);
+  film.removeItem("anim");
+  film.setTimeline({ duration: 0.5, tracks: [{ property: "cameraOrbit", keys: [{ t: 0, value: 0 }, { t: 0.5, value: 90 }] }] });
+  film.timeline(undefined, 0.2);
+  const steps = [];
+  const filmClip = await film.renderTimeline({ width: 90, height: 161, fps: 10 }, (frame, frames) => steps.push([frame, frames]));
+  expect("a video of the timeline: every frame but the last one again", steps, [[1, 5], [2, 5], [3, 5], [4, 5], [5, 5]]);
+  const watched = document.createElement("video");
+  await new Promise((r, no) => { watched.onloadedmetadata = r; watched.onerror = () => no(new Error("the video does not open")); watched.src = filmClip.data; });
+  expect("its size and length", [watched.videoWidth, watched.videoHeight % 2, Math.round(watched.duration * 10)], [90, 0, 5]);
+  watched.currentTime = 0.25;
+  await new Promise((r) => (watched.onseeked = r));
+  const sheet = Object.assign(document.createElement("canvas"), { width: 90, height: 162 }).getContext("2d");
+  sheet.drawImage(watched, 0, 0);
+  const lit = sheet.getImageData(0, 0, 90, 162).data;
+  expect("something in it", new Set(lit.filter((_, i) => i % 4 === 0)).size > 20, true);
+  expect("back where it was", (await film.getState()).timeline.time, 0.2);
+  film.setTimeline(null);
+  await fails("a video without a timeline", film.renderTimeline(), "no timeline");
+  expect("the still picture back", [await film.capture() === still, (await film.getState()).timeline], [true, null]);
+  film.destroy();
+
+  // A string of lights sent right after the content it goes with: the view still fits the content, and one
+  // without a path waits to be placed under it, whatever is changed about it meanwhile.
+  const fitted = async (add) => {
+    const v = await ThreeDView.mount(document.body.appendChild(document.createElement("div")), { src });
+    const there = loaded(v, ["mesh"]);
+    v.send({ type: "addAsset", id: "mesh", asset: { uri: base + "/fixtures/animated.gltf", name: "animated.gltf" } });
+    add(v);
+    await there;
+    const { camera, items } = await v.getState();
+    v.destroy();
+    return { camera, string: items.find((i) => i.id === "string")?.matrix };
+  };
+  const alone = await fitted(() => {});
+  const along = await fitted((v) => v.addLightString("string", { points: [[-0.1, 0, 0], [0.1, 0, 0]] }));
+  expect("fitted to the content", along.camera, alone.camera);
+  const [asIs, edited] = [await fitted((v) => v.addLightString("string")), await fitted((v) => (v.addLightString("string"), v.setLightString("string", { count: 30 })))];
+  expect("placed under it", [edited.string, asIs.string[0] !== 1], [asIs.string, true]);
 
   // A split view: an item may start in some panes; an environment there leaves the others theirs.
   at("split");

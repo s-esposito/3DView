@@ -14,6 +14,12 @@ const BUCKET = "https://storage.googleapis.com/3dview-examples-public";
 
 export const DEMO_EXAMPLES: readonly DemoExample[] = [
   {
+    id: "christmas",
+    title: "Christmas Tree",
+    tag: "Timeline · 700 lights · Snowfall · 14 MB",
+    manifest: `${BUCKET}/christmas/scene.json`,
+  },
+  {
     id: "bust",
     title: "Marble Bust",
     tag: "Material 3DGS · Slices · Shapes · Soft shadows · 20 MB",
@@ -34,8 +40,8 @@ export const DEMO_EXAMPLES: readonly DemoExample[] = [
   {
     id: "basketball",
     title: "4D Basketball",
-    tag: "Dynamic 4DGS · Point & spot shadows · 25 MB",
-    manifest: `${BUCKET}/basketball/scene.json`,
+    tag: "4DGS on a timeline · Moving lights · 25 MB",
+    manifest: `${BUCKET}/basketball/scene-timeline.json`,
   },
   {
     id: "helmet",
@@ -46,8 +52,8 @@ export const DEMO_EXAMPLES: readonly DemoExample[] = [
   {
     id: "body",
     title: "Living Bronze (GNM Body)",
-    tag: "Parametric body · Animated · Metal · 79 MB",
-    manifest: `${BUCKET}/body/scene.json`,
+    tag: "Parametric body · Timeline · Metal · 79 MB",
+    manifest: `${BUCKET}/body/scene-timeline.json`,
   },
 ];
 
@@ -250,6 +256,7 @@ export function createExamplesController(send: (msg: HostToWebview) => void): Ex
     for (const id of [...activeIds]) {
       send({ type: "removeItem", id });
     }
+    send({ type: "setTimeline", timeline: null });
     activeIds.clear();
   }
 
@@ -275,6 +282,7 @@ export function createExamplesController(send: (msg: HostToWebview) => void): Ex
           m.type === "addGroup" ||
           m.type === "addLight" ||
           m.type === "addPrimitive" ||
+          m.type === "addLightString" ||
           m.type === "addEnvironment"
         ) {
           activeIds.add(m.id);

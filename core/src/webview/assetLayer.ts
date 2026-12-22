@@ -64,6 +64,7 @@ import { PhysicsRun } from "./physics/run";
 import type { CollisionGeometry } from "./physics/rigidObject";
 import { PointCloud } from "./builders";
 import { DEFAULT_ASSET_OPTIONS } from "./sceneLayer";
+import type { LightString, LightStringSettings } from "./lightString";
 import type { Primitive } from "./primitives";
 import { FILE_SURFACE, applySurface, mergeSurface, readFileMaterial, shownSurface, type FileMaterial, type ShownSurface, type Surface } from "./surface";
 import type { AssetOptions, FrameSource } from "./sceneLayer";
@@ -106,6 +107,8 @@ export class AssetLayer implements FrameSource {
   private physicsRun?: PhysicsRun;
   /** A primitive's mesh and material (primitives.ts). */
   private shape?: Primitive;
+  /** A string of lights (lightString.ts). */
+  private bulbs?: LightString;
   /** The asset options this layer's content was last built/updated for. */
   private opts: AssetOptions = DEFAULT_ASSET_OPTIONS;
   // Mirrors of the scene-wide shading state, so a rebuilt splat object comes back
@@ -168,6 +171,7 @@ export class AssetLayer implements FrameSource {
       pair.mesh.material = on ? pair.lit : pair.unlit;
     }
     this.shape?.show(on, this.wireframe);
+    this.bulbs?.show(on);
   }
 
   /** True once loaded, if this asset is a 3DGS cloud (so the render mode applies). */
@@ -244,9 +248,10 @@ export class AssetLayer implements FrameSource {
   }
 
   /** What it holds, once loaded (the Scene list's type). */
-  get type(): "physics" | "splats" | "points" | "tracks" | "mesh" | "head" | "body" {
+  get type(): "physics" | "splats" | "points" | "tracks" | "mesh" | "head" | "body" | "lightString" {
     if (this.physicsRun) return "physics";
     if (this.gnmFigure) return this.gnmFigure.kind;
+    if (this.bulbs) return "lightString";
     if (this.cloud) return "splats";
     if (this.isCloud) return "points";
     return this.trackSteps > 0 ? "tracks" : "mesh";
@@ -255,6 +260,27 @@ export class AssetLayer implements FrameSource {
   /** The primitive it holds (addPrimitive); undefined for a file's content. */
   get primitive(): Primitive | undefined {
     return this.shape;
+  }
+
+  /** The string of lights it holds (addLightString); undefined for everything else. */
+  get lightString(): LightString | undefined {
+    return this.bulbs;
+  }
+
+  /** Take in a string of lights: no file, so in at once. */
+  adoptLightString(bulbs: LightString): void {
+    this.bulbs = bulbs;
+    this.currentBounds = bulbs.bounds;
+    this.attachCurrent(bulbs.object);
+    this.box = buildBox(bulbs.bounds);
+    this.object.add(this.box);
+  }
+
+  /** Its string of lights as `settings` have it. */
+  setLightString(settings: LightStringSettings): void {
+    this.bulbs!.set(settings);
+    this.currentBounds = this.bulbs!.bounds;
+    this.setBoxBounds(this.currentBounds);
   }
 
   /** Take in a primitive: no file, so in at once. Its materials are its own (no shading pairs). */
@@ -327,6 +353,13 @@ export class AssetLayer implements FrameSource {
   drawAt(position: number): void {
     if (this.gnmFigure) this.gnmFigure.drawAt(position);
     else this.clips?.pose(position / this.rate);
+  }
+
+  /** Be at a position in it, between two frames or on one (the scene's timeline). */
+  goTo(position: number): void {
+    if (this.gnmFigure) return this.gnmFigure.goTo(position);
+    this.clipFrame = Math.round(position);
+    this.drawAt(position);
   }
 
   /** The timeline's frames per second: a glTF clip has one frame each 1/fps (the time it shows is kept). */
@@ -601,7 +634,7 @@ export class AssetLayer implements FrameSource {
   /** Add a freshly built object as the layer's content, in the state last set. */
   private attachCurrent(object: THREE.Object3D): void {
     this.current = object;
-    this.shadingPairs = this.shape ? [] : collectShadingPairs(object);
+    this.shadingPairs = this.shape || this.bulbs ? [] : collectShadingPairs(object);
     (this.holder ?? this.object).add(object);
     this.drawSurface(this._surface);
     this.setWireframe(this.wireframe);
@@ -628,6 +661,7 @@ export class AssetLayer implements FrameSource {
       pair.mesh.material = pair.lit;
     }
     this.shadingPairs = [];
+    this.bulbs?.dispose();
     this.shape?.dispose(); // its materials not in use too
     disposeObject(this.current);
     this.current = undefined;

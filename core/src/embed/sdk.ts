@@ -3,7 +3,9 @@
 // over the same messages and events the IDE hosts use (messages.ts), nothing of its own. Each
 // method is named after the message it sends. A plain script that defines the global `ThreeDView`.
 import type {
-  AddOptions, AddPrimitiveMsg, AppearanceParams, BodyParams, HeadParams, CaptureMsg, EnvironmentParams, HostToWebview, LightParams, MaterialParams, PhysicsMode, PhysicsMsg, PhysicsParams,
+  AddOptions, AddPrimitiveMsg, AppearanceParams, BodyParams, CaptureMsg, EnvironmentParams, HeadParams,
+  HostToWebview, LightParams, LightStringParams, MaterialParams, PhysicsMode, PhysicsMsg, PhysicsParams,
+  SceneTimeline, TimelineVideoOptions,
   PrimitiveShape, SceneManifest, SetViewMsg, StandardView, VideoOptions, ViewerConfig, ViewerSnapshot, WebviewToHost,
 } from "../shared/messages";
 import { isEnvironmentPreset } from "../shared/messages";
@@ -139,6 +141,14 @@ export class EmbeddedViewer {
   addPrimitive(id: string, shape: PrimitiveShape, primitive: Omit<AddPrimitiveMsg, "type" | "id" | "shape"> = {}): void {
     this.send({ type: "addPrimitive", id, shape, ...primitive });
   }
+  /** Add a string of lights (an item; API 12, experimental). */
+  addLightString(id: string, string: LightStringParams & AddOptions & { label?: string } = {}): void {
+    this.send({ type: "addLightString", id, ...string });
+  }
+  /** Change a string of lights (the fields given; API 12, experimental). */
+  setLightString(id: string, params: LightStringParams): void {
+    this.send({ type: "setLightString", id, ...params });
+  }
   /** Add an environment map (an item), and put it in use; a relative URL resolves against the page. */
   addEnvironment(id: string, environment: EnvironmentParams & AddOptions & { label?: string } = {}): void {
     this.send({ type: "addEnvironment", id, ...this.resolved(environment) });
@@ -182,6 +192,14 @@ export class EmbeddedViewer {
   setPlaying(id: string, playing: boolean): void {
     this.send({ type: "setPlaying", id, playing });
   }
+  /** Give the scene a timeline, or (null) none (API 12, experimental). */
+  setTimeline(timeline: SceneTimeline | null): void {
+    this.send({ type: "setTimeline", timeline });
+  }
+  /** Play or pause the scene's timeline, or go to a time in it, in seconds (API 12, experimental). */
+  timeline(action?: "play" | "pause", time?: number): void {
+    this.send({ type: "timeline", action, time });
+  }
   setPhysicsMode(id: string, mode: PhysicsMode): void {
     this.send({ type: "setPhysicsMode", id, mode });
   }
@@ -214,7 +232,19 @@ export class EmbeddedViewer {
     options: VideoOptions = {},
     onProgress?: (frame: number, frames: number) => void
   ): Promise<{ data: string; extension: string }> {
-    const msg: HostToWebview & { requestId?: string | number } = { type: "renderVideo", id, ...options };
+    return this.video({ type: "renderVideo", id, ...options }, onProgress);
+  }
+  /** The scene's timeline as a video, once from start to end (API 12, experimental). */
+  renderTimeline(
+    options: TimelineVideoOptions = {},
+    onProgress?: (frame: number, frames: number) => void
+  ): Promise<{ data: string; extension: string }> {
+    return this.video({ type: "renderTimeline", ...options }, onProgress);
+  }
+  private video(
+    msg: HostToWebview & { requestId?: string | number },
+    onProgress?: (frame: number, frames: number) => void
+  ): Promise<{ data: string; extension: string }> {
     const done = this.request(msg);
     const off = this.on("videoProgress", (e) => {
       if (e.requestId === msg.requestId) onProgress?.(e.frame, e.frames);

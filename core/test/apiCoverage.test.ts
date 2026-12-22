@@ -94,10 +94,17 @@ const API: Record<string, string> = {
   capture: "capture",
   saveViewpoint: "capture",
   encodeCameraPath: "renderVideo",
+  encodeTimeline: "renderTimeline",
   renderCameraPath: "renderVideo",
+  renderTimeline: "renderTimeline",
   cancelVideo: "cancelVideo",
   manifest: "exportManifest",
   saveManifest: "exportManifest",
+  setTimeline: "setTimeline",
+  addLightString: "addLightString",
+  setLightString: "setLightString",
+  playTimeline: "timeline",
+  seekTimeline: "timeline",
 };
 
 /** What a person has and a page does not, and why. */

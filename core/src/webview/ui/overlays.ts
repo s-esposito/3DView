@@ -279,6 +279,7 @@ export function showColmapChooser(
   footer.className = "viewer-modal-foot";
   const load = document.createElement("button");
   load.className = "viewer-btn";
+  load.title = "Open the ticked models";
   const refreshLoad = () => {
     const n = selected.filter(Boolean).length;
     load.textContent = n === models.length ? "Load all" : `Load ${n}`;
@@ -385,9 +386,11 @@ export function askTemporalGrouping(
     const temporal = document.createElement("button");
     temporal.className = "viewer-btn";
     temporal.textContent = "One temporal item";
+    temporal.title = "The files are frames of one sequence, with a timeline";
     const separate = document.createElement("button");
     separate.className = "viewer-btn";
     separate.textContent = `${count} separate items`;
+    separate.title = "Each file is an item of its own, all shown at once";
     foot.append(temporal, separate);
 
     const dismiss = (answer: "temporal" | "separate" | "cancel") => {

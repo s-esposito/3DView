@@ -17,9 +17,9 @@ message and event is listed here (a test fails if one is missing).
 3. [embed.html URL parameters](#embedhtml-url-parameters)
 4. [The SDK (embed.js)](#the-sdk-embedjs)
 5. [Configuration](#configuration): how it looks, the UI, what a person may do
-6. [Messages](#messages): page → viewer
+6. [Messages](#messages): page → viewer: items, camera and look, the [timeline](#the-scenes-timeline), physics, requests
 7. [Events and replies](#events-and-replies): viewer → page
-8. [Recipes](#recipes): a gallery, two versions side by side, a demo scene as a manifest, live poses, thumbnails, clicks
+8. [Recipes](#recipes): a gallery, two versions side by side, a demo scene as a manifest, a turntable, live poses, thumbnails, clicks
 9. [Migrating from 1.x](#migrating-from-1x)
 
 ## Quick start
@@ -149,6 +149,8 @@ holds messages until then for you.
   relied on the built-in lights. Values a page already sets are kept, and both work on older 2.x too.
 - **One change in 2.7.0, in the experimental physics:** in a split view each pane simulates its own copy,
   where all panes used to share one. Without a split nothing changes.
+- **What is marked experimental may still change** in a 2.x release: the physics, and the timeline and the
+  strings of lights of 2.15. The table below will say so.
 - **A default does not change within a major**, except as listed here.
 - **The panel has no head start.** What a person can do in the viewer, a page can do through the API
   from the same release on (but undo, and the pointer's own tools: gizmo modes, walking).
@@ -176,6 +178,7 @@ holds messages until then for you.
 | 9 | 2.12 | [`setMaterial`](#setmaterial) on loaded meshes and GNM heads: `color`, `roughness`, `metalness` (`null`: the file's own), `textures`; on lit and relit splats: `roughness`, `metalness` |
 | 10 | 2.13 | GNM bodies: item type `"body"`, [`setBody`](#setbody), `items[].body` |
 | 11 | 2.14 | [`setView`](#setview): `once`; [`syncScene`](#ide-host-messages), for a host that keeps the scene |
+| 12 | 2.15 | experimental: a [timeline](#the-scenes-timeline) for the scene ([`setTimeline`](#settimeline), [`timeline`](#timeline), [`renderTimeline`](#rendertimeline), `state.timeline`); strings of lights: item type `"lightString"`, [`addLightString`](#addlightstring), [`setLightString`](#setlightstring), `items[].lightString`; [configuration](#configuration): `ui.timeline`, `ui.simulation` |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -267,6 +270,7 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `addLight(id, light?)`, `setLight(id, params)` | add a point light, change its parameters (API 2) |
 | `addEnvironment(id, environment?)`, `setEnvironment(id, params)` | add an environment map, change it ([`addEnvironment`](#addenvironment), API 3) |
 | `addPrimitive(id, shape, primitive?)` | add a plane, box, sphere, cylinder or cone ([`addPrimitive`](#addprimitive), API 7) |
+| `addLightString(id, string?)`, `setLightString(id, params)` | add a string of lights, change it ([`addLightString`](#addlightstring), API 12) |
 | `setMaterial(id, params)` | change an item's material: a splat's (`wrap`, `relight`; API 2; more in API 9), a primitive's (API 7) or a mesh's (API 9) |
 | `setAppearance(id, params)` | change how an item is drawn: points, frustums, tracks ([`setAppearance`](#setappearance), API 3) |
 | `setHead(id, params)` | shape and pose a GNM head ([`setHead`](#sethead), API 8) |
@@ -278,9 +282,12 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `setPhysicsMode(id, mode)` | an item's part in the physics |
 | `setPhysics(id, params)` | an item's `strength`, `shatterSpeed`, `shape` ([`setPhysics`](#setphysics), API 3) |
 | `physics(action, options?)` | `"play"` \| `"pause"` \| `"restoreAll"`; with `{ id, height? }` (API 3), one item's: `"reset"`, `"drop"`, `"shatter"`, ... ([`physics`](#physics)); `{ clickMode }` |
+| `setTimeline(timeline \| null)` | give the scene a timeline, or none ([`setTimeline`](#settimeline), API 12) |
+| `timeline(action?, time?)` | `"play"` or `"pause"` it, go to a time in it ([`timeline`](#timeline), API 12) |
 | `getState() → Promise<ViewerSnapshot>` | the viewer's state |
 | `capture(options?) → Promise<dataURL>` | a PNG of the view; `{ scale?, transparent? }` |
 | `renderVideo(id, options?, onProgress?) → Promise<{ data, extension }>` | a video through a reconstruction's cameras ([`renderVideo`](#rendervideo)); `onProgress(frame, frames)` (API 3) |
+| `renderTimeline(options?, onProgress?) → Promise<{ data, extension }>` | the timeline as a video ([`renderTimeline`](#rendertimeline), API 12) |
 | `cancelVideo()` | stops it: the promise rejects (API 3) |
 | `exportManifest() → Promise<manifest>` | the scene as a manifest, ready to save as JSON (API 3) |
 | `on(type, listener) → unsubscribe` | listens for an [event](#events-and-replies) |
@@ -300,7 +307,7 @@ its range is brought to the nearest end of it.
 
 | Field | Type | Default | |
 |-------|------|---------|-|
-| `preset` | `"full"` \| `"presentation"` | `"full"` | applied first, then the other fields. `full`: every panel and control, as in VS Code. `presentation`: a showcase: only the Scene panel, no footer; selecting, editing and physics off; grid, axes and box hidden |
+| `preset` | `"full"` \| `"presentation"` | `"full"` | applied first, then the other fields. `full`: every panel and control, as in VS Code. `presentation`: a showcase: only the Scene panel, no footer, no timeline bar; selecting, editing and physics off; grid, axes and box hidden |
 | `theme` | `"light"` \| `"dark"` \| `"dim"` | `"dark"` | the UI's and viewport's colours |
 | `background` | CSS colour \| `null` | `null` | the viewport's background; `null` = the theme's |
 | `show` | `{ grid, axes, box, points, frustums, images, shaded, wireframe, studio, lightMarkers, skybox }`, each boolean | the helpers and contents on (`grid`, `axes`, `box`, `points`, `frustums`, `images`); `wireframe` and the lighting switches off (`shaded`, `studio`, `lightMarkers`, `skybox`) | helpers and display switches. Lights, the environment and shadows show only with `shaded` on |
@@ -334,6 +341,8 @@ its range is brought to the nearest end of it.
 | `ui.help` | boolean | `true` | the "?" shortcuts overlay |
 | `ui.keyboard` | boolean | `true` | keyboard shortcuts; off, keys do nothing in the viewer |
 | `ui.paneLabels` | boolean | `true` | the number in each pane of a split view (API 3); where the `split` or `display` panel is offered, with a button that closes the pane (2.7) |
+| `ui.timeline` | boolean \| `"hidden"` | `true` | the bar at the bottom of the view that plays and scrubs the scene's [timeline](#the-scenes-timeline), while it has one, with a button on the rail that shows and hides it. `"hidden"`: until that button is pressed; `false`: neither bar nor button (API 12, experimental) |
+| `ui.simulation` | boolean \| `"hidden"` | `true` | the simulation's playback bar, in the same way, while an item is in the [physics](#physics) and `interaction.physics` is on (API 12) |
 | `interaction.select` | boolean | `true` | a click selects an item (in the view or the Scene list) and opens its Inspector |
 | `interaction.edit` | boolean | `true` | the scene can be changed: gizmo, placement fields, rename, remove, "+" add menu, file drops |
 | `interaction.physics` | boolean | `true` | physics: the Physics panel, the playback bar, Shoot / Blast, an item's physics mode |
@@ -519,6 +528,43 @@ as a floor would: the way to ground a capture with no floor of its own. Lit like
 
 A person adds one from the Scene panel's "+" menu (**Plane**, **Box**, **Sphere**, **Cylinder**,
 **Cone**), sizes it with **S**, and edits its material in its Inspector.
+
+#### `addLightString`
+
+API 12, experimental. A string of lights, as a scene item (`type` `"lightString"`): bulbs in soft halos along a
+path, on a wire. The bulbs glow whatever the scene's lighting is, and **light nothing themselves**: up to four
+lights shine at once, so add a [light](#addlight) or two where the string should light the scene.
+
+```json
+{ "type": "addLightString", "id": "garland", "label": "Garland", "count": 200,
+  "points": [[-1, -1, 0], [0, -0.7, 0], [1, -1, 0]], "colors": ["#ffc46b", "#ff5a4a", "#6aa8ff"] }
+```
+
+| Field | Default | |
+|-------|---------|-|
+| `points` | a coil up a cone, one unit in size | the path: two points or more, in the item's frame; the string runs smoothly through them |
+| `count` | `120` | bulbs, evenly along the path (up to 5000) |
+| `size` | `null` | a bulb's diameter, in the item's units; `null`: by the path's size |
+| `colors` | `["#ffc46b"]` | CSS colours the bulbs take in turn |
+| `intensity` | `1` | how strongly they glow (0–20) |
+| `glow` | `6` | a halo's diameter, in bulbs' (0–50; `0`: none) |
+| `wire` | `"#16301c"` | the wire's CSS colour; `null`: no wire |
+| `reveal` | `1` | the share of the bulbs that is lit, from the first (0–1) |
+| `shift` | `0` | how many bulbs along the colours have moved |
+
+With `points` the item stands at the origin; without, it is placed as a [primitive](#addprimitive) is.
+[`setTransform`](#settransform) moves it either way. `itemAdded` and `itemLoaded` come at once. Its `intensity`,
+`color`, `reveal` and `shift` can be [animated](#settimeline), its bulbs one after the other.
+
+A person adds one from the Scene panel's "+" menu (**String of lights**) and edits it in its Inspector.
+
+#### `setLightString`
+
+API 12, experimental. Change a string of lights: the fields given merge in. Not one: ignored.
+
+```json
+{ "type": "setLightString", "id": "garland", "intensity": 0.6, "glow": 8 }
+```
 
 #### `addEnvironment`
 
@@ -789,6 +835,84 @@ frame that item instead, from the current direction.
 
 Any [Configuration](#configuration) fields; they merge into the current configuration.
 
+### The scene's timeline
+
+API 12, experimental: the format may still change in a 2.x release. One timeline for the whole scene: it moves,
+lights, fades and switches items, plays their animations, and moves the camera. It changes what is **drawn**, not
+the items themselves: `getState`, undo and a saved scene have them as they were set, and `setTimeline` with
+`null` leaves the scene as it was. (Only `progress` really moves an item in its own animation.)
+
+#### `setTimeline`
+
+```json
+{ "type": "setTimeline", "timeline": {
+  "duration": 12,
+  "tracks": [
+    { "property": "reveal", "items": ["garland"], "keys": [{ "t": 0, "value": 0 }, { "t": 3, "value": 1 }] },
+    { "property": "intensity", "items": ["garland"], "pattern": { "kind": "pulse", "period": 2, "spread": 1 } },
+    { "property": "visible", "items": ["gift"], "keys": [{ "t": 0, "value": false }, { "t": 4, "value": true }] },
+    { "property": "cameraOrbit", "keys": [{ "t": 0, "value": 0, "ease": "linear" }, { "t": 12, "value": 360 }] }
+  ] } }
+```
+
+Gives the scene this `timeline`, at its start and paused: [`timeline`](#timeline) plays it. `null` takes it away.
+One that says something wrong is refused as a whole, with the reason in the status line, and the scene keeps the
+one it had.
+
+- `duration`: seconds. `loop` (default `true`): start again at the end; let the last keys give what the first
+  ones do, and there is no seam.
+- `tracks`: each animates one `property`, of all the `items` named. An id that is not in the scene (yet) is
+  skipped, and so is an item without that property.
+
+A track has `keys`, a `pattern`, or both.
+
+| `property` | Of | Value |
+|------------|----|-------|
+| `position` | any item but an environment | `[x, y, z]`, in the frame the item is placed in, as [`setTransform`](#settransform)'s: the [scene's](#the-scenes-frame) |
+| `rotation` | the same | `[x, y, z]`: Euler XYZ degrees; between keys, the short way round |
+| `scale` | the same, but lights | `[x, y, z]` |
+| `orbit` | the same | degrees about a vertical axis, from where the item is, clockwise seen from above; the track's `center` is a point on the axis, in the frame of `position` (default: the scene's centre) |
+| `visible` | the same | `true` or `false`; an item that is hidden (`setItemVisible`) stays hidden |
+| `intensity` | lights, strings of lights | a number, as in [`addLight`](#addlight) and [`addLightString`](#addlightstring) |
+| `color` | the same | a CSS colour |
+| `reveal`, `shift` | strings of lights | a number, as in [`addLightString`](#addlightstring) |
+| `progress` | what has frames of its own: a sequence, an animated head, body or glTF | `0` its first frame, `1` its last. The item then follows the scene's timeline alone: `setPlaying` and `linkTimelines` do nothing to it |
+| `ambient` | the scene (no `items`) | a number, as `configure`'s |
+| `cameraPosition`, `cameraTarget` | the scene | `[x, y, z]`, as in [`setView`](#setview) |
+| `cameraOrbit` | the scene | degrees around what the camera looks at, from where it is |
+
+**Keys** give the value at a time. The value holds before the first key and after the last.
+- `t`: seconds. `value`: as in the table.
+- `ease` (default `"smooth"`): how it goes from this key to the next. `"linear"`: at one speed; `"smooth"`:
+  gently at both ends; `"in"`: gently at the start; `"out"`: gently at the end; `"hold"`: it stays, and jumps at
+  the next key; `[x1, y1, x2, y2]`: CSS's `cubic-bezier`.
+- For a jump in the middle of a movement, give two keys the same `t`. `visible` always jumps.
+
+A **pattern** scales a number over and over: the keys' value, or without keys, the value the item has.
+
+| Field | Default | |
+|-------|---------|-|
+| `kind` | | `"pulse"` (fades and swells), `"blink"` (switches) or `"flicker"` (uneven, as a flame) |
+| `period` | `2` | seconds to come round, `0.4` or more (faster flashes can harm people); in a loop, fitted to a whole number of times |
+| `depth` | `1` | how much of the value it takes away at the most (0–1) |
+| `spread` | `0` | how many periods the last of the `items`, or of a string's bulbs, is behind the first: `1` sends one wave along them |
+| `duty` | `0.5` | the share of a blink's period that is lit (0–1) |
+
+Of two tracks with keys on the same property of an item, the later one counts; patterns multiply.
+
+A person plays, pauses and scrubs it in the bar at the bottom of the view (`configure`'s
+`ui.timeline`; the `presentation` preset has none), which its button on the rail shows and hides. The viewer has
+no editor for it yet.
+
+#### `timeline`
+
+```json
+{ "type": "timeline", "action": "play", "time": 0 }
+```
+
+Play or pause the scene's timeline (`action`: `"play"` or `"pause"`), go to a `time` in it, in seconds, or both.
+Without a timeline nothing happens.
+
 ### Physics
 
 The physics is experimental. Items are not in it by default, except breakable `.npz` objects.
@@ -882,6 +1006,18 @@ All but `id` is optional; the values above are the defaults, but for `fov`:
 
 It needs a browser with WebCodecs, and renders one video at a time. Reported by
 [`videoProgress`](#videoprogress), answered by [`videoRendered`](#videorendered).
+
+#### `renderTimeline`
+
+```json
+{ "type": "renderTimeline", "requestId": "clip", "width": 1080, "height": 1920, "fps": 30 }
+```
+
+API 12, experimental. A video of the scene's [timeline](#the-scenes-timeline), once from start to end; that of a looping one
+repeats without a stop. `width` and `height` are in pixels, `fps` in frames per second; the values above are the
+defaults. The view is the current one, as tall in the video as in the window, moved by the timeline's camera
+tracks if it has any. The physics stands still in it. Like `renderVideo`, it needs WebCodecs, runs one at a time,
+is reported by [`videoProgress`](#videoprogress) and answered by [`videoRendered`](#videorendered).
 
 #### `cancelVideo`
 
@@ -978,9 +1114,10 @@ By a click in a [split view](#setitempanes), it also has the `pane` clicked, fro
 
 The reply to `getState`.
 - `items[].type`: `reconstruction`, `sequence`, `mesh`, `splats`, `points`, `tracks`, `physics` (a breakable
-  object), `light`, `environment`, `head` (a GNM head, API 8) or `body` (a GNM body, API 10).
+  object), `light`, `environment`, `head` (a GNM head, API 8), `body` (a GNM body, API 10) or `lightString` (API 12).
 - `items[].head`: a GNM head's [`setHead`](#sethead) fields that differ from the neutral head (API 8).
 - `items[].body`: a GNM body's [`setBody`](#setbody) fields, likewise (API 10).
+- `items[].lightString`: a string of lights' [`addLightString`](#addlightstring) fields that are not at their default (API 12).
 - `items[].clips`, `items[].clip`: a glTF's animations by name, and the one on its timeline (API 8).
 - `items[].panes`: the panes it is in, as [`setItemPanes`](#setitempanes) takes them (API 3).
 - `items[].matrix`: row-major, as `setTransform` takes it.
@@ -988,6 +1125,8 @@ The reply to `getState`.
 - `items[].physics`: `null` for an item that cannot take part.
 - `camera`: in the [scene's frame](#the-scenes-frame), as `setView` takes it.
 - `physics`: `{ "running": boolean }`, or `null` while no item is in the physics.
+- `timeline`: the scene's, as [`setTimeline`](#settimeline) takes it, with the `time` it is at and whether it is
+  `playing`; `null` without one (API 12).
 
 While an item takes part, `items[].physics` also has its `shape` and, for a breakable object, its
 `strength` and `shatterSpeed`, as [`setPhysics`](#setphysics) takes them (API 3).
@@ -1022,7 +1161,7 @@ API 3. `frame` of `frames` are rendered.
 { "type": "videoRendered", "requestId": "fly", "error": "The video was cancelled." }
 ```
 
-API 3. The reply to `renderVideo`: `data` (the file, a data URL) and its `extension` (`mp4` or `webm`,
+API 3. The reply to `renderVideo` and `renderTimeline`: `data` (the file, a data URL) and its `extension` (`mp4` or `webm`,
 whichever the browser can encode), or `error` when there is none.
 
 #### `manifest`
@@ -1120,6 +1259,30 @@ for (const msg of sources) viewer.send(msg);   // or window.postMessage(msg, "*"
   (so a scene JSON and its files side by side stay portable), or against the page when posted
   manually ([Files and CORS](#files-and-cors)).
 - A scene using lights needs API 2 (check `apiVersion`).
+
+### A turntable, as a video
+
+The camera goes once around the model, and the light swells as it does. Needs API 12.
+
+```js
+const viewer = await ThreeDView.mount("#viewer", {
+  config: { preset: "presentation", show: { shaded: true } },
+});
+await viewer.add({ url: "models/mug.glb" });
+viewer.addLight("key", { castShadow: true });
+viewer.setTimeline({
+  duration: 8,
+  tracks: [
+    { property: "cameraOrbit", keys: [{ t: 0, value: 0, ease: "linear" }, { t: 8, value: 360 }] },
+    { property: "intensity", items: ["key"], pattern: { kind: "pulse", period: 4, depth: 0.6 } },
+  ],
+});
+viewer.timeline("play");
+
+const { data, extension } = await viewer.renderTimeline({ width: 1080, height: 1080 });
+const link = Object.assign(document.createElement("a"), { href: data, download: `turntable.${extension}` });
+link.click();
+```
 
 ### Live poses from a computation
 

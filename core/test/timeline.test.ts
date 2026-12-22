@@ -1,0 +1,216 @@
+// The scene timeline: eases, keys, patterns, and laying values over a scene and taking them back.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import * as THREE from "three";
+
+import type { SceneTimeline, TimelineEase, TimelineTrack } from "../src/shared/messages";
+import { DEFAULT_LIGHT, LightLayer } from "../src/webview/lightLayer";
+import { bulbValues, DEFAULT_LIGHT_STRING, lightStringFields, mergeLightString } from "../src/webview/lightString";
+import type { SceneLayer } from "../src/webview/sceneLayer";
+import { compileTimeline, TimelinePlayer } from "../src/webview/timeline/player";
+import { eased, keyed, patterned, type Key, type Pattern } from "../src/webview/timeline/sources";
+
+const near = (a: number, b: number, what?: string) => assert.ok(Math.abs(a - b) < 1e-6, `${what ?? ""} ${a} is not ${b}`);
+const lerp = (a: number, b: number, f: number) => a + (b - a) * f;
+
+test("every ease goes from 0 to 1, but hold, which stays", () => {
+  const eases: TimelineEase[] = ["linear", "smooth", "in", "out", [0.42, 0, 0.58, 1], [0.3, -0.5, 0.7, 1.5]];
+  for (const e of eases) {
+    near(eased(e, 0), 0, String(e));
+    near(eased(e, 1), 1, String(e));
+  }
+  assert.equal(eased("hold", 0.99), 0);
+  near(eased([0, 0, 1, 1], 0.3), 0.3, "a straight curve");
+  near(eased([0.25, 0.1, 0.25, 1], 0.5), 0.8024033877399112, "CSS's `ease` halfway");
+});
+
+test("keys: held outside, a jump at exactly its key's time", () => {
+  const keys: Key<number>[] = [
+    { t: 1, value: 0, ease: "linear" }, { t: 2, value: 10, ease: "hold" }, { t: 3, value: 5, ease: "linear" },
+    { t: 4, value: 6, ease: "linear" }, { t: 4, value: 20, ease: "linear" }, { t: 5, value: 30, ease: "linear" },
+  ];
+  const at = (t: number) => keyed(keys, t, lerp);
+  assert.deepEqual([0, 1, 1.5, 2, 2.999, 3, 3.5, 4, 4.5, 5, 9].map(at), [0, 0, 5, 10, 10, 5, 5.5, 20, 25, 30, 30]);
+  near(at(4 - 1e-9), 6, "just before the jump");
+});
+
+test("patterns: in their range, spread over the items, without a seam in a loop", () => {
+  const pattern = (p: Partial<Pattern>): Pattern => ({ kind: "pulse", period: 2, depth: 1, spread: 0, duty: 0.5, ...p });
+  near(patterned(pattern({}), 0), 1);
+  near(patterned(pattern({ depth: 0.6 }), 1), 0.4);
+  assert.deepEqual([0, 0.99, 1, 1.99, 2].map((t) => patterned(pattern({ kind: "blink", depth: 0.75 }), t)), [1, 1, 0.25, 0.25, 1]);
+  near(patterned(pattern({ spread: 1 }), 0.5, 1, 4), 1, "the second of four, a quarter behind");
+  for (const kind of ["pulse", "blink", "flicker"] as const) {
+    const p = pattern({ kind, period: 3, depth: 0.8, spread: 0.3 });
+    for (let t = 0; t < 10; t += 0.13) {
+      const v = patterned(p, t, 1, 3, 10);
+      assert.ok(v >= 0.2 - 1e-9 && v <= 1 + 1e-9, `${kind} ${v}`);
+    }
+    near(patterned(p, 0.2, 1, 3, 10), patterned(p, 10.2, 1, 3, 10), `${kind} comes round`);
+  }
+});
+
+/** An item with a place, as far as the timeline is concerned. */
+const thing = () => ({ kind: "asset", visible: true, object: new THREE.Group() }) as unknown as SceneLayer;
+
+function scene(tracks: TimelineTrack[], more: Partial<SceneTimeline> = {}) {
+  const items: Record<string, SceneLayer> = { a: thing(), b: thing(), lamp: new LightLayer("lamp", "Lamp", { ...DEFAULT_LIGHT, intensity: 2, color: 0xff0000 }, 1) };
+  const root = new THREE.Group();
+  root.add(...Object.values(items).map((l) => l.object));
+  const clip = { count: 21, at: 4 };
+  const stage = {
+    frames: (l: SceneLayer) => (l === items.a ? clip : undefined), goTo: (_: SceneLayer, to: number) => void (clip.at = to),
+    camera: new THREE.PerspectiveCamera(), target: new THREE.Vector3(), root, center: new THREE.Vector3(), ambient: 0.6,
+  };
+  stage.camera.position.set(0, 0, 5);
+  const player = new TimelinePlayer();
+  player.set({ duration: 10, tracks, ...more });
+  const show = (time: number, camera = true) => {
+    player.seek(time);
+    return player.show((id) => items[id], stage, camera);
+  };
+  return { items, clip, stage, player, show };
+}
+
+test("values are laid over the scene, then taken back", () => {
+  const keys = (from: number | [number, number, number], to: typeof from) =>
+    [{ t: 0, value: from, ease: "linear" as const }, { t: 10, value: to }];
+  const { items, stage, show } = scene([
+    { property: "orbit", items: ["a", "lamp"], keys: keys(0, 180), center: [0, 0, 0] }, // after the position, whatever the order
+    { property: "position", items: ["a", "gone"], keys: keys([1, 0, 0], [3, 0, 0]) },
+    { property: "scale", items: ["b"], keys: keys([1, 1, 1], [3, 3, 3]) },
+    { property: "visible", items: ["b", "lamp"], keys: [{ t: 0, value: true }, { t: 6, value: false }] },
+    { property: "intensity", items: ["lamp"], pattern: { kind: "pulse", period: 10 } },
+    { property: "ambient", keys: keys(0, 1) },
+    { property: "cameraOrbit", keys: keys(0, 180) },
+  ]);
+  const lamp = items.lamp as LightLayer;
+  const before = JSON.stringify([items.a.object.matrix, items.b.object.matrix, stage.camera.position, stage.camera.quaternion, lamp.settings]);
+
+  let back = show(5);
+  const p = items.a.object.position;
+  near(p.x, 0); near(p.z, -2);
+  near(items.b.object.scale.y, 2);
+  assert.equal(items.b.visible, true);
+  near(lamp.settings.intensity, 0, "the pulse's low");
+  near(stage.ambient, 0.5);
+  near(stage.camera.position.x, 5, "a quarter turn");
+  assert.ok(lamp.home, "its reach goes by where it was put");
+  back();
+  assert.equal(JSON.stringify([items.a.object.matrix, items.b.object.matrix, stage.camera.position, stage.camera.quaternion, lamp.settings]), before);
+  assert.equal(lamp.home, undefined);
+
+  back = show(6, false);
+  assert.deepEqual([items.b.visible, items.b.object.visible, lamp.visible, lamp.settings.intensity], [false, false, true, 0]);
+  near(stage.camera.position.z, 5, "another camera's own path");
+  back();
+  assert.equal(items.b.visible, true);
+
+  items.b.visible = false;
+  show(1)();
+  assert.equal(items.b.visible, false, "hidden by a person");
+});
+
+test("an item's own animation goes where the timeline says, and stays", () => {
+  const { clip, player, show } = scene([
+    { property: "progress", items: ["a", "b"], keys: [{ t: 0, value: 0, ease: "linear" }, { t: 5, value: 1, ease: "linear" }, { t: 10, value: 0 }] },
+  ]);
+  show(2.5)();
+  assert.equal(clip.at, 10);
+  show(5)();
+  assert.equal(clip.at, 20, "the last frame");
+  show(7.5)();
+  assert.equal(clip.at, 10, "and back");
+  assert.deepEqual([player.drives("a"), player.drives("lamp")], [true, false]);
+});
+
+test("colours go through linear light, rotations the short way", () => {
+  const { items, show } = scene([
+    { property: "color", items: ["lamp"], keys: [{ t: 0, value: "#000", ease: "linear" }, { t: 10, value: "white" }] },
+    { property: "rotation", items: ["a"], keys: [{ t: 0, value: [0, 170, 0], ease: "linear" }, { t: 10, value: [0, -170, 0] }] },
+  ]);
+  const back = show(5);
+  assert.equal((items.lamp as LightLayer).settings.color, 0xbcbcbc);
+  near(Math.abs(items.a.object.quaternion.y), 1, "through 180");
+  back();
+});
+
+test("the clock: a loop comes round, one without stops, and starts again", () => {
+  const { player } = scene([{ property: "ambient", keys: [{ t: 0, value: 1 }] }]);
+  assert.equal(player.tick(1), false, "paused");
+  player.play(true);
+  player.seek(9.5);
+  player.tick(1);
+  near(player.time, 0.5);
+  player.seek(-1);
+  near(player.time, 9);
+  player.seek(0.2);
+  assert.equal(player.time, 0.2, "exactly");
+  player.set({ duration: 2, loop: false, tracks: [] });
+  player.play(true);
+  player.tick(3);
+  assert.deepEqual([player.time, player.playing], [2, false]);
+  player.play(true);
+  assert.deepEqual([player.time, player.playing], [0, true]);
+});
+
+test("a wrong timeline says what is wrong, and leaves the one there is", () => {
+  const wrong = (track: object, message: RegExp) =>
+    assert.throws(() => compileTimeline({ duration: 1, tracks: [track as TimelineTrack] }), message);
+  const keys = [{ t: 0, value: 1 }];
+  wrong({ property: "size", items: ["a"], keys }, /track 1 \(size\): no such property/);
+  wrong({ property: "toString", items: ["a"], keys }, /no such property/);
+  wrong({ property: "orbit", keys }, /needs `items`/);
+  wrong({ property: "orbit", items: ["a"] }, /needs `keys` or a `pattern`/);
+  wrong({ property: "position", items: ["a"], keys }, /key 1: value must be \[x, y, z\]/);
+  wrong({ property: "color", items: ["a"], keys: [{ t: 0, value: "reddish" }] }, /a CSS color/);
+  wrong({ property: "visible", items: ["a"], pattern: { kind: "blink" } }, /only a number/);
+  wrong({ property: "orbit", items: ["a"], keys: [{ t: 0, value: 1, ease: "bouncy" }] }, /ease is one of/);
+  wrong({ property: "orbit", items: ["a"], keys: [{ t: 0, value: 1, ease: [2, 0, 1, 1] }] }, /x1 and x2/);
+  wrong({ property: "orbit", items: ["a"], keys: [{ value: 1 }] }, /needs a time/);
+  wrong({ property: "orbit", items: ["a"], pattern: { kind: "pulse", period: "fast" } }, /the pattern's period must be a number/);
+  wrong({ property: "orbit", items: ["a"], center: [0, 0], keys }, /value must be \[x, y, z\]/);
+  const [given] = compileTimeline({ duration: 1, tracks: [{ property: "ambient", pattern: { kind: "pulse", spread: undefined } }] });
+  assert.deepEqual(given.pattern, { kind: "pulse", period: 2, depth: 1, spread: 0, duty: 0.5 });
+  assert.throws(() => compileTimeline({ duration: 0, tracks: [] }), /duration/);
+
+  const { player } = scene([{ property: "ambient", keys }]);
+  const had = player.timeline;
+  assert.throws(() => player.set({ duration: -1, tracks: [] }));
+  assert.equal(player.timeline, had);
+});
+
+test("what fails while the values are laid takes them back, and the next draw has them again", () => {
+  const { items, stage, show } = scene([
+    { property: "position", items: ["a"], keys: [{ t: 0, value: [1, 0, 0] }] },
+    { property: "progress", items: ["a"], keys: [{ t: 0, value: 1 }] },
+  ]);
+  const { goTo } = stage;
+  stage.goTo = () => { throw new Error("no such frame"); };
+  assert.throws(() => show(0), /no such frame/);
+  near(items.a.object.position.x, 0);
+  stage.goTo = goTo;
+  const back = show(0);
+  near(items.a.object.position.x, 1);
+  back();
+});
+
+test("a string of lights: its bulbs' colours and strengths", () => {
+  const s = mergeLightString(DEFAULT_LIGHT_STRING, { count: 4, colors: ["#f00", "#00f"], intensity: 2, reveal: 0.625 });
+  const out = new Float32Array(16);
+  const strengths = () => [3, 7, 11, 15].map((i) => out[i]);
+  bulbValues(s, null, out);
+  assert.deepEqual(strengths(), [2, 2, 1, 0], "two and a half of the four");
+  assert.deepEqual([...out.slice(0, 3), ...out.slice(4, 7)], [1, 0, 0, 0, 0, 1]);
+  bulbValues({ ...s, shift: 1 }, [1, 0.5, 1, 1], out);
+  assert.deepEqual([...out.slice(0, 3)], [0, 0, 1], "moved by one");
+  assert.equal(strengths()[1], 1, "scaled by the timeline");
+});
+
+test("a string of lights: what is wrong is ignored, what is at its default left out", () => {
+  const d = DEFAULT_LIGHT_STRING;
+  assert.deepEqual(mergeLightString(d, { count: NaN, colors: ["nope"], size: -1, points: [[0, 0, 0]], reveal: 3 }), d);
+  const params = { count: 10, size: 0.1, colors: ["#ff0000"], wire: null, points: [[0, 0, 0], [1, 0, 0]] as [number, number, number][] };
+  assert.deepEqual(lightStringFields(mergeLightString(d, params)), params);
+  assert.deepEqual(lightStringFields(d), {});
+});

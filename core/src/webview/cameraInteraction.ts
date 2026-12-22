@@ -26,6 +26,8 @@ export interface InteractionDeps {
   dom: HTMLElement;
   /** Currently active camera (Perspective or Orthographic), used for picking. */
   getCamera: () => THREE.PerspectiveCamera | THREE.OrthographicCamera;
+  /** Read the scene with everything where it is drawn: the timeline shows it elsewhere than it is set. */
+  asDrawn: <T>(read: () => T) => T;
   /** Perspective camera, used when entering/exiting a COLMAP camera's POV. */
   perspCamera: THREE.PerspectiveCamera;
   controls: OrbitControls;
@@ -128,13 +130,12 @@ export class CameraInteraction {
     if (!at) {
       return;
     }
-    const hit = this.pick(at);
-    if (hit) {
-      this.select(hit);
-    } else {
+    const { hit, ray } = this.deps.asDrawn(() => {
       this.raycaster.setFromCamera(at.ndc, this.deps.getCamera());
-      this.deps.onMiss?.(this.raycaster.ray.clone(), at.pane);
-    }
+      return { hit: this.pick(at), ray: this.raycaster.ray.clone() };
+    });
+    if (hit) this.select(hit);
+    else this.deps.onMiss?.(ray, at.pane);
   }
 
   private onPointerMove(e: PointerEvent): void {
@@ -142,7 +143,7 @@ export class CameraInteraction {
       return; // ignore movement while orbiting; a finger has no hover
     }
     const at = this.deps.locate(e.clientX, e.clientY);
-    this.setHover(at && this.pick(at));
+    this.setHover(at && this.deps.asDrawn(() => this.pick(at)));
   }
 
   /** Resolve the camera at a point across the reconstructions visible there. */

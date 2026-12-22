@@ -1,0 +1,173 @@
+// The scene's timeline: its tracks, and the clock they follow. While the scene is drawn, `show` lays their
+// values over it and gives what takes them back: nothing else (undo, saving, getState, the gizmo) sees them.
+import * as THREE from "three";
+import {
+  TIMELINE_EASES, TIMELINE_PATTERNS, type SceneTimeline, type TimelineEase, type TimelinePattern, type TimelineProperty,
+} from "../../shared/messages";
+import type { SceneLayer } from "../sceneLayer";
+import { entryOf, mixValues, parseValue, PROPERTIES, PROPERTY_NAMES, type Stage, type Value } from "./properties";
+import { keyed, patterned, type Key, type Pattern } from "./sources";
+
+interface Track {
+  property: TimelineProperty;
+  items: string[];
+  keys: Key<Value>[];
+  pattern?: Pattern;
+  center?: THREE.Vector3;
+}
+
+const DEFAULT_PATTERN = { period: 2, depth: 1, spread: 0, duty: 0.5 };
+
+function parseEase(ease: unknown): TimelineEase {
+  if (TIMELINE_EASES.includes(ease as "smooth")) return ease as TimelineEase;
+  const curve = Array.isArray(ease) && ease.length === 4 && ease.every(Number.isFinite);
+  if (curve && [ease[0], ease[2]].every((x) => x >= 0 && x <= 1)) return ease as TimelineEase;
+  throw new Error(`ease is one of ${TIMELINE_EASES.join(", ")}, or [x1, y1, x2, y2] with x1 and x2 from 0 to 1`);
+}
+
+function parsePattern(pattern: TimelinePattern): Pattern {
+  if (!TIMELINE_PATTERNS.includes(pattern.kind)) throw new Error(`no such pattern; there are ${TIMELINE_PATTERNS.join(", ")}`);
+  const number = (name: keyof typeof DEFAULT_PATTERN) => {
+    const value = pattern[name] ?? DEFAULT_PATTERN[name];
+    if (!Number.isFinite(value)) throw new Error(`the pattern's ${name} must be a number`);
+    return value;
+  };
+  return {
+    kind: pattern.kind,
+    period: Math.max(0.4, number("period")), // under three flashes a second, for those they harm
+    depth: THREE.MathUtils.clamp(number("depth"), 0, 1),
+    spread: number("spread"), duty: number("duty"),
+  };
+}
+
+/** The tracks of `timeline` ready to play, in the order they apply; throws on one that says something wrong. */
+export function compileTimeline({ duration, tracks }: SceneTimeline): Track[] {
+  if (!(Number.isFinite(duration) && duration > 0)) throw new Error("timeline: duration must be a number of seconds above 0");
+  if (!Array.isArray(tracks)) throw new Error("timeline: tracks must be a list");
+  return tracks.map((track, n): Track => {
+    try {
+      const { property, items = [], keys = [], pattern, center } = track ?? {};
+      if (!Object.hasOwn(PROPERTIES, property)) throw new Error(`no such property; there are ${PROPERTY_NAMES.join(", ")}`);
+      const { type, of } = entryOf(property);
+      if (of === "item" && !(Array.isArray(items) && items.length > 0)) {
+        throw new Error("needs `items`, the ids of those it animates");
+      }
+      if (!Array.isArray(keys) || (keys.length === 0 && !pattern)) throw new Error("needs `keys` or a `pattern`");
+      if (pattern && type !== "number") throw new Error("only a number can have a pattern");
+      const parsed = keys.map((key, k): Key<Value> => {
+        const inKey = (what: string) => new Error(`key ${k + 1}${what}`);
+        if (!Number.isFinite(key?.t)) throw inKey(" needs a time `t` in seconds");
+        try {
+          return { t: key.t, value: parseValue(type, key.value), ease: parseEase(key.ease ?? "smooth") };
+        } catch (err) {
+          throw inKey(`: ${(err as Error).message}`);
+        }
+      });
+      return {
+        property, items,
+        keys: parsed.sort((a, b) => a.t - b.t), // stable: of two at one time, the later one is where it jumps to
+        ...(pattern && { pattern: parsePattern(pattern) }),
+        ...(center && { center: parseValue("vector", center) as THREE.Vector3 }),
+      };
+    } catch (err) {
+      throw new Error(`timeline: track ${n + 1} (${track?.property}): ${(err as Error).message}`);
+    }
+  }).sort((a, b) => PROPERTY_NAMES.indexOf(a.property) - PROPERTY_NAMES.indexOf(b.property));
+}
+
+export class TimelinePlayer {
+  playing = false;
+  /** Where it is, in seconds. */
+  time = 0;
+  private spec: SceneTimeline | null = null;
+  private tracks: Track[] = [];
+  private shown = false;
+
+  get timeline(): SceneTimeline | null {
+    return this.spec;
+  }
+
+  /** Another timeline (null: none), at its start; throws, and keeps the one it has, on a wrong one. */
+  set(timeline: SceneTimeline | null): void {
+    this.tracks = timeline ? compileTimeline(timeline) : [];
+    this.spec = timeline ?? null;
+    this.time = 0;
+    this.playing = false;
+  }
+
+  /** Whether it says where this item is in its own animation, which then does not play by itself. */
+  drives(id: string): boolean {
+    return this.tracks.some((t) => t.property === "progress" && t.items.includes(id));
+  }
+
+  private get loops(): boolean {
+    return this.spec?.loop !== false;
+  }
+
+  seek(time: number): void {
+    const end = this.spec?.duration ?? 0;
+    if (!Number.isFinite(time)) return;
+    const within = time >= 0 && time <= end; // as it is: a remainder would round it
+    this.time = within ? time : this.loops && end > 0 ? ((time % end) + end) % end : THREE.MathUtils.clamp(time, 0, end);
+  }
+
+  /** Let `seconds` pass; whether anything did. One that does not loop stops at its end. */
+  tick(seconds: number): boolean {
+    if (!this.playing || !this.spec) return false;
+    const next = this.time + seconds;
+    if (next < this.spec.duration) this.time = next;
+    else if (this.loops) this.time = next % this.spec.duration;
+    else {
+      this.time = this.spec.duration;
+      this.playing = false;
+    }
+    return true;
+  }
+
+  play(on: boolean): void {
+    if (!this.spec) return;
+    this.playing = on;
+    if (on && !this.loops && this.time >= this.spec.duration) this.time = 0; // again
+  }
+
+  /** Lay the tracks' values over the scene; call what it returns once it is drawn. `camera`: whether those of
+   *  the camera count too. Within another `show`, nothing. */
+  show(find: (id: string) => SceneLayer | undefined, stage: Stage, camera: boolean): () => void {
+    if (this.tracks.length === 0 || this.shown) return () => {};
+    this.shown = true;
+    const kept = new Map<unknown, Set<unknown>>(), undo: (() => void)[] = [];
+    const back = () => {
+      while (undo.length > 0) undo.pop()!(); // the last first: two may keep the same thing
+      this.shown = false;
+    };
+    const duration = this.loops ? this.spec!.duration : undefined;
+    try {
+      for (const { property, items, keys, pattern, center } of this.tracks) {
+        const entry = entryOf(property);
+        const put = (on: SceneLayer | Stage, index: number, count: number) => {
+          if (entry.keep && !kept.get(on)?.has(entry.keep)) {
+            kept.set(on, (kept.get(on) ?? new Set()).add(entry.keep));
+            undo.push(entry.keep(on));
+          }
+          let value = keys.length > 0 ? keyed(keys, this.time, mixValues) : entry.read(on, stage);
+          const parts = pattern ? (entry.parts?.(on) ?? 0) : 0;
+          if (parts > 0) {
+            entry.applyToParts!(on, Float32Array.from({ length: parts }, (_, i) =>
+              patterned(pattern!, this.time, index * parts + i, parts, duration)));
+          } else if (pattern) value = (value as number) * patterned(pattern, this.time, index, count, duration);
+          entry.apply(on, value, stage, center);
+        };
+        if (entry.of === "item") {
+          items.forEach((id, i) => {
+            const layer = find(id); // not there (yet): nothing to animate
+            if (layer && entry.has!(layer, stage)) put(layer, i, items.length);
+          });
+        } else if (camera || !entry.camera) put(stage, 0, 1);
+      }
+    } catch (err) {
+      back();
+      throw err;
+    }
+    return back;
+  }
+}

@@ -1,21 +1,22 @@
 // The control UI. On the right (#viewer-ui), an icon rail and the one panel it has open, at
 // full height: "Scene" (the item list + add menu), "Display" (scene-wide Show / Lighting /
 // View / Camera), "Physics" while the scene holds a chunked object, "Capture" once it holds
-// anything; under them the footer (backend, version, theme). At the bottom (#viewer-transport),
-// the simulation's playback bar while there is something to simulate. All are thin views over
+// anything; under them the footer (backend, version, theme). At the bottom (#viewer-bars),
+// the scene's timeline while it has one, and the simulation's playback bar while there is something to simulate. All are thin views over
 // the Viewer: they read `getState()` to render and call Viewer setters on interaction; the
 // Viewer owns all state.
 import type { Viewer, ViewerState, SceneItem, ShownAppearance, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
-import type { AppearanceParams, EnvironmentParams, EnvironmentPreset, BodyParams, LightKind, LightParams, MaterialParams, PanelName, PlaybackMode, SplitMode, ToneMappingMode } from "../../shared/messages";
+import type { AppearanceParams, EnvironmentParams, EnvironmentPreset, BodyParams, LightKind, LightParams, LightStringParams, MaterialParams, PanelName, PlaybackMode, SplitMode, ToneMappingMode } from "../../shared/messages";
 import { ENVIRONMENT_PRESETS, HEAD_EXPRESSIONS, isEnvironmentPreset, MAX_PANES, PRIMITIVE_SHAPES } from "../../shared/messages";
 import { NEUTRAL, fullFigure, type FigureState } from "../gnm/params";
 import { BODY_POSES, TORSO_CONTROLS, controlValue, limbControls, withControl, type PoseControl } from "../gnm/pose";
 import { tileOf } from "../gnm/udim";
 import { linesByAxis, splitLines } from "../split";
-import { VIDEO_DEFAULTS } from "../../shared/configDefaults";
+import { TIMELINE_VIDEO_DEFAULTS, VIDEO_DEFAULTS } from "../../shared/configDefaults";
 import { hexColor } from "../config";
 import { PRESET_NAMES, type EnvironmentSettings } from "../environmentLayer";
 import { DEFAULT_LIGHT, type LightSettings } from "../lightLayer";
+import { DEFAULT_LIGHT_STRING, type LightStringSettings } from "../lightString";
 import { DEFAULT_PRIMITIVE_MATERIAL, shapeName, type PrimitiveMaterial } from "../primitives";
 import { DEFAULT_AMBIENT, TONE_MAPPING_MODES } from "../lighting";
 import type { ShownSurface } from "../surface";
@@ -76,12 +77,16 @@ const TYPE_ICONS: Record<ItemType, string> = {
   light: `<svg ${TYPE_SVG}><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/></svg>`,
   environment: `<svg ${TYPE_SVG}><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg>`,
   body: `<svg ${TYPE_SVG}><circle cx="12" cy="4.5" r="2.5"/><path d="M12 7v7M5 10l7-1.5 7 1.5M8.5 21l3.5-7 3.5 7"/></svg>`,
+  lightString: `<svg ${TYPE_SVG}><path d="M3 5c4 5 14 5 18 0"/><path d="M6.5 8v2.5M12 9v2.5M17.5 8v2.5"/><circle cx="6.5" cy="13" r="2.3"/><circle cx="12" cy="14" r="2.3"/><circle cx="17.5" cy="13" r="2.3"/></svg>`,
   head: `<svg ${TYPE_SVG}><path d="M8 20v-3.5C5.5 15 5 12.5 5 10a7 7 0 0 1 14 0c0 1 .6 1.7 1.5 3L19 14v2.5c0 .8-.7 1.5-1.5 1.5H16v2"/></svg>`,
 };
 
 // Play / pause, for a temporal item's timeline and the playback bar.
 const ICON_PLAY = `<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>`;
 const ICON_PAUSE = `<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>`;
+
+const ICON_TIMELINE = `<svg ${RAIL_SVG}><path d="M3 9h5M3 15h9M16 9h5M16 15h5"/><path d="M12 7v13"/><path d="M9.8 3.5h4.4L12 7z" fill="currentColor"/></svg>`;
+const ICON_SIMULATION = `<svg ${RAIL_SVG}><circle cx="12" cy="10.5" r="7"/><path d="M10.3 7.8v5.4l4.4-2.7z" fill="currentColor"/><path d="M4 21h16"/></svg>`;
 
 const ICON_SPLIT = `<svg ${RAIL_SVG}><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg>`;
 
@@ -92,6 +97,11 @@ const PANELS: Array<{ id: PanelName; label: string; icon: string; shown: (s: Vie
   { id: "split", label: "Split view", icon: ICON_SPLIT, shown: () => true },
   { id: "physics", label: "Physics", icon: ICON_PHYSICS, shown: (s) => s.physics !== null },
   { id: "capture", label: "Capture", icon: ICON_CAPTURE, shown: (s) => s.items.length > 0 },
+];
+/** The bars at the bottom, in order, with their buttons under the rail's panels; `shown`: there is something to play. */
+const BARS: Array<{ id: "timeline" | "simulation"; label: string; icon: string; shown: (s: ViewerState) => boolean }> = [
+  { id: "timeline", label: "Timeline bar", icon: ICON_TIMELINE, shown: (s) => !!s.timeline },
+  { id: "simulation", label: "Simulation bar", icon: ICON_SIMULATION, shown: (s) => s.physics !== null && s.interaction.physics },
 ];
 /** The playback bar's speeds (sim seconds per real second), in the order its button cycles. */
 const SPEEDS = [1, 0.5, 0.25, 0.1];
@@ -162,10 +172,12 @@ export class ControlPanel {
    *  on every render, so a running simulation updates the lines instead of rebuilding the panel. */
   private readonly physicsLines = new Map<string, (status: string) => void>();
   /** Which Capture sub-menus are open, kept across panel re-renders. */
-  private readonly captureOpen = { image: true, video: true, manifest: false };
+  private readonly captureOpen = { image: true, video: true, timeline: true, manifest: false };
+  private timelineFps: number = TIMELINE_VIDEO_DEFAULTS.fps;
   /** How to move each temporal item's playhead, by item id — repopulated on every
    *  render, so playback updates the live slider instead of rebuilding the panel. */
   private readonly playheads = new Map<string, (frame: number, frameCount?: number) => void>();
+  private moveTimeline?: (time: number) => void;
   /** "Render video" settings, kept across panel re-renders; `item` is unset until
    *  picked, which means the first reconstruction with cameras. */
   private readonly video = { item: "", ...VIDEO_DEFAULTS, overrideFov: false, fov: 60 };
@@ -192,10 +204,11 @@ export class ControlPanel {
       this.scrollTops.set(shown.dataset.panel as PanelName, shown.querySelector(".viewer-body")!.scrollTop);
     }
     document.getElementById("viewer-ui")?.remove();
-    document.getElementById("viewer-transport")?.remove();
+    document.getElementById("viewer-bars")?.remove();
     document.getElementById("viewer-panes")?.remove();
     this.physicsLines.clear(); // the lines built below re-register
     this.playheads.clear();
+    this.moveTimeline = undefined;
     const s = this.viewer.getState();
     if (s.split > 1) {
       const sliced = s.splitMode === "slices";
@@ -224,7 +237,7 @@ export class ControlPanel {
       dock.append(this.buildPanel(this.open, s));
     }
     if (panels.length) {
-      dock.append(this.buildRail(panels));
+      dock.append(this.buildRail(panels, s));
     }
     const ui = document.createElement("div");
     ui.id = "viewer-ui";
@@ -240,9 +253,14 @@ export class ControlPanel {
       body.scrollTop = this.scrollTops.get(this.open) ?? 0;
       body.addEventListener("scroll", hideTooltip, { passive: true });
     }
-    if (s.physics && s.interaction.physics) {
-      document.body.appendChild(this.buildTransport(s.physics, s.clickMode));
+    const bars = document.createElement("div");
+    bars.id = "viewer-bars";
+    bars.className = "viewer-bars";
+    for (const { id, shown } of BARS) {
+      if (s.ui[id] !== true || !shown(s)) continue;
+      bars.append(id === "timeline" ? this.buildSceneTimeline(s.timeline!) : this.buildTransport(s.physics!, s.clickMode));
     }
+    if (bars.childElementCount > 0) document.body.appendChild(bars);
   }
 
   private buildPanel(id: PanelName, s: ViewerState): HTMLElement {
@@ -261,26 +279,44 @@ export class ControlPanel {
     }
   }
 
-  /** The rail: one button per panel; a click opens it (closing the other), or closes it. */
-  private buildRail(panels: typeof PANELS): HTMLElement {
+  /** The rail: one button per panel; a click opens it (closing the other), or closes it. Under them, one
+   *  per bar at the bottom, which shows or hides it and leaves the panel alone. */
+  private buildRail(panels: typeof PANELS, s: ViewerState): HTMLElement {
     const rail = document.createElement("div");
     rail.className = "viewer-rail";
     rail.setAttribute("role", "toolbar");
     rail.setAttribute("aria-label", "Panels");
     rail.setAttribute("aria-orientation", "vertical");
-    for (const p of panels) {
+    const button = ({ label, icon }: { label: string; icon: string }, on: boolean, press: () => void) => {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "viewer-rail-btn";
-      btn.innerHTML = p.icon;
-      btn.title = p.label;
-      btn.setAttribute("aria-label", p.label);
-      btn.setAttribute("aria-pressed", String(this.open === p.id));
-      btn.addEventListener("click", () => {
+      btn.innerHTML = icon;
+      btn.title = label;
+      btn.setAttribute("aria-label", label);
+      btn.setAttribute("aria-pressed", String(on));
+      btn.addEventListener("click", press);
+      rail.append(btn);
+    };
+    for (const p of panels) {
+      button(p, this.open === p.id, () => {
         this.open = this.open === p.id ? null : p.id;
         this.render();
       });
-      rail.append(btn);
+    }
+    const bars = BARS.filter((b) => b.shown(s) && s.ui[b.id]);
+    if (bars.length > 0) {
+      const line = document.createElement("div");
+      line.className = "viewer-rail-line";
+      rail.append(line);
+    }
+    for (const b of bars) {
+      const on = s.ui[b.id] === true;
+      button(b, on, () => {
+        // Shoot and Blast are the bar's: without it, nothing would say that a click breaks things.
+        if (on && b.id === "simulation") this.viewer.setClickMode("select");
+        this.viewer.configure({ ui: { [b.id]: on ? "hidden" : true } });
+      });
     }
     return rail;
   }
@@ -371,7 +407,7 @@ export class ControlPanel {
       "The view: the same picture in every pane, side by side. A slice: one picture over the whole window, cut at the lines, so an item runs on from one pane into the next. Drag the lines to move the cuts."
     ));
     if (s.splitMode === "slices") {
-      body.lastElementChild!.append(button("Reset slice sizes", () => placeLines(this.viewer.setSplitLines([])), true));
+      body.lastElementChild!.append(button("Reset slice sizes", "Make the slices equally wide again", () => placeLines(this.viewer.setSplitLines([])), true));
     }
     const rows = Array.from({ length: s.split }, (_, i) => i + 1).map((n) => {
       const row = document.createElement("div");
@@ -528,7 +564,7 @@ export class ControlPanel {
       );
       view.push(follow);
     }
-    view.push(withKey(button("Fit view", () => this.viewer.resetView(), true), "Home"));
+    view.push(withKey(button("Fit view", "Bring the whole scene into view", () => this.viewer.resetView(), true), "Home"));
     body.append(section("View", view));
 
     // Camera — projection (Persp/Ortho), perspective FOV, and roll about the view axis.
@@ -554,6 +590,7 @@ export class ControlPanel {
         slider("Roll", -180, 180, 1, s.roll, (v) => this.viewer.setRoll(v), { format: (v) => `${v}°`, reset: 0 }),
         button(
           "Default lens",
+          "Field of view and roll back to their defaults",
           () => {
             this.viewer.resetCamera();
             this.render(); // a click, not a keystroke — re-reading the sliders is safe
@@ -604,7 +641,6 @@ export class ControlPanel {
    *  line (updated in place), the speed (a button cycling through SPEEDS) and the click mode. */
   private buildTransport(p: PhysicsView, clickMode: ClickMode): HTMLElement {
     const bar = document.createElement("div");
-    bar.id = "viewer-transport";
     bar.className = "viewer-transport";
     bar.setAttribute("role", "toolbar");
     bar.setAttribute("aria-label", "Simulation");
@@ -680,10 +716,8 @@ export class ControlPanel {
     });
     const height = () => this.dropHeights.get(item.id) ?? 3;
     const run = (action: PhysicsAction) => () => this.viewer.runPhysics(item.id, action, height());
-    const drop = button("Drop", run("drop"));
-    drop.title = "Lift it to the drop height, tilted, and let it fall";
-    const reset = button("Restore", run("reset"), true);
-    reset.title = "This object back to rest, whole, where it is placed";
+    const drop = button("Drop", "Lift it to the drop height, tilted, and let it fall", run("drop"));
+    const reset = button("Restore", "This object back to rest, whole, where it is placed", run("reset"), true);
     const row = document.createElement("div");
     row.className = "viewer-scale-row";
     row.append(drop, reset);
@@ -784,9 +818,26 @@ export class ControlPanel {
       : [hint("Needs a reconstruction with two cameras or more: the video flies through them.")];
     body.append(subsection("Camera fly-through", open.video, (o) => (open.video = o), rows));
 
+    if (s.timeline) {
+      // The timeline, once: a video that loops. The current view, or the timeline's own camera.
+      const sizes = document.createElement("div");
+      sizes.className = "viewer-scale-row";
+      for (const [label, width, height] of [["9:16", 1080, 1920], ["1:1", 1080, 1080], ["16:9", 1920, 1080]] as const) {
+        const b = document.createElement("button");
+        b.className = "viewer-scale-btn";
+        b.textContent = label;
+        b.title = `Render the timeline once as a ${width}×${height} video${isTouchOnly() ? "" : " (Esc cancels)"}`;
+        b.addEventListener("click", () => void this.viewer.renderTimeline({ width, height, fps: this.timelineFps }));
+        sizes.append(b);
+      }
+      body.append(subsection("Timeline", open.timeline, (o) => (open.timeline = o), [
+        slider("Video FPS", 1, 60, 1, this.timelineFps, (n) => (this.timelineFps = n)), actionRow("Render at", sizes),
+      ]));
+    }
+
     // Scene manifest — export current composition (assets, lights, transforms, camera, config) as scene.json.
-    const exportBtn = button("Save scene.json", () => this.viewer.saveManifest(), true);
-    exportBtn.title = "Export current assets, lights, camera, and lighting settings for embed.html?manifest=...";
+    const exportBtn = button("Save scene.json",
+      "Export current assets, lights, camera, and lighting settings for embed.html?manifest=...", () => this.viewer.saveManifest(), true);
     body.append(
       subsection("Scene manifest", open.manifest, (o) => (open.manifest = o), [
         hint("Exports current items, lights, camera, and lighting settings as a replayable manifest."),
@@ -903,30 +954,32 @@ export class ControlPanel {
     // (a .ply is a mesh, a point cloud or a splat, by what is in it), so a "wrong"
     // entry still loads it.
     return menuButton("+", "Add to scene", [
-      { label: "COLMAP", onClick: () => this.viewer.requestAdd("colmap") },
+      { label: "COLMAP", title: "A reconstruction: its cameras, images and points", onClick: () => this.viewer.requestAdd("colmap") },
       // The same, zipped — only where the host can unzip (a phone can't pick the
       // project folder its model and images span).
       ...(this.options.archives
-        ? [{ label: "COLMAP (zip)", onClick: () => this.viewer.requestAdd("archive") }]
+        ? [{ label: "COLMAP (zip)", title: "A reconstruction in one .zip file", onClick: () => this.viewer.requestAdd("archive") }]
         : []),
-      { label: "Mesh", onClick: () => this.viewer.requestAdd("mesh") },
-      { label: "Point cloud", onClick: () => this.viewer.requestAdd("cloud") },
-      { label: "3DGS", onClick: () => this.viewer.requestAdd("splat") },
-      { label: "Tracks", onClick: () => this.viewer.requestAdd("tracks") },
+      { label: "Mesh", title: "A mesh from a file", onClick: () => this.viewer.requestAdd("mesh") },
+      { label: "Point cloud", title: "A point cloud from a .ply file", onClick: () => this.viewer.requestAdd("cloud") },
+      { label: "3DGS", title: "3D Gaussian splats from a file", onClick: () => this.viewer.requestAdd("splat") },
+      { label: "Tracks", title: "3D point tracks, or another NumPy asset", onClick: () => this.viewer.requestAdd("tracks") },
       // Every asset in a folder, as one temporal item — a per-frame capture, and the
       // way in where a host's file dialog can't select several files at once.
-      { label: "Asset folder", onClick: () => this.viewer.requestAdd("assetFolder") },
+      { label: "Asset folder", title: "Every asset in a folder, such as the frames of a sequence", onClick: () => this.viewer.requestAdd("assetFolder") },
       // Need no file: shapes (one unit, sized by the item's scale), and scene lights for meshes,
       // ellipsoids, and relit/material splats.
       ...PRIMITIVE_SHAPES.map((shape) => ({
         label: shapeName(shape),
+        title: `A ${shape}, to size, place and color`,
         onClick: () => this.viewer.addPrimitive({ shape, select: true }),
       })),
-      { label: "Point light", onClick: () => this.viewer.addLight({ kind: "point", select: true }) },
-      { label: "Sun light", onClick: () => this.viewer.addLight({ kind: "directional", select: true }) },
-      { label: "Spot light", onClick: () => this.viewer.addLight({ kind: "spot", select: true }) },
+      { label: "String of lights", title: "Glowing bulbs along a path; they light nothing themselves", onClick: () => this.viewer.addLightString({ select: true }) },
+      { label: "Point light", title: "A light that shines in all directions", onClick: () => this.viewer.addLight({ kind: "point", select: true }) },
+      { label: "Sun light", title: "Parallel light from far away", onClick: () => this.viewer.addLight({ kind: "directional", select: true }) },
+      { label: "Spot light", title: "A cone of light", onClick: () => this.viewer.addLight({ kind: "spot", select: true }) },
       // A preset to begin with; its Inspector has the others, and loads a file.
-      { label: "Environment", onClick: () => this.viewer.addEnvironment({ select: true }) },
+      { label: "Environment", title: "What lights the scene from all around: a preset or an .hdr / .exr file", onClick: () => this.viewer.addEnvironment({ select: true }) },
     ]);
   }
 
@@ -948,7 +1001,7 @@ export class ControlPanel {
       const label = document.createElement("span");
       label.className = "label";
       label.textContent = item.label;
-      label.title = item.source ? sourcePath(item.source) : item.label;
+      label.title = itemTitle(item);
       const kind = document.createElement("span");
       kind.className = "kind";
       kind.innerHTML = TYPE_ICONS[item.type];
@@ -1015,7 +1068,7 @@ export class ControlPanel {
         row.append(actions);
       }
       body.append(row);
-      if (item.frameCount > 1) {
+      if (item.frameCount > 1 && !item.driven) {
         body.append(this.buildTimeline(item));
       }
     }
@@ -1043,7 +1096,7 @@ export class ControlPanel {
     const what = document.createElement("div");
     what.className = "viewer-inspector-type";
     what.textContent = itemDescription(item);
-    head.title = item.source ? sourcePath(item.source) : item.label;
+    head.title = itemTitle(item);
     head.append(name, what);
     const gizmo = choiceRow(GIZMO_MODES.map((g) => ({ ...g, title: `${g.title} (${g.key})` })), s.gizmoMode,
       (m) => this.viewer.setGizmoMode(m));
@@ -1076,6 +1129,9 @@ export class ControlPanel {
     }
     if (item.primitive && s.interaction.edit) {
       wrap.append(this.buildPrimitiveSection(item.id, item.primitive, s.shaded));
+    }
+    if (item.lightString && s.interaction.edit) {
+      wrap.append(this.buildLightStringSection(item.id, item.lightString));
     }
     if (item.figure && s.interaction.edit) {
       wrap.append(...this.buildFigureSections(item, item.figure));
@@ -1122,7 +1178,7 @@ export class ControlPanel {
         info: "Wraps diffuse light past the terminator around the surface (0 = crisp opaque, 1 = soft translucent wrap).",
       }));
     }
-    rows.push(button("Reset material", () => set({
+    rows.push(button("Reset material", "Back to the material in its file", () => set({
       color: null, roughness: null, metalness: null, textures: true, ...(splat && { wrap: 0 }),
     }), true));
     if (!shaded && finish) rows.push(hint(splat ? UNSHADED_HINT : "Roughness and metalness show with Shaded on (Display, Lighting)."));
@@ -1132,7 +1188,7 @@ export class ControlPanel {
   /** Ready-made roughness and metalness; the colour stays. */
   private materialPresets(id: string): HTMLElement {
     return buttons(...MATERIAL_PRESETS.map(([name, params]) =>
-      button(name, () => this.viewer.setMaterial(id, params, true, true), true)));
+      button(name, `Roughness ${params.roughness}, metalness ${params.metalness}; the color stays`, () => this.viewer.setMaterial(id, params, true, true), true)));
   }
 
   /** A primitive's material (Viewer.setMaterial). Shadows only, it is its shadows' strength alone. */
@@ -1154,6 +1210,24 @@ export class ControlPanel {
     }
     if (!shaded) rows.push(hint(UNSHADED_HINT));
     return section("Material", rows);
+  }
+
+  /** A string of lights (Viewer.setLightString). */
+  private buildLightStringSection(id: string, l: LightStringSettings): HTMLElement {
+    const set = (params: LightStringParams, refresh = false) => this.viewer.setLightString(id, params, true, refresh);
+    const d = DEFAULT_LIGHT_STRING;
+    return section("Lights", [
+      buttons(...STRING_COLORS.map(([name, colors]) => button(name, colors.length > 1 ? "Bulbs of several colors, in turn" : `All bulbs ${name.toLowerCase()} white`, () => set({ colors: [...colors] }, true), true))),
+      ...(l.colors.length === 1 ? [colorRow("Color", l.colors[0], (c) => set({ colors: [hexColor(c)] }))] : []),
+      slider("Brightness", 0, 4, 0.05, l.intensity, (intensity) => set({ intensity }), { reset: d.intensity }),
+      slider("Bulbs", 1, 1000, 1, l.count, (count) => set({ count }), { reset: d.count }),
+      slider("Glow", 0, 20, 0.5, l.glow, (glow) => set({ glow }), { reset: d.glow }),
+      slider("Lit", 0, 1, 0.01, l.reveal, (reveal) => set({ reveal }), {
+        reset: d.reveal, info: "The share of the bulbs that is lit, from the first one.",
+      }),
+      checkbox("Wire", l.wire !== null, (on) => set({ wire: on ? hexColor(d.wire!) : null }),
+        "The bulbs light nothing themselves: add a light where they should."),
+    ]);
   }
 
   /** A GNM Head's or Body's expression, pose and identity (Viewer.setFigure). Sliders change what the closure
@@ -1189,7 +1263,7 @@ export class ControlPanel {
     let { joints } = h;
     const turns = (controls: PoseControl[]) => controls.map((c) =>
       slider(c.label, c.min, c.max, 1, controlValue(joints, c), (v) => set({ joints: (joints = withControl(joints, c, v)) }), deg));
-    const poses = Object.entries(BODY_POSES).map(([name, pose]) => button(name, () => set({ joints: pose }, true), true));
+    const poses = Object.entries(BODY_POSES).map(([name, pose]) => button(name, `Put the body in this pose: ${name}`, () => set({ joints: pose }, true), true));
     const limbs: [string, HTMLElement[]][] = type !== "body" ? [] : [
       ["Body", [
         buttons(...poses.slice(0, 3)),
@@ -1203,9 +1277,9 @@ export class ControlPanel {
     const identity = [
       ...(h.identity ? [hint("Set from GNM coefficients.")] : []),
       buttons(
-        button("Random", () => set({ identitySeed: 1 + Math.floor(Math.random() * 999_999) }, true), true),
-        button("Average", () => set({ identitySeed: 0 }, true), true),
-        button("Reset", () => set(fullFigure(NEUTRAL), true), true),
+        button("Random", "Another random identity", () => set({ identitySeed: 1 + Math.floor(Math.random() * 999_999) }, true), true),
+        button("Average", "The average identity of the model", () => set({ identitySeed: 0 }, true), true),
+        button("Reset", "Everything back to neutral, without an animation or textures", () => set(fullFigure(NEUTRAL), true), true),
       ),
     ];
     const input = filePicker(".npz", ([file]) => set({ animation: URL.createObjectURL(file), animationName: file.name }, true));
@@ -1214,8 +1288,8 @@ export class ControlPanel {
         ? `Playing ${h.animationName ?? "an animation"} on its timeline.`
         : `GNM's parameters per frame, in an .npz: expression (frames, 383), rotations (frames, ${type === "body" ? 64 : 4}, 3), translation (frames, 3).`),
       buttons(
-        button(h.animation ? "Replace…" : "Load…", () => input.click(), true),
-        ...(h.animation ? [button("Remove", () => set({ animation: null }, true), true)] : []),
+        button(h.animation ? "Replace…" : "Load…", "Choose an .npz with an animation", () => input.click(), true),
+        ...(h.animation ? [button("Remove", "Take the animation away", () => set({ animation: null }, true), true)] : []),
       ),
       input,
     ];
@@ -1235,8 +1309,8 @@ export class ControlPanel {
         ? `UDIM tiles ${loaded.join(", ")}.`
         : "UDIM tiles, named by their number: 1001 skin, 1002-1005 the eyes, 1006 teeth and gums, 1007 tongue."),
       buttons(
-        button(loaded.length > 0 ? "Add tiles…" : "Load tiles…", () => tilesInput.click(), true),
-        ...(loaded.length > 0 ? [button("Remove", () => set({ textures: null }, true), true)] : []),
+        button(loaded.length > 0 ? "Add tiles…" : "Load tiles…", "Choose images, named by their UDIM number", () => tilesInput.click(), true),
+        ...(loaded.length > 0 ? [button("Remove", "Take the textures away", () => set({ textures: null }, true), true)] : []),
       ),
       tilesInput,
     ];
@@ -1302,7 +1376,7 @@ export class ControlPanel {
       (source) => set({ source })
     );
     const input = filePicker(".hdr,.exr", ([file]) => set({ source: URL.createObjectURL(file), name: file.name }));
-    const load = button(preset ? "Load .hdr / .exr…" : `Replace ${item.source}…`, () => input.click(), true);
+    const load = button(preset ? "Load .hdr / .exr…" : `Replace ${item.source}…`, "Choose an environment map from a file", () => input.click(), true);
     const rotation = slider("Rotation", 0, 360, 1, env.rotation, (v) => set({ rotation: v }), {
       format: (v) => `${Math.round(v)}°`,
       reset: 0,
@@ -1386,53 +1460,39 @@ export class ControlPanel {
    * through `playheads`.
    */
   private buildTimeline(item: SceneItem): HTMLElement {
-    const wrap = document.createElement("div");
-    wrap.className = "viewer-timeline";
-
-    let playing = item.playing;
-    const play = document.createElement("button");
-    play.className = "viewer-iconbtn";
-    const paintPlay = () => {
-      play.innerHTML = playing ? ICON_PAUSE : ICON_PLAY;
-      play.title = playing ? "Pause" : "Play";
-    };
-    play.addEventListener("click", () => {
-      playing = !playing;
-      this.viewer.setItemPlaying(item.id, playing);
-      paintPlay();
-    });
-    paintPlay();
-
-    const range = document.createElement("input");
-    range.type = "range";
-    range.min = "1";
-    range.max = String(item.frameCount);
-    range.step = "1";
-    range.value = String(item.frame + 1);
-
-    const at = document.createElement("span");
-    at.className = "viewer-timeline-at";
     let frames = item.frameCount;
-    const paintAt = (frame: number) => {
-      at.textContent = `${frame + 1}/${frames}`;
-    };
-    paintAt(item.frame);
-
-    range.addEventListener("input", () => {
-      const frame = Number(range.value) - 1;
-      this.viewer.setItemFrame(item.id, frame);
-      paintAt(frame);
+    const bar = playbackBar({
+      playing: item.playing, min: 1, max: frames, step: 1, value: item.frame + 1,
+      text: (v) => `${v}/${frames}`,
+      onPlay: (on) => this.viewer.setItemPlaying(item.id, on),
+      onScrub: (v) => this.viewer.setItemFrame(item.id, v - 1),
     });
     // Playback moves the same two controls, without rebuilding them.
     this.playheads.set(item.id, (frame, frameCount = frames) => {
       frames = frameCount;
-      range.max = String(frames);
-      range.value = String(frame + 1);
-      paintAt(frame);
+      bar.move(frame + 1, frames);
     });
+    return bar.element;
+  }
 
-    wrap.append(play, range, at);
-    return wrap;
+  /** The bar of the scene's own timeline (Viewer.setTimeline), bottom centre as the simulation's. */
+  private buildSceneTimeline({ duration, time, playing }: NonNullable<ViewerState["timeline"]>): HTMLElement {
+    const bar = playbackBar({
+      playing, min: 0, max: duration, step: 0.01, value: time,
+      text: (v) => `${v.toFixed(1)} / ${duration.toFixed(1)} s`,
+      onPlay: (on) => this.viewer.playTimeline(on),
+      onScrub: (v) => this.viewer.seekTimeline(v),
+    });
+    this.moveTimeline = (at) => bar.move(at);
+    bar.element.classList.add("viewer-transport");
+    bar.element.setAttribute("role", "toolbar");
+    bar.element.setAttribute("aria-label", "Scene timeline");
+    return bar.element;
+  }
+
+  /** Move the scene timeline's playhead (the Viewer's onTimeline, while it plays). */
+  setTimelineTime(time: number): void {
+    this.moveTimeline?.(time);
   }
 
   /**
@@ -1754,7 +1814,19 @@ const ITEM_TYPE_LABELS: Record<ItemType, string> = {
   environment: "Environment map",
   head: "GNM head",
   body: "GNM body",
+  lightString: "String of lights",
 };
+
+/** An item's file, on hover; its name when it comes from none. */
+const itemTitle = (item: SceneItem): string =>
+  item.source && !/^(primitive|lightString):/.test(item.source) ? sourcePath(item.source) : item.label;
+
+/** Ready-made colours of a string of lights. */
+const STRING_COLORS: readonly (readonly [string, readonly string[]])[] = [
+  ["Warm", ["#ffc46b"]],
+  ["Cool", ["#bfdcff"]],
+  ["Festive", ["#ff3b30", "#ffb02e", "#34c759", "#2f7bff", "#ff4fd8"]],
+];
 
 /** "wink_left" → "Wink left". */
 function expressionLabel(name: string): string {
@@ -1779,6 +1851,59 @@ function itemDescription(item: SceneItem): string {
   if (item.cameraCount > 0) return `${type} · ${item.cameraCount} cameras`;
   if (item.frameCount > 0) return `${type} · ${item.frameCount} frames`;
   return type;
+}
+
+/** Play / pause, a scrubber, and where it is. Moves in place: a rebuild would lose what is being dragged. */
+function playbackBar({ playing, min, max, step, value, text, onPlay, onScrub }: {
+  playing: boolean; min: number; max: number; step: number; value: number;
+  text: (value: number) => string; onPlay: (on: boolean) => void; onScrub: (value: number) => void;
+}): { element: HTMLElement; move: (value: number, max?: number) => void } {
+  const element = document.createElement("div");
+  element.className = "viewer-timeline";
+  const play = document.createElement("button");
+  play.className = "viewer-iconbtn";
+  const paintPlay = () => {
+    play.innerHTML = playing ? ICON_PAUSE : ICON_PLAY;
+    play.title = playing ? "Pause" : "Play";
+    play.setAttribute("aria-label", play.title);
+  };
+  play.addEventListener("click", () => {
+    playing = !playing;
+    onPlay(playing);
+    paintPlay();
+  });
+  paintPlay();
+  const range = document.createElement("input");
+  range.type = "range";
+  range.min = String(min);
+  range.max = String(max);
+  range.step = String(step);
+  range.value = String(value);
+  range.title = "Drag to another moment";
+  range.setAttribute("aria-label", "Position");
+  const at = document.createElement("span");
+  at.className = "viewer-timeline-at";
+  const paint = (to: number) => {
+    at.textContent = text(to);
+    range.setAttribute("aria-valuetext", at.textContent);
+    at.style.minWidth = `${text(Number(range.max)).length}ch`; // the scrubber keeps its length
+    const all = Number(range.max) - min;
+    range.style.setProperty("--at", String(all > 0 ? (to - min) / all : 0)); // how far the track is filled
+  };
+  paint(value);
+  range.addEventListener("input", () => {
+    onScrub(Number(range.value));
+    paint(Number(range.value));
+  });
+  element.append(play, range, at);
+  return {
+    element,
+    move: (to, end) => {
+      if (end !== undefined) range.max = String(end);
+      range.value = String(to);
+      paint(to);
+    },
+  };
 }
 
 /** Human-readable scene summary, e.g. "1 reconstruction · 2 assets". */

@@ -11,6 +11,7 @@ import type {
 } from "../shared/messages";
 import { API_VERSION, MAX_PANES } from "../shared/messages";
 import { VIDEO_DEFAULTS } from "../shared/configDefaults";
+import type { EncodedVideo } from "./videoEncoder";
 import { getHostBridge } from "../shared/hostBridge";
 import { Viewer, GlobalToggle } from "./viewer";
 import type { TemporalFrame } from "./viewer";
@@ -110,6 +111,7 @@ viewer.onProgress = (id, label, update) => {
 // Playback moves a temporal item's playhead; the panel updates that one slider in
 // place (a re-render would rebuild it several times a second, losing any drag).
 viewer.onFrame = (id, frame, frameCount) => panel.setPlayhead(id, frame, frameCount);
+viewer.onTimeline = (time) => panel.setTimelineTime(time);
 viewer.onPhysics = (id, status) => panel.setPhysicsStatus(id, status);
 viewer.onFps = (fps) => panel.setFps(fps);
 
@@ -604,13 +606,26 @@ function handleHostMessage(msg: HostToWebview) {
       viewer.renameItem(msg.id, msg.label);
       break;
     case "addLight": {
+      loading.done("host");
       const { type: _type, panes: _panes, ...light } = msg;
       viewer.addLight(light);
       break;
     }
     case "addPrimitive": {
+      loading.done("host");
       const { type: _type, panes: _panes, ...primitive } = msg;
       viewer.addPrimitive(primitive);
+      break;
+    }
+    case "addLightString": {
+      loading.done("host");
+      const { type: _type, panes: _panes, ...string } = msg;
+      viewer.addLightString(string);
+      break;
+    }
+    case "setLightString": {
+      const { type: _type, id, ...params } = msg;
+      viewer.setLightString(id, params, false, true);
       break;
     }
     case "setLight": {
@@ -620,6 +635,7 @@ function handleHostMessage(msg: HostToWebview) {
       break;
     }
     case "addEnvironment": {
+      loading.done("host");
       const { type: _type, panes: _panes, ...environment } = msg;
       viewer.addEnvironment(environment);
       break;
@@ -665,6 +681,17 @@ function handleHostMessage(msg: HostToWebview) {
       viewer.setItemPlaying(msg.id, msg.playing);
       panel.render();
       break;
+    case "setTimeline":
+      try {
+        viewer.setTimeline(msg.timeline);
+      } catch (err) {
+        showError((err as Error).message);
+      }
+      break;
+    case "timeline":
+      if (msg.time !== undefined) viewer.seekTimeline(msg.time);
+      if (msg.action) viewer.playTimeline(msg.action === "play");
+      break;
     case "setPhysicsMode":
       physicsSettled = Promise.all([viewer.setPhysicsMode(msg.id, msg.mode), physicsSettled])
         .then(() => undefined, (err: unknown) => console.error(err));
@@ -685,6 +712,9 @@ function handleHostMessage(msg: HostToWebview) {
       break;
     case "renderVideo":
       void renderVideo(msg);
+      break;
+    case "renderTimeline":
+      void answerVideo(msg.requestId, (onFrame) => viewer.encodeTimeline(msg, onFrame));
       break;
     case "cancelVideo":
       viewer.cancelVideo();
@@ -726,20 +756,24 @@ function handleHostMessage(msg: HostToWebview) {
 }
 
 /** Render a camera-path video for the host, reporting as it goes. */
-async function renderVideo({ requestId, id, framesPerCamera, fps, loop, scale, fov }: RenderVideoMsg) {
+const renderVideo = ({ requestId, id, framesPerCamera, fps, loop, scale, fov }: RenderVideoMsg) =>
+  answerVideo(requestId, (onFrame) => viewer.encodeCameraPath({
+    itemId: id,
+    framesPerCamera: Math.max(1, Math.round(framesPerCamera ?? VIDEO_DEFAULTS.framesPerCamera)),
+    fps: fps ?? VIDEO_DEFAULTS.fps,
+    loop: loop ?? VIDEO_DEFAULTS.loop,
+    scale: scale ?? VIDEO_DEFAULTS.scale,
+    fov,
+  }, onFrame));
+
+/** Render a video for the host, and tell it how it goes and how it went. */
+async function answerVideo(
+  requestId: string | number | undefined,
+  encode: (onFrame: (frame: number, frames: number) => void) => Promise<EncodedVideo | null>
+) {
   await viewer.rendererUp;
   try {
-    const video = await viewer.encodeCameraPath(
-      {
-        itemId: id,
-        framesPerCamera: Math.max(1, Math.round(framesPerCamera ?? VIDEO_DEFAULTS.framesPerCamera)),
-        fps: fps ?? VIDEO_DEFAULTS.fps,
-        loop: loop ?? VIDEO_DEFAULTS.loop,
-        scale: scale ?? VIDEO_DEFAULTS.scale,
-        fov,
-      },
-      (frame, frames) => host.postMessage({ type: "videoProgress", requestId, frame, frames })
-    );
+    const video = await encode((frame, frames) => host.postMessage({ type: "videoProgress", requestId, frame, frames }));
     if (!video) throw new Error("The video was cancelled.");
     host.postMessage({ type: "videoRendered", requestId, data: video.dataUrl, extension: video.extension });
   } catch (err) {

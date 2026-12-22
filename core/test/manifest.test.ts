@@ -28,13 +28,26 @@ function baseSnapshot(overrides: Partial<ViewerSnapshot> = {}): ViewerSnapshot {
       upright: true,
       splatMode: "splatting",
       playbackFps: 24,
-      ui: { panels: ["scene", "display"], footer: true, fps: true, themeSwitcher: true, help: true, keyboard: true, paneLabels: true },
+      ui: { panels: ["scene", "display"], footer: true, fps: true, themeSwitcher: true, help: true, keyboard: true, paneLabels: true, timeline: true, simulation: true },
       interaction: { select: true, edit: true, physics: true },
     },
     physics: null,
     ...overrides,
   };
 }
+
+test("the scene's timeline comes last, playing or at its time, and is read back", () => {
+  const timeline = { duration: 4, loop: false, tracks: [{ property: "ambient" as const, pattern: { kind: "pulse" as const } }] };
+  const saved = (time: number, playing: boolean) => {
+    const manifest = buildSceneManifest(baseSnapshot({ timeline: { ...timeline, time, playing } }));
+    const messages = parseManifest(JSON.parse(JSON.stringify(manifest)), "https://x.org/scene.json");
+    return messages.slice(messages.findIndex((m) => m.type === "setTimeline"));
+  };
+  const set = { type: "setTimeline", timeline };
+  assert.deepEqual(saved(0, false), [set]);
+  assert.deepEqual(saved(1.5, false), [set, { type: "timeline", time: 1.5 }]);
+  assert.deepEqual(saved(1.5, true), [set, { type: "timeline", action: "play" }]);
+});
 
 test("buildSceneManifest emits valid scene.json that round-trips through parseManifest", () => {
   const snap = baseSnapshot({
@@ -233,11 +246,14 @@ test("linked sequences are saved with the frame of the longest one", () => {
     id, label: id, type: "sequence", visible: true, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
     bounds: null, frameCount, frame, playing: false, physics: null,
   });
-  const frames = (linkTimelines: boolean) => buildSceneManifest(baseSnapshot({
-    config: { ...baseSnapshot().config, linkTimelines }, items: [item("short", 3, 2), item("long", 9, 7)],
+  const frames = (linkTimelines: boolean, timeline?: ViewerSnapshot["timeline"]) => buildSceneManifest(baseSnapshot({
+    timeline, config: { ...baseSnapshot().config, linkTimelines }, items: [item("short", 3, 2), item("long", 9, 7)],
   })).sources.flatMap((m) => (m.type === "setFrame" ? [[m.id, m.frame]] : []));
   assert.deepEqual(frames(true), [["long", 7]]); // "short", held at its end, would take the others there
   assert.deepEqual(frames(false), [["short", 2], ["long", 7]]);
+  // One the scene's timeline drives has no say.
+  const timeline = { duration: 1, tracks: [{ property: "progress" as const, items: ["long"], keys: [] }], time: 0, playing: false };
+  assert.deepEqual(frames(true, timeline), [["short", 2]]);
 });
 
 test("an item's appearance is saved, the fields not at their default", () => {

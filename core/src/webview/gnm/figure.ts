@@ -26,8 +26,8 @@ export class GnmFigure {
   private index = 0;
   /** The joints `joints` may turn: those without fields of their own (a head has none). */
   private readonly posable: Set<string>;
-  /** Drawn between two frames (drawAt): setFrame draws a frame again even if it is the same one. */
-  private between = false;
+  /** Where in the animation it is drawn: at `index`, or between two frames (drawAt). */
+  private position = 0;
 
   constructor(readonly kind: "head" | "body", readonly model: ParametricModel, private readonly decoder: GnmDecoder) {
     this.posable = new Set(model.jointNames.filter((n) => !HEAD_JOINTS.includes(n)));
@@ -105,7 +105,7 @@ export class GnmFigure {
   /** Draw the animation's frame `frame`, clamped to it. */
   setFrame(frame: number): void {
     const index = Math.min(Math.max(Math.round(frame), 0), Math.max((this.clip?.frameCount ?? 1) - 1, 0));
-    if (index === this.index && !this.between) return;
+    if (index === this.index && this.position === index) return;
     this.index = index;
     this.apply();
   }
@@ -117,11 +117,18 @@ export class GnmFigure {
     this.apply(Math.min(Math.max(position, 0), this.clip.frameCount - 1));
   }
 
+  /** Be at a position, between two frames or on one: `frame` is then the nearest. */
+  goTo(position: number): void {
+    if (!this.clip || position === this.position) return;
+    this.index = Math.round(position);
+    this.apply(position);
+  }
+
   /** Set the model from the animation at `position` (a frame, or between two), and the head's own
    *  parameters where it says nothing. */
   private apply(position = this.index): void {
     const { model, clip, current: s } = this;
-    this.between = position !== this.index;
+    this.position = position;
     const a = Math.floor(position), f = position - a;
     const at = (rows: Float32Array[] | undefined): ArrayLike<number> | undefined => {
       if (!rows) return undefined;

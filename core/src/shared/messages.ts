@@ -216,6 +216,10 @@ export interface SetTransformMsg {
   matrix: number[];
 }
 
+/** A bar at the bottom of the view: shown, "hidden" until the person presses its button on the rail, or
+ *  (false) not offered at all. */
+export type BarState = boolean | "hidden";
+
 /** The panels the icon rail can open. Where "split" (API 5) is not offered, "display" has its switch. */
 export type PanelName = "scene" | "display" | "split" | "physics" | "capture";
 
@@ -323,6 +327,10 @@ export interface ViewerConfig {
     keyboard?: boolean;
     /** The number in each pane of a split view. */
     paneLabels?: boolean;
+    /** The bar that plays and scrubs the scene's timeline, while there is one (API 12). */
+    timeline?: BarState;
+    /** The simulation's playback bar, while an item is in the physics (API 12). */
+    simulation?: BarState;
   };
   /** What a person may do. */
   interaction?: {
@@ -339,7 +347,7 @@ export interface ViewerConfig {
 export type ConfigureMsg = { type: "configure" } & ViewerConfig;
 
 /** What a scene item holds: a COLMAP reconstruction, a sequence of frames, or one asset. */
-export type ItemType = "reconstruction" | "sequence" | "mesh" | "splats" | "points" | "tracks" | "physics" | "light" | "environment" | "head" | "body";
+export type ItemType = "reconstruction" | "sequence" | "mesh" | "splats" | "points" | "tracks" | "physics" | "light" | "environment" | "head" | "body" | "lightString";
 
 /** Whether an item takes part in the physics: not at all, as a static body (an environment that
  *  only stops others), or as a dynamic one that moves (a breakable object is always the last). */
@@ -372,6 +380,8 @@ export interface ItemState {
   };
   /** An environment item's parameters; undefined for anything else. `visible` says whether it is the one in use. */
   environment?: { source: string; name?: string; rotation: number };
+  /** A string of lights' parameters, those not at their default (API 12); undefined for anything else. */
+  lightString?: LightStringParams;
   /** A primitive's shape (API 7); undefined for anything else. */
   primitive?: { shape: PrimitiveShape };
   /** A lit or relit splat item's material parameters (`wrap`; `relight`, and from API 9 `roughness` and
@@ -402,11 +412,13 @@ export interface ViewerSnapshot {
   config: ViewerConfig;
   /** The simulation; null while no item takes part in it. */
   physics: { running: boolean } | null;
+  /** The scene's timeline (setTimeline), where it is, in seconds, and whether it plays; null without one (API 12). */
+  timeline?: (SceneTimeline & { time: number; playing: boolean }) | null;
 }
 
 /** The embedding API's version, in `ready`: raised whenever a message, event or field is added
  *  (additions only; an embedder feature-detects with it). */
-export const API_VERSION = 11;
+export const API_VERSION = 12;
 
 /** Remove an item from the scene, or one still loading (it never appears); answered by `removed`. */
 export interface RemoveItemMsg {
@@ -567,6 +579,36 @@ export type AddLightMsg = {
   position?: [number, number, number];
   rotation?: [number, number, number];
 } & LightParams & AddOptions;
+
+/** A string of lights (API 12, experimental): bulbs in soft halos along a path. They glow whatever the scene's
+ *  lighting is, and light nothing themselves: add a light where they should. */
+export interface LightStringParams {
+  /** The path, two points or more, in the item's frame; the string runs smoothly through them. Default: a coil
+   *  up a cone one unit in size. */
+  points?: [number, number, number][];
+  /** Bulbs (default 120, at most 5000), evenly along the path. */
+  count?: number;
+  /** A bulb's diameter, in the item's units; null (the default): by the path's size. */
+  size?: number | null;
+  /** CSS colours the bulbs take in turn (default one, a warm white). */
+  colors?: string[];
+  /** Default 1. */
+  intensity?: number;
+  /** A halo's diameter, in bulbs' (default 6; 0: none). */
+  glow?: number;
+  /** The wire's CSS colour (default a dark green); null: no wire. */
+  wire?: string | null;
+  /** The share of the bulbs that is lit, from the first (default 1). */
+  reveal?: number;
+  /** How many bulbs along the colours have moved (default 0). */
+  shift?: number;
+}
+
+/** Add a string of lights. Without `points`, it is placed as a primitive is; with them, at the origin. */
+export type AddLightStringMsg = { type: "addLightString"; id: string; label?: string } & LightStringParams & AddOptions;
+
+/** Change a string of lights: the fields given merge in. An unknown id is ignored. */
+export type SetLightStringMsg = { type: "setLightString"; id: string } & LightStringParams;
 
 /** Change a light's parameters: the fields given merge in. An unknown id is ignored. */
 export type SetLightMsg = { type: "setLight"; id: string } & LightParams;
@@ -744,6 +786,19 @@ export interface VideoOptions {
  *  `videoProgress`, then `videoRendered`, with the same `requestId`. One at a time. */
 export type RenderVideoMsg = { type: "renderVideo"; requestId?: string | number; id: string } & VideoOptions;
 
+export interface TimelineVideoOptions {
+  /** Size in pixels (default 1080 x 1920). */
+  width?: number;
+  height?: number;
+  /** Default 30. */
+  fps?: number;
+}
+
+/** Render the scene's timeline as a video, once from start to end (API 12, experimental): it loops without a stop.
+ *  It is the current view, as tall in the frame as in the window, under the timeline's camera if it has one.
+ *  Answered as `renderVideo` is. The physics stands still in it. */
+export type RenderTimelineMsg = { type: "renderTimeline"; requestId?: string | number } & TimelineVideoOptions;
+
 /** Stop the video being rendered: its `videoRendered` then carries an `error`. */
 export interface CancelVideoMsg {
   type: "cancelVideo";
@@ -754,6 +809,80 @@ export interface CancelVideoMsg {
 export interface ExportManifestMsg {
   type: "exportManifest";
   requestId?: string | number;
+}
+
+/** What a timeline can animate. Of its `items`: `visible`, `position`, `rotation` (degrees), `scale`, `orbit`
+ *  (degrees about the vertical axis through the track's `center`), a light's or a string of lights' `intensity`
+ *  and `color`, a string's `reveal` and `shift`, and the `progress` of a sequence, an animated figure or glTF:
+ *  0 its first frame, 1 its last. Of the scene: `ambient`, `cameraPosition`, `cameraTarget`, and `cameraOrbit`
+ *  (degrees around what it looks at). */
+export type TimelineProperty =
+  | "visible" | "position" | "rotation" | "scale" | "orbit" | "intensity" | "color" | "reveal" | "shift" | "progress"
+  | "ambient" | "cameraPosition" | "cameraTarget" | "cameraOrbit";
+
+export const TIMELINE_EASES = ["linear", "smooth", "in", "out", "hold"] as const;
+
+/** How a value goes from a key to the next one: at one speed, gently at both ends, gently at the start or at the
+ *  end only; "hold" stays, then jumps at the next key; four numbers are CSS's `cubic-bezier`. */
+export type TimelineEase = (typeof TIMELINE_EASES)[number] | [number, number, number, number];
+
+export interface TimelineKey {
+  /** Seconds from the start. The value stands from this very time on; of two keys at one time, the later one. */
+  t: number;
+  /** A number, true / false (which always holds), [x, y, z], or a CSS colour, as the property has it. */
+  value: number | boolean | string | [number, number, number];
+  /** Default "smooth". */
+  ease?: TimelineEase;
+}
+
+export const TIMELINE_PATTERNS = ["pulse", "blink", "flicker"] as const;
+
+/** What scales a number over and over: "pulse" fades and swells, "blink" switches, "flicker" is uneven as a flame. */
+export interface TimelinePattern {
+  kind: (typeof TIMELINE_PATTERNS)[number];
+  /** Seconds it takes to come round (0.4 or more, default 2); fitted to a whole number of times in a loop. */
+  period?: number;
+  /** How much of the value it takes away at the most (0 to 1, default 1). */
+  depth?: number;
+  /** How many periods the last of the items (of a string of lights: of its bulbs) is behind the first (default
+   *  0: all together; a flicker is another for each anyway). */
+  spread?: number;
+  /** A blink's share of the period with all of the value (0 to 1, default 0.5). */
+  duty?: number;
+}
+
+/** One property over time: its `keys` give the value (without any, the one it has), a `pattern` scales it. */
+export interface TimelineTrack {
+  property: TimelineProperty;
+  /** The ids of the items it animates; not for the scene's own properties. One that is not there is skipped. */
+  items?: string[];
+  keys?: TimelineKey[];
+  pattern?: TimelinePattern;
+  /** A point on the axis of an `orbit`, in the frame the item is placed in (default: the scene's centre). */
+  center?: [number, number, number];
+}
+
+export interface SceneTimeline {
+  /** Seconds. */
+  duration: number;
+  /** Whether it starts again at its end (default true). */
+  loop?: boolean;
+  /** Of two on one property of an item, the later one counts, but patterns multiply. */
+  tracks: TimelineTrack[];
+}
+
+/** Give the scene a timeline, at its start and paused, or (null) none. It changes what is drawn, never the items
+ *  themselves. API 12, experimental: its format may still change. */
+export interface SetTimelineMsg {
+  type: "setTimeline";
+  timeline: SceneTimeline | null;
+}
+
+/** Play or pause the scene's timeline, or go to a time in it (seconds). API 12, experimental. */
+export interface TimelineMsg {
+  type: "timeline";
+  action?: "play" | "pause";
+  time?: number;
 }
 
 /** What `physics` can do to one item (`id`): put it back at rest, drop it, or break it. */
@@ -802,6 +931,8 @@ export type HostToWebview =
   | AddLightMsg
   | SetLightMsg
   | AddPrimitiveMsg
+  | AddLightStringMsg
+  | SetLightStringMsg
   | AddEnvironmentMsg
   | SetEnvironmentMsg
   | SetMaterialMsg
@@ -812,6 +943,8 @@ export type HostToWebview =
   | SelectItemMsg
   | SetFrameMsg
   | SetPlayingMsg
+  | SetTimelineMsg
+  | TimelineMsg
   | SetPhysicsModeMsg
   | PhysicsMsg
   | SetPhysicsMsg
@@ -820,6 +953,7 @@ export type HostToWebview =
   | GetStateMsg
   | CaptureMsg
   | RenderVideoMsg
+  | RenderTimelineMsg
   | CancelVideoMsg
   | ExportManifestMsg
   | { type: "error"; message: string };
