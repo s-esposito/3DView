@@ -9,7 +9,7 @@ import {
   Fn, If, abs, clamp, cross, dot, exp, float, floor, fract, instanceIndex, int, ivec2, log, max, mix, normalize, select,
   sin, sqrt, step, texture as sampleTexture, cubeTexture, uint, uniform, varyingProperty, vec2, vec3, vec4, vertexIndex,
   viewZToPerspectiveDepth, vogelDiskSample, PCFShadowFilter, PointShadowFilter, interleavedGradientNoise, reference,
-  renderGroup, screenCoordinate,
+  renderGroup, screenCoordinate, normalWorldGeometry, positionWorld,
 } from "three/tsl";
 import { GpuSplatReader } from "@sparkjsdev/radix";
 import type { AnyGpuSplatReader, GpuArrays, TslNode } from "@sparkjsdev/radix";
@@ -77,25 +77,64 @@ const soften = (shadow: unknown, sharp: () => TslNode, at: (offset: TslNode) => 
   return result;
 };
 
+/** `depth` in a point or spot light's map (perspective: D(z) = f (z - n) / (z (f - n)), so 1 - D + n / (f - n)
+ *  goes as 1 / z), brought to `ratio` times its distance from the light. */
+const atRatio = (depth: TslNode, ratio: TslNode, shadow: { camera: unknown }): TslNode => {
+  const near = perRender("near", "float", shadow.camera);
+  const far = perRender("far", "float", shadow.camera);
+  const top = near.div(far.sub(near)).add(1);
+  return top.sub(top.sub(depth).div(ratio));
+};
+/** The margin of a lookup there: a share of the distance. A fixed depth, as three's own `bias` is, will not
+ *  do: with near close to the light (one inside the scene), depth changes so little further off that 0.0005
+ *  was over half a meter there, and what stands on a floor lost its shadow around the feet. */
+const nearer = (depth: TslNode, shadow: { camera: unknown }) => atRatio(depth, float(1 - DISTANCE_BIAS), shadow);
+
+/** How a sun's or a spot's map depth changes across the map along the surface that is lit, per map width:
+ *  what a wide blur looks up around a point is compared with the surface there, not with the point's own
+ *  depth, or a floor the light falls on at a slant shades itself. A plane p goes to the map by the inverse
+ *  transpose of the world's way there, perspective or not; in it, z falls by p.x / p.z along x. */
+const slope = (shadow: { matrix: THREE.Matrix4 }): TslNode => {
+  const back = uniform(new THREE.Matrix4()).setGroup(renderGroup).onRenderUpdate((_frame, self) =>
+    self.value.copy(shadow.matrix).invert()
+  ) as unknown as TslNode;
+  const plane = vec4(normalWorldGeometry, dot(normalWorldGeometry, positionWorld).negate());
+  const across = (column: number) => dot(back.element(int(column)), plane);
+  return vec2(across(0), across(1).negate()).div(across(2)).negate(); // y: a lookup's goes down the map
+};
+
 /** A sun's or a spot's map. */
-const softFilter = Fn(({ depthTexture, shadowCoord, shadow, depthLayer }: any) =>
-  soften(
+const softFilter = Fn(({ depthTexture, shadowCoord, shadow, depthLayer }: any) => {
+  const at = vec3(shadowCoord).toVar();
+  const fall = slope(shadow).toVar();
+  return soften(
     shadow,
-    () => threeFilter(PCFShadowFilter)({ depthTexture, shadowCoord, shadow, depthLayer }),
-    (o) => sampleTexture(depthTexture, vec3(shadowCoord).xy.add(o)).compare(vec3(shadowCoord).z)
-  )
-);
+    () => threeFilter(PCFShadowFilter)({ depthTexture, shadowCoord: at, shadow, depthLayer }),
+    (o) => sampleTexture(depthTexture, at.xy.add(o)).compare(at.z.add(dot(fall, o)))
+  );
+});
+const softSpotFilter = Fn(({ depthTexture, shadowCoord, shadow, depthLayer }: any) => {
+  const at = vec3(shadowCoord);
+  return threeFilter(softFilter)({ depthTexture, shadowCoord: vec3(at.xy, nearer(at.z, shadow)), shadow, depthLayer });
+});
 
 /** A point light's cube: across a face, a texel is 2 / its width (at a distance of 1). */
-const softCubeFilter = Fn(({ depthTexture, bd3D, dp, shadow }: any) => {
+const softCubeFilter = Fn(({ depthTexture, bd3D, dp: depth, shadow }: any) => {
+  const dp = nearer(float(depth), shadow).toVar();
   const d = vec3(bd3D);
   const a = abs(d);
   const t1 = normalize(cross(d, select(a.x.greaterThan(a.z), vec3(0, 1, 0), vec3(1, 0, 0))));
   const t2 = cross(d, t1);
+  const deep = (v: TslNode) => max(abs(v.x), max(abs(v.y), abs(v.z))); // the depth its face's camera gives v
   return soften(
     shadow,
     () => threeFilter(PointShadowFilter)({ depthTexture, bd3D, dp, shadow }),
-    (o) => cubeTexture(depthTexture, d.add(t1.mul(o.x).add(t2.mul(o.y)).mul(2))).compare(dp)
+    (o) => {
+      const to = d.add(t1.mul(o.x).add(t2.mul(o.y)).mul(2)).toVar();
+      // Where the ray along `to` meets the surface, as `slope` has it for a flat map.
+      const ratio = dot(normalWorldGeometry, d).div(dot(normalWorldGeometry, to)).mul(deep(to)).div(deep(d));
+      return cubeTexture(depthTexture, to).compare(atRatio(dp, max(ratio, float(0.01)), shadow));
+    }
   );
 });
 
@@ -154,7 +193,7 @@ export class LightShadows {
         // when next drawn. So off is an intensity of 0.
         // The filter is part of the shader three builds when the light first casts: set before.
         if (on) (three.shadow as THREE.LightShadow & { filterNode?: unknown }).filterNode ??=
-          three instanceof THREE.PointLight ? softCubeFilter : softFilter;
+          three instanceof THREE.PointLight ? softCubeFilter : three instanceof THREE.SpotLight ? softSpotFilter : softFilter;
         three.castShadow ||= on;
         three.shadow.intensity = on ? 1 : 0;
         three.shadow.autoUpdate = false;
@@ -319,7 +358,7 @@ export class LightShadows {
     const spread = (camera.userData.spread = (2 * Math.tan(fov / 2)) / size);
     // A texel at the sphere's centre; three moves along the normal in world units.
     shadow.normalBias = TEXEL_LIFT * Math.max(d, r) * spread;
-    shadow.bias = -DEPTH_BIAS;
+    shadow.bias = 0; // the filters have their own (see nearer)
   }
 
   /**
