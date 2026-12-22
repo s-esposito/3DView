@@ -246,11 +246,14 @@ test("linked sequences are saved with the frame of the longest one", () => {
     id, label: id, type: "sequence", visible: true, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
     bounds: null, frameCount, frame, playing: false, physics: null,
   });
-  const frames = (linkTimelines: boolean) => buildSceneManifest(baseSnapshot({
-    config: { ...baseSnapshot().config, linkTimelines }, items: [item("short", 3, 2), item("long", 9, 7)],
+  const frames = (linkTimelines: boolean, timeline?: ViewerSnapshot["timeline"]) => buildSceneManifest(baseSnapshot({
+    timeline, config: { ...baseSnapshot().config, linkTimelines }, items: [item("short", 3, 2), item("long", 9, 7)],
   })).sources.flatMap((m) => (m.type === "setFrame" ? [[m.id, m.frame]] : []));
   assert.deepEqual(frames(true), [["long", 7]]); // "short", held at its end, would take the others there
   assert.deepEqual(frames(false), [["short", 2], ["long", 7]]);
+  // One the scene's timeline drives has no say.
+  const timeline = { duration: 1, tracks: [{ property: "progress" as const, items: ["long"], keys: [] }], time: 0, playing: false };
+  assert.deepEqual(frames(true, timeline), [["short", 2]]);
 });
 
 test("an item's appearance is saved, the fields not at their default", () => {

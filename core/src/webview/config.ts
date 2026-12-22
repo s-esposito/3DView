@@ -102,6 +102,15 @@ export function readAppearance(params: AppearanceParams): Partial<Appearance> {
   return out;
 }
 
+/** A CSS colour; undefined for what is none. */
+export function cssColor(value: unknown): THREE.Color | undefined {
+  const color = typeof value === "string" ? new THREE.Color(NaN, NaN, NaN).setStyle(value) : undefined;
+  return color && !Number.isNaN(color.r) ? color : undefined;
+}
+
+export const isPoint = (p: unknown): p is [number, number, number] =>
+  Array.isArray(p) && p.length === 3 && p.every(Number.isFinite);
+
 /** 0xrrggbb as "#rrggbb". */
 export function hexColor(color: number): string {
   return `#${(color & 0xffffff).toString(16).padStart(6, "0")}`;

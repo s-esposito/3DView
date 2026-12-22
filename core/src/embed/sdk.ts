@@ -3,7 +3,9 @@
 // over the same messages and events the IDE hosts use (messages.ts), nothing of its own. Each
 // method is named after the message it sends. A plain script that defines the global `ThreeDView`.
 import type {
-  AddOptions, AddPrimitiveMsg, AppearanceParams, BodyParams, HeadParams, CaptureMsg, EnvironmentParams, HostToWebview, LightParams, LightStringParams, MaterialParams, PhysicsMode, PhysicsMsg, SceneTimeline, TimelineVideoOptions, PhysicsParams,
+  AddOptions, AddPrimitiveMsg, AppearanceParams, BodyParams, CaptureMsg, EnvironmentParams, HeadParams,
+  HostToWebview, LightParams, LightStringParams, MaterialParams, PhysicsMode, PhysicsMsg, PhysicsParams,
+  SceneTimeline, TimelineVideoOptions,
   PrimitiveShape, SceneManifest, SetViewMsg, StandardView, VideoOptions, ViewerConfig, ViewerSnapshot, WebviewToHost,
 } from "../shared/messages";
 import { isEnvironmentPreset } from "../shared/messages";

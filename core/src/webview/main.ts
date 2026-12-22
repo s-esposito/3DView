@@ -10,7 +10,7 @@ import type {
   RenderVideoMsg,
 } from "../shared/messages";
 import { API_VERSION, MAX_PANES } from "../shared/messages";
-import { TIMELINE_VIDEO_DEFAULTS, VIDEO_DEFAULTS } from "../shared/configDefaults";
+import { VIDEO_DEFAULTS } from "../shared/configDefaults";
 import type { EncodedVideo } from "./videoEncoder";
 import { getHostBridge } from "../shared/hostBridge";
 import { Viewer, GlobalToggle } from "./viewer";
@@ -713,15 +713,9 @@ function handleHostMessage(msg: HostToWebview) {
     case "renderVideo":
       void renderVideo(msg);
       break;
-    case "renderTimeline": {
-      const { requestId, ...options } = msg;
-      void answerVideo(requestId, (onFrame) => viewer.encodeTimeline({
-        width: options.width ?? TIMELINE_VIDEO_DEFAULTS.width,
-        height: options.height ?? TIMELINE_VIDEO_DEFAULTS.height,
-        fps: options.fps ?? TIMELINE_VIDEO_DEFAULTS.fps,
-      }, onFrame));
+    case "renderTimeline":
+      void answerVideo(msg.requestId, (onFrame) => viewer.encodeTimeline(msg, onFrame));
       break;
-    }
     case "cancelVideo":
       viewer.cancelVideo();
       break;

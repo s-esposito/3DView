@@ -1193,7 +1193,9 @@ export class ControlPanel {
       slider("Brightness", 0, 4, 0.05, l.intensity, (intensity) => set({ intensity }), { reset: d.intensity }),
       slider("Bulbs", 1, 1000, 1, l.count, (count) => set({ count }), { reset: d.count }),
       slider("Glow", 0, 20, 0.5, l.glow, (glow) => set({ glow }), { reset: d.glow }),
-      slider("Lit", 0, 1, 0.01, l.reveal, (reveal) => set({ reveal }), { reset: d.reveal, info: "The share of the bulbs that is lit, from the first one." }),
+      slider("Lit", 0, 1, 0.01, l.reveal, (reveal) => set({ reveal }), {
+        reset: d.reveal, info: "The share of the bulbs that is lit, from the first one.",
+      }),
       checkbox("Wire", l.wire !== null, (on) => set({ wire: on ? hexColor(d.wire!) : null }),
         "The bulbs light nothing themselves: add a light where they should."),
     ]);

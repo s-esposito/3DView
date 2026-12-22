@@ -76,7 +76,7 @@ test("values are laid over the scene, then taken back", () => {
   const keys = (from: number | [number, number, number], to: typeof from) =>
     [{ t: 0, value: from, ease: "linear" as const }, { t: 10, value: to }];
   const { items, stage, show } = scene([
-    { property: "orbit", items: ["a"], keys: keys(0, 180), center: [0, 0, 0] }, // after the position, whatever the order
+    { property: "orbit", items: ["a", "lamp"], keys: keys(0, 180), center: [0, 0, 0] }, // after the position, whatever the order
     { property: "position", items: ["a", "gone"], keys: keys([1, 0, 0], [3, 0, 0]) },
     { property: "scale", items: ["b"], keys: keys([1, 1, 1], [3, 3, 3]) },
     { property: "visible", items: ["b", "lamp"], keys: [{ t: 0, value: true }, { t: 6, value: false }] },
@@ -168,12 +168,31 @@ test("a wrong timeline says what is wrong, and leaves the one there is", () => {
   wrong({ property: "orbit", items: ["a"], keys: [{ t: 0, value: 1, ease: "bouncy" }] }, /ease is one of/);
   wrong({ property: "orbit", items: ["a"], keys: [{ t: 0, value: 1, ease: [2, 0, 1, 1] }] }, /x1 and x2/);
   wrong({ property: "orbit", items: ["a"], keys: [{ value: 1 }] }, /needs a time/);
+  wrong({ property: "orbit", items: ["a"], pattern: { kind: "pulse", period: "fast" } }, /the pattern's period must be a number/);
+  wrong({ property: "orbit", items: ["a"], center: [0, 0], keys }, /value must be \[x, y, z\]/);
+  const [given] = compileTimeline({ duration: 1, tracks: [{ property: "ambient", pattern: { kind: "pulse", spread: undefined } }] });
+  assert.deepEqual(given.pattern, { kind: "pulse", period: 2, depth: 1, spread: 0, duty: 0.5 });
   assert.throws(() => compileTimeline({ duration: 0, tracks: [] }), /duration/);
 
   const { player } = scene([{ property: "ambient", keys }]);
   const had = player.timeline;
   assert.throws(() => player.set({ duration: -1, tracks: [] }));
   assert.equal(player.timeline, had);
+});
+
+test("what fails while the values are laid takes them back, and the next draw has them again", () => {
+  const { items, stage, show } = scene([
+    { property: "position", items: ["a"], keys: [{ t: 0, value: [1, 0, 0] }] },
+    { property: "progress", items: ["a"], keys: [{ t: 0, value: 1 }] },
+  ]);
+  const { goTo } = stage;
+  stage.goTo = () => { throw new Error("no such frame"); };
+  assert.throws(() => show(0), /no such frame/);
+  near(items.a.object.position.x, 0);
+  stage.goTo = goTo;
+  const back = show(0);
+  near(items.a.object.position.x, 1);
+  back();
 });
 
 test("a string of lights: its bulbs' colours and strengths", () => {

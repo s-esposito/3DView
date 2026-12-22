@@ -1305,6 +1305,27 @@ const api3 = async (base, gpu, at) => {
   film.timeline("pause");
   const went = (await film.getState()).timeline;
   expect("played", [went.time > 3, went.playing], [true, false]);
+  // The pointer acts on what is on screen: the cube out at x = 1, seen from behind (so on the left).
+  film.setView([0, 0, -4], [0, 0, 0], true);
+  film.setTimeline({ duration: 1, tracks: [
+    { property: "position", items: ["cube"], keys: [{ t: 0, value: [1, 0, 0] }] },
+    { property: "cameraOrbit", keys: [{ t: 0, value: 180 }] },
+  ] });
+  await film.capture();
+  await new Promise((r) => setTimeout(r, 100)); // the view's own loop has had its turn
+  const filmCanvas = film.iframe.contentDocument.querySelector("canvas"), { width: cw, height: ch } = filmCanvas.getBoundingClientRect();
+  const aside = ch / 2 / (4 * Math.tan((base0.camera.fov * Math.PI) / 360));
+  const clickAt = async (x) => {
+    film.selectItem(null);
+    await film.getState(); // that message arrived
+    for (const type of ["pointerdown", "pointerup"]) {
+      filmCanvas.dispatchEvent(new film.iframe.contentWindow.PointerEvent(type, { clientX: x, clientY: ch / 2, button: 0, pointerId: 1, bubbles: true }));
+    }
+    return (await film.getState()).selected;
+  };
+  expect("a click where the cube is drawn, and where it would be without", [await clickAt(cw / 2 - aside), await clickAt(cw / 2 + aside)], ["cube", null]);
+  film.selectItem(null);
+  film.setView(base0.camera.position, base0.camera.target, true);
   // A string of lights: a pattern runs along its bulbs; what it was set to stays, and is saved.
   film.setTimeline(null);
   film.addLightString("string", { count: 40, colors: ["red", "blue"], points: [[-1, -1, -1], [1, -1, -1]], wire: null, reveal: 0.5 });
@@ -1348,6 +1369,24 @@ const api3 = async (base, gpu, at) => {
   await fails("a video without a timeline", film.renderTimeline(), "no timeline");
   expect("the still picture back", [await film.capture() === still, (await film.getState()).timeline], [true, null]);
   film.destroy();
+
+  // A string of lights sent right after the content it goes with: the view still fits the content, and one
+  // without a path waits to be placed under it, whatever is changed about it meanwhile.
+  const fitted = async (add) => {
+    const v = await ThreeDView.mount(document.body.appendChild(document.createElement("div")), { src });
+    const there = loaded(v, ["mesh"]);
+    v.send({ type: "addAsset", id: "mesh", asset: { uri: base + "/fixtures/animated.gltf", name: "animated.gltf" } });
+    add(v);
+    await there;
+    const { camera, items } = await v.getState();
+    v.destroy();
+    return { camera, string: items.find((i) => i.id === "string")?.matrix };
+  };
+  const alone = await fitted(() => {});
+  const along = await fitted((v) => v.addLightString("string", { points: [[-0.1, 0, 0], [0.1, 0, 0]] }));
+  expect("fitted to the content", along.camera, alone.camera);
+  const [asIs, edited] = [await fitted((v) => v.addLightString("string")), await fitted((v) => (v.addLightString("string"), v.setLightString("string", { count: 30 })))];
+  expect("placed under it", [edited.string, asIs.string[0] !== 1], [asIs.string, true]);
 
   // A split view: an item may start in some panes; an environment there leaves the others theirs.
   at("split");

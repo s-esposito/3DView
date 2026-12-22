@@ -359,7 +359,7 @@ export class AssetLayer implements FrameSource {
   goTo(position: number): void {
     if (this.gnmFigure) return this.gnmFigure.goTo(position);
     this.clipFrame = Math.round(position);
-    this.clips?.pose(position / this.rate);
+    this.drawAt(position);
   }
 
   /** The timeline's frames per second: a glTF clip has one frame each 1/fps (the time it shows is kept). */

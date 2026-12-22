@@ -159,8 +159,12 @@ export function buildSceneManifest(
   const out: HostToWebview[] = [];
   const cfg = snapshot.config;
   const hasSequence = snapshot.items.some((i) => i.frameCount > 0);
+  /** Whether the scene's timeline says where the item is in its animation. */
+  const driven = (item: ItemState) =>
+    snapshot.timeline?.tracks.some((t) => t.property === "progress" && t.items?.includes(item.id)) ?? false;
   // Linked, the longest sequence has the frame of them all: a shorter one may be held at its last.
-  const clock = cfg.linkTimelines ? [...snapshot.items].sort((a, b) => b.frameCount - a.frameCount)[0] : undefined;
+  const clock = cfg.linkTimelines
+    ? snapshot.items.filter((i) => !driven(i)).sort((a, b) => b.frameCount - a.frameCount)[0] : undefined;
   /** Where an item's timeline is, after the message that gives it frames. */
   const timeline = (item: ItemState) => {
     if (item.frame > 0 && (!clock || item === clock)) {

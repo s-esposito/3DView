@@ -374,7 +374,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
       sources.ts           what gives a value at a time: keys (eases, `hold`, two keys at one time = a jump) and
                            patterns (pulse / blink / flicker, `spread` over the items, fitted to a loop). Functions
                            of the time alone, so a seek, a loop and a video frame agree. Pure
-      properties.ts        PROPERTIES: one entry per property (type, which items have it, read, apply), in the
+      properties.ts        PROPERTIES: one entry per property (type, which items have it, read, keep, apply), in the
                            order they apply. A new one is an entry here + its name in TimelineProperty
       player.ts            compileTimeline (checks, with errors that name the track and key) + TimelinePlayer: the
                            clock, and `show`, which lays the values over the scene and returns what takes them back
@@ -762,9 +762,9 @@ routinely carries `dense/fused.ply` and friends.
   shadows): a scene opens unlit. Set in `Viewer` / `SceneLighting` / `AssetLayer`, mirrored by the
   demo's `RESET_CONFIG`; a lit demo example sets `show.shaded` in its `scene.json`.
 - **The timeline is laid over the scene for a draw, and taken back** (`Viewer.draw` → `showTimeline`): undo,
-  saving, getState, bounds and the gizmo see the items as they were set; only `matrixWorld` stays as drawn, so
-  the pointer hits what is on screen. A property that writes something `player.ts keepItem` / `keepCamera` does not
-  put back must be added there. A light it switches off shines at intensity 0 (never hidden: three would rebuild
+  saving, getState, bounds and the gizmo see the items as they were set; whatever
+  reads the scene for the pointer goes through `Viewer.asDrawn` (OrbitControls puts the camera back every frame). An entry's
+  `keep` (`properties.ts`) puts back what its `apply` changes. A light it switches off shines at intensity 0 (never hidden: three would rebuild
   every lit shader), and its reach goes by where it was put (`LightLayer.home`). Camera tracks act on the
   view's own camera only, not a fly-through's.
   The exception is `progress` (an item's own animation: `Viewer.timelineOf`): playback, so it really moves the frame

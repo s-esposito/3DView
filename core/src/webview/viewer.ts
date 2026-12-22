@@ -11,7 +11,8 @@ import type {
   CameraView, Bounds, ModelData, AddKind, ViewerConfig, ViewerEvent, ItemType, PhysicsMode, ViewerSnapshot,
   PanelName, ShowName, SplitMode, AppearanceParams, LightParams, MaterialParams, ToneMappingMode, PlaybackMode, SavedLight,
   EnvironmentParams, AddEnvironmentMsg, ConfigureMsg, SetItemPanesMsg, PhysicsParams, SceneManifest, ColmapModelRef,
-  AddPrimitiveMsg, AddLightStringMsg, LightStringParams, TimelineVideoOptions, PrimitiveShape, SceneTimeline, SetTransformMsg, SetItemVisibleMsg, BodyParams,
+  AddPrimitiveMsg, AddLightStringMsg, LightStringParams, TimelineVideoOptions, PrimitiveShape, SceneTimeline,
+  SetTransformMsg, SetItemVisibleMsg, BodyParams,
 } from "../shared/messages";
 import { API_VERSION, PRIMITIVE_SHAPES, isEnvironmentPreset } from "../shared/messages";
 import { buildSceneManifest, type ManifestItemSource } from "../shared/manifest";
@@ -89,7 +90,7 @@ import {
 } from "./blenderCamera";
 import { cameraPose, orderCameras, samplePath } from "./cameraPath";
 import { encodeVideo, type EncodedVideo } from "./videoEncoder";
-import { CONFIG_DEFAULTS } from "../shared/configDefaults";
+import { CONFIG_DEFAULTS, TIMELINE_VIDEO_DEFAULTS } from "../shared/configDefaults";
 
 // Cap render resolution: above this, HiDPI fill/memory cost (∝ ratio²) isn't
 // worth the marginal sharpness for point clouds. Never below 1.
@@ -418,6 +419,7 @@ export class Viewer {
   private placingLight: LightLayer | null = null;
   private lightCount = 0;
   private primitiveCount = 0;
+  private lightStringCount = 0;
   /** Primitives added while content was loading, placed once it is in (unless placed meanwhile). */
   private readonly unplaced = new Set<string>();
   private readonly pointer = new THREE.Vector2();
@@ -714,6 +716,7 @@ export class Viewer {
     this.interaction = new CameraInteraction({
       dom: canvas,
       getCamera: () => this.activeCamera,
+      asDrawn: (read) => this.asDrawn(read),
       perspCamera: this.camera,
       controls: this.controls,
       root: this.root,
@@ -1033,11 +1036,8 @@ export class Viewer {
     id?: string; select?: boolean;
   }): void {
     if (!PRIMITIVE_SHAPES.includes(shape)) return;
-    this.primitiveCount += 1;
-    if (!id) {
-      while (this.byId.has(`shape-${this.primitiveCount}`)) this.primitiveCount += 1; // a replay took it
-      id = `shape-${this.primitiveCount}`;
-    }
+    this.primitiveCount = id ? this.primitiveCount + 1 : this.freeNumber("shape", this.primitiveCount);
+    id ??= `shape-${this.primitiveCount}`;
     if (this.byId.has(id)) return;
     const name = `${shapeName(shape)} ${this.primitiveCount}`;
     const layer = new AssetLayer(id, label ?? name, `primitive:${shape}`, 0); // no cloud to colour
@@ -1045,15 +1045,18 @@ export class Viewer {
     this.addShape(layer, select);
   }
 
+  /** The next number after `n` that makes an id of `prefix` not in the scene (a replay may have taken it). */
+  private freeNumber(prefix: string, n: number): number {
+    do n += 1; while (this.byId.has(`${prefix}-${n}`));
+    return n;
+  }
+
   /** Add a string of lights (lightString.ts), placed as a primitive is, or, along points given, at the origin. */
   addLightString({ id, label, select = false, ...params }: Omit<AddLightStringMsg, "type" | "id" | "panes"> & {
     id?: string; select?: boolean;
   }): void {
-    let n = this.layers.filter((l) => l instanceof AssetLayer && l.lightString).length + 1;
-    if (!id) {
-      while (this.byId.has(`lights-${n}`)) n += 1;
-      id = `lights-${n}`;
-    }
+    const n = (this.lightStringCount = id ? this.lightStringCount + 1 : this.freeNumber("lights", this.lightStringCount));
+    id ??= `lights-${n}`;
     if (this.byId.has(id)) return;
     const layer = new AssetLayer(id, label ?? `Light string ${n}`, "lightString:", 0);
     layer.adoptLightString(new LightString(mergeLightString(DEFAULT_LIGHT_STRING, params)));
@@ -1070,7 +1073,8 @@ export class Viewer {
       if (!(l instanceof AssetLayer && l.lightString)) return;
       const { bounds } = l.lightString;
       l.setLightString(settings);
-      if (l.lightString.bounds !== bounds) this.placed(id, false, false);
+      // One that waits for the content to be placed under it still does.
+      if (l.lightString.bounds !== bounds && !this.unplaced.has(id)) this.placed(id, false, false);
       this.requestRender();
     };
     const after = mergeLightString(before, params);
@@ -1340,7 +1344,7 @@ export class Viewer {
 
   /** The sequences that move with one: all of them when linked, else itself alone. */
   private linkedWith(layer: Timeline): Timeline[] {
-    return this.linkTimelines ? this.sequences() : [layer];
+    return this.linkTimelines && !this.timeline.drives(layer.id) ? this.sequences() : [layer];
   }
 
   /** Have playback draw between frames what can be drawn there (an animation's in-between poses). */
@@ -1377,33 +1381,43 @@ export class Viewer {
   /** Lay the timeline over the scene for a draw with `camera`; what it returns takes it back. */
   private showTimeline(camera: THREE.Camera): () => void {
     if (!this.timeline.timeline) return () => {};
-    const ambient = this.lighting.ambient;
-    const stage = {
-      camera, target: this.controls.target.clone(), root: this.root, ambient,
-      center: this.root.worldToLocal(this.sceneSphere().center.clone()),
-      frames: (l: SceneLayer) => {
+    const { lighting, scene, controls, root } = this;
+    // A fly-through has a camera path of its own.
+    const itsCamera = camera === this.activeCamera || camera === this.videoRender?.timed;
+    return this.timeline.show((id) => this.byId.get(id), {
+      camera, target: controls.target.clone(), root,
+      center: root.worldToLocal(this.sceneSphere().center.clone()),
+      get ambient() {
+        return lighting.ambient;
+      },
+      set ambient(value) {
+        lighting.setAmbient(value);
+        scene.environmentIntensity = lighting.ambient;
+      },
+      frames: (l) => {
         const own = timelineOf(l);
         return own && { count: own.frameCount, at: own.frame };
       },
-      goTo: (l: SceneLayer, position: number) => {
+      goTo: (l, position) => {
         const own = timelineOf(l)!;
         const to = this.interpolate ? position : Math.round(position);
         if (own instanceof AssetLayer) own.goTo(to);
         else this.showFrame(own, Math.round(to), false);
       },
-    };
-    // A fly-through has a camera path of its own.
-    const back = this.timeline.show((id) => this.byId.get(id), stage, camera === this.activeCamera || camera === this.videoRender?.timed);
-    const light = (value: number) => {
-      this.lighting.setAmbient(value);
-      this.scene.environmentIntensity = this.lighting.ambient;
-    };
-    if (stage.ambient === ambient) return back;
-    light(stage.ambient);
-    return () => {
-      light(ambient);
+    }, itsCamera);
+  }
+
+  /** What `read` gives with every item, and the view's camera, where the timeline draws them: for the pointer. */
+  private asDrawn<T>(read: () => T): T {
+    if (!this.timeline.timeline) return read();
+    const back = this.showTimeline(this.activeCamera);
+    try {
+      this.activeCamera.updateMatrixWorld();
+      this.root.updateMatrixWorld();
+      return read();
+    } finally {
       back();
-    };
+    }
   }
 
   /** Play another of a glTF's animations (setClip); its timeline stays where it is. */
@@ -1866,7 +1880,7 @@ export class Viewer {
    */
   private viewClick(ray: THREE.Ray, pane: number): void {
     if (this.physics.apart) this.physics.place(pane);
-    const hits = this.layers.flatMap((l) => {
+    const hits = this.asDrawn(() => this.layers.flatMap((l) => {
       const chunked = l instanceof AssetLayer && l.physics ? l.physics : undefined;
       const local = chunked ? chunked.extent() : l.bounds();
       if (!l.visible || !local || !this.inPane(l, pane)) return [];
@@ -1879,7 +1893,7 @@ export class Viewer {
       if (!ray.intersectsBox(box)) return [];
       // By its diagonal: by volume a flat floor would be smaller than what stands on it.
       return [{ layer: l, box, size: box.min.distanceTo(box.max) }];
-    }).sort((a, b) => a.size - b.size);
+    })).sort((a, b) => a.size - b.size);
     if (this.clickMode === "select") {
       if (!this.allowed.select) return;
       const hit = hits[0];
@@ -1915,7 +1929,7 @@ export class Viewer {
 
   /** A world-space point in a pane, in CSS pixels. */
   private onScreen(point: THREE.Vector3, pane: number): THREE.Vector2 {
-    const p = point.clone().project(this.activeCamera), r = this.viewRects()[pane];
+    const p = this.asDrawn(() => point.clone().project(this.activeCamera)), r = this.viewRects()[pane];
     return new THREE.Vector2(r.x + ((p.x + 1) / 2) * r.width, r.y + ((1 - p.y) / 2) * r.height);
   }
 
@@ -2857,11 +2871,8 @@ export class Viewer {
   addLight({ id, label, position, rotation, select = false, ...params }: LightParams & {
     id?: string; label?: string; position?: Vec3; rotation?: Vec3; select?: boolean;
   } = {}): void {
-    this.lightCount += 1;
-    if (!id) {
-      while (this.byId.has(`light-${this.lightCount}`)) this.lightCount += 1; // a replay took it
-      id = `light-${this.lightCount}`;
-    }
+    this.lightCount = id ? this.lightCount + 1 : this.freeNumber("light", this.lightCount);
+    id ??= `light-${this.lightCount}`;
     if (this.byId.has(id)) return;
     const { center, radius } = this.sceneSphere();
     const settings = mergeLight(DEFAULT_LIGHT, params);
@@ -3171,7 +3182,7 @@ export class Viewer {
     const at = this.locate(this.pointer.x, this.pointer.y);
     if (!at) return;
     const ray = new THREE.Raycaster();
-    ray.setFromCamera(at.ndc, this.activeCamera);
+    this.asDrawn(() => ray.setFromCamera(at.ndc, this.activeCamera));
     const facing = this.activeCamera.getWorldDirection(new THREE.Vector3());
     const hit = ray.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(facing, center), new THREE.Vector3());
     if (!hit) return;
@@ -3590,7 +3601,9 @@ export class Viewer {
   }
 
   private counts(layer: SceneLayer): boolean {
-    return layer.kind !== "environment" && layer.kind !== "light" && !this.unplaced.has(layer.id);
+    // A string of lights is put on something: what still loads is the content.
+    const waits = this.loading.size > 0 && layer instanceof AssetLayer && !!layer.lightString;
+    return layer.kind !== "environment" && layer.kind !== "light" && !this.unplaced.has(layer.id) && !waits;
   }
 
   private lightLayers(): LightLayer[] {
@@ -3801,7 +3814,7 @@ export class Viewer {
     onFrame?: (frame: number, frames: number) => void
   ): Promise<EncodedVideo | null> {
     const layer = this.byId.get(video.itemId);
-    this.canFilm();
+    this.filmRenderer();
     if (!(layer instanceof ReconstructionLayer) || layer.cameraCount === 0) {
       throw new Error(`"${video.itemId}" is not a reconstruction with cameras.`);
     }
@@ -3841,7 +3854,7 @@ export class Viewer {
   }
 
   /** Render the timeline as a video and hand it to `onSaveFile` (Capture > Timeline). */
-  async renderTimeline(video: Required<TimelineVideoOptions>): Promise<void> {
+  async renderTimeline(video: TimelineVideoOptions): Promise<void> {
     if (this.videoRender) return; // one at a time
     await this.saveVideo(() => this.encodeTimeline(video), "timeline");
   }
@@ -3852,26 +3865,32 @@ export class Viewer {
    * camera makes of it. The frame at the end is left out: it is the first one again, and a loop would stop on it.
    */
   async encodeTimeline(
-    { width, height, fps }: Required<TimelineVideoOptions>,
+    {
+      width = TIMELINE_VIDEO_DEFAULTS.width, height = TIMELINE_VIDEO_DEFAULTS.height, fps = TIMELINE_VIDEO_DEFAULTS.fps,
+    }: TimelineVideoOptions,
     onFrame?: (frame: number, frames: number) => void
   ): Promise<EncodedVideo | null> {
     const { timeline } = this.timeline;
-    this.canFilm();
+    this.filmRenderer();
     if (!timeline) throw new Error("The scene has no timeline.");
-    if (![width, height, fps].every((v) => Number.isFinite(v) && v >= 1)) throw new Error("A video needs a width, a height and an fps.");
+    if (![width, height, fps].every((v) => Number.isFinite(v) && v >= 1)) {
+      throw new Error("A video needs a width, a height and an fps.");
+    }
     const size = { width: even(width), height: even(height), wide: width >= height };
     const { time, playing } = this.timeline;
     const camera = this.activeCamera.clone();
+    const inWindow = this.viewRects()[0].height;
     const now = performance.now();
     let points: ReturnType<Viewer["adaptPoints"]> | undefined;
     try {
-      return await this.film({ ...size, fps, frames: Math.max(1, Math.round(timeline.duration * fps)), camera, onFrame, timed: true }, (i) => {
+      const frames = Math.max(1, Math.round(timeline.duration * fps));
+      return await this.film({ ...size, fps, frames, camera, onFrame, timed: true }, (i) => {
         if (!points) {
           const view = this.viewRects(size.width, size.height)[0];
           if (camera instanceof THREE.PerspectiveCamera) camera.aspect = view.width / view.height;
           else resizeOrthoCamera(camera, view.width / view.height);
           camera.updateProjectionMatrix();
-          points = this.adaptPoints(view.height / window.innerHeight, view.height);
+          points = this.adaptPoints(view.height / inWindow, view.height);
           points.fit(this.camera.fov);
         }
         this.timeline.seek(i / fps);
@@ -3889,7 +3908,7 @@ export class Viewer {
   }
 
   /** The renderer a video can be drawn with; throws while there is none, or another video has it. */
-  private canFilm(): WebGPURenderer {
+  private filmRenderer(): WebGPURenderer {
     if (this.videoRender) throw new Error("A video is already rendering.");
     if (!this.renderer) throw new Error("The renderer is not up yet.");
     return this.renderer;
@@ -3904,7 +3923,7 @@ export class Viewer {
     },
     place: (i: number) => void
   ): Promise<EncodedVideo | null> {
-    const renderer = this.canFilm();
+    const renderer = this.filmRenderer();
     const maxDim = getGpuCaps(renderer).maxTextureSize;
     if (width > maxDim || height > maxDim) {
       throw new Error(`Video too large (${width}×${height}px); max ${maxDim}px per side — try a lower scale.`);
@@ -3948,7 +3967,7 @@ export class Viewer {
     const swapped: { fit(fov: number): void; restore(): void }[] = [];
     if (this.adaptivePointSize) {
       this.root.updateMatrixWorld(true);
-      this.root.traverse((object) => {
+      const adapt = (object: THREE.Object3D, scale = 1) => {
         if (!(object instanceof PointCloud)) {
           return;
         }
@@ -3957,12 +3976,22 @@ export class Viewer {
           spacing = estimatePointSpacing(object.points.getAttribute("position").array);
           this.pointSpacing.set(object.points, spacing);
         }
-        const adaptive = object.adapt(spacing * object.matrixWorld.getMaxScaleOnAxis());
+        const adaptive = object.adapt(spacing * scale * object.matrixWorld.getMaxScaleOnAxis());
         const minPx = object.pointSize * renderScale;
         // Cap: a point at the lens at most 1/20 of the frame height.
         const maxPx = Math.max(minPx, height / 20);
         swapped.push({ fit: (fov) => adaptive.fit(fov, minPx, maxPx), restore: adaptive.restore });
-      });
+      };
+      this.root.traverse((object) => adapt(object));
+      for (const l of this.layers) {
+        if (!(l instanceof TemporalLayer)) continue;
+        // The frames it may play meanwhile, which hang nowhere until they are drawn.
+        for (const { object } of l.frames) {
+          if (object.parent) continue;
+          object.updateMatrixWorld(true);
+          object.traverse((o) => adapt(o, l.object.matrixWorld.getMaxScaleOnAxis()));
+        }
+      }
     }
     return {
       fit: (fov) => swapped.forEach((s) => s.fit(fov)),
@@ -4072,11 +4101,19 @@ export class Viewer {
   private async renderSettled(camera: THREE.Camera): Promise<void> {
     this.draw(camera);
     if (this.splats?.sortsLater) {
-      await this.splats.sortFor(camera, (pane) => {
-        if (!this.physics.apart) return;
-        this.placePhysics(pane);
-        this.root.updateMatrixWorld();
-      });
+      // Each pane's order is worked out before the first wait, with the scene and the camera as drawn.
+      const back = this.showTimeline(camera);
+      let sorted: Promise<void>;
+      try {
+        sorted = this.splats.sortFor(camera, (pane) => {
+          if (!this.physics.apart) return;
+          this.placePhysics(pane);
+          this.root.updateMatrixWorld();
+        });
+      } finally {
+        back();
+      }
+      await sorted;
       if (this.physics.apart) this.placePhysics(0);
       this.draw(camera);
     }
@@ -4167,7 +4204,7 @@ export class Viewer {
    * while the tab is hidden; the frame it advances to is what requestRender draws.
    */
   private advancePlayback(now = performance.now()): void {
-    const playing = [...this.playingLayers].filter((l) => !this.timeline.drives(l.id));
+    const playing = this.playingLayers.size > 0 ? [...this.playingLayers].filter((l) => !this.timeline.drives(l.id)) : [];
     if (playing.length === 0) {
       this.lastStep = 0;
       return;

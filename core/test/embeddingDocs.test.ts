@@ -21,9 +21,7 @@ function block(src: string, start: string, end = "}"): string {
   return lines.slice(0, lines.findIndex((l, i) => i > 0 && l === end) + 1).join("\n");
 }
 const all = (src: string, re: RegExp) => [...new Set([...src.matchAll(re)].map((m) => m[1]))];
-/** Messages and SDK methods whose documentation is still to be written (the owner's word, for 2.15); empty it before the release. */
-const PENDING = ["setTimeline", "timeline", "addLightString", "setLightString", "renderTimeline"];
-const missing = (names: string[], documented: (n: string) => boolean) => names.filter((n) => !documented(n) && !PENDING.includes(n));
+const missing = (names: string[], documented: (n: string) => boolean) => names.filter((n) => !documented(n));
 const coded = (n: string) => DOC.includes(`\`${n}\``);
 
 /** The markdown section starting with `heading`, up to the next heading of the same or higher level. */
@@ -93,6 +91,7 @@ test("the parameters of an item match the table of the message that takes them",
     ["MaterialParams", "setMaterial", []],
     ["AppearanceParams", "setAppearance", []],
     ["PhysicsParams", "setPhysics", []],
+    ["LightStringParams", "addLightString", []],
   ];
   for (const [params, message, own] of tables) {
     const documented = tableKeys(section(DOC, `#### \`${message}\``)).filter((k) => !own.includes(k));
@@ -100,6 +99,17 @@ test("the parameters of an item match the table of the message that takes them",
     assert.ok(fields.length > 0, `${params} fields read`);
     assert.deepEqual(documented.sort(), fields.sort(), message);
   }
+});
+
+test("every property, ease and pattern field of a timeline is documented", () => {
+  const doc = section(DOC, "#### `setTimeline`");
+  for (const type of ["TimelineProperty", "TIMELINE_EASES"]) {
+    const names = all(new RegExp(`export (?:type|const) ${type} =[^;]*;`).exec(MESSAGES)![0], /"(\w+)"/g);
+    assert.ok(names.length >= 5, `${type} read`);
+    assert.deepEqual(missing(names, (n) => doc.includes(`\`${n}\``) || doc.includes(`\`"${n}"\``)), [], type);
+  }
+  const pattern = all(block(MESSAGES, "export interface TimelinePattern {"), /^ {2}(\w+)\??:/gm);
+  assert.deepEqual(missing(pattern, (f) => tableKeys(doc).includes(f)), []);
 });
 
 test("every message's own fields are mentioned in its Messages section", () => {
@@ -112,7 +122,6 @@ test("every message's own fields are mentioned in its Messages section", () => {
     const typeMatch = /type:\s*"(\w+)"/.exec(body);
     if (!typeMatch) continue;
     const msgType = typeMatch[1];
-    if (PENDING.includes(msgType)) continue;
     const msgSection = section(DOC, `#### \`${msgType}\``);
     const fields = all(body, /^ {2}(\w+)\??:/gm).filter((f) => f !== "type");
     assert.deepEqual(

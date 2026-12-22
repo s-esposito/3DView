@@ -9,7 +9,7 @@ import * as THREE from "three";
 import { MeshBasicNodeMaterial, SpriteNodeMaterial } from "three/webgpu";
 import { float, instancedDynamicBufferAttribute, instancedBufferAttribute, positionLocal, uv, vec3, vec4 } from "three/tsl";
 import type { Bounds, LightStringParams } from "../shared/messages";
-import { hexColor } from "./config";
+import { cssColor, hexColor, isPoint } from "./config";
 
 export interface LightStringSettings {
   /** The path the bulbs hang along, in the item's frame. */
@@ -43,16 +43,11 @@ export const DEFAULT_LIGHT_STRING: LightStringSettings = {
 
 const within = (v: unknown, lo: number, hi: number, fallback: number) =>
   typeof v === "number" && Number.isFinite(v) ? Math.min(Math.max(v, lo), hi) : fallback;
-const cssColor = (v: unknown): number | undefined => {
-  const color = typeof v === "string" ? new THREE.Color(NaN, 0, 0).setStyle(v) : undefined;
-  return color && !Number.isNaN(color.r) ? color.getHex() : undefined;
-};
-const isPoint = (p: unknown): p is [number, number, number] => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite);
 
 /** `params` merged into `base`: clamped, what is not valid ignored, null the default (`wire`: no wire). */
 export function mergeLightString(base: LightStringSettings, params: LightStringParams): LightStringSettings {
   const { points, count, size, colors, wire } = params;
-  const read = Array.isArray(colors) ? colors.map(cssColor).filter((c) => c !== undefined) : [];
+  const read = Array.isArray(colors) ? colors.map(cssColor).filter((c) => c !== undefined).map((c) => c.getHex()) : [];
   return {
     points: Array.isArray(points) && points.length > 1 && points.every(isPoint) ? points : base.points,
     count: Math.round(within(count, 1, MAX_BULBS, base.count)),
@@ -60,7 +55,7 @@ export function mergeLightString(base: LightStringSettings, params: LightStringP
     colors: read.length > 0 ? read : base.colors,
     intensity: within(params.intensity, 0, 20, base.intensity),
     glow: within(params.glow, 0, 50, base.glow),
-    wire: wire === null ? null : (cssColor(wire) ?? base.wire),
+    wire: wire === null ? null : (cssColor(wire)?.getHex() ?? base.wire),
     reveal: within(params.reveal, 0, 1, base.reveal),
     shift: within(params.shift, -1e6, 1e6, base.shift),
   };
@@ -101,7 +96,8 @@ export class LightString {
   /** What the timeline scales each bulb by, while it does. */
   factors: Float32Array | null = null;
   private values!: THREE.InstancedBufferAttribute;
-  private next!: Float32Array<ArrayBuffer>;
+  /** What the bulbs show: neither changes in place, so the same two need no work. */
+  private written?: { settings: LightStringSettings; factors: Float32Array | null };
   private readonly wireLit = new THREE.MeshStandardMaterial({ roughness: 0.7 });
   private readonly wireUnlit = new THREE.MeshBasicMaterial();
   private wire?: THREE.Mesh;
@@ -126,10 +122,10 @@ export class LightString {
 
   /** Bring the bulbs up to date, before a draw. */
   update(): void {
-    bulbValues(this.settings, this.factors, this.next);
-    const drawn = this.values.array as Float32Array;
-    if (this.next.every((v, i) => v === drawn[i])) return;
-    drawn.set(this.next);
+    const { settings, factors } = this;
+    if (this.written?.settings === settings && this.written.factors === factors) return;
+    this.written = { settings, factors };
+    bulbValues(settings, factors, this.values.array as Float32Array);
     this.values.needsUpdate = true;
   }
 
@@ -149,9 +145,10 @@ export class LightString {
     box.expandByScalar(size / 2);
     this.bounds = { min: box.min.toArray(), max: box.max.toArray() };
 
-    this.next = new Float32Array(4 * count);
-    this.values = new THREE.InstancedBufferAttribute(new Float32Array(4 * count).fill(-1), 4);
-    const center = instancedBufferAttribute(new THREE.InstancedBufferAttribute(centers, 3), "vec3") as unknown as ReturnType<typeof vec3>;
+    this.written = undefined;
+    this.values = new THREE.InstancedBufferAttribute(new Float32Array(4 * count), 4);
+    const hung = new THREE.InstancedBufferAttribute(centers, 3);
+    const center = instancedBufferAttribute(hung, "vec3") as unknown as ReturnType<typeof vec3>;
     const value = instancedDynamicBufferAttribute(this.values, "vec4") as unknown as ReturnType<typeof vec4>;
 
     // Off, a bulb is dark glass; on, its colour, toward white the stronger it is.

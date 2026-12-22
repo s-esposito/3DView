@@ -70,6 +70,8 @@ np.savez("motion.npz", rotations=rotations)
 
 Load it with **Animation → Load…** in the Inspector. Do not drop it on the viewer: by itself it is no model.
 It plays on the item's timeline; **Playback FPS** sets its speed and **Interpolate** draws between its frames.
+To move it in step with lights and the camera, give the scene a [timeline](embedding.md#the-scenes-timeline)
+(`progress`), as Living Bronze does.
 
 A head's rotations turn about the head's own axes (nod, turn, tilt). A body's are each in the frame of the
 joint's bone, left and right mirrored: the [table of joints](embedding.md#setbody) says which number does what.

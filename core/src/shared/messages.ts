@@ -805,14 +805,18 @@ export interface ExportManifestMsg {
 
 /** What a timeline can animate. Of its `items`: `visible`, `position`, `rotation` (degrees), `scale`, `orbit`
  *  (degrees about the vertical axis through the track's `center`), a light's or a string of lights' `intensity`
- *  and `color`, a string's `reveal` and `shift`, and the `progress` of a sequence, an animated figure or glTF: 0 its first frame, 1 its last. Of the scene: `ambient`, `cameraPosition`, `cameraTarget`, and `cameraOrbit` (degrees around what it looks at). */
+ *  and `color`, a string's `reveal` and `shift`, and the `progress` of a sequence, an animated figure or glTF:
+ *  0 its first frame, 1 its last. Of the scene: `ambient`, `cameraPosition`, `cameraTarget`, and `cameraOrbit`
+ *  (degrees around what it looks at). */
 export type TimelineProperty =
   | "visible" | "position" | "rotation" | "scale" | "orbit" | "intensity" | "color" | "reveal" | "shift" | "progress"
   | "ambient" | "cameraPosition" | "cameraTarget" | "cameraOrbit";
 
+export const TIMELINE_EASES = ["linear", "smooth", "in", "out", "hold"] as const;
+
 /** How a value goes from a key to the next one: at one speed, gently at both ends, gently at the start or at the
  *  end only; "hold" stays, then jumps at the next key; four numbers are CSS's `cubic-bezier`. */
-export type TimelineEase = "linear" | "smooth" | "in" | "out" | "hold" | [number, number, number, number];
+export type TimelineEase = (typeof TIMELINE_EASES)[number] | [number, number, number, number];
 
 export interface TimelineKey {
   /** Seconds from the start. The value stands from this very time on; of two keys at one time, the later one. */
@@ -823,9 +827,11 @@ export interface TimelineKey {
   ease?: TimelineEase;
 }
 
+export const TIMELINE_PATTERNS = ["pulse", "blink", "flicker"] as const;
+
 /** What scales a number over and over: "pulse" fades and swells, "blink" switches, "flicker" is uneven as a flame. */
 export interface TimelinePattern {
-  kind: "pulse" | "blink" | "flicker";
+  kind: (typeof TIMELINE_PATTERNS)[number];
   /** Seconds it takes to come round (0.4 or more, default 2); fitted to a whole number of times in a loop. */
   period?: number;
   /** How much of the value it takes away at the most (0 to 1, default 1). */
@@ -853,7 +859,7 @@ export interface SceneTimeline {
   duration: number;
   /** Whether it starts again at its end (default true). */
   loop?: boolean;
-  /** Of two on one property of an item, the later one counts, but patterns add up. */
+  /** Of two on one property of an item, the later one counts, but patterns multiply. */
   tracks: TimelineTrack[];
 }
 
