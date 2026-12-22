@@ -470,8 +470,12 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          Display, Physics, Capture — the footer with the theme, and
                          the bars at the bottom, `#viewer-bars` (BARS: the scene's timeline, `ui.timeline`, over the
                          simulation's playback bar, `ui.simulation`; each has a button on the rail, under the panels', that
-                         shows and hides it: true / "hidden" / false = not offered); what else sits down there clears `--viewer-bars`), overlays.ts (InfoPopup, model
-                         chooser, temporal-grouping prompt)
+                         shows and hides it: true / "hidden" / false = not offered); what else sits down there clears `--viewer-bars`), timelineEditor.ts (the
+                         timeline's bar unfolded, where `interaction.edit`: rows, keys to drag, the side for what is
+                         selected; one object across renders. An edit goes through `Viewer.editTimeline` (undo; with a
+                         `key`, no rebuild, so a field being typed in stays), a drag through `previewTimeline` until it is
+                         let go; selecting changes classes in place, or the key under the pointer would be gone),
+                         overlays.ts (InfoPopup, model chooser, temporal-grouping prompt)
   test/                  pure unit tests, run under `node --test`: colmap.test.ts
                          (parsers/poses/grouping), builders.test.ts (bounds + scene
                          math), splats.test.ts (3DGS render-mode geometry + material/

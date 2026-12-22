@@ -1056,7 +1056,7 @@ const api3 = async (base, gpu, at) => {
   };
   const lookOf = (state) => Object.fromEntries(Object.keys(want).map((k) => [k, state.config[k]]));
   const viewer = await ThreeDView.mount(box, { src, config: look });
-  expect("apiVersion", viewer.apiVersion, 12);
+  expect("apiVersion", viewer.apiVersion, 13);
   expect("config at startup", lookOf(await viewer.getState()), want);
 
   at("load");
@@ -1306,6 +1306,26 @@ const api3 = async (base, gpu, at) => {
   expect("which shows it", [(await press("Timeline")).timeline, scrubber()?.value], [true, "2"]);
   expect("and hides it", [(await press("Timeline")).timeline, scrubber()], ["hidden", null]);
   film.configure({ ui: { timeline: true } });
+  // Unfolded, it edits: what a person changes is what the page gets, and undo takes it back.
+  const doc = film.iframe.contentDocument;
+  const unfold = () => doc.querySelector('[aria-label^="Edit the timeline"]');
+  await film.getState();
+  unfold().click();
+  const places = async () => (await film.getState()).timeline.tracks.find((t) => t.property === "position").keys;
+  doc.querySelector('.viewer-tl-here[data-of="0"]').click();
+  expect("a key at the playhead", (await places())[1], { t: 2, value: [0.5, 0, 0] });
+  expect("selected", doc.querySelector(".viewer-tl-title").textContent.endsWith("Position"), true);
+  doc.querySelector('.viewer-tl-eases [title^="Hold"]').click();
+  expect("held", (await places())[1].ease, "hold");
+  film.iframe.contentWindow.dispatchEvent(new KeyboardEvent("keydown", { key: "z", code: "KeyZ", ctrlKey: true }));
+  film.iframe.contentWindow.dispatchEvent(new KeyboardEvent("keydown", { key: "z", code: "KeyZ", ctrlKey: true }));
+  expect("undone", [(await places()), (await film.getState()).timeline.time], [tale.tracks[0].keys, 2]);
+  film.configure({ interaction: { edit: false } });
+  await film.getState();
+  expect("a page that lets nobody edit has the bar alone", [scrubber()?.value, unfold(), doc.querySelector(".viewer-editor")], ["2", null, null]);
+  film.configure({ interaction: { edit: true } });
+  await film.getState();
+  doc.querySelector('[aria-label^="Fold the timeline"]').click();
   const simulation = () => film.iframe.contentDocument.querySelector('#viewer-bars [aria-label="Simulation"]');
   film.setPhysicsMode("cube", "static");
   film.physics(undefined, { clickMode: "shoot" });

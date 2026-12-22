@@ -179,7 +179,7 @@ holds messages until then for you.
 | 10 | 2.13 | GNM bodies: item type `"body"`, [`setBody`](#setbody), `items[].body` |
 | 11 | 2.14 | [`setView`](#setview): `once`; [`syncScene`](#ide-host-messages), for a host that keeps the scene |
 | 12 | 2.15 | experimental: a [timeline](#the-scenes-timeline) for the scene ([`setTimeline`](#settimeline), [`timeline`](#timeline), [`renderTimeline`](#rendertimeline), `state.timeline`); strings of lights: item type `"lightString"`, [`addLightString`](#addlightstring), [`setLightString`](#setlightstring), `items[].lightString`; [configuration](#configuration): `ui.timeline`, `ui.simulation` |
-| 13 | 2.16 | the [timeline](#settimeline)'s ease `"through"` |
+| 13 | 2.16 | experimental: the [timeline](#settimeline)'s ease `"through"`; its bar unfolds into an editor where `interaction.edit` allows |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -342,7 +342,7 @@ its range is brought to the nearest end of it.
 | `ui.help` | boolean | `true` | the "?" shortcuts overlay |
 | `ui.keyboard` | boolean | `true` | keyboard shortcuts; off, keys do nothing in the viewer |
 | `ui.paneLabels` | boolean | `true` | the number in each pane of a split view (API 3); where the `split` or `display` panel is offered, with a button that closes the pane (2.7) |
-| `ui.timeline` | boolean \| `"hidden"` | `true` | the bar at the bottom of the view that plays and scrubs the scene's [timeline](#the-scenes-timeline), while it has one, with a button on the rail that shows and hides it. `"hidden"`: until that button is pressed; `false`: neither bar nor button (API 12, experimental) |
+| `ui.timeline` | boolean \| `"hidden"` | `true` | the bar at the bottom of the view that plays and scrubs the scene's [timeline](#the-scenes-timeline), while it has one, with a button on the rail that shows and hides it. With `interaction.edit` it unfolds into an editor, and the button is there without a timeline too, to begin one. `"hidden"`: until that button is pressed; `false`: neither bar nor button (API 12, experimental) |
 | `ui.simulation` | boolean \| `"hidden"` | `true` | the simulation's playback bar, in the same way, while an item is in the [physics](#physics) and `interaction.physics` is on (API 12) |
 | `interaction.select` | boolean | `true` | a click selects an item (in the view or the Scene list) and opens its Inspector |
 | `interaction.edit` | boolean | `true` | the scene can be changed: gizmo, placement fields, rename, remove, "+" add menu, file drops |
@@ -904,9 +904,10 @@ A **pattern** scales a number over and over: the keys' value, or without keys, t
 
 Of two tracks with keys on the same property of an item, the later one counts; patterns multiply.
 
-A person plays, pauses and scrubs it in the bar at the bottom of the view (`configure`'s
-`ui.timeline`; the `presentation` preset has none), which its button on the rail shows and hides. The viewer has
-no editor for it yet.
+A person plays, pauses and scrubs it in the bar at the bottom of the view (`configure`'s `ui.timeline`; the
+`presentation` preset has none), which its button on the rail shows and hides. Where they may edit
+(`interaction.edit`, API 13), the bar unfolds into an editor of its tracks and keys, and in a scene without a
+timeline the button begins one. `getState` and the scene manifest have the timeline as they left it.
 
 #### `timeline`
 

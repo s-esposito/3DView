@@ -45,6 +45,7 @@ import {
   withKey,
 } from "./components";
 import { showShortcuts } from "./overlays";
+import { TimelineEditor } from "./timelineEditor";
 
 // Inline (themeable, currentColor) eye glyphs for the per-item show/hide toggle.
 const EYE_OPEN = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>`;
@@ -100,7 +101,7 @@ const PANELS: Array<{ id: PanelName; label: string; icon: string; shown: (s: Vie
 ];
 /** The bars at the bottom, in order, with their buttons under the rail's panels; `shown`: there is something to play. */
 const BARS: Array<{ id: "timeline" | "simulation"; label: string; icon: string; shown: (s: ViewerState) => boolean }> = [
-  { id: "timeline", label: "Timeline bar", icon: ICON_TIMELINE, shown: (s) => !!s.timeline },
+  { id: "timeline", label: "Timeline bar", icon: ICON_TIMELINE, shown: (s) => !!s.timeline || s.interaction.edit },
   { id: "simulation", label: "Simulation bar", icon: ICON_SIMULATION, shown: (s) => s.physics !== null && s.interaction.physics },
 ];
 /** The playback bar's speeds (sim seconds per real second), in the order its button cycles. */
@@ -178,6 +179,8 @@ export class ControlPanel {
    *  render, so playback updates the live slider instead of rebuilding the panel. */
   private readonly playheads = new Map<string, (frame: number, frameCount?: number) => void>();
   private moveTimeline?: (time: number) => void;
+  /** The timeline's bar unfolded. */
+  private readonly editor: TimelineEditor;
   /** "Render video" settings, kept across panel re-renders; `item` is unset until
    *  picked, which means the first reconstruction with cameras. */
   private readonly video = { item: "", ...VIDEO_DEFAULTS, overrideFov: false, fov: 60 };
@@ -186,7 +189,9 @@ export class ControlPanel {
   constructor(
     private readonly viewer: Viewer,
     private readonly options: { archives?: boolean } = {}
-  ) {}
+  ) {
+    this.editor = new TimelineEditor(viewer, () => this.render());
+  }
 
   /** Open ``panel`` (null: none, the rail alone), as the configuration asks (Viewer.onOpenPanel);
    *  the render that follows shows it. */
@@ -258,7 +263,8 @@ export class ControlPanel {
     bars.className = "viewer-bars";
     for (const { id, shown } of BARS) {
       if (s.ui[id] !== true || !shown(s)) continue;
-      bars.append(id === "timeline" ? this.buildSceneTimeline(s.timeline!) : this.buildTransport(s.physics!, s.clickMode));
+      if (id === "simulation") bars.append(this.buildTransport(s.physics!, s.clickMode));
+      else if (s.timeline) bars.append(this.buildSceneTimeline(s));
     }
     if (bars.childElementCount > 0) document.body.appendChild(bars);
   }
@@ -311,8 +317,9 @@ export class ControlPanel {
       rail.append(line);
     }
     for (const b of bars) {
-      const on = s.ui[b.id] === true;
+      const on = s.ui[b.id] === true && (b.id !== "timeline" || !!s.timeline);
       button(b, on, () => {
+        if (b.id === "timeline") this.editor.toggled(s.timeline?.spec ?? null, on); // none yet: it begins one
         // Shoot and Blast are the bar's: without it, nothing would say that a click breaks things.
         if (on && b.id === "simulation") this.viewer.setClickMode("select");
         this.viewer.configure({ ui: { [b.id]: on ? "hidden" : true } });
@@ -1476,7 +1483,12 @@ export class ControlPanel {
   }
 
   /** The bar of the scene's own timeline (Viewer.setTimeline), bottom centre as the simulation's. */
-  private buildSceneTimeline({ duration, time, playing }: NonNullable<ViewerState["timeline"]>): HTMLElement {
+  private buildSceneTimeline(s: ViewerState): HTMLElement {
+    const { spec: { duration }, time, playing } = s.timeline!;
+    if (this.editor.open && s.interaction.edit) {
+      this.moveTimeline = (at) => this.editor.move(at);
+      return this.editor.build(s);
+    }
     const bar = playbackBar({
       playing, min: 0, max: duration, step: 0.01, value: time,
       text: (v) => `${v.toFixed(1)} / ${duration.toFixed(1)} s`,
@@ -1487,6 +1499,7 @@ export class ControlPanel {
     bar.element.classList.add("viewer-transport");
     bar.element.setAttribute("role", "toolbar");
     bar.element.setAttribute("aria-label", "Scene timeline");
+    if (s.interaction.edit) bar.element.append(this.editor.foldButton());
     return bar.element;
   }
 

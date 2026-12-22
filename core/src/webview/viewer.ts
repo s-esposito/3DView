@@ -11,7 +11,7 @@ import type {
   CameraView, Bounds, ModelData, AddKind, ViewerConfig, ViewerEvent, ItemType, PhysicsMode, ViewerSnapshot,
   PanelName, ShowName, SplitMode, AppearanceParams, LightParams, MaterialParams, ToneMappingMode, PlaybackMode, SavedLight,
   EnvironmentParams, AddEnvironmentMsg, ConfigureMsg, SetItemPanesMsg, PhysicsParams, SceneManifest, ColmapModelRef,
-  AddPrimitiveMsg, AddLightStringMsg, LightStringParams, TimelineVideoOptions, PrimitiveShape, SceneTimeline,
+  AddPrimitiveMsg, AddLightStringMsg, LightStringParams, TimelineVideoOptions, PrimitiveShape, SceneTimeline, TimelineProperty,
   SetTransformMsg, SetItemVisibleMsg, BodyParams,
 } from "../shared/messages";
 import { API_VERSION, PRIMITIVE_SHAPES, isEnvironmentPreset } from "../shared/messages";
@@ -53,7 +53,9 @@ import { ALL_PANES, gridOf, layout, paneAt, paneNumbers, paneSet, slices, splitL
 import { PaneEnvironments, SKY_BLUR } from "./paneEnvironments";
 import { fetchBytesWithProgress, type ProgressUpdate } from "./loadingTracker";
 import { MAX_LIGHTS, SceneLighting, threeToneMapping } from "./lighting";
+import { keyValue, type KeyValue } from "./timeline/edit";
 import { TimelinePlayer } from "./timeline/player";
+import { entryOf, PROPERTY_NAMES, type Stage } from "./timeline/properties";
 import { DEFAULT_LIGHT_STRING, LightString, lightStringFields, mergeLightString, type LightStringSettings } from "./lightString";
 import { DEFAULT_LIGHT, LightLayer, aimed, lightFields, mergeLight, registerLightNodes, type LightSettings } from "./lightLayer";
 import { HistoryStack } from "./history";
@@ -283,7 +285,7 @@ export interface ViewerState {
   /** Playback draws between frames what can be (a glTF's animation, a GNM Head's). */
   interpolate: boolean;
   /** The scene's timeline; null without one. */
-  timeline: { duration: number; time: number; playing: boolean } | null;
+  timeline: { spec: SceneTimeline; time: number; playing: boolean } | null;
   splitMode: SplitMode;
   /** Where the lines between the slices lie (split.ts splitLines). */
   splitAt: number[];
@@ -816,7 +818,7 @@ export class Viewer {
       playbackFps: this.playbackFps,
       playbackMode: this.playbackMode,
       linkTimelines: this.linkTimelines,
-      timeline: this.timeline.timeline && { duration: this.timeline.timeline.duration, time: this.timeline.time, playing: this.timeline.playing },
+      timeline: this.timeline.timeline && { spec: this.timeline.timeline, time: this.timeline.time, playing: this.timeline.playing },
       interpolate: this.interpolate,
       splitMode: this.splitMode,
       splitAt: [...this.splitAt],
@@ -1353,11 +1355,43 @@ export class Viewer {
 
   /** Give the scene a timeline, or (null) none; throws on one that is wrong. */
   setTimeline(timeline: SceneTimeline | null): void {
+    this.putTimeline(timeline, false);
+    this.onChange?.();
+  }
+
+  /** `edit`: another version of the one it has, whose clock goes on. */
+  private putTimeline(timeline: SceneTimeline | null, edit: boolean): void {
     const driven = this.layers.filter((l) => this.timeline.drives(l.id));
-    this.timeline.set(timeline);
+    if (edit && timeline && this.timeline.timeline) this.timeline.replace(timeline);
+    else this.timeline.set(timeline);
     for (const l of driven) timelineOf(l)?.setFrame(timelineOf(l)!.frame); // back on a frame
     this.requestRender();
-    this.onChange?.();
+  }
+
+  /** A person's edit of the timeline (null: it is gone), to undo. `key`: of those of one key in a row, one step,
+   *  and the panel is not rebuilt (a field is being typed in). `before`: what undo gives back, after previews. */
+  editTimeline(timeline: SceneTimeline | null, label: string, { key, before = this.timeline.timeline }: {
+    key?: string; before?: SceneTimeline | null;
+  } = {}): void {
+    this.putTimeline(timeline, true);
+    const redo = (to: SceneTimeline | null) => this.putTimeline(to, true);
+    this.history.push({ label, key, undo: () => redo(before), redo: () => redo(timeline) });
+    if (!key) this.onChange?.();
+  }
+
+  /** Show an edit under way (a key being dragged): `editTimeline` follows, or the one before again. */
+  previewTimeline(timeline: SceneTimeline): void {
+    this.putTimeline(timeline, true);
+  }
+
+  /** What the timeline can animate of an item (null: of the scene), with the values it was set to. */
+  animatable(id: string | null): Array<{ property: TimelineProperty; value: KeyValue }> {
+    const stage = this.stage(this.activeCamera), layer = id === null ? undefined : this.byId.get(id);
+    return PROPERTY_NAMES.flatMap((property) => {
+      const entry = entryOf(property);
+      const on = entry.of === "scene" ? (id === null ? stage : undefined) : layer && entry.has!(layer, stage) ? layer : undefined;
+      return on ? [{ property, value: keyValue(entry.read(on, stage)) }] : [];
+    });
   }
 
   playTimeline(on: boolean): void {
@@ -1376,10 +1410,15 @@ export class Viewer {
   /** Lay the timeline over the scene for a draw with `camera`; what it returns takes it back. */
   private showTimeline(camera: THREE.Camera): () => void {
     if (!this.timeline.timeline) return () => {};
-    const { lighting, scene, controls, root } = this;
     // A fly-through has a camera path of its own.
     const itsCamera = camera === this.activeCamera || camera === this.videoRender?.timed;
-    return this.timeline.show((id) => this.byId.get(id), {
+    return this.timeline.show((id) => this.byId.get(id), this.stage(camera), itsCamera);
+  }
+
+  /** The scene as the timeline's properties read and change it, drawn with `camera`. */
+  private stage(camera: THREE.Camera): Stage {
+    const { lighting, scene, controls, root } = this;
+    return {
       camera, target: controls.target.clone(), root,
       center: root.worldToLocal(this.sceneSphere().center.clone()),
       get ambient() {
@@ -1399,7 +1438,7 @@ export class Viewer {
         if (own instanceof AssetLayer) own.goTo(to);
         else this.showFrame(own, Math.round(to), false);
       },
-    }, itsCamera);
+    };
   }
 
   /** What `read` gives with every item, and the view's camera, where the timeline draws them: for the pointer. */

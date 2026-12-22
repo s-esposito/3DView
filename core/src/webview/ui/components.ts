@@ -521,6 +521,31 @@ export function vectorRow(
   return row;
 }
 
+/** A label and one number to type or step, with its `unit`; reports complete numbers, held in its range. */
+export function numberRow(
+  label: string, value: number, onInput: (value: number) => void,
+  { step, min = -Infinity, max = Infinity, unit }: { step: number; min?: number; max?: number; unit?: string }
+): HTMLElement {
+  const row = document.createElement("label");
+  row.className = "viewer-number";
+  const caption = document.createElement("span");
+  caption.textContent = unit ? `${label} (${unit})` : label;
+  const input = document.createElement("input");
+  input.type = "number";
+  input.className = "viewer-xform-num";
+  input.step = String(step);
+  if (Number.isFinite(min)) input.min = String(min);
+  if (Number.isFinite(max)) input.max = String(max);
+  input.value = fmtField(value);
+  input.title = label;
+  input.addEventListener("input", () => {
+    const v = input.valueAsNumber;
+    if (Number.isFinite(v)) onInput(Math.min(max, Math.max(min, v)));
+  });
+  row.append(caption, withStepper(input));
+  return row;
+}
+
 const STEP_DELAY_MS = 400;
 const STEP_REPEAT_MS = 60;
 
