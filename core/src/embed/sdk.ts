@@ -3,7 +3,7 @@
 // over the same messages and events the IDE hosts use (messages.ts), nothing of its own. Each
 // method is named after the message it sends. A plain script that defines the global `ThreeDView`.
 import type {
-  AddOptions, AddPrimitiveMsg, AppearanceParams, BodyParams, HeadParams, CaptureMsg, EnvironmentParams, HostToWebview, LightParams, LightStringParams, MaterialParams, PhysicsMode, PhysicsMsg, SceneTimeline, PhysicsParams,
+  AddOptions, AddPrimitiveMsg, AppearanceParams, BodyParams, HeadParams, CaptureMsg, EnvironmentParams, HostToWebview, LightParams, LightStringParams, MaterialParams, PhysicsMode, PhysicsMsg, SceneTimeline, TimelineVideoOptions, PhysicsParams,
   PrimitiveShape, SceneManifest, SetViewMsg, StandardView, VideoOptions, ViewerConfig, ViewerSnapshot, WebviewToHost,
 } from "../shared/messages";
 import { isEnvironmentPreset } from "../shared/messages";
@@ -230,7 +230,19 @@ export class EmbeddedViewer {
     options: VideoOptions = {},
     onProgress?: (frame: number, frames: number) => void
   ): Promise<{ data: string; extension: string }> {
-    const msg: HostToWebview & { requestId?: string | number } = { type: "renderVideo", id, ...options };
+    return this.video({ type: "renderVideo", id, ...options }, onProgress);
+  }
+  /** The scene's timeline as a video, once from start to end (API 12, experimental). */
+  renderTimeline(
+    options: TimelineVideoOptions = {},
+    onProgress?: (frame: number, frames: number) => void
+  ): Promise<{ data: string; extension: string }> {
+    return this.video({ type: "renderTimeline", ...options }, onProgress);
+  }
+  private video(
+    msg: HostToWebview & { requestId?: string | number },
+    onProgress?: (frame: number, frames: number) => void
+  ): Promise<{ data: string; extension: string }> {
     const done = this.request(msg);
     const off = this.on("videoProgress", (e) => {
       if (e.requestId === msg.requestId) onProgress?.(e.frame, e.frames);

@@ -778,6 +778,19 @@ export interface VideoOptions {
  *  `videoProgress`, then `videoRendered`, with the same `requestId`. One at a time. */
 export type RenderVideoMsg = { type: "renderVideo"; requestId?: string | number; id: string } & VideoOptions;
 
+export interface TimelineVideoOptions {
+  /** Size in pixels (default 1080 x 1920). */
+  width?: number;
+  height?: number;
+  /** Default 30. */
+  fps?: number;
+}
+
+/** Render the scene's timeline as a video, once from start to end (API 12, experimental): it loops without a stop.
+ *  It is the current view, as tall in the frame as in the window, under the timeline's camera if it has one.
+ *  Answered as `renderVideo` is. The physics stands still in it. */
+export type RenderTimelineMsg = { type: "renderTimeline"; requestId?: string | number } & TimelineVideoOptions;
+
 /** Stop the video being rendered: its `videoRendered` then carries an `error`. */
 export interface CancelVideoMsg {
   type: "cancelVideo";
@@ -926,6 +939,7 @@ export type HostToWebview =
   | GetStateMsg
   | CaptureMsg
   | RenderVideoMsg
+  | RenderTimelineMsg
   | CancelVideoMsg
   | ExportManifestMsg
   | { type: "error"; message: string };

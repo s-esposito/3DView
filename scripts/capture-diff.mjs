@@ -734,10 +734,11 @@ window.runScene = (embedSrc, messages, waitIds, ready) => new Promise((resolve, 
   let stage = "init";
   let reqId = 0;
   let lastData = null;
+  let blanks = 0;
   let pollTimer = null;
   const timer = setTimeout(() => {
     cleanup();
-    reject(new Error("timeout in stage " + stage + " (pending: " + [...pending].join(",") + ")"));
+    reject(new Error("timeout in stage " + stage + " (pending: " + [...pending].join(",") + "; " + reqId + " captures asked for, " + blanks + " blank) " + errors.join("; ")));
   }, 30000);
 
   function cleanup() {
@@ -811,6 +812,7 @@ window.runScene = (embedSrc, messages, waitIds, ready) => new Promise((resolve, 
           resolve({ dataUrl: m.data, errors });
           return;
         }
+        if (blank) blanks += 1;
         lastData = blank ? null : m.data;
         pollTimer = setTimeout(askCapture, 250);
       });
@@ -1327,7 +1329,23 @@ const api3 = async (base, gpu, at) => {
   await new Promise((r) => setTimeout(r, 300));
   expect("halfway, at its end, and staying there", [half.frame, whole.frame, (await animAt(4)).frame], [Math.round((whole.frameCount - 1) / 2), whole.frameCount - 1, whole.frameCount - 1]);
   film.removeItem("anim");
+  film.setTimeline({ duration: 0.5, tracks: [{ property: "cameraOrbit", keys: [{ t: 0, value: 0 }, { t: 0.5, value: 90 }] }] });
+  film.timeline(undefined, 0.2);
+  const steps = [];
+  const filmClip = await film.renderTimeline({ width: 90, height: 161, fps: 10 }, (frame, frames) => steps.push([frame, frames]));
+  expect("a video of the timeline: every frame but the last one again", steps, [[1, 5], [2, 5], [3, 5], [4, 5], [5, 5]]);
+  const watched = document.createElement("video");
+  await new Promise((r, no) => { watched.onloadedmetadata = r; watched.onerror = () => no(new Error("the video does not open")); watched.src = filmClip.data; });
+  expect("its size and length", [watched.videoWidth, watched.videoHeight % 2, Math.round(watched.duration * 10)], [90, 0, 5]);
+  watched.currentTime = 0.25;
+  await new Promise((r) => (watched.onseeked = r));
+  const sheet = Object.assign(document.createElement("canvas"), { width: 90, height: 162 }).getContext("2d");
+  sheet.drawImage(watched, 0, 0);
+  const lit = sheet.getImageData(0, 0, 90, 162).data;
+  expect("something in it", new Set(lit.filter((_, i) => i % 4 === 0)).size > 20, true);
+  expect("back where it was", (await film.getState()).timeline.time, 0.2);
   film.setTimeline(null);
+  await fails("a video without a timeline", film.renderTimeline(), "no timeline");
   expect("the still picture back", [await film.capture() === still, (await film.getState()).timeline], [true, null]);
   film.destroy();
 

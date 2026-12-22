@@ -29,5 +29,8 @@ export const APPEARANCE_DEFAULTS: Required<AppearanceParams> = {
 /** A breakable object's glue (PhysicsParams.strength) until changed. */
 export const PHYSICS_DEFAULTS = { strength: 10 };
 
+/** A timeline video's options, for `renderTimeline`: upright, as phones show it. */
+export const TIMELINE_VIDEO_DEFAULTS = { width: 1080, height: 1920, fps: 30 } as const;
+
 /** A camera-path video's options, in the Capture panel and for `renderVideo`. */
 export const VIDEO_DEFAULTS: Required<Omit<VideoOptions, "fov">> = { framesPerCamera: 4, fps: 24, loop: false, scale: 1 };

@@ -448,6 +448,9 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
     cameraPath.ts        pure "Render video" path math: cameras in name order →
                          Three.js poses (CameraView → position/quaternion/fov), then
                          sampled with in-between frames (Catmull-Rom position, slerp)
+                         `Viewer.film` is the one loop both videos go through: the fly-through (encodeCameraPath)
+                         and the timeline (encodeTimeline: the view, or the timeline's camera, `timed`; its end frame is
+                         left out, so it loops). In headless Chrome a WebGPU canvas encodes black: test on webgpu-gl
     videoEncoder.ts      encodeVideo(): frames drawn into the canvas → MP4 (H.264) or
                          WebM (VP9/VP8) via WebCodecs + Mediabunny — the only module
                          that imports Mediabunny (MPL-2.0)

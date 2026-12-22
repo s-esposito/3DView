@@ -12,7 +12,7 @@ import { NEUTRAL, fullFigure, type FigureState } from "../gnm/params";
 import { BODY_POSES, TORSO_CONTROLS, controlValue, limbControls, withControl, type PoseControl } from "../gnm/pose";
 import { tileOf } from "../gnm/udim";
 import { linesByAxis, splitLines } from "../split";
-import { VIDEO_DEFAULTS } from "../../shared/configDefaults";
+import { TIMELINE_VIDEO_DEFAULTS, VIDEO_DEFAULTS } from "../../shared/configDefaults";
 import { hexColor } from "../config";
 import { PRESET_NAMES, type EnvironmentSettings } from "../environmentLayer";
 import { DEFAULT_LIGHT, type LightSettings } from "../lightLayer";
@@ -164,7 +164,8 @@ export class ControlPanel {
    *  on every render, so a running simulation updates the lines instead of rebuilding the panel. */
   private readonly physicsLines = new Map<string, (status: string) => void>();
   /** Which Capture sub-menus are open, kept across panel re-renders. */
-  private readonly captureOpen = { image: true, video: true, manifest: false };
+  private readonly captureOpen = { image: true, video: true, timeline: true, manifest: false };
+  private timelineFps: number = TIMELINE_VIDEO_DEFAULTS.fps;
   /** How to move each temporal item's playhead, by item id — repopulated on every
    *  render, so playback updates the live slider instead of rebuilding the panel. */
   private readonly playheads = new Map<string, (frame: number, frameCount?: number) => void>();
@@ -787,6 +788,23 @@ export class ControlPanel {
       ? [...fill(), ...this.buildVideoRows(withPath, s.split)]
       : [hint("Needs a reconstruction with two cameras or more: the video flies through them.")];
     body.append(subsection("Camera fly-through", open.video, (o) => (open.video = o), rows));
+
+    if (s.timeline) {
+      // The timeline, once: a video that loops. The current view, or the timeline's own camera.
+      const sizes = document.createElement("div");
+      sizes.className = "viewer-scale-row";
+      for (const [label, width, height] of [["9:16", 1080, 1920], ["1:1", 1080, 1080], ["16:9", 1920, 1080]] as const) {
+        const b = document.createElement("button");
+        b.className = "viewer-scale-btn";
+        b.textContent = label;
+        b.title = `Render the timeline once as a ${width}×${height} video${isTouchOnly() ? "" : " (Esc cancels)"}`;
+        b.addEventListener("click", () => void this.viewer.renderTimeline({ width, height, fps: this.timelineFps }));
+        sizes.append(b);
+      }
+      body.append(subsection("Timeline", open.timeline, (o) => (open.timeline = o), [
+        slider("Video FPS", 1, 60, 1, this.timelineFps, (n) => (this.timelineFps = n)), actionRow("Render at", sizes),
+      ]));
+    }
 
     // Scene manifest — export current composition (assets, lights, transforms, camera, config) as scene.json.
     const exportBtn = button("Save scene.json", () => this.viewer.saveManifest(), true);

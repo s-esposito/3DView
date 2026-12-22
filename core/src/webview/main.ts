@@ -10,7 +10,8 @@ import type {
   RenderVideoMsg,
 } from "../shared/messages";
 import { API_VERSION, MAX_PANES } from "../shared/messages";
-import { VIDEO_DEFAULTS } from "../shared/configDefaults";
+import { TIMELINE_VIDEO_DEFAULTS, VIDEO_DEFAULTS } from "../shared/configDefaults";
+import type { EncodedVideo } from "./videoEncoder";
 import { getHostBridge } from "../shared/hostBridge";
 import { Viewer, GlobalToggle } from "./viewer";
 import type { TemporalFrame } from "./viewer";
@@ -712,6 +713,15 @@ function handleHostMessage(msg: HostToWebview) {
     case "renderVideo":
       void renderVideo(msg);
       break;
+    case "renderTimeline": {
+      const { requestId, ...options } = msg;
+      void answerVideo(requestId, (onFrame) => viewer.encodeTimeline({
+        width: options.width ?? TIMELINE_VIDEO_DEFAULTS.width,
+        height: options.height ?? TIMELINE_VIDEO_DEFAULTS.height,
+        fps: options.fps ?? TIMELINE_VIDEO_DEFAULTS.fps,
+      }, onFrame));
+      break;
+    }
     case "cancelVideo":
       viewer.cancelVideo();
       break;
@@ -752,20 +762,24 @@ function handleHostMessage(msg: HostToWebview) {
 }
 
 /** Render a camera-path video for the host, reporting as it goes. */
-async function renderVideo({ requestId, id, framesPerCamera, fps, loop, scale, fov }: RenderVideoMsg) {
+const renderVideo = ({ requestId, id, framesPerCamera, fps, loop, scale, fov }: RenderVideoMsg) =>
+  answerVideo(requestId, (onFrame) => viewer.encodeCameraPath({
+    itemId: id,
+    framesPerCamera: Math.max(1, Math.round(framesPerCamera ?? VIDEO_DEFAULTS.framesPerCamera)),
+    fps: fps ?? VIDEO_DEFAULTS.fps,
+    loop: loop ?? VIDEO_DEFAULTS.loop,
+    scale: scale ?? VIDEO_DEFAULTS.scale,
+    fov,
+  }, onFrame));
+
+/** Render a video for the host, and tell it how it goes and how it went. */
+async function answerVideo(
+  requestId: string | number | undefined,
+  encode: (onFrame: (frame: number, frames: number) => void) => Promise<EncodedVideo | null>
+) {
   await viewer.rendererUp;
   try {
-    const video = await viewer.encodeCameraPath(
-      {
-        itemId: id,
-        framesPerCamera: Math.max(1, Math.round(framesPerCamera ?? VIDEO_DEFAULTS.framesPerCamera)),
-        fps: fps ?? VIDEO_DEFAULTS.fps,
-        loop: loop ?? VIDEO_DEFAULTS.loop,
-        scale: scale ?? VIDEO_DEFAULTS.scale,
-        fov,
-      },
-      (frame, frames) => host.postMessage({ type: "videoProgress", requestId, frame, frames })
-    );
+    const video = await encode((frame, frames) => host.postMessage({ type: "videoProgress", requestId, frame, frames }));
     if (!video) throw new Error("The video was cancelled.");
     host.postMessage({ type: "videoRendered", requestId, data: video.dataUrl, extension: video.extension });
   } catch (err) {

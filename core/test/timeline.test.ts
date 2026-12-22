@@ -144,6 +144,8 @@ test("the clock: a loop comes round, one without stops, and starts again", () =>
   near(player.time, 0.5);
   player.seek(-1);
   near(player.time, 9);
+  player.seek(0.2);
+  assert.equal(player.time, 0.2, "exactly");
   player.set({ duration: 2, loop: false, tracks: [] });
   player.play(true);
   player.tick(3);

@@ -88,7 +88,9 @@ export class TimelinePlayer {
 
   seek(time: number): void {
     const end = this.spec?.duration ?? 0;
-    this.time = this.loops && time !== end ? ((time % end) + end) % end || 0 : THREE.MathUtils.clamp(time, 0, end);
+    if (!Number.isFinite(time)) return;
+    const within = time >= 0 && time <= end; // as it is: a remainder would round it
+    this.time = within ? time : this.loops && end > 0 ? ((time % end) + end) % end : THREE.MathUtils.clamp(time, 0, end);
   }
 
   /** Let `seconds` pass; whether anything did. One that does not loop stops at its end. */

@@ -11,7 +11,7 @@ import type {
   CameraView, Bounds, ModelData, AddKind, ViewerConfig, ViewerEvent, ItemType, PhysicsMode, ViewerSnapshot,
   PanelName, ShowName, SplitMode, AppearanceParams, LightParams, MaterialParams, ToneMappingMode, PlaybackMode, SavedLight,
   EnvironmentParams, AddEnvironmentMsg, ConfigureMsg, SetItemPanesMsg, PhysicsParams, SceneManifest, ColmapModelRef,
-  AddPrimitiveMsg, AddLightStringMsg, LightStringParams, PrimitiveShape, SceneTimeline, SetTransformMsg, SetItemVisibleMsg, BodyParams,
+  AddPrimitiveMsg, AddLightStringMsg, LightStringParams, TimelineVideoOptions, PrimitiveShape, SceneTimeline, SetTransformMsg, SetItemVisibleMsg, BodyParams,
 } from "../shared/messages";
 import { API_VERSION, PRIMITIVE_SHAPES, isEnvironmentPreset } from "../shared/messages";
 import { buildSceneManifest, type ManifestItemSource } from "../shared/manifest";
@@ -216,6 +216,9 @@ const FRUSTUM_REACH = 0.16;
 
 const FRUSTUM_FIELDS = ["frustumScale", "frustumLineWidth", "frustumColor"] as const;
 const TRACK_FIELDS = ["trackTrail", "trackOpacity", "trackDensity", "trackLineWidth", "trackSmoothing"] as const;
+
+/** H.264 needs even dimensions. */
+const even = (v: number) => Math.max(2, 2 * Math.round(v / 2));
 
 /** What encodeCameraPath renders. */
 export interface CameraPathVideo {
@@ -548,7 +551,7 @@ export class Viewer {
   private needsRender = true;
   // The camera-path video being rendered, if any; while set, the live render loop
   // stands down (the canvas is the video's frame buffer, and shows its frames).
-  private videoRender?: { cancelled: boolean; split: number; wide: boolean; sliced: boolean; at: number[] };
+  private videoRender?: { cancelled: boolean; split: number; wide: boolean; sliced: boolean; at: number[]; timed?: THREE.Camera };
   // Renders size points by each cloud's spacing (see adaptPoints); the spacing is
   // measured once per geometry, on its first render.
   private adaptivePointSize: boolean = CONFIG_DEFAULTS.adaptivePointSize;
@@ -1390,7 +1393,7 @@ export class Viewer {
       },
     };
     // A fly-through has a camera path of its own.
-    const back = this.timeline.show((id) => this.byId.get(id), stage, camera === this.activeCamera);
+    const back = this.timeline.show((id) => this.byId.get(id), stage, camera === this.activeCamera || camera === this.videoRender?.timed);
     const light = (value: number) => {
       this.lighting.setAmbient(value);
       this.scene.environmentIntensity = this.lighting.ambient;
@@ -3721,7 +3724,7 @@ export class Viewer {
       throw new Error("The renderer is not up yet.");
     }
     if (this.videoRender) {
-      throw new Error("A camera-path video is rendering."); // the drawing buffer is its frame
+      throw new Error("A video is rendering."); // the drawing buffer is its frame
     }
     const maxDim = getGpuCaps(renderer).maxTextureSize;
     const w = Math.round(window.innerWidth * scale);
@@ -3772,9 +3775,13 @@ export class Viewer {
   /** Render a camera-path video and hand it to `onSaveFile` (Capture > Camera fly-through). */
   async renderCameraPath(video: CameraPathVideo): Promise<void> {
     if (this.videoRender) return; // one at a time
+    await this.saveVideo(() => this.encodeCameraPath(video), "camera-path");
+  }
+
+  private async saveVideo(encode: () => Promise<EncodedVideo | null>, name: string): Promise<void> {
     try {
-      const result = await this.encodeCameraPath(video);
-      if (result) this.onSaveFile?.(result.dataUrl, `camera-path.${result.extension}`);
+      const result = await encode();
+      if (result) this.onSaveFile?.(result.dataUrl, `${name}.${result.extension}`);
     } catch (err) {
       this.onError?.(`Video render failed: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -3794,9 +3801,7 @@ export class Viewer {
     onFrame?: (frame: number, frames: number) => void
   ): Promise<EncodedVideo | null> {
     const layer = this.byId.get(video.itemId);
-    const renderer = this.renderer;
-    if (this.videoRender) throw new Error("A camera-path video is already rendering.");
-    if (!renderer) throw new Error("The renderer is not up yet.");
+    this.canFilm();
     if (!(layer instanceof ReconstructionLayer) || layer.cameraCount === 0) {
       throw new Error(`"${video.itemId}" is not a reconstruction with cameras.`);
     }
@@ -3804,8 +3809,6 @@ export class Viewer {
     this.root.updateMatrixWorld(true); // also refreshes layer.object.matrixWorld
     const keys = cameras.map((c) => cameraPose(c, layer.object.matrixWorld, DEFAULT_FOV));
     const frames = samplePath(keys, video.framesPerCamera, video.loop);
-    // H.264 needs even dimensions.
-    const even = (v: number) => Math.max(2, 2 * Math.round(v / 2));
     const w = even(cameras[0].width * video.scale);
     const h = even(cameras[0].height * video.scale);
     const wide = window.innerWidth >= window.innerHeight;
@@ -3813,37 +3816,113 @@ export class Viewer {
     const [columns, rows] = sliced ? [1, 1] : gridOf(this.split, wide);
     const width = w * columns + PANE_GAP * (columns - 1);
     const height = h * rows + PANE_GAP * (rows - 1);
+    const camera = new THREE.PerspectiveCamera(DEFAULT_FOV, w / h, this.camera.near, this.camera.far);
+    // Frustums and their images are hidden meanwhile: at a camera's own pose, its image plane would fill the frame.
+    const frustums = this.reconstructionLayers().map((l) => l.cameras.object);
+    const frustumsShown = frustums.map((o) => o.visible);
+    const points = this.adaptPoints(h / this.viewRects()[0].height, h);
+    const played = this.timeline.playing ? this.timeline.time : undefined;
+    frustums.forEach((o) => (o.visible = false));
+    try {
+      return await this.film({ width, height, wide, fps: video.fps, frames: frames.length, camera, onFrame }, (i) => {
+        if (played !== undefined) this.timeline.seek(played + i / video.fps);
+        camera.position.copy(frames[i].position);
+        camera.quaternion.copy(frames[i].quaternion);
+        camera.fov = video.fov ?? frames[i].fov;
+        camera.updateProjectionMatrix();
+        points.fit(camera.fov);
+      });
+    } finally {
+      if (played !== undefined) this.timeline.seek(played);
+      points.restore();
+      frustums.forEach((o, i) => (o.visible = frustumsShown[i]));
+      this.requestRender();
+    }
+  }
+
+  /** Render the timeline as a video and hand it to `onSaveFile` (Capture > Timeline). */
+  async renderTimeline(video: Required<TimelineVideoOptions>): Promise<void> {
+    if (this.videoRender) return; // one at a time
+    await this.saveVideo(() => this.encodeTimeline(video), "timeline");
+  }
+
+  /**
+   * Render a video of the scene's timeline, from its start to its end, once; null when cancelled, throws when
+   * it cannot be rendered. It is the current view, as tall in the frame as in the window, or what the timeline's
+   * camera makes of it. The frame at the end is left out: it is the first one again, and a loop would stop on it.
+   */
+  async encodeTimeline(
+    { width, height, fps }: Required<TimelineVideoOptions>,
+    onFrame?: (frame: number, frames: number) => void
+  ): Promise<EncodedVideo | null> {
+    const { timeline } = this.timeline;
+    this.canFilm();
+    if (!timeline) throw new Error("The scene has no timeline.");
+    if (![width, height, fps].every((v) => Number.isFinite(v) && v >= 1)) throw new Error("A video needs a width, a height and an fps.");
+    const size = { width: even(width), height: even(height), wide: width >= height };
+    const { time, playing } = this.timeline;
+    const camera = this.activeCamera.clone();
+    const now = performance.now();
+    let points: ReturnType<Viewer["adaptPoints"]> | undefined;
+    try {
+      return await this.film({ ...size, fps, frames: Math.max(1, Math.round(timeline.duration * fps)), camera, onFrame, timed: true }, (i) => {
+        if (!points) {
+          const view = this.viewRects(size.width, size.height)[0];
+          if (camera instanceof THREE.PerspectiveCamera) camera.aspect = view.width / view.height;
+          else resizeOrthoCamera(camera, view.width / view.height);
+          camera.updateProjectionMatrix();
+          points = this.adaptPoints(view.height / window.innerHeight, view.height);
+          points.fit(this.camera.fov);
+        }
+        this.timeline.seek(i / fps);
+        // What plays by itself goes on at its own pace, by the video's clock.
+        const steps = Math.ceil(this.playbackFps / fps);
+        for (let k = 1; k <= steps; k++) this.advancePlayback(now + (1000 * (i + k / steps)) / fps);
+      });
+    } finally {
+      points?.restore();
+      this.lastStep = 0; // the window's clock again
+      this.timeline.play(playing);
+      this.seekTimeline(time);
+      this.onChange?.();
+    }
+  }
+
+  /** The renderer a video can be drawn with; throws while there is none, or another video has it. */
+  private canFilm(): WebGPURenderer {
+    if (this.videoRender) throw new Error("A video is already rendering.");
+    if (!this.renderer) throw new Error("The renderer is not up yet.");
+    return this.renderer;
+  }
+
+  /** Draw `frames` frames with `camera`, each once `place(i)` made the scene and the camera ready, into a video;
+   *  null when cancelled. `wide`: how the panes of a split view lie. `timed`: the timeline's camera counts. */
+  private async film(
+    { width, height, wide, fps, frames, camera, onFrame, timed = false }: {
+      width: number; height: number; wide: boolean; fps: number; frames: number; timed?: boolean;
+      camera: THREE.PerspectiveCamera | THREE.OrthographicCamera; onFrame?: (frame: number, frames: number) => void;
+    },
+    place: (i: number) => void
+  ): Promise<EncodedVideo | null> {
+    const renderer = this.canFilm();
     const maxDim = getGpuCaps(renderer).maxTextureSize;
     if (width > maxDim || height > maxDim) {
       throw new Error(`Video too large (${width}×${height}px); max ${maxDim}px per side — try a lower scale.`);
     }
-
-    const camera = new THREE.PerspectiveCamera(DEFAULT_FOV, w / h, this.camera.near, this.camera.far);
-    const frustums = this.reconstructionLayers().map((l) => l.cameras.object);
-    const frustumsShown = frustums.map((o) => o.visible);
-    const points = this.adaptPoints(h / this.viewRects()[0].height, h);
-    const render = (this.videoRender = { cancelled: false, split: this.split, wide, sliced, at: this.splitAt });
-    const played = this.timeline.playing ? this.timeline.time : undefined;
-    frustums.forEach((o) => (o.visible = false));
+    const render = (this.videoRender = {
+      cancelled: false, split: this.split, wide, sliced: this.sliced, at: this.splitAt, timed: timed ? camera : undefined,
+    });
     renderer.setPixelRatio(1);
     renderer.setSize(width, height, false);
     try {
       return await encodeVideo(
         renderer.domElement,
-        frames.length,
-        video.fps,
+        frames,
+        fps,
         async (i) => {
-          if (played !== undefined) this.timeline.seek(played + i / video.fps);
-          this.onProgress?.("video", "Rendering video", {
-            phase: `Frame ${i + 1}/${frames.length}`,
-            fraction: (i + 1) / frames.length,
-          });
-          onFrame?.(i + 1, frames.length);
-          camera.position.copy(frames[i].position);
-          camera.quaternion.copy(frames[i].quaternion);
-          camera.fov = video.fov ?? frames[i].fov;
-          camera.updateProjectionMatrix();
-          points.fit(camera.fov);
+          this.onProgress?.("video", "Rendering video", { phase: `Frame ${i + 1}/${frames}`, fraction: (i + 1) / frames });
+          onFrame?.(i + 1, frames);
+          place(i);
           await this.renderSettled(camera);
         },
         () => render.cancelled
@@ -3851,10 +3930,7 @@ export class Viewer {
     } finally {
       this.splats?.endVideo(camera);
       this.videoRender = undefined;
-      if (played !== undefined) this.timeline.seek(played);
       this.onProgress?.("video", "Rendering video", null);
-      points.restore();
-      frustums.forEach((o, i) => (o.visible = frustumsShown[i]));
       this.onResize(); // the window's size again, whatever it and the split became meanwhile
       this.onChange?.(); // clears the progress status
     }
@@ -3993,7 +4069,7 @@ export class Viewer {
    * worker, so a first draw from a new viewpoint uses the previous order: sort every
    * pane's and draw again. WebGPU sorts within the frame, so its first draw is already settled.
    */
-  private async renderSettled(camera: THREE.PerspectiveCamera): Promise<void> {
+  private async renderSettled(camera: THREE.Camera): Promise<void> {
     this.draw(camera);
     if (this.splats?.sortsLater) {
       await this.splats.sortFor(camera, (pane) => {
@@ -4090,13 +4166,12 @@ export class Viewer {
    * loop rather than a timer of its own, so it can't outlive the viewer or fire
    * while the tab is hidden; the frame it advances to is what requestRender draws.
    */
-  private advancePlayback(): void {
+  private advancePlayback(now = performance.now()): void {
     const playing = [...this.playingLayers].filter((l) => !this.timeline.drives(l.id));
     if (playing.length === 0) {
       this.lastStep = 0;
       return;
     }
-    const now = performance.now();
     const step = 1000 / this.playbackFps;
     // Linked, the longest one has the clock: a shorter one waits at its end.
     const lead = this.linkTimelines ? longest(this.sequences()) : undefined;

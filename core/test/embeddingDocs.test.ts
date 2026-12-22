@@ -22,7 +22,7 @@ function block(src: string, start: string, end = "}"): string {
 }
 const all = (src: string, re: RegExp) => [...new Set([...src.matchAll(re)].map((m) => m[1]))];
 /** Messages and SDK methods whose documentation is still to be written (the owner's word, for 2.15); empty it before the release. */
-const PENDING = ["setTimeline", "timeline", "addLightString", "setLightString"];
+const PENDING = ["setTimeline", "timeline", "addLightString", "setLightString", "renderTimeline"];
 const missing = (names: string[], documented: (n: string) => boolean) => names.filter((n) => !documented(n) && !PENDING.includes(n));
 const coded = (n: string) => DOC.includes(`\`${n}\``);
 
