@@ -898,7 +898,7 @@ A **pattern** scales a number over and over: the keys' value, or without keys, t
 
 Of two tracks with keys on the same property of an item, the later one counts; patterns multiply.
 
-A person plays, pauses and scrubs it in the bar below the view. The viewer has no editor for it yet.
+A person plays, pauses and scrubs it at the top of the Scene panel. The viewer has no editor for it yet.
 
 #### `timeline`
 
