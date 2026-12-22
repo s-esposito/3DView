@@ -17,6 +17,7 @@ import { PRESET_NAMES, type EnvironmentSettings } from "../environmentLayer";
 import { DEFAULT_LIGHT, type LightSettings } from "../lightLayer";
 import { DEFAULT_PRIMITIVE_MATERIAL, shapeName, type PrimitiveMaterial } from "../primitives";
 import { DEFAULT_AMBIENT, TONE_MAPPING_MODES } from "../lighting";
+import type { ShownSurface } from "../surface";
 import type { PhysicsPreset } from "../physics/run";
 import { EARTH_GRAVITY } from "../physics/sim";
 import { DEFAULT_FOV } from "../cameraInteraction";
@@ -115,6 +116,32 @@ const SPLAT_MODE_COPY: Record<SplatRenderMode, { label: string; title: string }>
 
 /** Where lights are edited while nothing shows them. */
 const UNSHADED_HINT = "Lights have no effect until Shaded is on (Display, Lighting).";
+
+const MATERIAL_PRESETS: [string, MaterialParams][] = [
+  ["Matte", { roughness: 1, metalness: 0 }],
+  ["Plastic", { roughness: 0.35, metalness: 0 }],
+  ["Metal", { roughness: 0.35, metalness: 1 }],
+  ["Chrome", { roughness: 0.05, metalness: 1 }],
+];
+
+/** Buttons side by side. */
+function buttons(...children: HTMLElement[]): HTMLElement {
+  const row = document.createElement("div");
+  row.className = "viewer-scale-row";
+  row.append(...children);
+  return row;
+}
+
+/** Roughness and metalness; `reset`: what a double-click restores, where that is not the file's own. */
+function finishSliders(
+  roughness: number, metalness: number, set: (params: MaterialParams) => void,
+  info?: string, reset?: { roughness: number; metalness: number }
+): HTMLElement[] {
+  return [
+    slider("Roughness", 0, 1, 0.01, roughness, (v) => set({ roughness: v }), { info, reset: reset?.roughness }),
+    slider("Metalness", 0, 1, 0.01, metalness, (v) => set({ metalness: v }), { info, reset: reset?.metalness }),
+  ];
+}
 
 export class ControlPanel {
   /** The panel the rail has open (one at a time; none = the rail alone). Scene to begin with:
@@ -1042,36 +1069,8 @@ export class ControlPanel {
     if (item.environment && s.interaction.edit) {
       wrap.append(this.buildEnvironmentSection(item, item.environment, s));
     }
-    if (item.material && s.interaction.edit) {
-      const matRows: HTMLElement[] = [];
-      if (!item.material.native) {
-        const relightCb = checkbox(
-          "Relight",
-          item.material.relight,
-          (on) => this.viewer.setMaterial(item.id, { relight: on }),
-          "Shade plain 3DGS against Studio lights, Ambient IBL, and scene lights using each Gaussian's thinnest axis as its normal."
-        );
-        matRows.push(relightCb);
-        if (item.material.relight && !s.shaded) {
-          matRows.push(hint(UNSHADED_HINT));
-        }
-      }
-      if (item.material.native || item.material.relight) {
-        const wrapSlider = slider(
-          "Translucency",
-          0,
-          1,
-          0.01,
-          item.material.wrap,
-          (v) => this.viewer.setMaterial(item.id, { wrap: v }),
-          {
-            reset: 0,
-            info: "Wraps diffuse light past the terminator around the surface (0 = crisp opaque, 1 = soft translucent wrap).",
-          }
-        );
-        matRows.push(wrapSlider);
-      }
-      wrap.append(section("Material", matRows));
+    if (item.surface && s.interaction.edit) {
+      wrap.append(this.buildMaterialSection(item, item.surface, s.shaded));
     }
     if (item.primitive && s.interaction.edit) {
       wrap.append(this.buildPrimitiveSection(item.id, item.primitive, s.shaded));
@@ -1093,6 +1092,46 @@ export class ControlPanel {
     return wrap;
   }
 
+  /** A mesh's material, or a splat's while it is lit (Viewer.setMaterial). */
+  private buildMaterialSection({ id, material: splat }: SceneItem, m: ShownSurface, shaded: boolean): HTMLElement {
+    const set = (params: MaterialParams) => this.viewer.setMaterial(id, params);
+    const rows: HTMLElement[] = [];
+    if (splat && !splat.native) {
+      rows.push(checkbox("Relight", splat.relight, (relight) => set({ relight }),
+        "Shade plain 3DGS against Studio lights, Ambient IBL, and scene lights using each Gaussian's thinnest axis as its normal."));
+    }
+    if (splat && !splat.native && !splat.relight) return section("Material", rows);
+    if (m.color !== null) rows.push(colorRow("Color", m.color, (c) => set({ color: hexColor(c) })));
+    if (m.roughness !== null && m.metalness !== null) {
+      // A material splat's own values are only scaled: no preset would make it that material.
+      if (!splat?.native) rows.push(this.materialPresets(id));
+      const info = splat?.native ? "Scales the file's own, Gaussian by Gaussian."
+        : m.textures ? "Scales the file's own texture, where it has one." : undefined;
+      rows.push(...finishSliders(m.roughness, m.metalness, set, info, splat && { roughness: 1, metalness: splat.native ? 1 : 0 }));
+    }
+    if (m.textures !== null) {
+      rows.push(checkbox("Use textures", m.textures, (textures) => set({ textures }),
+        "Off: the bare shape, without any of the file's textures (colour, relief, glow)."));
+    }
+    if (splat) {
+      rows.push(slider("Translucency", 0, 1, 0.01, splat.wrap, (v) => set({ wrap: v }), {
+        reset: 0,
+        info: "Wraps diffuse light past the terminator around the surface (0 = crisp opaque, 1 = soft translucent wrap).",
+      }));
+    }
+    rows.push(button("Reset material", () => set({
+      color: null, roughness: null, metalness: null, textures: true, ...(splat && { wrap: 0 }),
+    }), true));
+    if (!shaded) rows.push(hint(splat ? UNSHADED_HINT : "Roughness and metalness show with Shaded on (Display, Lighting)."));
+    return section("Material", rows);
+  }
+
+  /** Ready-made roughness and metalness; the colour stays. */
+  private materialPresets(id: string): HTMLElement {
+    return buttons(...MATERIAL_PRESETS.map(([name, params]) =>
+      button(name, () => this.viewer.setMaterial(id, params, true, true), true)));
+  }
+
   /** A primitive's material (Viewer.setMaterial). Shadows only, it is its shadows' strength alone. */
   private buildPrimitiveSection(id: string, m: PrimitiveMaterial, shaded: boolean): HTMLElement {
     const set = (params: MaterialParams) => this.viewer.setMaterial(id, params);
@@ -1106,10 +1145,8 @@ export class ControlPanel {
     } else {
       rows.push(
         colorRow("Color", m.color, (c) => set({ color: hexColor(c) })),
-        slider("Roughness", 0, 1, 0.01, m.roughness, (roughness) => set({ roughness }),
-          { reset: DEFAULT_PRIMITIVE_MATERIAL.roughness }),
-        slider("Metalness", 0, 1, 0.01, m.metalness, (metalness) => set({ metalness }),
-          { reset: DEFAULT_PRIMITIVE_MATERIAL.metalness }),
+        this.materialPresets(id),
+        ...finishSliders(m.roughness, m.metalness, set, undefined, DEFAULT_PRIMITIVE_MATERIAL),
       );
     }
     if (!shaded) rows.push(hint(UNSHADED_HINT));
@@ -1124,12 +1161,6 @@ export class ControlPanel {
     const head = [...h.head] as [number, number, number];
     const eyes = [...h.eyes] as [number, number];
     const deg = { format: (v: number) => `${v}°`, reset: 0 };
-    const buttons = (...children: HTMLElement[]) => {
-      const row = document.createElement("div");
-      row.className = "viewer-scale-row";
-      row.append(...children);
-      return row;
-    };
 
     const expression: HTMLElement[] = [];
     if (h.expression) expression.push(hint("Set from GNM coefficients; moving a slider replaces them."));

@@ -72,6 +72,26 @@ export function readFileMaterial(material: THREE.Material): FileMaterial {
   };
 }
 
+/** A material as it is drawn, for the panel: null for what it does not have (an unlit glTF's or a splat's). */
+export interface ShownSurface {
+  color: number | null;
+  roughness: number | null;
+  metalness: number | null;
+  /** Whether its textures are drawn; null when the file has none. */
+  textures: boolean | null;
+}
+
+/** Of several materials, the first: a value set is all of theirs. */
+export function shownSurface(materials: THREE.Material[], files: FileMaterial[], surface: Surface): ShownSurface {
+  const first = materials[0] as THREE.MeshStandardMaterial;
+  return {
+    color: first.color.getHex(),
+    roughness: first.roughness ?? null,
+    metalness: first.metalness ?? null,
+    textures: files.some((file) => Object.keys(file.maps).length > 0) ? surface.textures : null,
+  };
+}
+
 /** Draw `lit`, loaded as `file`, as `surface` says; and its unlit twin, which has its colour and colour map. */
 export function applySurface(lit: THREE.Material, unlit: THREE.Material, file: FileMaterial, surface: Surface): void {
   const m = lit as THREE.MeshStandardMaterial;

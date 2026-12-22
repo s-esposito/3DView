@@ -147,7 +147,8 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          only carried its map goes neutral (metalness 0, no glow). AssetLayer keeps each lit
                          material's FileMaterial in its ShadingPair: whatever changes what the file gave (a
                          head's atlas) writes there, then drawSurface; the file's maps go back on before
-                         disposal, which frees only textures a material holds
+                         disposal, which frees only textures a material holds. The panel shows `shownSurface`
+                         (the values drawn, the file's too); its presets only set these fields
     gltfClips.ts         GltfClips: a glTF's animations (skinned, morph, node) through three's
                          AnimationMixer, one at a time (setClip), posed at a time in seconds:
                          the AssetLayer's own timeline, frame k = k / playbackFps (setRate keeps
@@ -430,7 +431,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
     ui/                  styles.ts, components.ts (includes `infoTip()` + shared viewport-clamped
                          glassmorphic `.viewer-tooltip`), controlPanel.ts (the icon rail +
                          the ONE panel it has open — Scene list + per-item timeline + the
-                         Inspector of the selected item (what it is, Placement, Physics),
+                         Inspector of the selected item (what it is, Placement, Material, Physics),
                          Display, Physics, Capture — the footer with the theme, and
                          the simulation's playback bar), overlays.ts (InfoPopup, model
                          chooser, temporal-grouping prompt)

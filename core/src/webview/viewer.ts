@@ -63,7 +63,7 @@ import type { GnmHead } from "./gnm/head";
 import {
   DEFAULT_PRIMITIVE_MATERIAL, Primitive, mergePrimitiveMaterial, primitiveFields, shapeName, type PrimitiveMaterial,
 } from "./primitives";
-import { surfaceFields, surfaceParams } from "./surface";
+import { surfaceFields, surfaceParams, type ShownSurface } from "./surface";
 import { LightShadows } from "./shadows";
 import { SPLAT_RENDER_MODES, sameSplatLayout } from "./splats";
 import type { SplatCloud, SplatRenderMode } from "./splats";
@@ -167,6 +167,8 @@ export interface SceneItem {
   lightDimmed?: boolean;
   /** A splat item's material controls (`wrap`, `relight`, `native`); undefined for non-splats. */
   material?: { wrap: number; relight: boolean; native: boolean };
+  /** A mesh's or splat's colour, roughness, metalness and textures as drawn; undefined for anything else. */
+  surface?: ShownSurface;
   /** A primitive's shape and material; undefined for anything else. */
   primitive?: { shape: PrimitiveShape } & PrimitiveMaterial;
   /** A GNM Head's parameters, every field filled; undefined for anything else. */
@@ -849,6 +851,7 @@ export class Viewer {
           environment: l instanceof EnvironmentLayer ? l.settings : undefined,
           lightDimmed: l instanceof LightLayer && dimmed.has(l) ? true : undefined,
           material: this.itemMaterialState(l),
+          surface: this.drawnAsset(l)?.shownSurface,
           ...(l instanceof AssetLayer && l.primitive && { primitive: { shape: l.primitive.shape, ...l.primitive.settings } }),
           ...(l instanceof AssetLayer && l.head && { head: l.head.state }),
           ...(l instanceof AssetLayer && l.clipNames && { clips: l.clipNames, clip: l.clip }),
@@ -2826,15 +2829,16 @@ export class Viewer {
 
   /** Change a splat item's material parameters (`wrap`, opt-in `relight`, roughness, metalness), a
    *  mesh's (surface.ts) or a primitive's. Works on lone assets (including while loading) and sequences. Only fires onChange for
-   *  a switch or a reset, so dragging a slider never rebuilds the Inspector mid-drag. */
-  setMaterial(id: string, params: MaterialParams, record = true): void {
+   *  a switch or a reset, or when asked to (`refresh`: a button that sets several), so dragging a slider
+   *  never rebuilds the Inspector mid-drag. */
+  setMaterial(id: string, params: MaterialParams, record = true, refresh = false): void {
     const layer = this.byId.get(id);
     const shape = layer instanceof AssetLayer ? layer.primitive : undefined;
     if (shape) {
       const before = shape.settings;
       shape.set(mergePrimitiveMaterial(before, params));
       const after = shape.settings;
-      const toggled = before.shadowOnly !== after.shadowOnly;
+      const toggled = refresh || before.shadowOnly !== after.shadowOnly;
       if (record && Object.entries(after).some(([k, v]) => before[k as keyof PrimitiveMaterial] !== v)) {
         const full = (m: PrimitiveMaterial) => ({ ...m, color: hexColor(m.color) });
         this.history.push({
@@ -2845,7 +2849,7 @@ export class Viewer {
         });
       }
       this.requestRender();
-      if (toggled) this.onChange?.(); // the Inspector shows other rows
+      if (toggled) this.onChange?.(); // the Inspector shows other rows, or values
       this.onLightsChange?.();
       return;
     }
@@ -2861,7 +2865,7 @@ export class Viewer {
       return { wrap, relight, ...(surface && surfaceParams(surface)) };
     };
     const before = read();
-    const discrete = params.relight !== undefined || params.textures !== undefined || Object.values(params).includes(null);
+    const discrete = refresh || params.relight !== undefined || params.textures !== undefined || Object.values(params).includes(null);
     for (const t of targets) {
       if (params.wrap !== undefined) t.setWrap(params.wrap);
       if (params.relight !== undefined) t.setRelight(params.relight);

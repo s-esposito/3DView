@@ -64,7 +64,7 @@ import type { CollisionGeometry } from "./physics/rigidObject";
 import { PointCloud } from "./builders";
 import { DEFAULT_ASSET_OPTIONS } from "./sceneLayer";
 import type { Primitive } from "./primitives";
-import { FILE_SURFACE, applySurface, mergeSurface, readFileMaterial, type FileMaterial, type Surface } from "./surface";
+import { FILE_SURFACE, applySurface, mergeSurface, readFileMaterial, shownSurface, type FileMaterial, type ShownSurface, type Surface } from "./surface";
 import type { AssetOptions, FrameSource } from "./sceneLayer";
 
 /** A single loaded asset — mesh, point cloud, 3DGS splat or point tracks — as a scene layer. */
@@ -209,6 +209,16 @@ export class AssetLayer implements FrameSource {
     const { roughness, metalness } = this._surface;
     if (this.isSplat) return { ...FILE_SURFACE, roughness, metalness };
     return this.shadingPairs.length > 0 ? this._surface : undefined;
+  }
+
+  /** `surface` as it is drawn, for the panel's controls. */
+  get shownSurface(): ShownSurface | undefined {
+    const { surface } = this;
+    if (!surface) return undefined;
+    if (this.isSplat) {
+      return { color: null, roughness: surface.roughness ?? 1, metalness: surface.metalness ?? (this.isLit ? 1 : 0), textures: null };
+    }
+    return shownSurface(this.shadingPairs.flatMap((p) => p.lit), this.shadingPairs.flatMap((p) => p.file), surface);
   }
 
   setSurface(params: MaterialParams): void {

@@ -857,6 +857,74 @@ window.runProgressTest = (embedSrc, slowUrl) => new Promise((resolve, reject) =>
   frame.src = embedSrc;
   document.body.appendChild(frame);
 });
+// The Inspector's Material section, driven as a person does (after runApi3, which loads the SDK).
+window.runMaterialPanel = async (base, gpu) => {
+  const box = document.body.appendChild(document.createElement("div"));
+  box.style.cssText = "width:900px;height:700px";
+  const viewer = await ThreeDView.mount(box, { src: base + "/embed.html?gpu=" + gpu, config: { preset: "full" } });
+  const doc = box.querySelector("iframe").contentDocument;
+  const expect = (what, got, want) => {
+    if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(what + ": " + JSON.stringify(got) + ", expected " + JSON.stringify(want));
+  };
+  // The Inspector's controls by name, looked up anew: a rebuild replaces them.
+  const range = (name) => doc.querySelector('.viewer-inspector input[type=range][aria-label="' + name + '"]');
+  const press = (name) => {
+    const b = [...doc.querySelectorAll(".viewer-inspector button")].find((el) => el.textContent === name);
+    if (!b) throw new Error("no button " + name);
+    b.click();
+  };
+  const row = (name) => [...doc.querySelectorAll(".viewer-inspector .viewer-row")].find((el) => el.textContent.startsWith(name))?.querySelector("input");
+  const drag = (name, ...values) => {
+    const input = range(name);
+    for (const v of values) {
+      input.value = String(v);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      if (range(name) !== input) throw new Error("the panel was rebuilt under the slider " + name);
+    }
+  };
+  const key = (shiftKey) => doc.defaultView.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, shiftKey, bubbles: true }));
+  const material = async (id) => (await viewer.getState()).items.find((i) => i.id === id).material ?? null;
+  const shows = () => [range("Roughness"), range("Metalness")].map((r) => Number(r.value));
+
+  await viewer.add({ url: base + "/fixtures/textured.gltf", id: "mug" });
+  viewer.selectItem("mug");
+  await viewer.getState();
+  expect("the file's own", [...shows(), row("Use textures").checked], [1, 1, true]);
+  drag("Roughness", 0.8, 0.5, 0.3);
+  expect("dragged", await material("mug"), { roughness: 0.3 });
+  press("Chrome");
+  expect("a preset shows", shows(), [0.05, 1]);
+  row("Use textures").click();
+  expect("without textures", await material("mug"), { roughness: 0.05, metalness: 1, textures: false });
+  key(false);
+  expect("undo: textures", [await material("mug"), row("Use textures").checked], [{ roughness: 0.05, metalness: 1 }, true]);
+  key(false);
+  expect("undo: preset", [await material("mug"), shows()], [{ roughness: 0.3 }, [0.3, 1]]);
+  key(false);
+  expect("undo: the whole drag", [await material("mug"), shows()], [null, [1, 1]]);
+  key(true); key(true); key(true);
+  expect("redone", await material("mug"), { roughness: 0.05, metalness: 1, textures: false });
+  press("Reset material");
+  expect("reset", [await material("mug"), shows(), row("Use textures").checked], [null, [1, 1], true]);
+  key(false);
+  expect("undo: reset", await material("mug"), { roughness: 0.05, metalness: 1, textures: false });
+
+  await viewer.add({ url: base + "/fixtures/plain.ply", id: "splat" });
+  viewer.selectItem("splat");
+  await viewer.getState();
+  expect("plain splats: no sliders", range("Roughness"), null);
+  row("Relight").click();
+  expect("relit", shows(), [1, 0]);
+  press("Metal");
+  expect("a relit splat's preset", await material("splat"), { wrap: 0, relight: true, roughness: 0.35, metalness: 1 });
+  viewer.addPrimitive("ball", "sphere");
+  viewer.selectItem("ball");
+  await viewer.getState();
+  press("Matte");
+  expect("a primitive's preset", [(await material("ball")).roughness, shows()], [1, [1, 0]]);
+  viewer.destroy();
+  box.remove();
+};
 // The API 3 additions through the SDK (dist/embed.js), then the same scene again from its manifest.
 window.runApi3 = (base, gpu) => {
   let step = "start";
@@ -1547,6 +1615,15 @@ async function main() {
       if (apiRes.exceptionDetails) throw new Error(apiRes.exceptionDetails.exception?.description || "API 3 test failed");
       const api = apiRes.result.value;
       console.log(`PASS API 3 through the SDK, environments (${api.sources} manifest messages reopened, ${api.frames}-frame ${api.extension})`);
+
+      // 5. The Material section: sliders, presets, the textures switch, Reset, undo and redo
+      const panelRes = await chrome.send("Runtime.evaluate", {
+        expression: `window.runMaterialPanel(${JSON.stringify(baseUrl)}, ${JSON.stringify(opts.gpu)})`,
+        awaitPromise: true,
+        returnByValue: true,
+      });
+      if (panelRes.exceptionDetails) throw new Error(panelRes.exceptionDetails.exception?.description || "Material panel test failed");
+      console.log("PASS Material section (sliders, presets, textures, Reset, undo / redo)");
       return;
     }
 

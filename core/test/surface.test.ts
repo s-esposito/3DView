@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
 
-import { FILE_SURFACE, applySurface, mergeSurface, readFileMaterial, surfaceFields, surfaceParams } from "../src/webview/surface";
+import { FILE_SURFACE, applySurface, mergeSurface, readFileMaterial, shownSurface, surfaceFields, surfaceParams } from "../src/webview/surface";
 
 test("fields merge in, clamped; null is the file's own; what is not valid is ignored", () => {
   const s = mergeSurface(FILE_SURFACE, { color: "red", roughness: 2, metalness: -1, textures: false });
@@ -61,6 +61,16 @@ test("a factor of its own stays without textures; a slider compiles nothing", ()
   const version = lit.version;
   applySurface(lit, unlit, file, { ...FILE_SURFACE, textures: false, roughness: 0.2 });
   assert.deepEqual([lit.metalness, lit.emissive.getHex(), lit.roughness, lit.version], [0.7, 0x112233, 0.2, version]);
+});
+
+test("the panel shows what is drawn: the file's own values too, and no textures switch without any", () => {
+  const { lit, unlit, file } = textured();
+  assert.deepEqual(shownSurface([lit], [file], FILE_SURFACE), { color: 0x808080, roughness: 1, metalness: 1, textures: true });
+  const bare = { ...FILE_SURFACE, textures: false };
+  applySurface(lit, unlit, file, bare);
+  assert.deepEqual(shownSurface([lit], [file], bare), { color: 0x808080, roughness: 1, metalness: 0, textures: false });
+  const plain = new THREE.MeshBasicMaterial({ color: 0x112233 });
+  assert.deepEqual(shownSurface([plain], [readFileMaterial(plain)], FILE_SURFACE), { color: 0x112233, roughness: null, metalness: null, textures: null });
 });
 
 test("an unlit glTF's material takes the colour and the texture switch alone", () => {
