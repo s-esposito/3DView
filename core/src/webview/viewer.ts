@@ -2824,8 +2824,8 @@ export class Viewer {
     this.onLightsChange?.();
   }
 
-  /** Change a splat item's material parameters (`wrap`, opt-in `relight`), a mesh's (surface.ts) or a
-   *  primitive's. Works on lone assets (including while loading) and sequences. Only fires onChange for
+  /** Change a splat item's material parameters (`wrap`, opt-in `relight`, roughness, metalness), a
+   *  mesh's (surface.ts) or a primitive's. Works on lone assets (including while loading) and sequences. Only fires onChange for
    *  a switch or a reset, so dragging a slider never rebuilds the Inspector mid-drag. */
   setMaterial(id: string, params: MaterialParams, record = true): void {
     const layer = this.byId.get(id);
@@ -3113,10 +3113,10 @@ export class Viewer {
           ...(() => {
             const surface = this.drawnAsset(l)?.surface;
             const own = surface ? surfaceFields(surface) : {};
-            if (Object.keys(own).length > 0) return { material: own };
             const mat = this.itemMaterialState(l);
-            if (!mat || (!mat.native && !mat.relight)) return {};
-            return { material: mat.native ? { wrap: mat.wrap } : { wrap: mat.wrap, relight: true } };
+            if (!mat) return Object.keys(own).length > 0 ? { material: own } : {};
+            if (!mat.native && !mat.relight) return {};
+            return { material: { wrap: mat.wrap, ...(!mat.native && { relight: true }), ...own } };
           })(),
           ...(fields.length > 0 && { appearance: writeAppearance(this.lookOf(l.id), fields) }),
         };

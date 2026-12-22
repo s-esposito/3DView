@@ -372,7 +372,8 @@ export interface ItemState {
   environment?: { source: string; name?: string; rotation: number };
   /** A primitive's shape (API 7); undefined for anything else. */
   primitive?: { shape: PrimitiveShape };
-  /** A lit or relit splat item's material parameters (`wrap`, optional `relight`), a primitive's
+  /** A lit or relit splat item's material parameters (`wrap`; `relight`, and from API 9 `roughness` and
+   *  `metalness`, where set), a primitive's
    *  (`color` as "#rrggbb", the others left out at their default), or what setMaterial changed of a
    *  mesh's (API 9); undefined for anything else. */
   material?: MaterialParams;
@@ -484,24 +485,25 @@ export type AddEnvironmentMsg = { type: "addEnvironment"; id: string; label?: st
 /** Change an environment item: the fields given merge in. */
 export type SetEnvironmentMsg = { type: "setEnvironment"; id: string } & EnvironmentParams;
 
-/** An item's material: `wrap` and `relight` for a material splat or a plain 3DGS item, `color`,
- *  `roughness` and `metalness` for a primitive (API 7), a loaded mesh or a GNM head (API 9).
+/** An item's material: `wrap` and `relight` for a material splat or a plain 3DGS item, `color` for a
+ *  primitive (API 7), a loaded mesh or a GNM head (API 9), `roughness` and `metalness` for all of them.
  *  Each field applies to the items it names, and is ignored on the others. */
 export interface MaterialParams {
   /** How far diffuse light wraps past the shadow line, softening it as in a translucent
    *  material (0: none; about 0.4 for marble, wax or skin). */
   wrap?: number;
   /** Opt-in relighting for a plain 3DGS item using each Gaussian's thinnest axis as its normal
-   *  (roughness 1, file colour as albedo). Ignored on native material PLYs (always lit). */
+   *  (file colour as albedo). Ignored on native material PLYs (always lit). */
   relight?: boolean;
   /** Any CSS colour: a primitive's (default "#cccccc"); a mesh's, tinting its colour texture, for all
    *  its materials alike (default null: the file's own). */
   color?: string | null;
   /** 0 (mirror) to 1 (matte): a primitive's (default 0.5); a mesh's, scaling its roughness texture
-   *  (default null: the file's own). */
+   *  (default null: the file's own); a relit 3DGS item's (null: 1), or what a material splat's own is
+   *  multiplied by (null: 1). */
   roughness?: number | null;
   /** 0 to 1: a primitive's (default 0); a mesh's, scaling its metalness texture (default null: the
-   *  file's own). */
+   *  file's own); a relit 3DGS item's (null: 0), or what a material splat's own is multiplied by (null: 1). */
   metalness?: number | null;
   /** Draw a mesh with its textures (default true). False takes all of them off, the relief and the
    *  glow too: the bare shape in its colour, roughness and metalness (API 9). */

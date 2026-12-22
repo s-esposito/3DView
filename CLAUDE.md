@@ -207,10 +207,11 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          0.6, driving both mesh environmentIntensity and material-splat
                          PMREM IBL), scene-wide tone mapping (configure.toneMapping:
                          "none" default for v2.0.2 parity or "aces", applied via
-                         renderer.toneMapping), per-object wrap bound in generator.bind(),
+                         renderer.toneMapping), per-object wrap, roughness and metalness bound in generator.bind()
+                         (bindObject: uniforms, never a new program),
                          both `generator` (material PLYs) and `packedGenerator` (opt-in
                          plain 3DGS relighting via `GpuSplats.normalOf` flipped toward
-                         viewer, roughness 1, metallic 0, sss 0), and syncing up to
+                         viewer, roughness 1 and metallic 0 unless setMaterial says, sss 0), and syncing up to
                          MAX_LIGHTS = 4 visible LightLayers to both their three.js
                          lights (meshes + ellipsoids; a point's or spot's intensity =
                          intensity·π·reach at decay 2, a spot's cone smoothstep(coneCos,
@@ -1022,7 +1023,7 @@ Step-by-step playbook for cutting a release `vX.Y.Z` from `dev` to `main`.
 1. **Pre-flight on `dev`** — ensure working tree is clean and all checks pass:
    ```bash
    npm run lint && npm run check && npm run build && npm test
-   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,spot-shadows,environment,environment-hdr,split,primitives,shadow-catcher,materials,gnm-head,gnm-head-textured,gltf-anim --max-diff 1
+   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,spot-shadows,environment,environment-hdr,split,primitives,shadow-catcher,materials,splat-materials,gnm-head,gnm-head-textured,gltf-anim --max-diff 1
    node scripts/capture-diff.mjs verify-embed
    ```
    (`gnm-head` and `gnm-head-textured` need `GNM_HEAD=<path to GNM's gnm_head.npz>`, 53 MB, from huggingface.co/google/gnm-v3

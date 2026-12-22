@@ -15,8 +15,8 @@ import { GpuArrayReader, GpuSplatReader, GpuSplats } from "@sparkjsdev/radix";
 import type { SplatGenerator, SplatGeneratorContext, SplatNode, StoredSplats, TslNode } from "@sparkjsdev/radix";
 import type { ToneMappingMode } from "../shared/messages";
 import type { LightLayer } from "./lightLayer";
-import { SUBSURFACE } from "./splats";
-import { SplatReceiver } from "./shadows";
+import { SUBSURFACE, type SplatObject } from "./splats";
+import { SplatReceiver, glowLength } from "./shadows";
 
 /** The subsurface term: its tint (what is left of white light scattered back out), strength
  *  and wrap, as BananaGauss's reference shading (tools/preview.py there) has them. */
@@ -114,7 +114,7 @@ const extentAlong = (splat: SplatNode, N: TslNode, toWorld: TslNode): TslNode =>
 /** The Studio rig's light on an average surface, in a light item's intensity units. */
 const STUDIO_SHARE = 0.7;
 
-export type LitSplatData = StoredSplats & { wrap?: () => number; glow?: () => number };
+export type LitSplatData = StoredSplats & { object: SplatObject };
 
 export class SceneLighting {
   /** Built-in Studio lights in world space (added directly to `scene`, not `root`). */
@@ -131,6 +131,9 @@ export class SceneLighting {
   readonly objectWrap = uniform(0);
   /** The world length over which light through the object fades (shadows.ts). */
   readonly objectGlow = uniform(0);
+  /** Its roughness and metalness (SplatObject): factors on a material PLY's own, else the values. */
+  readonly objectRoughness = uniform(1);
+  readonly objectMetalness = uniform(0);
   /** PMREM environment map shared with meshes (set once Viewer.initRenderer builds it). */
   private readonly envTexNode = sampleTexture(emptyEnvTexture());
   private readonly envOn = uniform(0);
@@ -176,8 +179,8 @@ export class SceneLighting {
             const pbr = reader.loadPbr(index);
             return {
               normal: pbr.get("normal"),
-              roughness: pbr.get("roughness"),
-              metallic: pbr.get("metallic"),
+              roughness: pbr.get("roughness").mul(this.objectRoughness),
+              metallic: pbr.get("metallic").mul(this.objectMetalness),
               sss: subsurface.load("weight", index),
             };
           },
@@ -193,11 +196,10 @@ export class SceneLighting {
           splat.get("index")
         );
       },
-      bind: ({ splats, wrap, glow }) => {
+      bind: ({ splats, object }) => {
         reader.bind(splats);
         subsurface.bind(splats, "subsurface");
-        this.objectWrap.value = wrap ? wrap() : 0;
-        this.objectGlow.value = glow ? glow() : 0;
+        this.bindObject(object, 1);
       },
     };
 
@@ -209,8 +211,8 @@ export class SceneLighting {
           splat,
           () => ({
             normal: GpuSplats.normalOf(splat),
-            roughness: float(1),
-            metallic: float(0),
+            roughness: this.objectRoughness,
+            metallic: this.objectMetalness,
             sss: float(0),
           }),
           context!,
@@ -225,10 +227,9 @@ export class SceneLighting {
           splat.get("index")
         );
       },
-      bind: ({ splats, wrap, glow }) => {
+      bind: ({ splats, object }) => {
         packedReader.bind(splats, "splats");
-        this.objectWrap.value = wrap ? wrap() : 0;
-        this.objectGlow.value = glow ? glow() : 0;
+        this.bindObject(object, 0);
       },
     };
 
@@ -249,6 +250,14 @@ export class SceneLighting {
         bakedReader.bind(splats, "splats");
       },
     };
+  }
+
+  /** What a lit or relit object is shaded with, before its projection. */
+  private bindObject(object: SplatObject, metalness: number): void {
+    this.objectWrap.value = object.wrap;
+    this.objectGlow.value = glowLength(object);
+    this.objectRoughness.value = object.roughness ?? 1;
+    this.objectMetalness.value = object.metalness ?? metalness;
   }
 
   get studio(): boolean {

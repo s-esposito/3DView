@@ -63,7 +63,7 @@ test("buildSceneManifest emits valid scene.json that round-trips through parseMa
         frame: 0,
         playing: false,
         physics: null,
-        material: { wrap: 0, relight: true },
+        material: { wrap: 0, relight: true, roughness: 0.4, metalness: 1 },
       },
       {
         id: "key",
@@ -141,7 +141,7 @@ test("buildSceneManifest emits valid scene.json that round-trips through parseMa
   assert.ok(parsed.some((m) => m.type === "addAsset" && m.id === "splat-relit" && m.asset.uri === "https://cdn.example.com/plain.ply"));
   assert.ok(parsed.some((m) => m.type === "setTransform" && m.id === "splat-relit" && m.matrix[3] === 2));
   assert.ok(parsed.some((m) => m.type === "setMaterial" && m.id === "bust" && m.wrap === 0.3));
-  assert.ok(parsed.some((m) => m.type === "setMaterial" && m.id === "splat-relit" && m.relight === true));
+  assert.ok(parsed.some((m) => m.type === "setMaterial" && m.id === "splat-relit" && m.relight === true && m.roughness === 0.4 && m.metalness === 1));
   assert.ok(parsed.some((m) => m.type === "addLight" && m.id === "key" && m.position?.[1] === -2));
   assert.ok(parsed.some((m) => m.type === "addLight" && m.id === "sun" && m.kind === "directional" && m.castShadow === true));
   assert.ok(parsed.some((m) => m.type === "setTransform" && m.id === "sun" && m.matrix[6] === -1));

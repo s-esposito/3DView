@@ -499,6 +499,26 @@ function buildScenes(baseUrl) {
         { type: "setMaterial", id: "back", color: null, roughness: null, metalness: null, textures: true },
       ],
     },
+    // Splats' roughness and metalness (API 9): a material PLY's scaled, a relit plain one's its own; each beside
+    // one left alone, and one given its defaults back.
+    "splat-materials": {
+      waitIds: ["file", "scaled", "relit", "metal", "back"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG },
+        { type: "setView", position: [0, -1.2, -6.4], target: [0, 0, 0] },
+        ...["file", "scaled", "relit", "metal", "back"].flatMap((id, i) => [
+          { type: "addAsset", id, label: id, asset: i < 2
+            ? { uri: `${baseUrl}/fixtures/metal-splat.ply`, name: "metal-splat.ply" }
+            : { uri: `${baseUrl}/fixtures/plain.ply`, name: "plain.ply" } },
+          { type: "setTransform", id, matrix: [0.5,0,0,1.1 * (i - 2), 0,0.5,0,0, 0,0,0.5,0, 0,0,0,1] },
+          ...(i < 2 ? [] : [{ type: "setMaterial", id, relight: true }]),
+        ]),
+        { type: "setMaterial", id: "scaled", metalness: 0.2 },
+        { type: "setMaterial", id: "metal", roughness: 0.25, metalness: 1 },
+        { type: "setMaterial", id: "back", roughness: 0, metalness: 1 },
+        { type: "setMaterial", id: "back", roughness: null, metalness: null },
+      ],
+    },
     // A shadow catcher (API 7): splats over a shadows-only plane, under a sun; it hides what is below it.
     "shadow-catcher": {
       waitIds: ["catcher", "mat-1", "splat-1", "under", "sun-1"],
@@ -978,6 +998,13 @@ const api3 = async (base, gpu, at) => {
   viewer.setFrame("meshes", 1);
   expect("one for all frames", await material("meshes"), { metalness: 0.5 });
   viewer.removeItem("meshes");
+  // A splat has roughness and metalness, while it is lit; no colour or textures.
+  await viewer.add({ url: base + "/fixtures/plain.ply", id: "relit" });
+  viewer.setMaterial("relit", { relight: true, roughness: 0.4, metalness: 1, color: "red", textures: false });
+  expect("a relit splat's", await material("relit"), { wrap: 0, relight: true, roughness: 0.4, metalness: 1 });
+  viewer.setMaterial("relit", { roughness: null, metalness: null });
+  expect("its defaults again", await material("relit"), { wrap: 0, relight: true });
+  viewer.removeItem("relit");
 
   // A GNM Head (an .npz of GNM's): told apart from tracks by its arrays, stood up in the view.
   at("gnm head");

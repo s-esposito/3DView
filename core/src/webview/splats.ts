@@ -440,6 +440,10 @@ export class SplatObject extends THREE.Object3D {
   relight = false;
   /** Diffuse wrap (translucency) for this lit/relit splat object (0 = none). Read per-object in bind(). */
   wrap = 0;
+  /** Its roughness and metalness as setMaterial gives them, null at their defaults: of a lit object, what
+   *  the file's are multiplied by (1, 1); of a relit one, its own (1, 0). Read as `wrap` is. */
+  roughness: number | null = null;
+  metalness: number | null = null;
 
   constructor(packed: Uint32Array, count: number, encoding: SplatEncoding);
   constructor(material: ArrayData);

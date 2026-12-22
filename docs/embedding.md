@@ -172,7 +172,7 @@ holds messages until then for you.
 | 6 | 2.9 | lights ([`addLight`](#addlight)): `castShadow` on point lights, `"spot"` lights (`angle`, `penumbra`), `shadowSoftness` |
 | 7 | 2.10 | primitives ([`addPrimitive`](#addprimitive)); [`setMaterial`](#setmaterial): `color`, `roughness`, `metalness`, `shadowOnly`, `shadowStrength`; `primitives` on `syncLights` |
 | 8 | 2.11 | GNM heads: item type `"head"`, [`setHead`](#sethead) (with animations and textures), `items[].head`; glTF animations on the item timeline ([`setClip`](#setclip), `items[].clips`); [configuration](#configuration): `interpolate` |
-| 9 | 2.12 | [`setMaterial`](#setmaterial) on loaded meshes and GNM heads: `color`, `roughness`, `metalness` (`null`: the file's own), `textures` |
+| 9 | 2.12 | [`setMaterial`](#setmaterial) on loaded meshes and GNM heads: `color`, `roughness`, `metalness` (`null`: the file's own), `textures`; on lit and relit splats: `roughness`, `metalness` |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -264,7 +264,7 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `addLight(id, light?)`, `setLight(id, params)` | add a point light, change its parameters (API 2) |
 | `addEnvironment(id, environment?)`, `setEnvironment(id, params)` | add an environment map, change it ([`addEnvironment`](#addenvironment), API 3) |
 | `addPrimitive(id, shape, primitive?)` | add a plane, box, sphere, cylinder or cone ([`addPrimitive`](#addprimitive), API 7) |
-| `setMaterial(id, params)` | change an item's material: a splat's (`wrap`, `relight`; API 2), a primitive's (API 7) or a mesh's (API 9) |
+| `setMaterial(id, params)` | change an item's material: a splat's (`wrap`, `relight`; API 2; more in API 9), a primitive's (API 7) or a mesh's (API 9) |
 | `setAppearance(id, params)` | change how an item is drawn: points, frustums, tracks ([`setAppearance`](#setappearance), API 3) |
 | `setHead(id, params)` | shape and pose a GNM head ([`setHead`](#sethead), API 8) |
 | `setClip(id, clip)` | put another of a glTF's animations on its timeline ([`setClip`](#setclip), API 8) |
@@ -562,6 +562,9 @@ its textures still apply on top: a colour tints the colour texture, the other tw
 the file's own value back. A sequence's frames share one material. `color` shows whether or not the scene is
 shaded; roughness and metalness show only with `show.shaded`.
 
+On splats, `roughness` and `metalness` (API 9) are a relit 3DGS item's own values, and scale the per-Gaussian
+ones of a material PLY, so there they can only lower them. They show in the `splatting` render mode.
+
 ```json
 { "type": "setMaterial", "id": "marble", "wrap": 0.42 }
 { "type": "setMaterial", "id": "mug", "color": "#d4a73a", "roughness": 0.3, "metalness": 1, "textures": false }
@@ -570,10 +573,10 @@ shaded; roughness and metalness show only with `show.shaded`.
 | Field | Default | |
 |-------|---------|-|
 | `wrap` | `0` | how far diffuse light wraps past the shadow line, softening it as in a translucent material (about `0.4` for marble, wax, skin) |
-| `relight` | `false` | opt-in relighting for a plain 3DGS item using each Gaussian's thinnest axis as its surface normal (roughness `1`, file colour as albedo); ignored on native material PLYs (always lit) |
+| `relight` | `false` | opt-in relighting for a plain 3DGS item using each Gaussian's thinnest axis as its surface normal (file colour as albedo); ignored on native material PLYs (always lit) |
 | `color` | `"#cccccc"`; a mesh: `null` | any CSS colour, of a primitive (API 7) or a mesh (API 9) |
-| `roughness` | `0.5`; a mesh: `null` | `0` (mirror) to `1` (matte), of a primitive (API 7) or a mesh (API 9) |
-| `metalness` | `0`; a mesh: `null` | `0` to `1`, of a primitive (API 7) or a mesh (API 9) |
+| `roughness` | `0.5`; others: `null` | `0` (mirror) to `1` (matte), of a primitive (API 7), a mesh or a lit splat (API 9). `null`: the file's own; `1` on a relit 3DGS item |
+| `metalness` | `0`; others: `null` | `0` to `1`, of a primitive (API 7), a mesh or a lit splat (API 9). `null`: the file's own; `0` on a relit 3DGS item |
 | `textures` | `true` | draw a mesh with its textures; `false` takes all of them off, bumps and glow included (and cut-outs: a leaf becomes its card), leaving the bare shape. API 9 |
 | `shadowOnly` | `false` | a primitive as a shadow catcher: only the shadows on it are drawn (it still hides what is behind it); its colour, roughness and metalness wait meanwhile. API 7 |
 | `shadowStrength` | `0.5` | how dark a shadow catcher's shadows are: their opacity, `0` to `1`. API 7 |
@@ -944,8 +947,8 @@ The reply to `getState`.
 While an item takes part, `items[].physics` also has its `shape` and, for a breakable object, its
 `strength` and `shatterSpeed`, as [`setPhysics`](#setphysics) takes them (API 3).
 
-`items[]` also carries `light: { color, intensity, kind?, castShadow?, angle?, penumbra?, shadowSoftness? }` (a field at its default left out) on `"light"` items and `material: { wrap, relight? }`
-on lit and relit splat items (API 2), `primitive: { shape }` and `material: { color, roughness?, metalness?,
+`items[]` also carries `light: { color, intensity, kind?, castShadow?, angle?, penumbra?, shadowSoftness? }` (a field at its default left out) on `"light"` items and `material: { wrap, relight?, roughness?, metalness? }`
+on lit and relit splat items (API 2; the last two, where set, API 9), `primitive: { shape }` and `material: { color, roughness?, metalness?,
 shadowOnly?, shadowStrength? }` (a field at its default left out) on primitives (API 7), `material: { color?, roughness?,
 metalness?, textures? }` on meshes and heads (what `setMaterial` changed, absent when nothing; API 9), and `environment: { source, name?, rotation }` on `"environment"` items, whose
 `visible` says which one is in use (API 3). `config` includes `show.studio`, `ambient` and `toneMapping`.

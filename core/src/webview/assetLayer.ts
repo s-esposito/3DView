@@ -115,7 +115,7 @@ export class AssetLayer implements FrameSource {
   private _wrap = 0;
   /** Opt-in relighting for plain 3DGS assets (thinnest-axis normal); applied to SplatObject on attach. */
   private _relight = false;
-  /** A mesh's material, where it is not the file's own (setMaterial); applied on attach. */
+  /** A mesh's or splat's material, where it is not the file's own (setMaterial); applied on attach. */
   private _surface = FILE_SURFACE;
 
   constructor(
@@ -202,10 +202,13 @@ export class AssetLayer implements FrameSource {
     }
   }
 
-  /** A loaded mesh's material as setMaterial changes it (surface.ts); undefined for what has none: a
-   *  splat (its ellipsoids too), points, tracks, a primitive (its own settings), one still loading. */
+  /** A loaded asset's material as setMaterial changes it (surface.ts), of a splat its roughness and
+   *  metalness alone; undefined for what has none: points, tracks, a primitive (its own settings), one
+   *  still loading. */
   get surface(): Surface | undefined {
-    return this.shadingPairs.length > 0 && !this.isSplat ? this._surface : undefined;
+    const { roughness, metalness } = this._surface;
+    if (this.isSplat) return { ...FILE_SURFACE, roughness, metalness };
+    return this.shadingPairs.length > 0 ? this._surface : undefined;
   }
 
   setSurface(params: MaterialParams): void {
@@ -214,7 +217,14 @@ export class AssetLayer implements FrameSource {
   }
 
   private drawSurface(surface: Surface): void {
-    if (!this.surface) return;
+    if (this.isSplat) {
+      // Its ellipsoids and points are drawn matte.
+      if (this.current instanceof SplatObject) {
+        this.current.roughness = surface.roughness;
+        this.current.metalness = surface.metalness;
+      }
+      return;
+    }
     for (const { lit, unlit, file } of this.shadingPairs) {
       const twins = [unlit].flat();
       [lit].flat().forEach((material, i) => applySurface(material, twins[i], file[i], surface));
