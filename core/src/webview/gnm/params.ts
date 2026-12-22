@@ -1,7 +1,7 @@
 // A GNM Head's or Body's parameters (messages.ts HeadParams, BodyParams) turned into what its model takes: merged with what
 // the head has, the named expressions decoded, a seed turned into identity coefficients, degrees into
 // GNM's axis-angle joint rotations. Pure.
-import { HEAD_EXPRESSIONS, type HeadExpression, type HeadParams } from "../../shared/messages";
+import { HEAD_EXPRESSIONS, type BodyParams, type HeadExpression, type JointAngles } from "../../shared/messages";
 import type { ParametricModel } from "../parametric/model";
 import type { GnmDecoder } from "./decoder";
 
@@ -18,6 +18,8 @@ export interface FigureState {
   neck: Angles3;
   head: Angles3;
   eyes: [number, number];
+  /** A body's other joints (GnmFigure.set keeps those it has). */
+  joints: JointAngles;
   /** The animation playing (its URL and name), or null. Changed by GnmFigure.setAnimation once its file is
    *  read, never by mergeFigure. */
   animation: string | null;
@@ -29,7 +31,7 @@ export interface FigureState {
 
 export const NEUTRAL: FigureState = {
   expressions: {}, variation: 0, expression: null, identitySeed: 0, identity: null,
-  neck: [0, 0, 0], head: [0, 0, 0], eyes: [0, 0], animation: null, animationName: null,
+  neck: [0, 0, 0], head: [0, 0, 0], eyes: [0, 0], joints: {}, animation: null, animationName: null,
   textures: null, textureNames: null,
 };
 
@@ -42,7 +44,7 @@ const coefficients = (v: unknown): number[] | undefined => (Array.isArray(v) ? v
 
 /** `params` merged into `state`: each field given replaces the head's, what is not valid is ignored.
  *  The animation and the textures are left as they are (their files are read first: Viewer.setHead). */
-export function mergeFigure(state: FigureState, params: HeadParams): FigureState {
+export function mergeFigure(state: FigureState, params: BodyParams): FigureState {
   const next = { ...state };
   if (params.expressions && typeof params.expressions === "object") {
     next.expressions = {};
@@ -64,14 +66,22 @@ export function mergeFigure(state: FigureState, params: HeadParams): FigureState
   next.neck = angles(params.neck, next.neck);
   next.head = angles(params.head, next.head);
   next.eyes = angles(params.eyes, next.eyes);
+  if (params.joints && typeof params.joints === "object") {
+    next.joints = {};
+    for (const [name, v] of Object.entries(params.joints)) {
+      if (!Array.isArray(v)) continue;
+      const turned = [0, 1, 2].map((c) => Math.max(-180, Math.min(180, finite(v[c])))) as Angles3;
+      if (turned.some((d) => d !== 0)) next.joints[name] = turned;
+    }
+  }
   return next;
 }
 
 /** Every field of `state`, as setHead takes them: merged into any head, it gives that head `state`. */
-export function fullFigure(state: FigureState): HeadParams {
+export function fullFigure(state: FigureState): BodyParams {
   return {
     expressions: { ...state.expressions }, variation: state.variation, identitySeed: state.identitySeed,
-    neck: [...state.neck], head: [...state.head], eyes: [...state.eyes],
+    neck: [...state.neck], head: [...state.head], eyes: [...state.eyes], joints: { ...state.joints },
     animation: state.animation, ...(state.animationName && { animationName: state.animationName }),
     textures: state.textures && { ...state.textures }, ...(state.textureNames && { textureNames: { ...state.textureNames } }),
     ...(state.expression && { expression: state.expression }),
@@ -80,8 +90,8 @@ export function fullFigure(state: FigureState): HeadParams {
 }
 
 /** The fields of `state` not at their default: what `state` and the manifest carry. */
-export function figureFields(state: FigureState): HeadParams {
-  const out: HeadParams = {};
+export function figureFields(state: FigureState): BodyParams {
+  const out: BodyParams = {};
   if (state.expression) out.expression = state.expression;
   else {
     if (Object.keys(state.expressions).length > 0) out.expressions = { ...state.expressions };
@@ -92,6 +102,7 @@ export function figureFields(state: FigureState): HeadParams {
   for (const key of ["neck", "head", "eyes"] as const) {
     if (state[key].some((d) => d !== 0)) (out as Record<string, number[]>)[key] = [...state[key]];
   }
+  if (Object.keys(state.joints).length > 0) out.joints = { ...state.joints };
   if (state.animation) {
     out.animation = state.animation;
     if (state.animationName) out.animationName = state.animationName;
@@ -123,8 +134,9 @@ export function identityCoefficients(state: FigureState, model: Pick<ParametricM
   return state.identity ?? (state.identitySeed === 0 ? [] : model.identityFrom(gaussians(state.identitySeed * 2, model.identityCount)));
 }
 
-/** Axis-angle rotations along the model's axes (radians, 3 per joint), by joint name: neck, head, and both eyes. */
-export function jointRotations(state: FigureState, jointNames: readonly string[]): Float32Array {
+/** The neck's, the head's and both eyes' rotations, by joint name: axis-angle along the model's axes (radians,
+ *  3 per joint). */
+export function headRotations(state: FigureState, jointNames: readonly string[]): Float32Array {
   const out = new Float32Array(3 * jointNames.length);
   const byName: Record<string, Angles3> = {
     neck: state.neck, head: state.head,
@@ -134,6 +146,15 @@ export function jointRotations(state: FigureState, jointNames: readonly string[]
     const a = byName[name];
     if (a) out.set(axisAngle(a), 3 * j);
   });
+  return out;
+}
+
+/** What setPose takes: the head's rotations, and a body's other joints, given in their bones' frames as it is. */
+export function jointRotations(state: FigureState, model: ParametricModel): Float32Array {
+  const out = model.toJointFrames(headRotations(state, model.jointNames));
+  for (const [name, angles] of Object.entries(state.joints)) {
+    out.set(angles.map((d) => (d * Math.PI) / 180), 3 * model.jointNames.indexOf(name));
+  }
   return out;
 }
 

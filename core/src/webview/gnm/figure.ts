@@ -4,7 +4,7 @@
 // An animation (animation.ts) gives it frames: what the clip holds for the frame drawn, the head's
 // own parameters for the rest.
 import * as THREE from "three";
-import type { HeadParams } from "../../shared/messages";
+import type { BodyParams } from "../../shared/messages";
 import type { FigureAnimation } from "./animation";
 import type { GnmDecoder } from "./decoder";
 import type { ParametricModel } from "../parametric/model";
@@ -24,10 +24,13 @@ export class GnmFigure {
   private face: ArrayLike<number> = [];
   private clip?: FigureAnimation;
   private index = 0;
+  /** The joints `joints` may turn: a body's, but those with fields of their own. */
+  private readonly posable: Set<string>;
   /** Drawn between two frames (drawAt): setFrame draws a frame again even if it is the same one. */
   private between = false;
 
   constructor(readonly kind: "head" | "body", readonly model: ParametricModel, private readonly decoder: GnmDecoder) {
+    this.posable = new Set(kind === "body" ? model.jointNames.filter((n) => !["neck", "head", "left_eye", "right_eye"].includes(n)) : []);
     const dynamic = (count: number) => new THREE.BufferAttribute(new Float32Array(3 * count), 3).setUsage(THREE.DynamicDrawUsage);
     this.shape = new THREE.BufferGeometry();
     // Both rewritten as the head changes (computeVertexNormals reuses the normals it finds).
@@ -55,7 +58,7 @@ export class GnmFigure {
   }
 
   /** Its parameters not at their default (ItemState.head, the manifest). */
-  get fields(): HeadParams {
+  get fields(): BodyParams {
     return figureFields(this.current);
   }
 
@@ -75,8 +78,9 @@ export class GnmFigure {
   }
 
   /** Merge `params` in and reshape the head; false when nothing changed. */
-  set(params: HeadParams): boolean {
+  set(params: BodyParams): boolean {
     const next = mergeFigure(this.current, params);
+    if (params.joints) next.joints = Object.fromEntries(Object.entries(next.joints).filter(([name]) => this.posable.has(name)));
     if (JSON.stringify(next) === JSON.stringify(this.current)) return false;
     const face = (s: FigureState) => JSON.stringify([s.expressions, s.variation, s.expression]);
     if (face(next) !== face(this.current)) this.face = expressionCoefficients(next, this.decoder);
@@ -126,7 +130,7 @@ export class GnmFigure {
     };
     model.setIdentity(at(clip?.identity) ?? identityCoefficients(s, model));
     model.setExpression(at(clip?.expression) ?? this.face);
-    model.setPose(at(clip?.rotations) ?? model.toJointFrames(jointRotations(s, model.jointNames)), at(clip?.translation));
+    model.setPose(at(clip?.rotations) ?? jointRotations(s, model), at(clip?.translation));
     this.update();
   }
 

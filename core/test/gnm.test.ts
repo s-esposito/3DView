@@ -154,14 +154,14 @@ test("setHead's fields merge in, and what is not valid is ignored", async () => 
 });
 
 test("a head's degrees become GNM's axis-angle rotations", async () => {
-  const { axisAngle, jointRotations, NEUTRAL } = await import("../src/webview/gnm/params");
+  const { axisAngle, headRotations, NEUTRAL } = await import("../src/webview/gnm/params");
   const close = (a: ArrayLike<number>, b: number[]) => b.forEach((v, i) => assert.ok(Math.abs(a[i] - v) < 1e-6, `${Array.from(a)} vs ${b}`));
   close(axisAngle([90, 0, 0]), [Math.PI / 2, 0, 0]);
   close(axisAngle([0, -30, 0]), [0, -Math.PI / 6, 0]);
   close(axisAngle([0, 0, 0]), [0, 0, 0]);
   const both = axisAngle([90, 90, 0]); // turn of a nod: 120° about (1, 1, -1)/√3
   close(both, [1, 1, -1].map((c) => (c / Math.sqrt(3)) * ((2 * Math.PI) / 3)));
-  const rotations = jointRotations({ ...NEUTRAL, eyes: [90, 0] }, ["neck", "head", "left_eye", "right_eye"]);
+  const rotations = headRotations({ ...NEUTRAL, eyes: [90, 0] }, ["neck", "head", "left_eye", "right_eye"]);
   close(rotations, [0, 0, 0, 0, 0, 0, Math.PI / 2, 0, 0, Math.PI / 2, 0, 0]);
 });
 
@@ -327,4 +327,35 @@ test("a GNM Body as a figure: its own frames for the head's turn, bone lengths d
   const row = (name: string) => { const a = ref.get(`posed_${name}`)!; return [name, { ...a, shape: [1, ...a.shape] }] as [string, NpyArray]; };
   body.setAnimation(new FigureAnimation(new Map(["identity", "expression", "rotations", "translation"].map(row)), model), "c.npz", "c.npz");
   assert.ok(maxError(body.vertices, f32(ref, "posed_vertices")) < 1.5e-6);
+});
+
+test("a body's joints: GNM's own rotations in degrees; those it does not have, and the head's, are left out", async () => {
+  const { GnmFigure } = await import("../src/webview/gnm/figure");
+  const { NEUTRAL, jointRotations } = await import("../src/webview/gnm/params");
+  const decoder = new GnmDecoder(await vendor("expression_decoder_model.npz"));
+  const model = readGnmModel(await fixture("gnm_body_tiny.npz"));
+  const ref = await fixture("gnm_body_tiny_ref.npz");
+  const body = new GnmFigure("body", model, decoder);
+  const degrees = (r: number) => (r * 180) / Math.PI;
+  body.set({ joints: { left_hand: [0, 0, degrees(2.4)], right_foot: [0, 0, degrees(-1.2)], left_arm: [0, 0, degrees(1.5)],
+    right_leg: [0, 0, degrees(1)], head: [9, 9, 9], tail: [1, 2, 3], left_knee: [0, 0, 0] } });
+  assert.ok(maxError(body.vertices, f32(ref, "twisted_vertices")) < 1.5e-6);
+  assert.deepEqual(Object.keys(body.fields.joints!), ["left_hand", "right_foot", "left_arm", "right_leg"]);
+  body.set({ joints: {} });
+  assert.deepEqual(body.fields, {});
+  const head = new GnmFigure("head", readGnmModel(await fixture("gnm_tiny.npz")), decoder);
+  assert.equal(head.set({ joints: { left_arm: [1, 2, 3] } }), false);
+  assert.equal(jointRotations({ ...NEUTRAL, joints: { hips: [180, 0, 0] } }, model)[0], Math.fround(Math.PI));
+});
+
+test("the pose controls name the body's joints, and read back what they set", async () => {
+  const { TORSO_CONTROLS, limbControls, controlValue, withControl, BODY_POSES } = await import("../src/webview/gnm/pose");
+  const names = readGnmModel(await fixture("gnm_body_tiny.npz")).jointNames;
+  let joints = {};
+  const all = [...TORSO_CONTROLS, ...limbControls("left"), ...limbControls("right")];
+  all.forEach((c) => { assert.ok(c.joints.every((j) => names.includes(j)), c.label); joints = withControl(joints, c, c.max); });
+  all.forEach((c) => assert.equal(controlValue(joints, c), c.max, c.label)); // none undoes another
+  all.forEach((c) => { joints = withControl(joints, c, 0); });
+  assert.deepEqual(joints, {});
+  assert.deepEqual(BODY_POSES["T-pose"], { left_arm: [-45, 0, 0], right_arm: [-45, 0, 0] });
 });

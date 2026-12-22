@@ -11,7 +11,7 @@ import type {
   CameraView, Bounds, ModelData, AddKind, ViewerConfig, ViewerEvent, ItemType, PhysicsMode, ViewerSnapshot,
   PanelName, ShowName, SplitMode, AppearanceParams, LightParams, MaterialParams, ToneMappingMode, PlaybackMode, SavedLight,
   EnvironmentParams, AddEnvironmentMsg, ConfigureMsg, SetItemPanesMsg, PhysicsParams, SceneManifest, ColmapModelRef,
-  AddPrimitiveMsg, PrimitiveShape, SetTransformMsg, SetItemVisibleMsg, HeadParams,
+  AddPrimitiveMsg, PrimitiveShape, SetTransformMsg, SetItemVisibleMsg, BodyParams,
 } from "../shared/messages";
 import { API_VERSION, PRIMITIVE_SHAPES, isEnvironmentPreset } from "../shared/messages";
 import { buildSceneManifest, type ManifestItemSource } from "../shared/manifest";
@@ -2892,7 +2892,7 @@ export class Viewer {
   /** Reshape a GNM Head or Body (setHead, setBody): the fields given merge in. Anything else is left alone. The
    *  Inspector is not rebuilt (a slider is being dragged); `refresh` asks for it (a button). An
    *  animation is read first (loadAnimation). */
-  setFigure(id: string, params: HeadParams, record = true, refresh = false): void {
+  setFigure(id: string, params: BodyParams, record = true, refresh = false): void {
     const figure = this.figureOf(id);
     if (!figure) return;
     const { animation, animationName, textures, textureNames, ...shape } = params;

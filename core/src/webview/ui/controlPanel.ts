@@ -6,9 +6,10 @@
 // the Viewer: they read `getState()` to render and call Viewer setters on interaction; the
 // Viewer owns all state.
 import type { Viewer, ViewerState, SceneItem, ShownAppearance, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
-import type { AppearanceParams, EnvironmentParams, EnvironmentPreset, HeadParams, LightKind, LightParams, MaterialParams, PanelName, PlaybackMode, SplitMode, ToneMappingMode } from "../../shared/messages";
+import type { AppearanceParams, EnvironmentParams, EnvironmentPreset, BodyParams, LightKind, LightParams, MaterialParams, PanelName, PlaybackMode, SplitMode, ToneMappingMode } from "../../shared/messages";
 import { ENVIRONMENT_PRESETS, HEAD_EXPRESSIONS, isEnvironmentPreset, MAX_PANES, PRIMITIVE_SHAPES } from "../../shared/messages";
 import { NEUTRAL, fullFigure, type FigureState } from "../gnm/params";
+import { BODY_POSES, TORSO_CONTROLS, controlValue, limbControls, withControl, type PoseControl } from "../gnm/pose";
 import { tileOf } from "../gnm/udim";
 import { linesByAxis, splitLines } from "../split";
 import { VIDEO_DEFAULTS } from "../../shared/configDefaults";
@@ -1158,7 +1159,7 @@ export class ControlPanel {
   /** A GNM Head's or Body's expression, pose and identity (Viewer.setFigure). Sliders change what the closure
    *  holds and send it whole, as the Inspector is not rebuilt while one is dragged; a button rebuilds it. */
   private buildFigureSections({ id, type, animates }: SceneItem, h: FigureState): HTMLElement[] {
-    const set = (params: HeadParams, refresh = false) => this.viewer.setFigure(id, params, true, refresh);
+    const set = (params: BodyParams, refresh = false) => this.viewer.setFigure(id, params, true, refresh);
     const weights = { ...h.expressions };
     const head = [...h.head] as [number, number, number];
     const eyes = [...h.eyes] as [number, number];
@@ -1183,6 +1184,20 @@ export class ControlPanel {
       slider("Tilt", -45, 45, 1, head[2], (v) => set({ head: ((head[2] = v), [...head]) }), deg),
       slider("Look down", -30, 30, 1, eyes[0], (v) => set({ eyes: ((eyes[0] = v), [...eyes]) }), deg),
       slider("Look left", -30, 30, 1, eyes[1], (v) => set({ eyes: ((eyes[1] = v), [...eyes]) }), deg),
+    ];
+
+    let { joints } = h;
+    const turns = (controls: PoseControl[]) => controls.map((c) =>
+      slider(c.label, c.min, c.max, 1, controlValue(joints, c), (v) => set({ joints: (joints = withControl(joints, c, v)) }), deg));
+    const poses = Object.entries(BODY_POSES).map(([name, pose]) => button(name, () => set({ joints: pose }, true), true));
+    const limbs: [string, HTMLElement[]][] = type !== "body" ? [] : [
+      ["Body", [
+        buttons(...poses.slice(0, 3)),
+        buttons(...poses.slice(3)),
+        ...turns(TORSO_CONTROLS),
+      ]],
+      ["Left arm and leg", turns(limbControls("left"))],
+      ["Right arm and leg", turns(limbControls("right"))],
     ];
 
     const identity = [
@@ -1227,8 +1242,9 @@ export class ControlPanel {
     ];
     const played = () => [hint("From the animation.")];
     return [
+      ...(animates?.pose ? [] : limbs.map(([title, rows]) => section(title, rows))),
       section("Expression", animates?.expression ? played() : expression),
-      section("Pose", animates?.pose ? played() : pose),
+      section(type === "body" ? "Head" : "Pose", animates?.pose ? played() : pose),
       section("Identity", animates?.identity ? played() : identity),
       section("Animation", animation),
       section("Textures", textures),

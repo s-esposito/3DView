@@ -380,6 +380,9 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                            transform, so a host's own setTransform replaces it. Type "head" / "body".
                            set(HeadParams) reshapes it (Viewer.setFigure; the `setHead` / `setBody` messages, each for its kind; the
                            Inspector's Expression / Pose / Identity); decodes only when the face changed
+      pose.ts              the Inspector's pose of a body: PoseControls (a slider: joints, an axis of their bones'
+                           frames, a sign) and BODY_POSES. Only the panel's: the API takes `joints`, GNM's own
+                           rotations in degrees, whose left and right frames mirror each other. Pure
       animation.ts         FigureAnimation: a clip, GNM's call parameters batched over frames in an
                            .npz (expression / rotations / translation / identity, each optional);
                            what it leaves out the head's own parameters give (GnmFigure.apply). Played

@@ -1,7 +1,7 @@
 // Pure serializer turning a ViewerSnapshot (+ per-item source hints) into a
 // replayable `scene.json` manifest (parseManifest-compatible, embed.html?manifest=...).
 import type {
-  AddAssetMsg, AddGroupMsg, AddItem, ColmapModelRef, HeadParams, HostToWebview, ItemState, LoadColmapMsg, SceneManifest, ViewerSnapshot,
+  AddAssetMsg, AddGroupMsg, AddItem, ColmapModelRef, BodyParams, HostToWebview, ItemState, LoadColmapMsg, SceneManifest, ViewerSnapshot,
 } from "./messages";
 import { APPEARANCE_DEFAULTS, CONFIG_DEFAULTS, PHYSICS_DEFAULTS } from "./configDefaults";
 import { isEnvironmentPreset, MAX_PANES } from "./messages";
@@ -113,11 +113,12 @@ const roundAll = <T extends object>(fields: T): T =>
   Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, typeof v === "number" ? round(v) : v])) as T;
 const roundVec3 = (v: [number, number, number]): [number, number, number] => [round(v[0]), round(v[1]), round(v[2])];
 /** A GNM Head's or Body's fields, numbers rounded as the rest are (its coefficient lists included). */
-const roundFigure = (figure: HeadParams): HeadParams =>
-  Object.fromEntries(Object.entries(figure).map(([key, value]) => [
-    key,
-    Array.isArray(value) ? value.map(round) : typeof value === "object" ? roundAll(value) : value,
-  ])) as HeadParams;
+const roundFigure = (figure: BodyParams): BodyParams => roundDeep(figure) as BodyParams;
+const roundDeep = (v: unknown): unknown =>
+  typeof v === "number" ? round(v)
+  : Array.isArray(v) ? v.map(roundDeep)
+  : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([key, value]) => [key, roundDeep(value)]))
+  : v;
 
 function isIdentity(m: readonly number[]): boolean {
   for (let i = 0; i < 16; i++) {

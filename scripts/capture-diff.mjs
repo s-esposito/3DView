@@ -580,7 +580,8 @@ function buildScenes(baseUrl) {
         { type: "setView", position: [0.7, -1.3, -2.3], target: [0, -0.85, 0] },
         { type: "addLight", id: "sun-1", label: "Sun", kind: "directional", position: [0, 0, 0], rotation: [-55, -35, 0], color: "#fff2d6", intensity: 1.2, castShadow: true },
         { type: "addAsset", id: "body", label: "gnm_body.npz", asset: { uri: `${baseUrl}/fixtures/gnm_body.npz`, name: "gnm_body.npz" } },
-        { type: "setBody", id: "body", expressions: { smile_wide: 0.8 }, head: [10, 40, 0], identitySeed: 3 },
+        { type: "setBody", id: "body", expressions: { smile_wide: 0.8 }, head: [10, 40, 0], identitySeed: 3,
+          joints: { right_arm: [-31, 31, 86], right_elbow: [0, 100, 0], left_arm: [33, 0, 0] } }, // waving
         { type: "addPrimitive", id: "floor", shape: "plane", color: "#7d8690" },
       ],
     },
@@ -950,6 +951,22 @@ window.runMaterialPanel = async (base, gpu) => {
   expect("a primitive's preset", [(await material("ball")).roughness, shows()], [1, [1, 0]]);
   for (const id of ["mug", "splat", "ball"]) viewer.removeItem(id);
 
+  // A GNM Body's pose: a preset, a slider on top of it (the left side's is the first of its name), undo.
+  await viewer.add({ url: base + "/fixtures/gnm_body_tiny.npz", id: "body" });
+  viewer.selectItem("body");
+  const joints = async () => (await viewer.getState()).items.find((i) => i.id === "body").body.joints ?? null;
+  await viewer.getState();
+  press("T-pose");
+  const tPose = { left_arm: [-45, 0, 0], right_arm: [-45, 0, 0] };
+  expect("T-pose", [await joints(), Number(range("Raise arm").value)], [tPose, 45]);
+  drag("Bend elbow", 30, 90);
+  expect("an elbow bent", await joints(), { ...tPose, left_elbow: [0, 90, 0] });
+  key(false);
+  expect("undo: the elbow", [await joints(), Number(range("Bend elbow").value)], [tPose, 0]);
+  key(false);
+  expect("undo: T-pose", await joints(), null);
+  viewer.removeItem("body");
+
   // A cut-out's shadow follows its textures: taken off once it is drawn, as if they had never been on.
   viewer.configure({ theme: "dark", show: { shaded: true, grid: false, axes: false, box: false }, ambient: 0.2 });
   viewer.addLight("sun", { kind: "directional", rotation: [-20, 70, 0], intensity: 0.6, castShadow: true });
@@ -1186,9 +1203,9 @@ const api3 = async (base, gpu, at) => {
   at("gnm body");
   await viewer.add({ url: base + "/fixtures/gnm_body_tiny.npz", id: "body" });
   viewer.setHead("body", { identitySeed: 9 });
-  viewer.setBody("body", { expressions: { happy: 0.5 }, head: [0, 20, 0], identitySeed: 3 });
+  viewer.setBody("body", { expressions: { happy: 0.5 }, head: [0, 20, 0], identitySeed: 3, joints: { left_elbow: [0, 90, 0], tail: [1, 2, 3] } });
   const body = item(await viewer.getState(), "body");
-  const bodyShape = { expressions: { happy: 0.5 }, identitySeed: 3, head: [0, 20, 0] };
+  const bodyShape = { expressions: { happy: 0.5 }, identitySeed: 3, head: [0, 20, 0], joints: { left_elbow: [0, 90, 0] } };
   expect("a body, shaped and posed", [body.type, body.head ?? null, body.body], ["body", null, bodyShape]);
   const bodySent = (await viewer.exportManifest()).sources.filter((m) => m.id === "body" && /^set(Head|Body)$/.test(m.type));
   expect("saved as setBody", bodySent, [{ type: "setBody", id: "body", ...bodyShape }]);
@@ -1686,7 +1703,7 @@ async function main() {
       });
       if (panelRes.exceptionDetails) throw new Error(panelRes.exceptionDetails.exception?.description || "Material panel test failed");
       if (opts.out) for (const [name, url] of Object.entries(panelRes.result.value)) fs.writeFileSync(`${opts.out}/${name}.png`, Buffer.from(url.split(",")[1], "base64"));
-      console.log("PASS Material section (sliders, presets, textures, Reset, undo / redo)");
+      console.log("PASS Inspector: Material (sliders, presets, textures, Reset, undo / redo), a body's pose");
       return;
     }
 

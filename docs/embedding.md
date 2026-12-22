@@ -675,11 +675,28 @@ What differs from a head:
 | Field | |
 |-------|-|
 | `identity` | GNM Body's 352 coefficients: 61 bone lengths, then build, face, teeth, hands and eyes. A head's do not fit a body |
+| `joints` | the other joints' rotations, by GNM's names: `{ "left_elbow": [0, 90, 0] }`. Replaces the whole pose; `{}` is the rest pose. A name the body does not have is ignored |
 | `identitySeed` | draws those, the bone lengths together as GNM does, so that limbs keep human proportions |
 | `animation` | `rotations` are (frames, 64, 3), each joint's in its bone's own frame, as GNM takes them; `identity` is (352) or (frames, 352) |
 | `textures` | tile `1001` is the skin of the whole body, laid out otherwise than a head's; the others are the same |
 
-It stands on the floor in GNM's rest pose, the arms held away from the sides.
+A joint's rotation is GNM's own, in degrees: an axis-angle vector (its direction the axis, its length the
+angle, each number `-180`–`180`) along the axes of the joint's bone, the third of which is the bone itself.
+Left and right mirror each other: the same numbers on both sides make a symmetric pose.
+
+| Joints | First number | Second | Third |
+|--------|--------------|--------|-------|
+| `spine_1`, `spine_2`, `spine_3` | lean right | bend forward | turn left |
+| `left_arm`, `right_arm` | lower the arm | swing it forward | twist |
+| `left_elbow`, `right_elbow` | | bend | twist the forearm |
+| `left_leg`, `right_leg` | out | backward | twist |
+| `left_knee`, `right_knee` | | bend | twist the shin |
+
+The others: `hips` (the whole body), and for each side `shoulder`, `hand`, `foot`, `toe_base` and
+`hand_{thumb,index,middle,ring,pinky}_{1..4}` (their second number curls a finger).
+
+It stands on the floor in GNM's rest pose, the arms held away from the sides. The hips stay where they are
+when the legs are posed: move the item to put its feet back on the floor.
 
 #### `setClip`
 

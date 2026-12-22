@@ -622,7 +622,15 @@ export type SetHeadMsg = { type: "setHead"; id: string } & HeadParams;
 /** A GNM Body's shape and pose (API 10): an item loaded from GNM's `gnm_body.npz`. What a head has, but
  *  `identity` is the body's 352 coefficients (bone lengths, build, face…), `identitySeed` draws those, and
  *  an animation's rotations are the body's 64 joints'. */
-export type BodyParams = HeadParams;
+export interface BodyParams extends HeadParams {
+  /** The body's joints turned, by GNM's names. Replaces the whole pose; `{}` is the rest pose. The neck,
+   *  head and eyes have fields of their own. */
+  joints?: JointAngles;
+}
+
+/** Joints' rotations by name: each an axis-angle vector in degrees along the axes of its bone's frame
+ *  (GNM's own `rotations`, in degrees); the third axis is the bone, so the third number twists it. */
+export type JointAngles = Record<string, [number, number, number]>;
 
 /** Change a GNM Body's shape and pose (API 10), as setHead does a head's. */
 export type SetBodyMsg = { type: "setBody"; id: string } & BodyParams;
