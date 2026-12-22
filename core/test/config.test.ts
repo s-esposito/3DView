@@ -16,7 +16,7 @@ test("no preset: the fields as given", () => {
 test("a preset first, then the fields given, group by group", () => {
   const c = expand({ preset: "presentation", show: { box: true }, ui: { footer: true }, interaction: { select: true } });
   assert.deepEqual(c.show, { grid: false, axes: false, box: true }, "box turned back on, grid and axes kept off");
-  assert.deepEqual(c.ui, { panels: ["scene"], open: "scene", footer: true });
+  assert.deepEqual(c.ui, { panels: ["scene"], open: "scene", footer: true, timeline: false });
   assert.deepEqual(c.interaction, { select: true, edit: false, physics: false });
 });
 
