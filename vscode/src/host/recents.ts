@@ -1,15 +1,17 @@
 import * as vscode from "vscode";
 import * as path from "node:path";
 import { parseUriList, URI_LIST_MIME } from "@3dview/core";
-import { labelFor, pathOf, type OpenTarget } from "./panel";
+import { labelOf, pathOf, type OpenTarget } from "./scene";
 
 const KEY = "3dview.recents";
 const CAP = 10;
 
-/** Display label: a model dir reuses the panel's label rule; an asset its basename. */
-function labelOf(t: OpenTarget): string {
-  return t.kind === "colmap" ? labelFor(t.modelDir) : path.basename(t.file);
-}
+const ICONS: Record<OpenTarget["kind"], string> = {
+  colmap: "layers", asset: "package", sequence: "history", environment: "globe", scene: "symbol-structure",
+};
+
+/** Whether two entries are the same thing: a sequence and a file of the same folder are not. */
+const same = (a: OpenTarget, b: OpenTarget) => a.kind === b.kind && pathOf(a) === pathOf(b);
 
 /**
  * The Activity Bar "3DView" view: a recents launcher. Backed by per-workspace
@@ -43,12 +45,12 @@ export class RecentsProvider
 
   /** Record (or bump to front) a freshly opened item. */
   add(t: OpenTarget): void {
-    const next = [t, ...this.list().filter((x) => pathOf(x) !== pathOf(t))].slice(0, CAP);
+    const next = [t, ...this.list().filter((x) => !same(x, t))].slice(0, CAP);
     void this.persist(next);
   }
 
   remove(t: OpenTarget): void {
-    void this.persist(this.list().filter((x) => pathOf(x) !== pathOf(t)));
+    void this.persist(this.list().filter((x) => !same(x, t)));
   }
 
   clear(): void {
@@ -60,11 +62,17 @@ export class RecentsProvider
     return element ? [] : this.list();
   }
 
-  getTreeItem(t: OpenTarget): vscode.TreeItem {
+  async getTreeItem(t: OpenTarget): Promise<vscode.TreeItem> {
     const item = new vscode.TreeItem(labelOf(t), vscode.TreeItemCollapsibleState.None);
-    item.description = path.dirname(pathOf(t));
+    item.description = vscode.workspace.asRelativePath(t.kind === "sequence" ? pathOf(t) : path.dirname(pathOf(t)));
     item.tooltip = pathOf(t);
-    item.iconPath = new vscode.ThemeIcon(t.kind === "colmap" ? "layers" : "package");
+    item.iconPath = new vscode.ThemeIcon(ICONS[t.kind]);
+    try {
+      await vscode.workspace.fs.stat(vscode.Uri.file(t.kind === "sequence" ? t.files[0] : pathOf(t)));
+    } catch {
+      item.description = "no longer there";
+      item.iconPath = new vscode.ThemeIcon("warning");
+    }
     item.contextValue = "recent";
     item.command = { command: "3dview.openRecent", title: "Open", arguments: [t] };
     return item;

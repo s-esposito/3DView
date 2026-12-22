@@ -191,12 +191,14 @@ export interface AddGroupMsg extends AddOptions {
  * with the content. It becomes the scene's home view: the viewer moves there now
  * and goes back there wherever it would otherwise fit the camera to the scene (the
  * first item landing, Reset view, the Upright toggle, leaving a camera's POV). It
- * may arrive before the content does.
+ * may arrive before the content does. With `once` (API 11) it is where the camera
+ * starts, for a host bringing a scene back: Reset view then fits the scene again.
  */
 export interface SetViewMsg {
   type: "setView";
   position: [number, number, number];
   target: [number, number, number];
+  once?: boolean;
 }
 
 /**
@@ -404,7 +406,7 @@ export interface ViewerSnapshot {
 
 /** The embedding API's version, in `ready`: raised whenever a message, event or field is added
  *  (additions only; an embedder feature-detects with it). */
-export const API_VERSION = 10;
+export const API_VERSION = 11;
 
 /** Remove an item from the scene, or one still loading (it never appears); answered by `removed`. */
 export interface RemoveItemMsg {
@@ -915,4 +917,8 @@ export type WebviewToHost =
   | {
       type: "syncLights"; lights: SavedLight[]; environment?: AddEnvironmentMsg;
       primitives?: (AddPrimitiveMsg | SetTransformMsg | SetItemVisibleMsg)[]; split?: (ConfigureMsg | SetItemPanesMsg)[];
-    };
+    }
+  // The whole scene as a manifest (what `exportManifest` gives), at most once a second after it
+  // changes and never while something loads: for a host that keeps it, to bring the scene back
+  // (API 11). Sent only when the bridge advertises `HostBridge.syncsScene` (VS Code).
+  | { type: "syncScene"; manifest: SceneManifest };

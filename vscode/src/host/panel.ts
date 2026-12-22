@@ -1,273 +1,251 @@
 import * as vscode from "vscode";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { AddItem, HostToWebview, WebviewToHost, ModelData } from "@3dview/core";
-import { replayLightMessages, sharedFolderName } from "@3dview/core";
+import { mapManifestUris } from "@3dview/core";
+import type { AddItem, AddKind, HostToWebview, ModelData, WebviewToHost } from "@3dview/core";
 import { buildModelData } from "./modelData";
+import { addsIn, colmapDirs, filesIn, localize, relativize, restorable, urlsIn, type AddMessage } from "./scene";
 
-// What the user asked to open. Also persisted as the Recents schema
-// (recents.ts → workspaceState), so keep it a plain JSON-serializable path
-// descriptor — no `vscode.Uri`, handles, or other volatile fields.
-export type OpenTarget =
-  | { kind: "colmap"; modelDir: string; imagesDir?: string }
-  | { kind: "asset"; file: string };
-
-/** The on-disk path an OpenTarget refers to (a model dir or an asset file). */
-export function pathOf(t: OpenTarget): string {
-  return t.kind === "colmap" ? t.modelDir : t.file;
-}
-
-/** A scene item the panel tracks so it can be replayed after a recreate. */
-interface Item {
-  id: string;
-  target: OpenTarget;
-  /** Set when the item was opened together with others in one action; the webview
-   *  may fold the whole group into a single temporal item under this id. Not part of
-   *  OpenTarget: it describes the action, not the thing on disk, and is never persisted. */
-  group?: string;
-}
+/** How long a file must have been left alone before it is read again: it may still be being written. */
+const SETTLE_MS = 1000;
 
 let idCounter = 0;
-const nextId = (kind: string) => `${kind}-${++idCounter}`;
+export const nextId = (kind: string) => `${kind}-${++idCounter}`;
+
+/** What a tab keeps across a reload of the window (the webview's own state). */
+interface Kept {
+  scene: HostToWebview[];
+}
 
 /**
- * Owns the singleton webview panel. A scene holds any number of reconstructions
- * and assets. `localResourceRoots` is fixed at panel creation, so when a new
- * item needs a folder the panel doesn't allow yet, we recreate the panel with
- * the union of roots and replay all tracked items.
+ * One viewer: a webview panel and the scene in it. There is the shared one, which the commands, the
+ * Explorer's "Open in 3DView" and Recents add to, and one per file opened in an editor tab (editors.ts).
+ *
+ * The scene is kept in the form scene.ts describes. The webview reports it as it changes (`syncScene`),
+ * and whenever the webview starts over (a reloaded window, a tab moved to another window, a root it was
+ * not allowed yet) the scene is sent to it again.
  */
 export class ViewerPanel {
-  public static current: ViewerPanel | undefined;
-  private static readonly viewType = "3dview.viewer";
-  /** Open resources the webview could only name by URI (a drag out of the Explorer).
-   *  Injected by activate() the same way RecentsProvider gets its drop handler —
-   *  importing the opener here would be a cycle, since opening reaches back into
-   *  ViewerPanel. */
-  public static onOpenUris: ((uris: string[]) => void) | undefined;
+  static readonly viewType = "3dview.viewer";
+  /** The shared viewer, while it is open. */
+  static shared: ViewerPanel | undefined;
+  static readonly all = new Set<ViewerPanel>();
+  /** Set by activate(): what opens a picker, and what opens resources by URI, for the viewer that asks. */
+  static onRequestAdd: ((viewer: ViewerPanel, kind: AddKind) => void) | undefined;
+  static onOpenUris: ((viewer: ViewerPanel, uris: string[]) => void) | undefined;
 
-  private readonly panel: vscode.WebviewPanel;
   private readonly disposables: vscode.Disposable[] = [];
-  private readonly allowedRoots: string[];
-  private content: Item[];
-  /** The lights and the environment in use, as the messages that bring them back. */
-  private lighting: HostToWebview[];
-  private webviewReady = false;
-  private readonly pending: Array<() => void> = [];
+  private readonly roots = new Map<string, vscode.Uri>();
+  /** The scene as the webview last reported it, or as it is to start. */
+  scene: HostToWebview[];
+  /** What was added since, by id: not in `scene` yet. */
+  private readonly unsynced = new Map<string, AddMessage>();
+  /** Every message that added something, by the id of what it added (a group's members too). */
+  private readonly added = new Map<string, AddMessage>();
+  /** The webview listens. What is posted goes through `queue`, one after another. */
+  private up = false;
+  private started = false;
+  private queue: Promise<void> = Promise.resolve();
+  private readonly watchers = new Map<string, vscode.FileSystemWatcher>();
+  private readonly touched = new Set<string>();
+  private settling: ReturnType<typeof setTimeout> | undefined;
+  /** The messages about each item last read again, first the one that adds it; and which of those items
+   *  could not be: they are out of the scene until their file changes once more. */
+  private readonly about = new Map<string, HostToWebview[]>();
+  private readonly failed = new Set<string>();
+  /** Files read again, by how often: a new address each time, or the webview would use its cache. */
+  private readonly reads = new Map<string, number>();
 
-  /** Open the viewer, optionally adding `target`. Preserves existing content. */
-  public static open(context: vscode.ExtensionContext, target?: OpenTarget) {
-    ViewerPanel.add(context, target ? [target] : []);
-  }
-
-  /**
-   * Open the viewer adding several items from ONE user action — "all N models", a
-   * multi-file asset pick. They reach the webview as a single `addGroup`, which asks
-   * whether they are a capture's timesteps; the group id is what the temporal item
-   * would be called, and what `removed` reports when it goes.
-   */
-  public static openMany(context: vscode.ExtensionContext, targets: OpenTarget[]) {
-    ViewerPanel.add(context, targets, targets.length > 1 ? nextId("group") : undefined);
-  }
-
-  private static add(context: vscode.ExtensionContext, targets: OpenTarget[], group?: string) {
-    const column = vscode.window.activeTextEditor?.viewColumn;
-    const current = ViewerPanel.current;
-
-    const added: Item[] = targets.map((target) => ({ id: nextId(target.kind), target, group }));
-    const content: Item[] = [...(current ? current.content : []), ...added];
-    const roots = rootsFor(content);
-
-    if (current && roots.every((r) => current.allowedRoots.includes(r))) {
-      current.content = content;
-      current.panel.reveal(column);
-      if (added.length > 0) {
-        current.applyItems(added);
-      }
-      return;
+  /** The shared viewer, brought up if there is none. */
+  static open(context: vscode.ExtensionContext, reveal = true): ViewerPanel {
+    const column = vscode.window.activeTextEditor?.viewColumn ?? vscode.window.tabGroups.activeTabGroup.viewColumn;
+    if (ViewerPanel.shared) {
+      if (reveal) ViewerPanel.shared.panel.reveal();
+      return ViewerPanel.shared;
     }
-
-    const lighting = current?.lighting ?? [];
-    current?.dispose();
-    ViewerPanel.create(context, column, roots, content, lighting).replay();
+    const panel = vscode.window.createWebviewPanel(ViewerPanel.viewType, "3DView", column, { retainContextWhenHidden: true });
+    return ViewerPanel.share(context, panel, []);
   }
 
-  private static create(
-    context: vscode.ExtensionContext,
-    column: vscode.ViewColumn | undefined,
-    roots: string[],
-    content: Item[],
-    lighting: HostToWebview[]
-  ): ViewerPanel {
-    const localResourceRoots = [
-      vscode.Uri.joinPath(context.extensionUri, "out"),
-      ...roots.map((r) => vscode.Uri.file(r)),
-    ];
-    const webviewPanel = vscode.window.createWebviewPanel(
-      ViewerPanel.viewType,
-      "3DView",
-      column ?? vscode.ViewColumn.One,
-      { enableScripts: true, retainContextWhenHidden: true, localResourceRoots }
-    );
-    const panel = new ViewerPanel(webviewPanel, context, roots, content, lighting);
-    ViewerPanel.current = panel;
-    return panel;
+  /** Make `panel` the shared viewer: a new one, or the one VS Code brings back after a reload. */
+  static share(context: vscode.ExtensionContext, panel: vscode.WebviewPanel, scene: HostToWebview[]): ViewerPanel {
+    panel.iconPath = vscode.Uri.joinPath(context.extensionUri, "media", "icon.png");
+    const viewer = new ViewerPanel(context, panel, scene);
+    ViewerPanel.shared = viewer;
+    return viewer;
   }
 
-  private constructor(
-    panel: vscode.WebviewPanel,
-    context: vscode.ExtensionContext,
-    roots: string[],
-    content: Item[],
-    lighting: HostToWebview[]
+  /** The viewer whose tab is in front. */
+  static get active(): ViewerPanel | undefined {
+    return [...ViewerPanel.all].find((v) => v.panel.active);
+  }
+
+  /** `keeps`: whether the scene comes back as it was left, rather than as its file says (a `scene.json`). */
+  constructor(
+    private readonly context: vscode.ExtensionContext, readonly panel: vscode.WebviewPanel, scene: HostToWebview[],
+    private readonly keeps = true
   ) {
-    this.panel = panel;
-    this.allowedRoots = roots;
-    this.content = content;
-    this.lighting = lighting;
-    this.panel.webview.html = this.getHtml(context.extensionUri);
-    this.panel.onDidDispose(() => this.dispose(), null, this.disposables);
-    this.panel.webview.onDidReceiveMessage(
-      (msg: WebviewToHost) => this.onMessage(msg),
-      null,
-      this.disposables
-    );
+    this.scene = scene;
+    this.note(scene);
+    ViewerPanel.all.add(this);
+    panel.onDidDispose(() => this.dispose(), null, this.disposables);
+    panel.webview.onDidReceiveMessage((msg: WebviewToHost & { kept?: Kept }) => this.onMessage(msg), null, this.disposables);
+    this.start();
   }
 
-  /** Re-send all tracked items to a freshly created webview. Items opened together
-   *  are replayed together, so a group is offered as a group again rather than
-   *  silently splitting into N separate items. */
-  private replay() {
-    const batches: Item[][] = [];
-    for (const item of this.content) {
-      const last = batches[batches.length - 1];
-      if (item.group !== undefined && last?.[0].group === item.group) {
-        last.push(item);
-      } else {
-        batches.push([item]);
-      }
+  /** (Re)load the webview; its "ready" brings the scene. */
+  private start(): void {
+    this.up = false;
+    this.panel.webview.options = {
+      enableScripts: true,
+      localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri, "out"), ...this.roots.values()],
+    };
+    this.panel.webview.html = this.getHtml(this.context.extensionUri);
+  }
+
+  /** Add to the scene. */
+  add(messages: AddMessage[]): void {
+    const allowed = this.note(messages);
+    for (const m of messages) this.unsynced.set(m.id, m);
+    if (!allowed) this.start();
+    else if (this.up) this.send(messages);
+  }
+
+  /** The item read from the same files as `message`, if there is one. */
+  find(message: AddMessage): string | undefined {
+    const files = String(filesIn(message));
+    return this.current().find((m): m is AddMessage => addsIn([m]).length > 0 && String(filesIn(m)) === files)?.id;
+  }
+
+  select(id: string): void {
+    this.post({ type: "selectItem", id });
+  }
+
+  private current(): HostToWebview[] {
+    return [...this.scene, ...this.unsynced.values()];
+  }
+
+  /** Remember what `messages` add, watch their files, and allow the webview the drives they are on: the
+   *  drive's root, not the folder, as a root more reloads the webview. Safe: only what is opened gets a
+   *  URL. False if a root is new. */
+  private note(messages: readonly HostToWebview[]): boolean {
+    for (const m of addsIn(messages)) {
+      this.added.set(m.id, m);
+      if (m.type === "addGroup") for (const member of m.members as AddMessage[]) this.added.set(member.id, member);
+      // An id of the past must not be given again.
+      idCounter = Math.max(idCounter, Number(/-(\d+)$/.exec(m.id)?.[1] ?? 0));
     }
-    // After the items: what places them in the panes of a split names them.
-    void Promise.allSettled(batches.map((batch) => this.applyItems(batch))).then(() => {
-      for (const msg of this.lighting) this.post(msg);
-    });
+    let known = true;
+    for (const uri of messages.flatMap(urlsIn).filter((u) => u.includes(":")).map((u) => vscode.Uri.parse(u))) {
+      const root = uri.scheme === "file"
+        ? vscode.Uri.file(path.parse(uri.fsPath).root)
+        : uri.with({ path: "/", query: "", fragment: "" });
+      if (this.roots.has(root.toString())) continue;
+      this.roots.set(root.toString(), root);
+      known = false;
+    }
+    for (const file of messages.flatMap(filesIn)) this.watch(path.dirname(file));
+    return known;
   }
 
-  private onMessage(msg: WebviewToHost) {
+  private onMessage(msg: WebviewToHost & { kept?: Kept }): void {
     switch (msg.type) {
-      case "ready":
-        this.webviewReady = true;
-        for (const action of this.pending.splice(0)) {
-          action();
+      case "ready": {
+        // The first time, a tab VS Code brought back says what was in it.
+        const first = !this.started;
+        this.started = true;
+        if (first && this.keeps && msg.kept) {
+          this.scene = msg.kept.scene;
+          if (!this.note(this.scene)) return this.start();
         }
-        break;
-      case "requestAdd": {
-        // Reuse the same pickers as the commands; they call back into open(). Asset
-        // kinds ride along so the dialog opens filtered to what was asked for.
-        const command =
-          msg.kind === "colmap"
-            ? "3dview.openReconstruction"
-            : msg.kind === "assetFolder"
-              ? "3dview.openAssetFolder"
-              : "3dview.openAsset";
-        void vscode.commands.executeCommand(command, msg.kind);
+        this.up = true;
+        this.send(this.current(), true);
         break;
       }
-      case "openUris":
-        // A drop the webview could only read as URIs (a drag out of the Explorer).
-        // Paths are the host's business, so it takes over from here.
-        ViewerPanel.onOpenUris?.(msg.uris);
+      case "syncScene":
+        // After what is still being sent, or the scene kept would be part of one.
+        this.enqueue(async () => this.keep(msg.manifest.sources));
         break;
-      case "removed":
-        // Either one item's id, or a group's — the id a temporal item took, which
-        // stands for every member the webview folded into it.
-        this.content = this.content.filter((i) => i.id !== msg.id && i.group !== msg.id);
+      case "itemFailed":
+        if (this.about.has(msg.id)) this.failed.add(msg.id);
+        break;
+      case "requestAdd":
+        ViewerPanel.onRequestAdd?.(this, msg.kind);
+        break;
+      case "openUris":
+        ViewerPanel.onOpenUris?.(this, msg.uris);
         break;
       case "saveFile":
         void this.saveFile(msg.data, msg.suggestedName);
         break;
-      case "syncLights":
-        this.lighting = [
-          ...replayLightMessages(msg.lights), ...(msg.environment ? [msg.environment] : []), ...(msg.primitives ?? []), ...(msg.split ?? []),
-        ];
-        break;
     }
   }
 
-  /** Save a webview-rendered file (data URL: a viewpoint PNG or a camera-path video)
-   *  to a user-chosen file, offering the type its suggested name's extension names. */
-  private async saveFile(data: string, suggestedName: string) {
-    const bytes = Buffer.from(data.slice(data.indexOf(",") + 1), "base64");
-    const ext = path.extname(suggestedName).slice(1);
-    const folder = vscode.workspace.workspaceFolders?.[0]?.uri;
-    const uri = await vscode.window.showSaveDialog({
-      defaultUri: folder ? vscode.Uri.joinPath(folder, suggestedName) : vscode.Uri.file(suggestedName),
-      filters: { [ext === "png" ? "Images" : ext === "json" ? "JSON" : "Videos"]: [ext] },
+  /** Run `work` after what is queued. What goes wrong is told, and does not stop what comes after. */
+  private enqueue(work: () => Promise<void>): void {
+    this.queue = this.queue.then(work).catch((err) => this.reportError(err));
+  }
+
+  private keep(sources: HostToWebview[]): void {
+    this.scene = restorable(localize(sources, this.added, fileOf));
+    this.unsynced.clear();
+    if (this.keeps) void this.panel.webview.postMessage({ type: "3dview.keep", kept: { scene: this.scene } satisfies Kept });
+    if (this === ViewerPanel.shared) {
+      const items = addsIn(this.scene).filter((m) => m.type !== "addEnvironment");
+      this.panel.title = items.length === 0 ? "3DView" : items.length === 1 ? items[0].label! : `3DView (${items.length} items)`;
+    }
+  }
+
+  /** Post `messages` in their order, each made ready for the webview; `starting`: they are the whole scene. */
+  private send(messages: HostToWebview[], starting = false): void {
+    this.enqueue(async () => {
+      for (const m of messages) {
+        const ready = await this.prepare(m, starting);
+        if (ready) this.post(ready);
+      }
     });
-    if (!uri) {
-      return;
-    }
-    await vscode.workspace.fs.writeFile(uri, bytes);
-    void vscode.window.showInformationMessage(`3DView: saved ${path.basename(uri.fsPath)}`);
   }
 
-  /** Send items now if the webview is up, else queue them until "ready". Items
-   *  opened together travel as one message, so the webview can ask what they are. */
-  /** Settles once the items are posted. */
-  private applyItems(items: Item[]): Promise<void> {
-    const action = async () => {
-      // Sequentially: a model is parsed into memory here, and several at once is a
-      // spike for no gain (the webview can't show any of them until all have landed).
-      const members: AddItem[] = [];
-      for (const item of items) {
-        const member = await this.member(item);
-        if (member) {
-          members.push(member);
+  /** A message of the scene as the webview takes it, or undefined for a model that could not be read. */
+  private async prepare(m: HostToWebview, starting = false): Promise<HostToWebview | undefined> {
+    switch (m.type) {
+      case "loadColmap":
+        return this.readModel(m);
+      case "addGroup": {
+        // One after another: a model is parsed into memory here.
+        const members: AddItem[] = [];
+        for (const member of m.members) {
+          const ready = await this.prepare(member);
+          if (ready) members.push(ready as AddItem);
         }
+        return members.length > 0 ? { ...m, members } : undefined;
       }
-      if (members.length === 1) {
-        this.post(members[0]);
-      } else if (members.length > 1) {
-        const id = items[0].group ?? nextId("group");
-        const label = sharedFolderName(items.map((i) => pathOf(i.target)));
-        this.post({ type: "addGroup", id, label: label ?? `${members.length} items`, members });
-      }
-    };
-    if (this.webviewReady) return action();
-    return new Promise((resolve, reject) => this.pending.push(() => action().then(resolve, reject)));
+      case "setView":
+        // Where it was left, not where Home goes; a scene file's view is both.
+        return starting && this.keeps ? { ...m, once: true } : m;
+      default:
+        return this.addressed(m);
+    }
   }
 
-  /** The message that carries one item, or undefined if it could not be built (the
-   *  item is dropped from the tracked list, so a recreate won't replay it). */
-  private async member(item: Item): Promise<AddItem | undefined> {
-    if (item.target.kind === "asset") {
-      const file = item.target.file;
-      const uri = this.panel.webview.asWebviewUri(vscode.Uri.file(file)).toString();
-      const name = path.basename(file);
-      return { type: "addAsset", id: item.id, label: name, asset: { uri, name } };
-    }
-    const { modelDir, imagesDir } = item.target;
-    const label = labelFor(modelDir);
-    this.post({ type: "loading", message: `Loading ${label}…` });
+  /** `m` with its files at addresses the webview can load. */
+  private addressed(m: HostToWebview): HostToWebview {
+    return mapManifestUris(m, (url) => {
+      const reads = this.reads.get(url);
+      return this.panel.webview.asWebviewUri(vscode.Uri.parse(url)).with(reads ? { query: `v=${reads}` } : {}).toString();
+    });
+  }
+
+  private async readModel(m: Extract<HostToWebview, { type: "loadColmap" }>): Promise<HostToWebview | undefined> {
+    const { modelDir, imagesDir } = colmapDirs(m);
+    this.post({ type: "loading", message: `Loading ${m.label}…` });
+    await new Promise((resolve) => setTimeout(resolve)); // the message first: parsing blocks
     try {
-      const data = await vscode.window.withProgress(
-        {
-          location: vscode.ProgressLocation.Notification,
-          title: "3DView: loading reconstruction",
-        },
-        async () => Promise.resolve().then(() => buildModelData(modelDir))
-      );
-      if (imagesDir) {
-        this.attachImageUris(data, imagesDir);
-      }
-      return {
-        type: "addReconstruction",
-        id: item.id,
-        label,
-        data,
-        source: modelDir,
-      };
+      const data = buildModelData(modelDir);
+      if (imagesDir) this.attachImageUris(data, imagesDir);
+      return { type: "addReconstruction", id: m.id, label: m.label, data, source: modelDir, ...(m.panes && { panes: m.panes }) };
     } catch (err) {
-      this.content = this.content.filter((i) => i.id !== item.id);
+      this.unsynced.delete(m.id);
       this.reportError(err);
       return undefined;
     }
@@ -291,24 +269,100 @@ export class ViewerPanel {
     }
   }
 
-  private reportError(err: unknown) {
+  // --- Files that change ------------------------------------------------------
+
+  /** Watch the files directly in `dir`: a watcher per folder, as a sequence has hundreds in one. */
+  private watch(dir: string): void {
+    if (this.watchers.has(dir)) return;
+    const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(dir), "*"));
+    const touch = (uri: vscode.Uri) => {
+      if (!vscode.workspace.getConfiguration("3dview").get("autoReload", true)) return;
+      this.touched.add(uri.fsPath);
+      clearTimeout(this.settling);
+      this.settling = setTimeout(() => {
+        const files = new Set(this.touched);
+        this.touched.clear();
+        this.reload((m) => filesIn(m).some((f) => files.has(f)));
+      }, SETTLE_MS);
+    };
+    watcher.onDidChange(touch);
+    watcher.onDidCreate(touch); // written elsewhere and moved into place
+    this.watchers.set(dir, watcher);
+  }
+
+  /** Read again the items `which` picks (default: all), each keeping its place, look and the view. */
+  reload(which: (m: AddMessage) => boolean = () => true): void {
+    if (!this.up) return;
+    this.enqueue(async () => {
+      const scene = this.current();
+      const view = scene.find((m) => m.type === "setView");
+      const inScene = new Set(addsIn(scene).map((m) => m.id));
+      const failed = [...this.failed].filter((id) => !inScene.has(id)).map((id) => this.about.get(id)![0] as AddMessage);
+      for (const m of [...addsIn(scene), ...failed].filter((m) => urlsIn(m).length > 0 && which(m))) {
+        const about = inScene.has(m.id) ? scene.filter((x) => "id" in x && x.id === m.id) : this.about.get(m.id)!;
+        this.about.set(m.id, about);
+        this.failed.delete(m.id);
+        for (const url of urlsIn(m)) this.reads.set(url, (this.reads.get(url) ?? 0) + 1);
+        const messages: HostToWebview[] = [];
+        for (const x of about) {
+          const ready = await this.prepare(x);
+          if (!ready && x === m) break; // unreadable: what is shown stays
+          if (ready) messages.push(ready);
+        }
+        if (messages.length === 0) continue;
+        this.post({ type: "removeItem", id: m.id });
+        // The only item would have the view fitted to it.
+        if (view) this.post({ ...view, once: true } as HostToWebview);
+        messages.forEach((x) => this.post(x));
+      }
+    });
+  }
+
+  /** Save a file the viewer made (a data URL: a picture, a video, a scene) where the user says. */
+  private async saveFile(data: string, suggestedName: string): Promise<void> {
+    let bytes: Uint8Array = Buffer.from(data.slice(data.indexOf(",") + 1), "base64");
+    const ext = path.extname(suggestedName).slice(1);
+    const folder = vscode.workspace.workspaceFolders?.[0]?.uri;
+    const uri = await vscode.window.showSaveDialog({
+      defaultUri: folder ? vscode.Uri.joinPath(folder, suggestedName) : vscode.Uri.file(suggestedName),
+      filters: { [ext === "png" ? "Images" : ext === "json" ? "JSON" : "Videos"]: [ext] },
+    });
+    if (!uri) return;
+    if (ext === "json") bytes = this.sceneFile(bytes, path.dirname(uri.fsPath));
+    try {
+      await vscode.workspace.fs.writeFile(uri, bytes);
+    } catch (err) {
+      this.reportError(err);
+      return;
+    }
+    const choice = await vscode.window.showInformationMessage(`3DView: saved ${path.basename(uri.fsPath)}`, "Open", "Reveal");
+    if (choice === "Open") void vscode.commands.executeCommand("vscode.open", uri);
+    else if (choice === "Reveal") void reveal(uri);
+  }
+
+  /** The viewer's `scene.json` for `dir`: it knows the files by the webview's addresses, which mean nothing
+   *  anywhere else. */
+  sceneFile(json: Uint8Array, dir: string): Uint8Array {
+    const manifest = JSON.parse(Buffer.from(json).toString("utf8")) as { sources: HostToWebview[] };
+    const sources = relativize(localize(manifest.sources, this.added, fileOf), dir);
+    return Buffer.from(JSON.stringify({ ...manifest, sources }, null, 2) + "\n");
+  }
+
+  private reportError(err: unknown): void {
     const message = err instanceof Error ? err.message : String(err);
     this.post({ type: "error", message });
     void vscode.window.showErrorMessage(`3DView: ${message}`);
   }
 
-  private post(msg: HostToWebview) {
+  post(msg: HostToWebview): void {
     void this.panel.webview.postMessage(msg);
   }
 
-  private dispose() {
-    if (ViewerPanel.current === this) {
-      ViewerPanel.current = undefined;
-    }
-    this.panel.dispose();
-    while (this.disposables.length) {
-      this.disposables.pop()?.dispose();
-    }
+  private dispose(): void {
+    if (ViewerPanel.shared === this) ViewerPanel.shared = undefined;
+    ViewerPanel.all.delete(this);
+    clearTimeout(this.settling);
+    for (const d of [...this.disposables, ...this.watchers.values()]) d.dispose();
   }
 
   private getHtml(extensionUri: vscode.Uri): string {
@@ -344,7 +398,7 @@ export class ViewerPanel {
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>3DView</title>
   <style>
-    html, body { margin: 0; height: 100%; overflow: hidden; background: #1e1e1e; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: var(--vscode-editor-background); }
     canvas { display: block; position: fixed; top: 0; left: 0; }
     #status {
       position: fixed; inset: 0; z-index: 20;
@@ -362,7 +416,13 @@ export class ViewerPanel {
        is the ONLY place acquireVsCodeApi is named; the bundle never references it. -->
   <script nonce="${nonce}">
     const api = acquireVsCodeApi();
-    window.__viewerHost = { postMessage: (msg) => api.postMessage(msg), opensUris: true, savesFiles: true, syncsLights: true };
+    window.__viewerHost = {
+      // What this tab was last told to keep comes back with "ready": VS Code gives it to the same tab
+      // after a reload.
+      postMessage: (msg) => api.postMessage(msg.type === "ready" ? { ...msg, kept: api.getState() } : msg),
+      opensUris: true, savesFiles: true, syncsScene: true, config: ${JSON.stringify({ theme: viewerTheme() })},
+    };
+    addEventListener("message", ({ data }) => { if (data?.type === "3dview.keep") api.setState(data.kept); });
   </script>
   <script nonce="${nonce}" src="${scriptUri}"></script>
 </body>
@@ -370,31 +430,23 @@ export class ViewerPanel {
   }
 }
 
-/**
- * Filesystem roots that must be in `localResourceRoots` for the given items.
- *
- * We use the drive/filesystem root of each opened path (e.g. "/" on posix) rather
- * than the exact folder, so adding content from a new folder does NOT force a
- * panel recreate — which would reload the whole viewer from scratch. This is
- * safe: the host only ever builds webview URIs for opened content (asset files,
- * and images under a model's images dir guarded against path escapes), so a
- * broad root never widens what is actually loadable.
- */
-function rootsFor(content: Item[]): string[] {
-  const roots = new Set<string>();
-  for (const { target } of content) {
-    const p = target.kind === "colmap" ? target.imagesDir : target.file;
-    if (p) {
-      roots.add(path.parse(path.resolve(p)).root);
-    }
-  }
-  return [...roots];
+/** The viewer's theme closest to VS Code's: what it starts in, its own switcher changes it from there. */
+export function viewerTheme(): "light" | "dark" {
+  const { kind } = vscode.window.activeColorTheme;
+  return kind === vscode.ColorThemeKind.Light || kind === vscode.ColorThemeKind.HighContrastLight ? "light" : "dark";
 }
 
-/** Readable label for a model dir, disambiguating numeric dirs like sparse/0. */
-export function labelFor(modelDir: string): string {
-  const base = path.basename(modelDir);
-  return /^\d+$/.test(base) ? `${path.basename(path.dirname(modelDir))}/${base}` : base;
+/** Show `uri` where files are looked for: the Explorer for one of the workspace's (over a remote connection
+ *  there is no other), else the system's file manager. */
+export function reveal(uri: vscode.Uri): Thenable<unknown> {
+  const inWorkspace = vscode.workspace.getWorkspaceFolder(uri) !== undefined;
+  return vscode.commands.executeCommand(inWorkspace ? "revealInExplorer" : "revealFileInOS", uri);
+}
+
+/** The file URL behind an address `asWebviewUri` made, undefined for anything else. */
+function fileOf(address: string): string | undefined {
+  if (address.startsWith("file:")) return address;
+  return /^https:\/\/[^/]*\.vscode-resource\./.test(address) ? vscode.Uri.file(vscode.Uri.parse(address).path).toString() : undefined;
 }
 
 function getNonce(): string {

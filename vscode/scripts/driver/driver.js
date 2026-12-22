@@ -1,0 +1,245 @@
+// Runs inside the VS Code that ../verify-vscode.mjs starts: uses the extension as a person would, through
+// commands and files, and writes what it found to $VERIFY_OUT.
+const vscode = require("vscode");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const results = [];
+let V;
+
+async function until(what, test, ms = 20000) {
+  const end = Date.now() + ms;
+  let last;
+  while (Date.now() < end) {
+    try {
+      last = await test();
+      if (last) return last;
+    } catch (err) {
+      last = err.message;
+    }
+    await sleep(150);
+  }
+  throw new Error(`${what}: not within ${ms / 1000} s (last: ${JSON.stringify(last)})`);
+}
+async function check(name, run) {
+  try {
+    await run();
+    results.push(`PASS ${name}`);
+  } catch (err) {
+    results.push(`FAIL ${name}: ${err.stack.split("\n").slice(0, 3).join(" ")}`);
+  }
+}
+const equal = (a, b) => {
+  if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`got ${JSON.stringify(a)}, expected ${JSON.stringify(b)}`);
+};
+/** Have verify-vscode.mjs do what only the window's outside can: press Ctrl+`arg` ("key"), or take a picture
+ *  called `arg` ("shot", with --shots). */
+async function outside(what, arg) {
+  const file = `${process.env.VERIFY_OUT}.${what}`;
+  fs.writeFileSync(file, arg);
+  await until(`${what} ${arg}`, () => !fs.existsSync(file));
+  await sleep(700);
+}
+/** What a viewer answers, or tells of itself. */
+const heard = new WeakMap();
+function hear(viewer) {
+  if (!heard.has(viewer)) {
+    const log = [];
+    heard.set(viewer, log);
+    viewer.panel.webview.onDidReceiveMessage((m) => log.push(m));
+  }
+  return heard.get(viewer);
+}
+let requests = 0;
+async function ask(viewer, type) {
+  const log = hear(viewer);
+  const requestId = `verify-${++requests}`;
+  viewer.post({ type, requestId });
+  return until(`${type} answered`, () => log.find((m) => m.requestId === requestId), 4000);
+}
+const state = async (viewer) => (await ask(viewer, "getState")).state;
+/** The viewer once it shows `n` items, all loaded (they have bounds). */
+const loaded = (viewer, n) => until(`${n} items loaded`, async () => {
+  const s = await state(viewer);
+  const items = s.items.filter((i) => i.type !== "environment");
+  return items.length === n && items.every((i) => i.bounds) && s;
+});
+const tabs = () => vscode.window.tabGroups.all.flatMap((g) => g.tabs);
+const viewerOf = (name) => until(`a viewer of ${name}`, () =>
+  [...V.all].find((v) => v !== V.shared && v.scene.some((m) => JSON.stringify(m).includes(name))));
+const synced = (viewer, test) => until("the scene kept", () => test(viewer.scene));
+
+async function first(dir) {
+  await vscode.commands.executeCommand("workbench.view.extension.3dview");
+  await sleep(700);
+  await outside("shot", "welcome");
+  const uri = (f) => vscode.Uri.file(path.join(dir, f));
+  await check("a click on a .glb opens it in its own tab", async () => {
+    await vscode.commands.executeCommand("vscode.open", uri("cube.glb"));
+    const v = await viewerOf("cube.glb");
+    equal((await loaded(v, 1)).items[0].type, "mesh");
+    equal(tabs().map((t) => t.input.viewType), ["3dview.binary"]);
+  });
+  await check("a .ply opens as text until 3DView is its default, then in 3DView", async () => {
+    await vscode.commands.executeCommand("vscode.open", uri("mesh.ply"));
+    await until("a text tab", () => tabs().some((t) => t.input instanceof vscode.TabInputText && t.input.uri.fsPath.endsWith("mesh.ply")));
+    await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+    // The command's own list, all accepted as ticked, after ticking .ply as the picker would.
+    const config = vscode.workspace.getConfiguration("workbench");
+    await config.update("editorAssociations", { "*.ply": "3dview.file" }, vscode.ConfigurationTarget.Global);
+    await vscode.commands.executeCommand("vscode.open", uri("mesh.ply"));
+    await loaded(await viewerOf("mesh.ply"), 1);
+  });
+  await check("the command ticks what is default and keeps it, and what others claim", async () => {
+    const run = vscode.commands.executeCommand("3dview.setDefaultViewer");
+    await sleep(800);
+    await outside("shot", "default-viewer");
+    await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+    await run;
+    const now = vscode.workspace.getConfiguration("workbench").inspect("editorAssociations").globalValue;
+    equal(now, { "*.ply": "3dview.file", "*.glb": "3dview.binary", "*.splat": "3dview.binary", "*.spz": "3dview.binary", "*.ksplat": "3dview.binary" });
+  });
+  await check("Open in 3DView adds to one shared scene: files, a COLMAP folder, an environment", async () => {
+    await vscode.commands.executeCommand("3dview.openFromExplorer", uri("cube.glb"));
+    await vscode.commands.executeCommand("3dview.openFromExplorer", uri("model"));
+    await vscode.commands.executeCommand("3dview.openFromExplorer", uri("sky.hdr"));
+    const s = await loaded(V.shared, 2);
+    equal(s.items.map((i) => i.type).sort(), ["environment", "mesh", "reconstruction"]);
+    equal(tabs().filter((t) => t.input.viewType?.endsWith("3dview.viewer")).length, 1);
+  });
+  await check("a reloaded file keeps its place and the view", async () => {
+    const v = V.shared;
+    const mesh = (await state(v)).items.find((i) => i.type === "mesh");
+    const matrix = [1, 0, 0, 5, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    v.post({ type: "setTransform", id: mesh.id, matrix });
+    v.post({ type: "setView", position: [1, -2, -9], target: [0, 0, 0], once: true });
+    await synced(v, (s) => s.some((m) => m.type === "setTransform" && m.id === mesh.id) && s.some((m) => m.type === "setView" && Math.abs(m.position[2] + 9) < 0.01));
+    fs.copyFileSync(path.join(dir, "big.glb"), path.join(dir, "cube.glb"));
+    const s = await until("the bigger cube", async () => {
+      const now = await state(v);
+      const it = now.items.find((i) => i.id === mesh.id);
+      return it?.bounds && it.bounds.max[1] - it.bounds.min[1] > 3 && now;
+    });
+    equal(s.items.find((i) => i.id === mesh.id).matrix.map(Math.round), matrix);
+    equal(s.camera.position.map(Math.round), [1, -2, -9]);
+  });
+  await check("a file caught half-written comes back once it is whole", async () => {
+    const v = V.shared;
+    const whole = fs.readFileSync(path.join(dir, "big.glb"));
+    const mesh = async () => (await state(v)).items.find((i) => i.type === "mesh");
+    fs.writeFileSync(path.join(dir, "cube.glb"), whole.subarray(0, 200));
+    await until("the broken file refused", async () => !(await mesh()));
+    await sleep(1500);
+    fs.writeFileSync(path.join(dir, "cube.glb"), whole);
+    const back = await until("the mesh back", async () => { const m = await mesh(); return m?.bounds && m; });
+    equal(Math.round(back.matrix[3]), 5);
+    await synced(v, (s) => s.some((m) => m.type === "addAsset"));
+  });
+  await check("Ctrl+1 is the viewer's while it is in front, VS Code's in a text editor", async () => {
+    const group = () => vscode.window.tabGroups.activeTabGroup.viewColumn;
+    await vscode.commands.executeCommand("workbench.action.splitEditorRight").then(undefined, () => undefined);
+    await vscode.window.showTextDocument(uri("model/cameras.txt"), { viewColumn: vscode.ViewColumn.Two });
+    await sleep(500);
+    await outside("key", "1");
+    equal(group(), 1);
+    V.shared.panel.reveal(vscode.ViewColumn.Two);
+    await until("the viewer in group 2", () => V.shared.panel.active && group() === 2);
+    await vscode.commands.executeCommand("workbench.action.keepEditor"); // moved so, it is a preview
+    await sleep(1500);
+    await outside("key", "1");
+    equal(group(), 2);
+    await vscode.commands.executeCommand("workbench.action.joinAllGroups");
+  });
+  await check("a saved scene names its files by relative paths, and opens again in a tab", async () => {
+    const v = V.shared;
+    const { manifest } = await ask(v, "exportManifest");
+    fs.mkdirSync(path.join(dir, "saved"));
+    const text = v.sceneFile(Buffer.from(JSON.stringify(manifest)), path.join(dir, "saved")).toString();
+    if (/vscode|file:/.test(text)) throw new Error(text);
+    fs.writeFileSync(path.join(dir, "saved", "scene.json"), text);
+    await vscode.commands.executeCommand("3dview.openFromExplorer", uri("saved/scene.json"));
+    const opened = await until("the scene's viewer", () => [...V.all].find((x) => x.panel.title === "scene.json" || x.panel.viewType === "3dview.file" && x.scene.length > 3));
+    const s = await loaded(opened, 2);
+    equal(s.items.map((i) => i.type).sort(), ["environment", "mesh", "reconstruction"]);
+    equal(Math.round(s.items.find((i) => i.type === "mesh").matrix[3]), 5);
+  });
+  await check("both sides of a changed .glb show in a diff", async () => {
+    const ext = vscode.extensions.getExtension("vscode.git");
+    const api = (await ext.activate()).getAPI(1);
+    await until("the repository", async () => api.repositories[0] ?? (await api.openRepository(vscode.Uri.file(dir)), api.repositories[0]));
+    const before = new Set(V.all);
+    await vscode.commands.executeCommand("vscode.diff", api.toGitUri(uri("cube.glb"), "HEAD"), uri("cube.glb"), "diff");
+    const two = await until("two viewers", () => { const n = [...V.all].filter((v) => !before.has(v)); return n.length === 2 && n; });
+    const heights = [];
+    for (const v of two) { const s = await loaded(v, 1); heights.push(Math.round(s.items[0].bounds.max[1] - s.items[0].bounds.min[1])); }
+    equal(heights.sort(), [1, 4]);
+    two.forEach((v) => v.panel.dispose());
+    await until("the diff closed", () => two.every((v) => !V.all.has(v)));
+    equal(!!V.shared, true);
+  });
+  await check("Recents lists each thing once", async () => {
+    const recents = vscode.extensions.getExtension("sesposito.3dview").exports.recents;
+    equal(recents.getChildren().map((t) => `${t.kind} ${path.basename(t.file ?? t.modelDir)}`).sort(),
+      ["asset cube.glb", "asset mesh.ply", "colmap model", "environment sky.hdr", "scene scene.json"]);
+    const n = (await state(V.shared)).items.length;
+    await vscode.commands.executeCommand("3dview.openRecent", recents.getChildren().find((t) => t.kind === "colmap"));
+    await sleep(1000);
+    const s = await state(V.shared);
+    equal([s.items.length, s.items.find((i) => i.id === s.selected)?.type], [n, "reconstruction"]);
+  });
+  await check("the viewer follows VS Code's theme", async () => {
+    await vscode.workspace.getConfiguration("workbench").update("colorTheme", "Default Light Modern", vscode.ConfigurationTarget.Global);
+    await until("light", async () => (await state(V.shared)).config.theme === "light");
+  });
+  await vscode.commands.executeCommand("vscode.openWith", uri("mesh.ply"), "3dview.file", { preview: false });
+  await loaded(await viewerOf("mesh.ply"), 1);
+  await check("an item removed stays removed when its file changes", async () => {
+    await vscode.commands.executeCommand("vscode.openWith", uri("cube.glb"), "3dview.binary", { preview: false });
+    const v = await until("its viewer", () => [...V.all].find((x) => x.panel.active && x !== V.shared));
+    const [{ id }] = (await loaded(v, 1)).items;
+    const touch = () => fs.writeFileSync(path.join(dir, "cube.glb"), fs.readFileSync(path.join(dir, "big.glb")));
+    touch();
+    await until("read again", () => hear(v).some((m) => m.type === "removed"));
+    await loaded(v, 1);
+    v.post({ type: "removeItem", id });
+    await synced(v, (s) => !s.some((m) => m.type === "addAsset"));
+    touch();
+    await sleep(2500);
+    equal((await state(v)).items.length, 0);
+    v.panel.dispose();
+  });
+  V.shared.panel.reveal();
+  await vscode.commands.executeCommand("workbench.view.extension.3dview");
+  await sleep(1500);
+  fs.writeFileSync(path.join(dir, "camera.txt"), JSON.stringify((await state(V.shared)).camera.position.map(Math.round)));
+}
+
+async function after(dir) {
+  await check("after a restart the shared scene is back, placed and seen as it was", async () => {
+    await until("the shared viewer", () => V.shared);
+    const s = await loaded(V.shared, 2);
+    equal(s.items.map((i) => i.type).sort(), ["environment", "mesh", "reconstruction"]);
+    equal(Math.round(s.items.find((i) => i.type === "mesh").matrix[3]), 5);
+    equal(s.camera.position.map(Math.round), JSON.parse(fs.readFileSync(path.join(dir, "camera.txt"), "utf8")));
+  });
+  await check("so are the file tabs", async () => {
+    equal(tabs().filter((t) => t.input instanceof vscode.TabInputCustom).length >= 1, true);
+    const tab = tabs().find((t) => t.input instanceof vscode.TabInputCustom);
+    await vscode.commands.executeCommand("vscode.openWith", tab.input.uri, tab.input.viewType);
+    await until("its viewer", () => [...V.all].some((v) => v !== V.shared));
+    const v = [...V.all].find((x) => x !== V.shared);
+    await loaded(v, tab.input.uri.path.endsWith("scene.json") ? 2 : 1);
+  });
+}
+
+exports.activate = async () => {
+  const { VERIFY_PHASE, VERIFY_OUT, VERIFY_DIR } = process.env;
+  try {
+    V = (await vscode.extensions.getExtension("sesposito.3dview").activate()).ViewerPanel;
+    await (VERIFY_PHASE === "first" ? first(VERIFY_DIR) : after(VERIFY_DIR));
+  } catch (err) {
+    results.push(`FAIL ${VERIFY_PHASE}: ${err.stack}`);
+  }
+  fs.writeFileSync(VERIFY_OUT, results.join("\n") + "\n");
+};
