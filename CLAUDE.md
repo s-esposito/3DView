@@ -466,7 +466,8 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          the ONE panel it has open — Scene list + per-item timeline + the
                          Inspector of the selected item (what it is, Placement, Material, Physics),
                          Display, Physics, Capture — the footer with the theme, and
-                         the simulation's playback bar), overlays.ts (InfoPopup, model
+                         the bars at the bottom, `#viewer-bars`: the scene's timeline (`ui.timeline`) over the
+                         simulation's playback bar; what else sits down there clears `--viewer-bars`), overlays.ts (InfoPopup, model
                          chooser, temporal-grouping prompt)
   test/                  pure unit tests, run under `node --test`: colmap.test.ts
                          (parsers/poses/grouping), builders.test.ts (bounds + scene
@@ -866,7 +867,7 @@ routinely carries `dense/fused.ply` and friends.
 - **One panel at a time, scrolling in its body and nowhere else.** Every host sets
   `html,body{overflow:hidden}`, so anything a panel pushes past the viewport is
   unreachable. The rail opens one panel (`ControlPanel.open`); the column runs from top
-  to bottom of the window (above the playback bar while it is up and the window is narrow), the footer in its lower corner and the open panel's
+  to bottom of the window (above the bottom bars while one is up and the window is narrow), the footer in its lower corner and the open panel's
   `.viewer-body` is its only scroller (a flex child with `min-height:0`). Don't bring
   back stacked panels with a shared height budget: four of them pushed Capture
   off-screen at 1100x800. `ControlPanel.render()` rebuilds the whole UI, so it carries

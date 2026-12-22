@@ -307,7 +307,7 @@ its range is brought to the nearest end of it.
 
 | Field | Type | Default | |
 |-------|------|---------|-|
-| `preset` | `"full"` \| `"presentation"` | `"full"` | applied first, then the other fields. `full`: every panel and control, as in VS Code. `presentation`: a showcase: only the Scene panel, no footer; selecting, editing and physics off; grid, axes and box hidden |
+| `preset` | `"full"` \| `"presentation"` | `"full"` | applied first, then the other fields. `full`: every panel and control, as in VS Code. `presentation`: a showcase: only the Scene panel, no footer, no timeline bar; selecting, editing and physics off; grid, axes and box hidden |
 | `theme` | `"light"` \| `"dark"` \| `"dim"` | `"dark"` | the UI's and viewport's colours |
 | `background` | CSS colour \| `null` | `null` | the viewport's background; `null` = the theme's |
 | `show` | `{ grid, axes, box, points, frustums, images, shaded, wireframe, studio, lightMarkers, skybox }`, each boolean | the helpers and contents on (`grid`, `axes`, `box`, `points`, `frustums`, `images`); `wireframe` and the lighting switches off (`shaded`, `studio`, `lightMarkers`, `skybox`) | helpers and display switches. Lights, the environment and shadows show only with `shaded` on |
@@ -341,6 +341,7 @@ its range is brought to the nearest end of it.
 | `ui.help` | boolean | `true` | the "?" shortcuts overlay |
 | `ui.keyboard` | boolean | `true` | keyboard shortcuts; off, keys do nothing in the viewer |
 | `ui.paneLabels` | boolean | `true` | the number in each pane of a split view (API 3); where the `split` or `display` panel is offered, with a button that closes the pane (2.7) |
+| `ui.timeline` | boolean | `true` | the bar at the bottom of the view that plays and scrubs the scene's [timeline](#the-scenes-timeline), while it has one (API 12, experimental) |
 | `interaction.select` | boolean | `true` | a click selects an item (in the view or the Scene list) and opens its Inspector |
 | `interaction.edit` | boolean | `true` | the scene can be changed: gizmo, placement fields, rename, remove, "+" add menu, file drops |
 | `interaction.physics` | boolean | `true` | physics: the Physics panel, the playback bar, Shoot / Blast, an item's physics mode |
@@ -898,7 +899,8 @@ A **pattern** scales a number over and over: the keys' value, or without keys, t
 
 Of two tracks with keys on the same property of an item, the later one counts; patterns multiply.
 
-A person plays, pauses and scrubs it at the top of the Scene panel. The viewer has no editor for it yet.
+A person plays, pauses and scrubs it in the bar at the bottom of the view (`configure`'s
+`ui.timeline`; the `presentation` preset hides it). The viewer has no editor for it yet.
 
 #### `timeline`
 

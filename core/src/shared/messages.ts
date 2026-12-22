@@ -323,6 +323,8 @@ export interface ViewerConfig {
     keyboard?: boolean;
     /** The number in each pane of a split view. */
     paneLabels?: boolean;
+    /** The bar that plays and scrubs the scene's timeline, while there is one (API 12). */
+    timeline?: boolean;
   };
   /** What a person may do. */
   interaction?: {

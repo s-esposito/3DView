@@ -17,6 +17,7 @@ export interface UiConfig {
   help: boolean;
   keyboard: boolean;
   paneLabels: boolean;
+  timeline: boolean;
 }
 
 export interface InteractionConfig {
@@ -28,7 +29,7 @@ export interface InteractionConfig {
 /** Everything, as in VS Code: what a viewer with no configuration has. */
 export const FULL_UI: UiConfig = {
   panels: [...ALL_PANELS], footer: true, fps: true, themeSwitcher: true, help: true, keyboard: true,
-  paneLabels: true,
+  paneLabels: true, timeline: true,
 };
 export const FULL_INTERACTION: InteractionConfig = { select: true, edit: true, physics: true };
 
@@ -71,7 +72,7 @@ export const PRESETS: Record<NonNullable<ViewerConfig["preset"]>, ViewerConfig> 
   /** A showcase: the Scene panel (the items, a sequence's timeline) and nothing to change. */
   presentation: {
     show: { grid: false, axes: false, box: false },
-    ui: { panels: ["scene"], open: "scene", footer: false },
+    ui: { panels: ["scene"], open: "scene", footer: false, timeline: false },
     interaction: { select: false, edit: false, physics: false },
   },
 };

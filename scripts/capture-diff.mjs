@@ -1291,6 +1291,14 @@ const api3 = async (base, gpu, at) => {
   ] };
   film.setTimeline(tale);
   const shot = async (time) => (film.timeline(undefined, time), film.capture());
+  const scrubber = () => film.iframe.contentDocument.querySelector("#viewer-bars .viewer-timeline input");
+  film.timeline(undefined, 2);
+  await film.getState();
+  expect("its bar, below the view, where it is", scrubber()?.value, "2");
+  film.configure({ ui: { timeline: false } });
+  await film.getState();
+  expect("no bar when the page wants none", scrubber(), null);
+  film.configure({ ui: { timeline: true } });
   const three = await shot(3), five = await shot(5), dark = await shot(7.5);
   expect("the same picture at the same time", await shot(3) === three, true);
   expect("another at another", new Set([still, three, five, dark]).size, 4);

@@ -1,8 +1,8 @@
 // The control UI. On the right (#viewer-ui), an icon rail and the one panel it has open, at
 // full height: "Scene" (the item list + add menu), "Display" (scene-wide Show / Lighting /
 // View / Camera), "Physics" while the scene holds a chunked object, "Capture" once it holds
-// anything; under them the footer (backend, version, theme). At the bottom (#viewer-transport),
-// the simulation's playback bar while there is something to simulate. All are thin views over
+// anything; under them the footer (backend, version, theme). At the bottom (#viewer-bars),
+// the scene's timeline while it has one, and the simulation's playback bar while there is something to simulate. All are thin views over
 // the Viewer: they read `getState()` to render and call Viewer setters on interaction; the
 // Viewer owns all state.
 import type { Viewer, ViewerState, SceneItem, ShownAppearance, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
@@ -196,7 +196,7 @@ export class ControlPanel {
       this.scrollTops.set(shown.dataset.panel as PanelName, shown.querySelector(".viewer-body")!.scrollTop);
     }
     document.getElementById("viewer-ui")?.remove();
-    document.getElementById("viewer-transport")?.remove();
+    document.getElementById("viewer-bars")?.remove();
     document.getElementById("viewer-panes")?.remove();
     this.physicsLines.clear(); // the lines built below re-register
     this.playheads.clear();
@@ -245,9 +245,12 @@ export class ControlPanel {
       body.scrollTop = this.scrollTops.get(this.open) ?? 0;
       body.addEventListener("scroll", hideTooltip, { passive: true });
     }
-    if (s.physics && s.interaction.physics) {
-      document.body.appendChild(this.buildTransport(s.physics, s.clickMode));
-    }
+    const bars = document.createElement("div");
+    bars.id = "viewer-bars";
+    bars.className = "viewer-bars";
+    if (s.timeline && s.ui.timeline) bars.append(this.buildSceneTimeline(s.timeline));
+    if (s.physics && s.interaction.physics) bars.append(this.buildTransport(s.physics, s.clickMode));
+    if (bars.childElementCount > 0) document.body.appendChild(bars);
   }
 
   private buildPanel(id: PanelName, s: ViewerState): HTMLElement {
@@ -609,7 +612,6 @@ export class ControlPanel {
    *  line (updated in place), the speed (a button cycling through SPEEDS) and the click mode. */
   private buildTransport(p: PhysicsView, clickMode: ClickMode): HTMLElement {
     const bar = document.createElement("div");
-    bar.id = "viewer-transport";
     bar.className = "viewer-transport";
     bar.setAttribute("role", "toolbar");
     bar.setAttribute("aria-label", "Simulation");
@@ -965,7 +967,6 @@ export class ControlPanel {
       return body;
     }
 
-    if (s.timeline) body.append(this.buildSceneTimeline(s.timeline));
     for (const item of s.items) {
       const row = document.createElement("div");
       row.className = "viewer-scene-item";
@@ -1446,17 +1447,17 @@ export class ControlPanel {
     return bar.element;
   }
 
-  /** The scene's own timeline (Viewer.setTimeline), above the items it animates. */
+  /** The bar of the scene's own timeline (Viewer.setTimeline), bottom centre as the simulation's. */
   private buildSceneTimeline({ duration, time, playing }: NonNullable<ViewerState["timeline"]>): HTMLElement {
     const bar = playbackBar({
       playing, min: 0, max: duration, step: 0.01, value: time,
-      text: (v) => `${v.toFixed(1)}/${+duration.toFixed(1)} s`,
+      text: (v) => `${v.toFixed(1)} / ${duration.toFixed(1)} s`,
       onPlay: (on) => this.viewer.playTimeline(on),
       onScrub: (v) => this.viewer.seekTimeline(v),
     });
     this.moveTimeline = (at) => bar.move(at);
-    bar.element.classList.add("scene");
-    bar.element.setAttribute("role", "group");
+    bar.element.classList.add("viewer-transport");
+    bar.element.setAttribute("role", "toolbar");
     bar.element.setAttribute("aria-label", "Scene timeline");
     return bar.element;
   }
@@ -1832,6 +1833,7 @@ function playbackBar({ playing, min, max, step, value, text, onPlay, onScrub }: 
   const paintPlay = () => {
     play.innerHTML = playing ? ICON_PAUSE : ICON_PLAY;
     play.title = playing ? "Pause" : "Play";
+    play.setAttribute("aria-label", play.title);
   };
   play.addEventListener("click", () => {
     playing = !playing;
@@ -1845,12 +1847,20 @@ function playbackBar({ playing, min, max, step, value, text, onPlay, onScrub }: 
   range.max = String(max);
   range.step = String(step);
   range.value = String(value);
+  range.setAttribute("aria-label", "Position");
   const at = document.createElement("span");
   at.className = "viewer-timeline-at";
-  at.textContent = text(value);
+  const paint = (to: number) => {
+    at.textContent = text(to);
+    range.setAttribute("aria-valuetext", at.textContent);
+    at.style.minWidth = `${text(Number(range.max)).length}ch`; // the scrubber keeps its length
+    const all = Number(range.max) - min;
+    range.style.setProperty("--at", String(all > 0 ? (to - min) / all : 0)); // how far the track is filled
+  };
+  paint(value);
   range.addEventListener("input", () => {
     onScrub(Number(range.value));
-    at.textContent = text(Number(range.value));
+    paint(Number(range.value));
   });
   element.append(play, range, at);
   return {
@@ -1858,7 +1868,7 @@ function playbackBar({ playing, min, max, step, value, text, onPlay, onScrub }: 
     move: (to, end) => {
       if (end !== undefined) range.max = String(end);
       range.value = String(to);
-      at.textContent = text(to);
+      paint(to);
     },
   };
 }
