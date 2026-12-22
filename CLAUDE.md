@@ -480,6 +480,8 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          rigid.test.ts, chunkedObject.test.ts, gnm.test.ts (GNM Head and its decoder vs
                          GNM's NumPy outputs, fixtures/gnm: pruned models, make_fixture.py and make_body_fixture.py write them; SMPL-X's equations)
   scripts/check-boundaries.mjs   boundary guard (run by core's build)
+scripts/               capture-diff.mjs (captures, verify-embed) + what makes the gallery's own content:
+                       make-body-performance.py, make-christmas.py (tree, snowfall, scene.json with its timeline)
 vscode/                3dview — VS Code extension (Node + vscode) → out/extension.js
   src/host/
     extension.ts         activate(): commands, pickers, quick-pick. What the viewer's own panel offers
