@@ -551,6 +551,8 @@ export class Viewer {
   // On-demand rendering: render only when the camera is moving (damping) or
   // something requested a redraw, instead of re-rasterizing the cloud every frame.
   private needsRender = true;
+  /** How much of the view something covers from the bottom, in pixels (coverBottom). */
+  private covered = 0;
   // The camera-path video being rendered, if any; while set, the live render loop
   // stands down (the canvas is the video's frame buffer, and shows its frames).
   private videoRender?: { cancelled: boolean; split: number; wide: boolean; sliced: boolean; at: number[]; timed?: THREE.Camera };
@@ -3798,9 +3800,11 @@ export class Viewer {
       this.scene.background = null;
       renderer.setClearColor(0x000000, 0);
     }
-    const points = this.adaptPoints(scale, this.viewRects(w, h)[0].height);
+    const points = this.adaptPoints(scale, this.viewRects(w, h)[0].height), { covered } = this;
     points.fit(this.camera.fov);
+    this.coverBottom(0);
     this.draw(this.activeCamera);
+    this.coverBottom(covered);
     points.restore();
     const png = renderer.domElement.toDataURL("image/png");
     this.scene.background = prevBackground;
@@ -3916,6 +3920,7 @@ export class Viewer {
     const size = { width: even(width), height: even(height), wide: width >= height };
     const { time, playing } = this.timeline;
     const camera = this.activeCamera.clone();
+    camera.clearViewOffset();
     const inWindow = this.viewRects()[0].height;
     const now = performance.now();
     let points: ReturnType<Viewer["adaptPoints"]> | undefined;
@@ -4166,16 +4171,26 @@ export class Viewer {
     this.requestRender();
   }
 
-  /** Give the cameras the shape of a pane: of the whole view, without a split. */
+  /** The view is covered to this height from the bottom (the timeline's editor): it is centred and fitted
+   *  above, and drawn on under what covers it. Not in a capture or a video. */
+  coverBottom(height: number): void {
+    if (height === this.covered) return;
+    this.covered = height;
+    this.fitAspect();
+  }
+
+  /** Give the cameras the shape of a pane: of the whole view, without a split; of what is not covered of it. */
   private fitAspect(): void {
     const [pane] = this.viewRects();
+    // With panes on top of each other, one camera cannot make way in the lower ones alone.
+    const height = pane.height - (pane.height >= window.innerHeight ? this.covered : 0);
     // Both go by the whole canvas' height.
-    const share = window.innerHeight / pane.height;
+    const share = window.innerHeight / height;
     this.controls.panSpeed = share;
     this.gizmo.size = GIZMO_SIZE * share;
-    this.camera.aspect = pane.width / pane.height;
-    this.camera.updateProjectionMatrix();
+    this.camera.aspect = pane.width / height;
     resizeOrthoCamera(this.orthoCamera, this.camera.aspect);
+    for (const camera of [this.camera, this.orthoCamera]) camera.setViewOffset(pane.width, height, 0, 0, pane.width, pane.height);
     this.requestRender();
   }
 

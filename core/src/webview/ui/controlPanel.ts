@@ -191,6 +191,7 @@ export class ControlPanel {
     private readonly options: { archives?: boolean } = {}
   ) {
     this.editor = new TimelineEditor(viewer, () => this.render());
+    window.addEventListener("resize", () => this.makeWay());
   }
 
   /** Open ``panel`` (null: none, the rail alone), as the configuration asks (Viewer.onOpenPanel);
@@ -267,6 +268,13 @@ export class ControlPanel {
       else if (s.timeline) bars.append(this.buildSceneTimeline(s));
     }
     if (bars.childElementCount > 0) document.body.appendChild(bars);
+    this.makeWay();
+  }
+
+  /** The unfolded timeline covers the bottom of the view, over its whole width. */
+  private makeWay(): void {
+    const editor = document.querySelector(".viewer-editor");
+    this.viewer.coverBottom(editor ? Math.round(window.innerHeight - editor.getBoundingClientRect().top) : 0);
   }
 
   private buildPanel(id: PanelName, s: ViewerState): HTMLElement {
