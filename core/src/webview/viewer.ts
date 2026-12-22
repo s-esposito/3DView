@@ -63,6 +63,7 @@ import type { GnmHead } from "./gnm/head";
 import {
   DEFAULT_PRIMITIVE_MATERIAL, Primitive, mergePrimitiveMaterial, primitiveFields, shapeName, type PrimitiveMaterial,
 } from "./primitives";
+import { surfaceFields, surfaceParams, type ShownSurface } from "./surface";
 import { LightShadows } from "./shadows";
 import { SPLAT_RENDER_MODES, sameSplatLayout } from "./splats";
 import type { SplatCloud, SplatRenderMode } from "./splats";
@@ -166,6 +167,8 @@ export interface SceneItem {
   lightDimmed?: boolean;
   /** A splat item's material controls (`wrap`, `relight`, `native`); undefined for non-splats. */
   material?: { wrap: number; relight: boolean; native: boolean };
+  /** A mesh's or splat's colour, roughness, metalness and textures as drawn; undefined for anything else. */
+  surface?: ShownSurface;
   /** A primitive's shape and material; undefined for anything else. */
   primitive?: { shape: PrimitiveShape } & PrimitiveMaterial;
   /** A GNM Head's parameters, every field filled; undefined for anything else. */
@@ -848,6 +851,7 @@ export class Viewer {
           environment: l instanceof EnvironmentLayer ? l.settings : undefined,
           lightDimmed: l instanceof LightLayer && dimmed.has(l) ? true : undefined,
           material: this.itemMaterialState(l),
+          surface: this.drawnAsset(l)?.shownSurface,
           ...(l instanceof AssetLayer && l.primitive && { primitive: { shape: l.primitive.shape, ...l.primitive.settings } }),
           ...(l instanceof AssetLayer && l.head && { head: l.head.state }),
           ...(l instanceof AssetLayer && l.clipNames && { clips: l.clipNames, clip: l.clip }),
@@ -2823,17 +2827,18 @@ export class Viewer {
     this.onLightsChange?.();
   }
 
-  /** Change a splat item's material parameters (`wrap`, opt-in `relight`). Works on lone assets
-   *  (including while loading) and splat sequences. Only fires onChange when `relight` toggles so
-   *  dragging the Translucency slider never rebuilds the Inspector mid-drag. */
-  setMaterial(id: string, params: MaterialParams, record = true): void {
+  /** Change a splat item's material parameters (`wrap`, opt-in `relight`, roughness, metalness), a
+   *  mesh's (surface.ts) or a primitive's. Works on lone assets (including while loading) and
+   *  sequences. Only fires onChange for a switch or a reset, or when asked to (`refresh`: a button that
+   *  sets several), so dragging a slider never rebuilds the Inspector mid-drag. */
+  setMaterial(id: string, params: MaterialParams, record = true, refresh = false): void {
     const layer = this.byId.get(id);
     const shape = layer instanceof AssetLayer ? layer.primitive : undefined;
     if (shape) {
       const before = shape.settings;
       shape.set(mergePrimitiveMaterial(before, params));
       const after = shape.settings;
-      const toggled = before.shadowOnly !== after.shadowOnly;
+      const toggled = refresh || before.shadowOnly !== after.shadowOnly;
       if (record && Object.entries(after).some(([k, v]) => before[k as keyof PrimitiveMaterial] !== v)) {
         const full = (m: PrimitiveMaterial) => ({ ...m, color: hexColor(m.color) });
         this.history.push({
@@ -2844,7 +2849,7 @@ export class Viewer {
         });
       }
       this.requestRender();
-      if (toggled) this.onChange?.(); // the Inspector shows other rows
+      if (toggled) this.onChange?.(); // the Inspector shows other rows, or values
       this.onLightsChange?.();
       return;
     }
@@ -2855,24 +2860,28 @@ export class Viewer {
           ? layer.frames.filter((f): f is AssetLayer => f instanceof AssetLayer)
           : [];
     if (targets.length === 0) return;
-    const before = record ? { wrap: targets[0].wrap, relight: targets[0].relight } : null;
+    const read = (): MaterialParams => {
+      const { wrap, relight, surface } = targets[0];
+      return { wrap, relight, ...(surface && surfaceParams(surface)) };
+    };
+    const before = read();
+    const discrete = refresh || params.relight !== undefined || params.textures !== undefined || Object.values(params).includes(null);
     for (const t of targets) {
       if (params.wrap !== undefined) t.setWrap(params.wrap);
       if (params.relight !== undefined) t.setRelight(params.relight);
+      t.setSurface(params);
     }
-    if (before && (before.wrap !== targets[0].wrap || before.relight !== targets[0].relight)) {
-      const after = { wrap: targets[0].wrap, relight: targets[0].relight };
+    const after = read();
+    if (record && (Object.keys(after) as (keyof MaterialParams)[]).some((k) => before[k] !== after[k])) {
       this.history.push({
-        key: params.relight !== undefined ? undefined : `mat:${id}`,
+        key: discrete ? undefined : `mat:${id}`,
         label: `Material ${layer!.label}`,
         undo: () => this.setMaterial(id, before, false),
         redo: () => this.setMaterial(id, after, false),
       });
     }
     this.requestRender();
-    if (params.relight !== undefined) {
-      this.onChange?.();
-    }
+    if (discrete) this.onChange?.();
   }
 
   /** Reshape a GNM Head (setHead): the fields given merge in. Anything else is left alone. The
@@ -2981,15 +2990,16 @@ export class Viewer {
     return layer instanceof AssetLayer ? layer.head : undefined;
   }
 
+  /** The asset an item draws: itself, or a sequence's frame. */
+  private drawnAsset(l: SceneLayer): AssetLayer | undefined {
+    const drawn = l instanceof TemporalLayer ? l.drawnFrame : l;
+    return drawn instanceof AssetLayer ? drawn : undefined;
+  }
+
   /** Material inspector state for a splat layer (or splat sequence); undefined for non-splats. */
   private itemMaterialState(l: SceneLayer): SceneItem["material"] {
-    const asset =
-      l instanceof AssetLayer
-        ? l
-        : l instanceof TemporalLayer && l.drawnFrame instanceof AssetLayer
-          ? l.drawnFrame
-          : undefined;
-    if (!asset || !asset.isSplat) return undefined;
+    const asset = this.drawnAsset(l);
+    if (!asset?.isSplat) return undefined;
     return { wrap: asset.wrap, relight: asset.relight, native: asset.isLit };
   }
 
@@ -3105,9 +3115,12 @@ export class Viewer {
           ...(l instanceof AssetLayer && l.head && { head: l.head.fields }),
           ...(l instanceof AssetLayer && l.clipNames && { clips: l.clipNames, clip: l.clip }),
           ...(() => {
+            const surface = this.drawnAsset(l)?.surface;
+            const own = surface ? surfaceFields(surface) : {};
             const mat = this.itemMaterialState(l);
-            if (!mat || (!mat.native && !mat.relight)) return {};
-            return { material: mat.native ? { wrap: mat.wrap } : { wrap: mat.wrap, relight: true } };
+            if (!mat) return Object.keys(own).length > 0 ? { material: own } : {};
+            if (!mat.native && !mat.relight) return {};
+            return { material: { wrap: mat.wrap, ...(!mat.native && { relight: true }), ...own } };
           })(),
           ...(fields.length > 0 && { appearance: writeAppearance(this.lookOf(l.id), fields) }),
         };

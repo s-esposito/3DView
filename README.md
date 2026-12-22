@@ -1,8 +1,12 @@
 # 3DView
 
-An interactive **WebGPU / WebGL2** 3D viewer for **COLMAP reconstructions**, **3D Gaussian splats (3DGS & 4DGS)**, **meshes**, **point clouds**, **3D point tracks**, and **breakable 3DGS physics** — all composable in one scene. Runs as a **web app**, a **VS Code extension**, a **PyCharm / JetBrains plugin**, and an **embeddable iframe / JS SDK**, powered by one shared Three.js core.
+**An interactive 3D viewer for Gaussian splats, COLMAP reconstructions, meshes and point clouds — in the browser, in your editor, or inside your own web page.**
 
-**[Live Web Demo](https://s-esposito.github.io/3DView/)** · **[VS Code Releases](https://github.com/s-esposito/3DView/releases)** · **[Embedding Reference](https://s-esposito.github.io/3DView/v2/embedding.md)**
+Open captures and models together in one scene. Light them with shadow-casting lights and environment maps, compare them side by side in split views, play back 4D sequences and animations, break splat objects apart with physics, and export images, video or a replayable scene file. Everything is read and rendered on your device, with **WebGPU** or **WebGL2**: no upload, no server.
+
+The same viewer runs as a **web app**, an **embeddable iframe / JS SDK**, a **VS Code extension** and a **PyCharm / JetBrains plugin**.
+
+**[Live Web Demo](https://s-esposito.github.io/3DView/)** · **[Releases](https://github.com/s-esposito/3DView/releases)** · **[Embedding Reference](https://s-esposito.github.io/3DView/v2/embedding.md)**
 
 ---
 
@@ -36,7 +40,7 @@ Open **[s-esposito.github.io/3DView](https://s-esposito.github.io/3DView/)** and
 Install the latest release in one command:
 
 ```bash
-curl -fsSL https://github.com/s-esposito/3DView/releases/download/v2.11.0/3dview-2.11.0.vsix -o /tmp/3dview.vsix && code --install-extension /tmp/3dview.vsix --force && rm /tmp/3dview.vsix
+curl -fsSL https://github.com/s-esposito/3DView/releases/download/v2.12.0/3dview-2.12.0.vsix -o /tmp/3dview.vsix && code --install-extension /tmp/3dview.vsix --force && rm /tmp/3dview.vsix
 ```
 
 Open files via the **3DView** Activity Bar icon, Command Palette (*Open Reconstruction* / *Open Asset* / *Open Asset Folder* / *Open Empty Viewer*), right-click in the Explorer (**Open in 3DView**), or drag-and-drop (**hold Shift** when dragging from VS Code's own Explorer). **Open Asset Folder** opens every asset inside a directory at once — useful for 4D sequences and Remote-SSH windows where multi-file dialogs aren't available.
@@ -75,7 +79,7 @@ Or drive the viewer programmatically with the JS SDK (`/v2/dist/embed.js`: `Thre
 
 ## Capabilities
 
-- **Unified Relighting, Environments & Tone Mapping** — Meshes, ellipsoids, material 3DGS, and opt-in **Relight** plain 3DGS/4DGS share one lighting pipeline: built-in **Studio lights** (hemisphere + key), up to 4 movable **Point**, **Directional / Sun** and **Spot** lights (**+** → *Point light* / *Sun light* / *Spot light*, with a spot's cone angle and edge, **R** to aim a sun or spot, hold **L** to place/aim at pointer, **Cast shadows** for every kind with a **Shadow softness** slider, optional **Light markers** toggle), **Environments** (**+** → *Environment*: the presets *Room*, *Studio*, *Day*, *Sunset* or custom **`.hdr` / `.exr`** maps) with rotation & **Show skybox**, scene-wide **Ambient** IBL, per-asset **Translucency** (`wrap`), and **None / ACES** tone mapping. Lighting is off by default: turn on **Shaded** (**Shift+S**).
+- **Unified Relighting, Environments & Tone Mapping** — Meshes, ellipsoids, material 3DGS, and opt-in **Relight** plain 3DGS/4DGS share one lighting pipeline: built-in **Studio lights** (hemisphere + key), up to 4 movable **Point**, **Directional / Sun** and **Spot** lights (**+** → *Point light* / *Sun light* / *Spot light*, with a spot's cone angle and edge, **R** to aim a sun or spot, hold **L** to place/aim at pointer, **Cast shadows** for every kind with a **Shadow softness** slider, optional **Light markers** toggle), **Environments** (**+** → *Environment*: the presets *Room*, *Studio*, *Day*, *Sunset* or custom **`.hdr` / `.exr`** maps) with rotation & **Show skybox**, scene-wide **Ambient** IBL, per-asset **Translucency** (`wrap`), editable **Materials** (color, roughness, metalness, the *Matte / Plastic / Metal / Chrome* presets, textures on or off) on meshes, shapes and GNM heads, with roughness and metalness on lit 3DGS too, and **None / ACES** tone mapping. Lighting is off by default: turn on **Shaded** (**Shift+S**).
 - **Shapes** — **+** → *Plane*, *Box*, *Sphere*, *Cylinder* or *Cone*: one unit, sized with **S**, a plane placed under the scene and the others standing on it; each with its own **Color**, **Roughness** and **Metalness**, or **Shadows only**: a shadow catcher that grounds a capture with no floor of its own, hiding what is below it.
 - **4D Temporal Sequences** — Load a multi-file selection or folder as a single timeline item (`⏱ N`) to scrub or play back reconstructions, meshes, clouds, or fast-swapping 3DGS frames with shared **Playback FPS** and **Loop / Bounce** modes. A glTF's animations and a GNM Head's play on the same timeline, and **Interpolate** draws them between frames.
 - **Split View** — Compare up to four panes under one camera (**V**, or the **Split view** panel; the **✕** at a pane's number closes it). The numbers beside each item in the Scene list say which panes show it (**Shift**-click: only that one), lights and environments included; **Link timelines** keeps sequences on the same frame. With **A slice**, the panes are parts of one full-window view instead, with lines you can drag: a before / after comparison. Captures and videos show the split.
@@ -132,4 +136,4 @@ npm run lint && npm run check && npm run build && npm test
 
 ## License & Acknowledgments
 
-[MIT License](LICENSE). The licenses of the third-party software in the builds (three.js, Spark, Radix, Box3D, Mediabunny, the GNM expression decoder and what they contain) are in [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt). Glassmorphism UI styling adapted from [fooontic's CodePen](https://codepen.io/fooontic/pen/KwpRaGr). Demo assets include [DamagedHelmet](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/DamagedHelmet) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), © 2018 ctxwing, a rebuild of theblueturtle_'s original, © 2016, [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)), [Venice Sunset](https://polyhaven.com/a/venice_sunset) HDRI (CC0, Poly Haven) and the [GNM Head](https://github.com/google/GNM) model (Apache 2.0, Google), loaded from its Hugging Face release; the GNM expression decoder is bundled (Apache 2.0, Google).
+[MIT License](LICENSE). The licenses of the third-party software in the builds (three.js, Spark, Radix, Box3D, Mediabunny, the GNM expression decoder and what they contain) are in [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt). Glassmorphism UI styling adapted from [fooontic's CodePen](https://codepen.io/fooontic/pen/KwpRaGr). Demo assets include [DamagedHelmet](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/DamagedHelmet) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), © 2018 ctxwing, a rebuild of theblueturtle_'s original, © 2016, [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)), [Venice Sunset](https://polyhaven.com/a/venice_sunset) HDRI (CC0, Poly Haven), the Garden scene from the [Mip-NeRF 360](https://jonbarron.info/mipnerf360/) dataset (Barron et al., CVPR 2022) and the [GNM Head](https://github.com/google/GNM) model (Apache 2.0, Google), loaded from its Hugging Face release; the GNM expression decoder is bundled (Apache 2.0, Google).

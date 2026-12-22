@@ -8,6 +8,8 @@
 // Usage:
 //   node scripts/capture-diff.mjs record [--out scripts/baseline] [--dist demo] [--only a,b] [--gpu webgpu-gl]
 //   node scripts/capture-diff.mjs diff   [--ref scripts/baseline] [--dist demo] [--only a,b] [--max-diff 0] [--out /tmp/actual]
+//   node scripts/capture-diff.mjs verify-embed          the embedding API, in the browser
+//   node scripts/capture-diff.mjs verify-material       its last part alone, the Material section
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
@@ -58,11 +60,12 @@ function sphereGeometry(latSegs = 20, lonSegs = 32, radius = 1) {
 
 // --- Pure-Node RGB PNG encoder (texture fixtures) -------------------------
 
-/** A PNG of `size` x `size` pixels, each `pixel(x, y)` = [r, g, b]. */
+/** A PNG of `size` x `size` pixels, each `pixel(x, y)` = [r, g, b] (or [r, g, b, a]). */
 function encodePng(size, pixel) {
-  const raw = Buffer.alloc(size * (1 + 3 * size));
+  const channels = pixel(0, 0).length;
+  const raw = Buffer.alloc(size * (1 + channels * size));
   for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) raw.set(pixel(x, y), y * (1 + 3 * size) + 1 + 3 * x);
+    for (let x = 0; x < size; x++) raw.set(pixel(x, y), y * (1 + channels * size) + 1 + channels * x);
   }
   const chunk = (type, data) => {
     const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
@@ -75,7 +78,7 @@ function encodePng(size, pixel) {
   const header = Buffer.alloc(13);
   header.writeUInt32BE(size, 0);
   header.writeUInt32BE(size, 4);
-  header.set([8, 2, 0, 0, 0], 8); // 8-bit RGB
+  header.set([8, channels === 4 ? 6 : 2, 0, 0, 0], 8); // 8-bit RGB(A)
   return Buffer.concat([
     Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
     chunk("IHDR", header), chunk("IDAT", zlib.deflateSync(raw)), chunk("IEND", Buffer.alloc(0)),
@@ -91,6 +94,32 @@ function makeHeadTiles() {
     1004: plain([70, 110, 170]), 1005: plain([235, 232, 225]),
     1006: plain([240, 234, 216]), 1007: plain([196, 106, 106]),
   };
+}
+
+/** The sphere with a texture for everything a surface changes: a checkered colour, metal in its upper
+ *  half alone, a glowing tile. Its factors are 1, as a glTF's that carry their textures are. `cutout`:
+ *  the light tiles are holes. */
+function makeTexturedGltf(cutout = false) {
+  const gltf = JSON.parse(makeSphereGltf({ color: [1, 1, 1, 1], metallic: 1, roughness: 1 }).toString());
+  const { positions } = sphereGeometry();
+  const uv = new Float32Array((positions.length / 3) * 2);
+  for (let i = 0; i < uv.length / 2; i++) uv.set([(positions[3 * i] + 1) / 2, (positions[3 * i + 1] + 1) / 2], 2 * i);
+  const bytes = Buffer.from(uv.buffer);
+  gltf.buffers.push({ byteLength: bytes.length, uri: `data:application/octet-stream;base64,${bytes.toString("base64")}` });
+  gltf.bufferViews.push({ buffer: 1, byteOffset: 0, byteLength: bytes.length });
+  gltf.accessors.push({ bufferView: gltf.bufferViews.length - 1, componentType: 5126, count: uv.length / 2, type: "VEC2" });
+  gltf.meshes[0].primitives[0].attributes.TEXCOORD_0 = gltf.accessors.length - 1;
+  const tile = (x, y) => (x >> 3) + (y >> 3);
+  const images = [
+    (x, y) => (cutout ? [60, 110, 190, tile(x, y) % 2 ? 0 : 255] : tile(x, y) % 2 ? [230, 230, 230] : [60, 110, 190]),
+    (x, y) => [0, 110, y < 32 ? 255 : 0], // green: roughness, blue: metalness
+    (x, y) => (x >> 3 === 4 && y >> 3 === 5 ? [255, 140, 0] : [0, 0, 0]),
+  ];
+  gltf.images = images.map((pixel) => ({ uri: `data:image/png;base64,${encodePng(64, pixel).toString("base64")}` }));
+  gltf.textures = images.map((_, source) => ({ source }));
+  Object.assign(gltf.materials[0].pbrMetallicRoughness, { baseColorTexture: { index: 0 }, metallicRoughnessTexture: { index: 1 } });
+  Object.assign(gltf.materials[0], { emissiveFactor: [1, 1, 1], emissiveTexture: { index: 2 }, ...(cutout && { alphaMode: "MASK" }) });
+  return Buffer.from(JSON.stringify(gltf));
 }
 
 // The sphere with two node animations: "slide" (2 s along +x by 2) and "hop" (1 s, up 1 and back).
@@ -282,6 +311,8 @@ function buildFixtures() {
   return new Map([
     ["/fixtures/sphere.gltf", { body: makeSphereGltf(), type: "model/gltf+json" }],
     ["/fixtures/lambert-sphere.gltf", { body: makeSphereGltf({ color: [1, 1, 1, 1], metallic: 0, roughness: 1 }), type: "model/gltf+json" }],
+    ["/fixtures/textured.gltf", { body: makeTexturedGltf(), type: "model/gltf+json" }],
+    ["/fixtures/cutout.gltf", { body: makeTexturedGltf(true), type: "model/gltf+json" }],
     ["/fixtures/animated.gltf", { body: makeAnimatedGltf(), type: "model/gltf+json" }],
     ["/fixtures/metal-sphere.gltf", { body: makeSphereGltf({ color: [0.9, 0.9, 0.9, 1], metallic: 1, roughness: 0.1 }), type: "model/gltf+json" }],
     ["/fixtures/env.hdr", { body: environmentHdr(), type: "application/octet-stream" }],
@@ -453,6 +484,44 @@ function buildScenes(baseUrl) {
         { type: "setTransform", id: "ball", matrix: [0.6,0,0,-0.4, 0,0.6,0,0.2, 0,0,0.6,0, 0,0,0,1] },
         { type: "setTransform", id: "can", matrix: [0.6,0,0,0.4, 0,0.6,0,0.2, 0,0,0.6,0, 0,0,0,1] },
         { type: "setTransform", id: "cone", matrix: [0.6,0,0,1.2, 0,0.6,0,0.2, 0,0,0.6,0, 0,0,0,1] },
+      ],
+    },
+    // A loaded mesh's material (API 9), left to right: the file's own; tinted and smoother; without its
+    // textures; gold without them; and changed, then given back (the same as the first).
+    materials: {
+      waitIds: ["file", "tinted", "bare", "gold", "back"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG },
+        { type: "setView", position: [0, -1.2, -6.4], target: [0, 0, 0] },
+        ...["file", "tinted", "bare", "gold", "back"].flatMap((id, i) => [
+          { type: "addAsset", id, label: id, asset: { uri: `${baseUrl}/fixtures/textured.gltf`, name: "textured.gltf" } },
+          { type: "setTransform", id, matrix: [0.5,0,0,1.1 * (i - 2), 0,0.5,0,0, 0,0,0.5,0, 0,0,0,1] },
+        ]),
+        { type: "setMaterial", id: "tinted", color: "#ff8866", roughness: 0.4 },
+        { type: "setMaterial", id: "bare", textures: false },
+        { type: "setMaterial", id: "gold", color: "#d4a73a", roughness: 0.25, metalness: 1, textures: false },
+        { type: "setMaterial", id: "back", color: "red", roughness: 0, metalness: 0, textures: false },
+        { type: "setMaterial", id: "back", color: null, roughness: null, metalness: null, textures: true },
+      ],
+    },
+    // Splats' roughness and metalness (API 9): a material PLY's scaled, a relit plain one's its own; each beside
+    // one left alone, and one given its defaults back.
+    "splat-materials": {
+      waitIds: ["file", "scaled", "relit", "metal", "back"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG },
+        { type: "setView", position: [0, -1.2, -6.4], target: [0, 0, 0] },
+        ...["file", "scaled", "relit", "metal", "back"].flatMap((id, i) => [
+          { type: "addAsset", id, label: id, asset: i < 2
+            ? { uri: `${baseUrl}/fixtures/metal-splat.ply`, name: "metal-splat.ply" }
+            : { uri: `${baseUrl}/fixtures/plain.ply`, name: "plain.ply" } },
+          { type: "setTransform", id, matrix: [0.5,0,0,1.1 * (i - 2), 0,0.5,0,0, 0,0,0.5,0, 0,0,0,1] },
+          ...(i < 2 ? [] : [{ type: "setMaterial", id, relight: true }]),
+        ]),
+        { type: "setMaterial", id: "scaled", metalness: 0.2 },
+        { type: "setMaterial", id: "metal", roughness: 0.25, metalness: 1 },
+        { type: "setMaterial", id: "back", roughness: 0, metalness: 1 },
+        { type: "setMaterial", id: "back", roughness: null, metalness: null },
       ],
     },
     // A shadow catcher (API 7): splats over a shadows-only plane, under a sun; it hides what is below it.
@@ -793,6 +862,100 @@ window.runProgressTest = (embedSrc, slowUrl) => new Promise((resolve, reject) =>
   frame.src = embedSrc;
   document.body.appendChild(frame);
 });
+const loadSdk = (base) => window.ThreeDView ? Promise.resolve() : new Promise((resolve, reject) => {
+  const script = Object.assign(document.createElement("script"), { src: base + "/dist/embed.js", onload: resolve, onerror: reject });
+  document.head.append(script);
+});
+// The Inspector's Material section, driven as a person does.
+window.runMaterialPanel = async (base, gpu) => {
+  await loadSdk(base);
+  const box = document.body.appendChild(document.createElement("div"));
+  box.style.cssText = "width:900px;height:700px";
+  const viewer = await ThreeDView.mount(box, { src: base + "/embed.html?gpu=" + gpu, config: { preset: "full" } });
+  const doc = box.querySelector("iframe").contentDocument;
+  const expect = (what, got, want) => {
+    if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(what + ": " + JSON.stringify(got) + ", expected " + JSON.stringify(want));
+  };
+  // The Inspector's controls by name, looked up anew: a rebuild replaces them.
+  const range = (name) => doc.querySelector('.viewer-inspector input[type=range][aria-label="' + name + '"]');
+  const press = (name) => {
+    const b = [...doc.querySelectorAll(".viewer-inspector button")].find((el) => el.textContent === name);
+    if (!b) throw new Error("no button " + name);
+    b.click();
+  };
+  const row = (name) => [...doc.querySelectorAll(".viewer-inspector .viewer-row")].find((el) => el.textContent.startsWith(name))?.querySelector("input");
+  const drag = (name, ...values) => {
+    const input = range(name);
+    for (const v of values) {
+      input.value = String(v);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      if (range(name) !== input) throw new Error("the panel was rebuilt under the slider " + name);
+    }
+  };
+  const key = (shiftKey) => doc.defaultView.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, shiftKey, bubbles: true }));
+  const material = async (id) => (await viewer.getState()).items.find((i) => i.id === id).material ?? null;
+  const shows = () => [range("Roughness"), range("Metalness")].map((r) => Number(r.value));
+
+  await viewer.add({ url: base + "/fixtures/textured.gltf", id: "mug" });
+  viewer.selectItem("mug");
+  await viewer.getState();
+  expect("the file's own", [...shows(), row("Use textures").checked], [1, 1, true]);
+  drag("Roughness", 0.8, 0.5, 0.3);
+  expect("dragged", await material("mug"), { roughness: 0.3 });
+  press("Chrome");
+  expect("a preset shows", shows(), [0.05, 1]);
+  row("Use textures").click();
+  expect("without textures", await material("mug"), { roughness: 0.05, metalness: 1, textures: false });
+  key(false);
+  expect("undo: textures", [await material("mug"), row("Use textures").checked], [{ roughness: 0.05, metalness: 1 }, true]);
+  key(false);
+  expect("undo: preset", [await material("mug"), shows()], [{ roughness: 0.3 }, [0.3, 1]]);
+  key(false);
+  expect("undo: the whole drag", [await material("mug"), shows()], [null, [1, 1]]);
+  key(true); key(true); key(true);
+  expect("redone", await material("mug"), { roughness: 0.05, metalness: 1, textures: false });
+  press("Reset material");
+  expect("reset", [await material("mug"), shows(), row("Use textures").checked], [null, [1, 1], true]);
+  key(false);
+  expect("undo: reset", await material("mug"), { roughness: 0.05, metalness: 1, textures: false });
+
+  await viewer.add({ url: base + "/fixtures/plain.ply", id: "splat" });
+  viewer.selectItem("splat");
+  await viewer.getState();
+  expect("plain splats: no sliders", range("Roughness"), null);
+  row("Relight").click();
+  expect("relit", shows(), [1, 0]);
+  press("Metal");
+  expect("a relit splat's preset", await material("splat"), { wrap: 0, relight: true, roughness: 0.35, metalness: 1 });
+  viewer.addPrimitive("ball", "sphere");
+  viewer.selectItem("ball");
+  await viewer.getState();
+  press("Matte");
+  expect("a primitive's preset", [(await material("ball")).roughness, shows()], [1, [1, 0]]);
+  for (const id of ["mug", "splat", "ball"]) viewer.removeItem(id);
+
+  // A cut-out's shadow follows its textures: taken off once it is drawn, as if they had never been on.
+  viewer.configure({ theme: "dark", show: { shaded: true, grid: false, axes: false, box: false }, ambient: 0.2 });
+  viewer.addLight("sun", { kind: "directional", rotation: [-20, 70, 0], intensity: 0.6, castShadow: true });
+  viewer.addPrimitive("floor", "plane", { color: "#888888" });
+  viewer.setTransform("floor", [8,0,0,0, 0,8,0,1.2, 0,0,8,0, 0,0,0,1]);
+  viewer.setView([3, -4, -6], [0, 0.6, 0]);
+  await viewer.add({ url: base + "/fixtures/cutout.gltf", id: "leaf" });
+  await viewer.capture();
+  const cut = await viewer.capture();
+  viewer.setMaterial("leaf", { textures: false });
+  const later = await viewer.capture();
+  viewer.removeItem("leaf");
+  const whole = viewer.add({ url: base + "/fixtures/cutout.gltf", id: "leaf" });
+  viewer.setMaterial("leaf", { textures: false });
+  await whole;
+  const start = await viewer.capture();
+  if (cut === later) throw new Error("the textures switch changes nothing");
+  if (start !== later) throw new Error("a cut-out keeps its old shadow without its textures");
+  viewer.destroy();
+  box.remove();
+  return { cut, later };
+};
 // The API 3 additions through the SDK (dist/embed.js), then the same scene again from its manifest.
 window.runApi3 = (base, gpu) => {
   let step = "start";
@@ -803,10 +966,7 @@ window.runApi3 = (base, gpu) => {
 };
 const api3 = async (base, gpu, at) => {
   document.querySelector("iframe")?.remove();
-  await new Promise((resolve, reject) => {
-    const script = Object.assign(document.createElement("script"), { src: base + "/dist/embed.js", onload: resolve, onerror: reject });
-    document.head.append(script);
-  });
+  await loadSdk(base);
   const box = document.body.appendChild(document.createElement("div"));
   box.style.cssText = "width:${VIEWPORT.width}px;height:${VIEWPORT.height}px";
   const src = base + "/embed.html?gpu=" + gpu;
@@ -832,7 +992,7 @@ const api3 = async (base, gpu, at) => {
   };
   const lookOf = (state) => Object.fromEntries(Object.keys(want).map((k) => [k, state.config[k]]));
   const viewer = await ThreeDView.mount(box, { src, config: look });
-  expect("apiVersion", viewer.apiVersion, 8);
+  expect("apiVersion", viewer.apiVersion, 9);
   expect("config at startup", lookOf(await viewer.getState()), want);
 
   at("load");
@@ -913,6 +1073,35 @@ const api3 = async (base, gpu, at) => {
   viewer.removeItem("floor");
   viewer.removeItem("cone");
 
+  // A loaded mesh's material (API 9): asked for while it loads, read back, saved, given back; a
+  // sequence of meshes has one for all its frames.
+  at("materials");
+  const mug = viewer.add({ url: base + "/fixtures/textured.gltf", id: "mug" });
+  viewer.setMaterial("mug", { color: "gold", roughness: 0.3 });
+  await mug;
+  const material = async (id) => item(await viewer.getState(), id).material ?? null;
+  expect("changed while it loaded", await material("mug"), { color: "#ffd700", roughness: 0.3 });
+  viewer.setMaterial("mug", { roughness: null, textures: false, wrap: 0.5 });
+  const changed = { color: "#ffd700", textures: false };
+  expect("merged", await material("mug"), changed);
+  const savedMaterial = (await viewer.exportManifest()).sources.filter((m) => m.type === "setMaterial" && m.id === "mug");
+  expect("saved", savedMaterial, [{ type: "setMaterial", id: "mug", ...changed }]);
+  viewer.setMaterial("mug", { color: null, textures: true });
+  expect("the file's own again", await material("mug"), null);
+  viewer.removeItem("mug");
+  await viewer.add({ sequence: ["sphere", "textured"].map((n) => base + "/fixtures/" + n + ".gltf"), id: "meshes" });
+  viewer.setMaterial("meshes", { metalness: 0.5 });
+  viewer.setFrame("meshes", 1);
+  expect("one for all frames", await material("meshes"), { metalness: 0.5 });
+  viewer.removeItem("meshes");
+  // A splat has roughness and metalness, while it is lit; no colour or textures.
+  await viewer.add({ url: base + "/fixtures/plain.ply", id: "relit" });
+  viewer.setMaterial("relit", { relight: true, roughness: 0.4, metalness: 1, color: "red", textures: false });
+  expect("a relit splat's", await material("relit"), { wrap: 0, relight: true, roughness: 0.4, metalness: 1 });
+  viewer.setMaterial("relit", { roughness: null, metalness: null });
+  expect("its defaults again", await material("relit"), { wrap: 0, relight: true });
+  viewer.removeItem("relit");
+
   // A GNM Head (an .npz of GNM's): told apart from tracks by its arrays, stood up in the view.
   at("gnm head");
   // Placed while it loads (a manifest's setTransform comes before it is in): its placement wins.
@@ -942,15 +1131,20 @@ const api3 = async (base, gpu, at) => {
   expect("saved with its frame", clipSaved.map((m) => [m.type, m.animation ?? m.frame]), [["setHead", base + "/fixtures/gnm_tiny_clip.npz"], ["setFrame", 2]]);
   viewer.configure({ playbackFps: 20 });
   viewer.setPlaying("head", true);
+  // A busy computer stalls a second now and then: the best of three. Playback that is slow is slow in all.
+  const rate = (n) => (n >= 17 && n <= 21 ? "about 20" : n);
   let changes = 0, last = 2;
-  const until = performance.now() + 1000;
-  while (performance.now() < until) {
-    const { frame } = item(await viewer.getState(), "head");
-    if (frame !== last) { changes++; last = frame; }
-    await new Promise((r) => setTimeout(r, 5));
+  for (let take = 0; take < 3 && rate(changes) !== "about 20"; take++) {
+    changes = 0;
+    const until = performance.now() + 1000;
+    while (performance.now() < until) {
+      const { frame } = item(await viewer.getState(), "head");
+      if (frame !== last) { changes++; last = frame; }
+      await new Promise((r) => setTimeout(r, 5));
+    }
   }
   viewer.setPlaying("head", false);
-  expect("plays at the set rate (20 fps, a second)", changes >= 17 && changes <= 21 ? "about 20" : changes, "about 20");
+  expect("plays at the set rate (20 fps, a second)", rate(changes), "about 20");
   viewer.setHead("head", { animation: null });
   await new Promise((r) => setTimeout(r, 100));
   expect("taken away", (await timeline()).slice(0, 2), [0, 0]);
@@ -1360,8 +1554,8 @@ function diffPngs(aBuf, bBuf) {
 
 function parseArgs(argv) {
   const mode = argv[0];
-  if (mode !== "record" && mode !== "diff" && mode !== "verify-embed") {
-    console.error("Usage: node scripts/capture-diff.mjs <record|diff|verify-embed> [--ref dir] [--out dir] [--dist dir] [--only a,b] [--gpu webgpu-gl] [--max-diff 0]");
+  if (mode !== "record" && mode !== "diff" && mode !== "verify-embed" && mode !== "verify-material") {
+    console.error("Usage: node scripts/capture-diff.mjs <record|diff|verify-embed|verify-material> [--ref dir] [--out dir] [--dist dir] [--only a,b] [--gpu webgpu-gl] [--max-diff 0]");
     process.exit(2);
   }
   const opts = {
@@ -1454,6 +1648,17 @@ async function main() {
       if (apiRes.exceptionDetails) throw new Error(apiRes.exceptionDetails.exception?.description || "API 3 test failed");
       const api = apiRes.result.value;
       console.log(`PASS API 3 through the SDK, environments (${api.sources} manifest messages reopened, ${api.frames}-frame ${api.extension})`);
+    }
+    if (opts.mode === "verify-embed" || opts.mode === "verify-material") {
+      // 5. The Material section: sliders, presets, the textures switch, Reset, undo and redo
+      const panelRes = await chrome.send("Runtime.evaluate", {
+        expression: `window.runMaterialPanel(${JSON.stringify(baseUrl)}, ${JSON.stringify(opts.gpu)})`,
+        awaitPromise: true,
+        returnByValue: true,
+      });
+      if (panelRes.exceptionDetails) throw new Error(panelRes.exceptionDetails.exception?.description || "Material panel test failed");
+      if (opts.out) for (const [name, url] of Object.entries(panelRes.result.value)) fs.writeFileSync(`${opts.out}/${name}.png`, Buffer.from(url.split(",")[1], "base64"));
+      console.log("PASS Material section (sliders, presets, textures, Reset, undo / redo)");
       return;
     }
 

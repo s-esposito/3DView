@@ -372,8 +372,10 @@ export interface ItemState {
   environment?: { source: string; name?: string; rotation: number };
   /** A primitive's shape (API 7); undefined for anything else. */
   primitive?: { shape: PrimitiveShape };
-  /** A lit or relit splat item's material parameters (`wrap`, optional `relight`), or a primitive's
-   *  (`color` as "#rrggbb", the others left out at their default); undefined for anything else. */
+  /** A lit or relit splat item's material parameters (`wrap`; `relight`, and from API 9 `roughness` and
+   *  `metalness`, where set), a primitive's
+   *  (`color` as "#rrggbb", the others left out at their default), or what setMaterial changed of a
+   *  mesh's (API 9); undefined for anything else. */
   material?: MaterialParams;
   /** How it is drawn (setAppearance), the fields that apply to it; undefined when none does. */
   appearance?: AppearanceParams;
@@ -400,7 +402,7 @@ export interface ViewerSnapshot {
 
 /** The embedding API's version, in `ready`: raised whenever a message, event or field is added
  *  (additions only; an embedder feature-detects with it). */
-export const API_VERSION = 8;
+export const API_VERSION = 9;
 
 /** Remove an item from the scene, or one still loading (it never appears); answered by `removed`. */
 export interface RemoveItemMsg {
@@ -483,21 +485,29 @@ export type AddEnvironmentMsg = { type: "addEnvironment"; id: string; label?: st
 /** Change an environment item: the fields given merge in. */
 export type SetEnvironmentMsg = { type: "setEnvironment"; id: string } & EnvironmentParams;
 
-/** An item's material: `wrap` and `relight` for a material splat or a plain 3DGS item, the rest for
- *  a primitive (API 7). Each field applies to the items it names, and is ignored on the others. */
+/** An item's material: `wrap` and `relight` for a material splat or a plain 3DGS item, `color` for a
+ *  primitive (API 7), a loaded mesh or a GNM head (API 9), `roughness` and `metalness` for all of them.
+ *  Each field applies to the items it names, and is ignored on the others. */
 export interface MaterialParams {
   /** How far diffuse light wraps past the shadow line, softening it as in a translucent
    *  material (0: none; about 0.4 for marble, wax or skin). */
   wrap?: number;
   /** Opt-in relighting for a plain 3DGS item using each Gaussian's thinnest axis as its normal
-   *  (roughness 1, file colour as albedo). Ignored on native material PLYs (always lit). */
+   *  (file colour as albedo). Ignored on native material PLYs (always lit). */
   relight?: boolean;
-  /** A primitive's colour, any CSS colour (default "#cccccc"). */
-  color?: string;
-  /** A primitive's roughness, 0 (mirror) to 1 (matte); default 0.5. */
-  roughness?: number;
-  /** A primitive's metalness, 0 to 1; default 0. */
-  metalness?: number;
+  /** Any CSS colour: a primitive's (default "#cccccc"); a mesh's, tinting its colour texture, for all
+   *  its materials alike (default null: the file's own). */
+  color?: string | null;
+  /** 0 (mirror) to 1 (matte): a primitive's (default 0.5); a mesh's, scaling its roughness texture
+   *  (default null: the file's own); a relit 3DGS item's (null: 1), or what a material splat's own is
+   *  multiplied by (null: 1). */
+  roughness?: number | null;
+  /** 0 to 1: a primitive's (default 0); a mesh's, scaling its metalness texture (default null: the
+   *  file's own); a relit 3DGS item's (null: 0), or what a material splat's own is multiplied by (null: 1). */
+  metalness?: number | null;
+  /** Draw a mesh with its textures (default true). False takes all of them off, the relief and the
+   *  glow too: the bare shape in its colour, roughness and metalness (API 9). */
+  textures?: boolean;
   /** Draw a primitive as a shadow catcher: nothing but the shadows cast onto it, while it still hides
    *  what is behind it, as a floor would. Its colour, roughness and metalness wait meanwhile. */
   shadowOnly?: boolean;
@@ -518,7 +528,7 @@ export type AddPrimitiveMsg = {
   id: string;
   label?: string;
   shape: PrimitiveShape;
-} & Omit<MaterialParams, "wrap" | "relight"> & AddOptions;
+} & Omit<MaterialParams, "wrap" | "relight" | "textures"> & AddOptions;
 
 /** How one item is drawn. Each field applies to the items that have such content, and is ignored
  *  on the others. */
@@ -557,7 +567,7 @@ export type AddLightMsg = {
 /** Change a light's parameters: the fields given merge in. An unknown id is ignored. */
 export type SetLightMsg = { type: "setLight"; id: string } & LightParams;
 
-/** Change a lit splat item's material parameters (`wrap`). Non-asset / unknown ids are ignored. */
+/** Change an item's material: a splat's, a mesh's, a primitive's. Non-asset / unknown ids are ignored. */
 export type SetMaterialMsg = { type: "setMaterial"; id: string } & MaterialParams;
 
 /** GNM's named expressions (API 8): the classes of its semantic expression sampler, in its order. */

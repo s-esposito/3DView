@@ -13,6 +13,7 @@ test("material fields merge in, clamped; the rest of MaterialParams is ignored",
   const m = mergePrimitiveMaterial(DEFAULT_PRIMITIVE_MATERIAL, { color: "red", roughness: 2, metalness: -1, wrap: 0.4 });
   assert.deepEqual(m, { ...DEFAULT_PRIMITIVE_MATERIAL, color: 0xff0000, roughness: 1, metalness: 0 });
   assert.equal(mergePrimitiveMaterial(m, { shadowOnly: true, shadowStrength: 0.8 }).color, 0xff0000);
+  assert.deepEqual(mergePrimitiveMaterial(m, { color: null, roughness: null, metalness: null }), DEFAULT_PRIMITIVE_MATERIAL);
 });
 
 test("the API's fields leave out the defaults, but the colour", () => {

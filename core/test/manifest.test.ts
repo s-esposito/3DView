@@ -63,7 +63,7 @@ test("buildSceneManifest emits valid scene.json that round-trips through parseMa
         frame: 0,
         playing: false,
         physics: null,
-        material: { wrap: 0, relight: true },
+        material: { wrap: 0, relight: true, roughness: 0.4, metalness: 1 },
       },
       {
         id: "key",
@@ -141,7 +141,7 @@ test("buildSceneManifest emits valid scene.json that round-trips through parseMa
   assert.ok(parsed.some((m) => m.type === "addAsset" && m.id === "splat-relit" && m.asset.uri === "https://cdn.example.com/plain.ply"));
   assert.ok(parsed.some((m) => m.type === "setTransform" && m.id === "splat-relit" && m.matrix[3] === 2));
   assert.ok(parsed.some((m) => m.type === "setMaterial" && m.id === "bust" && m.wrap === 0.3));
-  assert.ok(parsed.some((m) => m.type === "setMaterial" && m.id === "splat-relit" && m.relight === true));
+  assert.ok(parsed.some((m) => m.type === "setMaterial" && m.id === "splat-relit" && m.relight === true && m.roughness === 0.4 && m.metalness === 1));
   assert.ok(parsed.some((m) => m.type === "addLight" && m.id === "key" && m.position?.[1] === -2));
   assert.ok(parsed.some((m) => m.type === "addLight" && m.id === "sun" && m.kind === "directional" && m.castShadow === true));
   assert.ok(parsed.some((m) => m.type === "setTransform" && m.id === "sun" && m.matrix[6] === -1));
@@ -295,6 +295,16 @@ test("a primitive is saved as addPrimitive, its material, and always its placeme
     { type: "setItemVisible", id: "box", visible: false },
   ]);
   assert.deepEqual(parseManifest(manifest, "https://x.org/scene.json"), manifest.sources);
+});
+
+test("a mesh's changed material is saved as setMaterial, rounded; an unchanged one is not", () => {
+  const item = (id: string, material?: object): ViewerSnapshot["items"][number] => ({
+    id, label: id, type: "mesh", visible: true, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], bounds: null,
+    frameCount: 0, frame: 0, playing: false, physics: { mode: "off", modes: ["off", "static", "dynamic"] }, material,
+  });
+  const manifest = buildSceneManifest(baseSnapshot({ items: [item("mug", { color: "#d4a73a", metalness: 0.333333, textures: false }), item("cup")] }));
+  assert.deepEqual(manifest.sources.filter((m) => m.type === "setMaterial"),
+    [{ type: "setMaterial", id: "mug", color: "#d4a73a", metalness: 0.33333, textures: false }]);
 });
 
 test("a GNM head's shape and pose are saved as setHead, rounded", () => {

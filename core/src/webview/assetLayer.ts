@@ -18,7 +18,7 @@ import { MTLLoader } from "three/examples/jsm/loaders/MTLLoader.js";
 import { PLYLoader } from "three/examples/jsm/loaders/PLYLoader.js";
 import { LineSegments2 } from "three/examples/jsm/lines/webgpu/LineSegments2.js";
 import { sideFileUrl } from "./sideFiles";
-import type { Bounds } from "../shared/messages";
+import type { Bounds, MaterialParams } from "../shared/messages";
 import { extOf } from "../shared/messages";
 import {
   buildBox,
@@ -64,6 +64,7 @@ import type { CollisionGeometry } from "./physics/rigidObject";
 import { PointCloud } from "./builders";
 import { DEFAULT_ASSET_OPTIONS } from "./sceneLayer";
 import type { Primitive } from "./primitives";
+import { FILE_SURFACE, applySurface, mergeSurface, readFileMaterial, shownSurface, type FileMaterial, type ShownSurface, type Surface } from "./surface";
 import type { AssetOptions, FrameSource } from "./sceneLayer";
 
 /** A single loaded asset — mesh, point cloud, 3DGS splat or point tracks — as a scene layer. */
@@ -114,6 +115,8 @@ export class AssetLayer implements FrameSource {
   private _wrap = 0;
   /** Opt-in relighting for plain 3DGS assets (thinnest-axis normal); applied to SplatObject on attach. */
   private _relight = false;
+  /** A mesh's or splat's material, where it is not the file's own (setMaterial); applied on attach. */
+  private _surface = FILE_SURFACE;
 
   constructor(
     readonly id: string,
@@ -196,6 +199,45 @@ export class AssetLayer implements FrameSource {
     this._relight = on;
     if (this.current instanceof SplatObject && !this.current.lit) {
       this.current.relight = on;
+    }
+  }
+
+  /** A loaded asset's material as setMaterial changes it (surface.ts), of a splat its roughness and
+   *  metalness alone; undefined for what has none: points, tracks, a primitive (its own settings), one
+   *  still loading. */
+  get surface(): Surface | undefined {
+    const { roughness, metalness } = this._surface;
+    if (this.isSplat) return { ...FILE_SURFACE, roughness, metalness };
+    return this.shadingPairs.length > 0 ? this._surface : undefined;
+  }
+
+  /** `surface` as it is drawn, for the panel's controls. */
+  get shownSurface(): ShownSurface | undefined {
+    const { surface } = this;
+    if (!surface) return undefined;
+    if (this.isSplat) {
+      return { color: null, roughness: surface.roughness ?? 1, metalness: surface.metalness ?? (this.isLit ? 1 : 0), textures: null };
+    }
+    return shownSurface(this.shadingPairs.flatMap((p) => p.lit), this.shadingPairs.flatMap((p) => p.file), surface);
+  }
+
+  setSurface(params: MaterialParams): void {
+    this._surface = mergeSurface(this._surface, params);
+    this.drawSurface(this._surface);
+  }
+
+  private drawSurface(surface: Surface): void {
+    if (this.isSplat) {
+      // Its ellipsoids and points are drawn matte.
+      if (this.current instanceof SplatObject) {
+        this.current.roughness = surface.roughness;
+        this.current.metalness = surface.metalness;
+      }
+      return;
+    }
+    for (const { lit, unlit, file } of this.shadingPairs) {
+      const twins = [unlit].flat();
+      [lit].flat().forEach((material, i) => applySurface(material, twins[i], file[i], surface));
     }
   }
 
@@ -295,14 +337,12 @@ export class AssetLayer implements FrameSource {
 
   /** Texture a head: its atlas (gnm/atlas.ts) on its lit and unlit materials, or none (grey again). */
   setAtlas(atlas: THREE.Texture | undefined): void {
-    for (const { lit, unlit } of this.shadingPairs) {
-      for (const material of [lit, unlit].flat() as THREE.MeshStandardMaterial[]) {
-        if (material.map && material.map !== atlas) material.map.dispose();
-        material.map = atlas ?? null;
-        material.color.set(atlas ? 0xffffff : 0xcccccc);
-        material.needsUpdate = true;
-      }
+    for (const file of this.shadingPairs.flatMap((pair) => pair.file)) {
+      if (file.maps.map !== atlas) file.maps.map?.dispose();
+      file.maps.map = atlas;
+      file.color.set(atlas ? 0xffffff : 0xcccccc);
     }
+    this.drawSurface(this._surface);
   }
 
   /** A glTF's clips, by name, and the one playing; undefined without any. */
@@ -560,6 +600,7 @@ export class AssetLayer implements FrameSource {
     this.current = object;
     this.shadingPairs = this.shape ? [] : collectShadingPairs(object);
     (this.holder ?? this.object).add(object);
+    this.drawSurface(this._surface);
     this.setWireframe(this.wireframe);
     this.setShaded(this.shaded);
     if (object instanceof SplatObject) {
@@ -576,7 +617,9 @@ export class AssetLayer implements FrameSource {
   private disposeCurrent(): void {
     // Each unlit twin reuses its lit material's textures, so dispose the unlit
     // material objects here (not their shared maps) and re-activate the lit
-    // material so disposeObject frees the textures + geometry exactly once.
+    // material so disposeObject frees the textures + geometry exactly once: all of
+    // them, so those a surface without textures took off go back on first.
+    this.drawSurface(FILE_SURFACE);
     for (const pair of this.shadingPairs) {
       eachMaterial(pair.unlit, (m) => m.dispose());
       pair.mesh.material = pair.lit;
@@ -596,6 +639,8 @@ interface ShadingPair {
   // material does not).
   lit: THREE.Material | THREE.Material[];
   unlit: THREE.Material | THREE.Material[];
+  /** What each lit material was loaded with (surface.ts). */
+  file: FileMaterial[];
 }
 
 /** Walk an object's meshes, pairing each loaded material with an unlit albedo twin. */
@@ -610,7 +655,7 @@ function collectShadingPairs(object: THREE.Object3D): ShadingPair[] {
     }
     const lit = mesh.material;
     const unlit = Array.isArray(lit) ? lit.map(toUnlit) : toUnlit(lit);
-    pairs.push({ mesh, lit, unlit });
+    pairs.push({ mesh, lit, unlit, file: [lit].flat().map(readFileMaterial) });
   });
   return pairs;
 }

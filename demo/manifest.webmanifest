@@ -1,7 +1,7 @@
 {
-  "name": "3DView — COLMAP, mesh & 3DGS viewer",
+  "name": "3DView — 3D viewer for Gaussian splats, COLMAP and meshes",
   "short_name": "3DView",
-  "description": "View COLMAP reconstructions, meshes, point clouds, 3D Gaussian splats and point tracks — entirely on your device.",
+  "description": "View Gaussian splats, COLMAP reconstructions, meshes and point clouds, entirely on your device.",
   "id": "./",
   "start_url": "./",
   "scope": "./",

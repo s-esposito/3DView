@@ -11,7 +11,6 @@ import { GpuArrays, SplatCollection, SplatRenderer } from "@sparkjsdev/radix";
 import type { AnySplatObject, SplatView } from "@sparkjsdev/radix";
 import { SplatObject } from "./splats";
 import type { SceneLighting } from "./lighting";
-import { glowLength } from "./shadows";
 
 /** A splat object as Radix holds it: uploaded once, re-uploaded when it changes. */
 interface Uploaded {
@@ -217,12 +216,11 @@ export class SplatDrawer {
         }
       },
     };
-    const glow = () => glowLength(object);
     if (object.lit) {
       return SplatCollection.object({
         count: arrays.count,
         generator: this.lighting.generator,
-        data: { splats: arrays, wrap: () => object.wrap, glow },
+        data: { splats: arrays, object },
         ...placement,
       });
     }
@@ -230,7 +228,7 @@ export class SplatDrawer {
       return SplatCollection.object({
         count: arrays.count,
         generator: this.lighting.packedGenerator,
-        data: { splats: arrays, wrap: () => object.wrap, glow },
+        data: { splats: arrays, object },
         ...placement,
       });
     }

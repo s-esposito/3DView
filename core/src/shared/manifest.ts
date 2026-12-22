@@ -289,11 +289,13 @@ export function buildSceneManifest(
     if (!item.visible) {
       out.push({ type: "setItemVisible", id: item.id, visible: false });
     }
-    const { wrap = 0, relight } = item.material ?? {};
-    if (wrap > 0 || relight) {
+    // A primitive's went with it, above.
+    const { wrap = 0, relight, ...surface } = item.primitive ? {} : (item.material ?? {});
+    if (wrap > 0 || relight || Object.keys(surface).length > 0) {
       out.push({
         type: "setMaterial",
         id: item.id,
+        ...roundAll(surface),
         ...(relight ? { relight: true } : {}),
         ...(wrap > 0 ? { wrap: round(wrap) } : {}),
       });

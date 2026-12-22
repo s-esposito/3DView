@@ -24,6 +24,12 @@ test("a GNM model is told apart from other .npz content", async () => {
   assert.ok(!isGnmModel(new Map([["tracks", { dtype: "f4", shape: [1, 1, 3], data: new Float32Array(3) }]])));
 });
 
+test("a GNM Body is refused by name", async () => {
+  const body = await fixture("gnm_tiny.npz");
+  body.set("variant", { dtype: "U4", shape: [], data: ["body"] });
+  assert.throws(() => new GnmModel(body), /GNM Body is not supported yet/);
+});
+
 test("GNM Head matches GNM's NumPy implementation", async () => {
   const model = new GnmModel(await fixture("gnm_tiny.npz"));
   const ref = await fixture("gnm_tiny_ref.npz");

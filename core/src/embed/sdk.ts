@@ -151,7 +151,7 @@ export class EmbeddedViewer {
     const { source } = params;
     return source && !isEnvironmentPreset(source) ? { ...params, source: new URL(source, this.base).href } : params;
   }
-  /** Change a lit splat item's material parameters (translucency wrap). */
+  /** Change an item's material: a splat's (translucency, relighting), a mesh's or a primitive's. */
   setMaterial(id: string, params: MaterialParams): void {
     this.send({ type: "setMaterial", id, ...params });
   }
