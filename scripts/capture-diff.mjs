@@ -1341,6 +1341,8 @@ const api3 = async (base, gpu, at) => {
     const view = async () => (await film.getState()).timeline.view;
     const back = () => doc.querySelector(".viewer-tl-back");
     expect("the camera has the view", [await view(), back()], ["camera", null]);
+    film.resetView();
+    expect("a page's own view leaves it so", [await view(), back()], ["camera", null]);
     film.timeline(undefined, undefined, "free");
     expect("free", [await view(), !!back()], ["free", true]);
     back().click();

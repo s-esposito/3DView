@@ -7,7 +7,7 @@ import type { SceneTimeline, TimelineEase, TimelineTrack } from "../src/shared/m
 import { DEFAULT_LIGHT, LightLayer } from "../src/webview/lightLayer";
 import { bulbValues, DEFAULT_LIGHT_STRING, lightStringFields, mergeLightString } from "../src/webview/lightString";
 import type { SceneLayer } from "../src/webview/sceneLayer";
-import { addKey, animate, blockOf, changeKey, changeTrack, deleteKey, keyValue, moveKey, setBlock, setDuration, setKey, sorted, stateAt, trackOf, valueAt } from "../src/webview/timeline/edit";
+import { addKey, animate, blockKeys, blockOf, changeKey, changeTrack, deleteKey, keyValue, moveKey, setDuration, setKey, sorted, stateAt, trackOf, valueAt, type Block } from "../src/webview/timeline/edit";
 import { compileTimeline, TimelinePlayer } from "../src/webview/timeline/player";
 import { parseValue } from "../src/webview/timeline/properties";
 import { eased, keyed, patterned, type Key, type Pattern } from "../src/webview/timeline/sources";
@@ -336,16 +336,14 @@ test("a setting's place in the timeline: its value and whether a key is there; w
 });
 
 test("an animation as a block: over and over, backwards; other keys are none", () => {
-  const empty: SceneTimeline = { duration: 20, tracks: [] };
   const twice = { start: 1, length: 3.3333, times: 3, from: 0, to: 1 };
-  const { timeline, track } = setBlock(empty, "a", twice);
-  assert.equal(track, 0);
+  const track = (block: Block) => ({ property: "progress" as const, items: ["a"], keys: blockKeys(block) });
+  const timeline: SceneTimeline = { duration: 20, tracks: [track(twice)] };
   assert.equal(timeline.tracks[0].keys!.length, 6);
   const read = blockOf(timeline.tracks[0])!;
   near(read.length, 3.3333, "its length");
   assert.deepEqual({ ...read, length: 0 }, { ...twice, length: 0 });
-  assert.deepEqual(blockOf(setBlock(timeline, "a", { ...twice, from: 1, to: 0 }).timeline.tracks[0])!.to, 0);
-  assert.equal(setBlock(timeline, "a", twice).timeline.tracks.length, 1, "on the track it has");
+  assert.equal(blockOf(track({ ...twice, from: 1, to: 0 }))!.to, 0);
   compileTimeline(timeline);
 
   // The gallery's snowfall: twice through 20 s.

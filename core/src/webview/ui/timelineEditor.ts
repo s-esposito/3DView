@@ -4,14 +4,14 @@
 import { TIMELINE_EASES, TIMELINE_PATTERNS, type SceneTimeline, type TimelineEase, type TimelinePattern, type TimelineProperty, type TimelineTrack } from "../../shared/messages";
 import { hexColor } from "../config";
 import {
-  addKey, animate, blockOf, changeKey, changeTrack, deleteKey, keyAt, keyValue, moveKey, removeTrack, setBlock, setDuration, sorted, TICK, trackOf, valueAt,
+  addKey, animate, blockKeys, blockOf, changeKey, changeTrack, deleteKey, keyAt, keyValue, moveKey, removeTrack, setDuration, sorted, TICK, trackOf, valueAt,
   type Block, type KeyRef, type KeyValue,
 } from "../timeline/edit";
 import { compileTrack, DEFAULT_PATTERN } from "../timeline/player";
 import { entryOf } from "../timeline/properties";
 import { patterned, valueOfKeys } from "../timeline/sources";
 import type { SceneItem, Viewer, ViewerState } from "../viewer";
-import { button, checkbox, choiceRow, colorRow, hint, ICON_KEY, ICON_PAUSE, ICON_PLAY, iconButton, menuButton, numberRow, vectorRow } from "./components";
+import { button, checkbox, choiceRow, colorRow, hexToNum, hint, ICON_KEY, ICON_PAUSE, ICON_PLAY, iconButton, menuButton, numberRow, vectorRow } from "./components";
 
 /** What a new timeline is, in seconds. */
 const NEW_DURATION = 10;
@@ -241,8 +241,10 @@ export class TimelineEditor {
     if (more.key) this.drawRows();
   }
 
+  /** The selected key; none of a block's, which are not shown. */
   private get ref(): KeyRef | null {
-    return this.selected?.key === undefined ? null : (this.selected as KeyRef);
+    const { selected } = this;
+    return selected?.key === undefined || blockOf(this.timeline.tracks[selected.track]) ? null : (selected as KeyRef);
   }
 
   /** Select a key or a track, in place: what is being dragged stays on the page. */
@@ -546,14 +548,10 @@ export class TimelineEditor {
           to.length = (start + total - to.start) / times;
         } else to.start = Math.max(0, Math.min(duration - Math.min(total, duration), this.snap(start + by, m)));
         lay(to);
-        return this.withBlock(before, track, to);
+        return changeTrack(before, track, { keys: blockKeys(to) });
       });
     });
     return el;
-  }
-
-  private withBlock(timeline: SceneTimeline, track: number, block: Block): SceneTimeline {
-    return setBlock(timeline, timeline.tracks[track].items![0], block).timeline;
   }
 
   /** What a lane shows of its track: the line of a number, the colors, when it is there, or between which keys it
@@ -617,16 +615,16 @@ export class TimelineEditor {
   }
 
   private keySide(ref: KeyRef): HTMLElement[] {
+    const its = () => this.selected as KeyRef; // the time field may have moved it
     const { property, keys } = this.timeline.tracks[ref.track], key = keys![ref.key];
     const { type } = entryOf(property), { label, ...field } = PROPERTIES[property];
     const change = (value: KeyValue) => {
-      const at = this.ref!; // the time field may have moved it
-      this.edit(changeKey(this.timeline, at, { value }), `Change ${label.toLowerCase()}`, { key: `timeline:value:${at.track}` });
+      this.edit(changeKey(this.timeline, its(), { value }), `Change ${label.toLowerCase()}`, { key: `timeline:value:${ref.track}` });
     };
-    const ease = (to: TimelineEase) => this.edit(changeKey(this.timeline, this.ref!, { ease: to }), "Change how a key eases");
+    const ease = (to: TimelineEase) => this.edit(changeKey(this.timeline, its(), { ease: to }), "Change how a key eases");
     const out: HTMLElement[] = [this.title(ref.track)];
     out.push(numberRow("Time", key.t, (t) => {
-      const { timeline, ref: moved } = moveKey(this.timeline, this.ref!, t);
+      const { timeline, ref: moved } = moveKey(this.timeline, its(), t);
       this.selected = moved;
       this.edit(timeline, "Move a key", { key: "timeline:time" });
     }, { step: SNAP, min: 0, max: this.timeline.duration, unit: "s" }));
@@ -634,7 +632,7 @@ export class TimelineEditor {
     else if (type === "switch") out.push(checkbox("Shown", key.value as boolean, change));
     else if (type === "color") {
       const shown = keyValue(valueAt(this.timeline, ref.track, key.t)!) as string; // a name or rgb() as #rrggbb
-      out.push(colorRow("Color", parseInt(shown.slice(1), 16), (c) => change(hexColor(c))));
+      out.push(colorRow("Color", hexToNum(shown), (c) => change(hexColor(c))));
     } else out.push(div("viewer-tl-caption", `X, Y, Z${field.unit ? ` (${field.unit})` : ""}`), vectorRow(label, key.value as [number, number, number], field.step, change));
 
     if (type !== "switch" && ref.key < keys!.length - 1) {
@@ -653,11 +651,11 @@ export class TimelineEditor {
     out.push(div("viewer-tl-actions",
       button("Copy here", "Another key with this value, where the playhead is", () => {
         this.time = this.viewer.pauseForKey();
-        const { timeline, ref: copy } = addKey(this.timeline, ref.track, this.time, this.timeline.tracks[ref.track].keys![this.ref!.key].value);
+        const { timeline, ref: copy } = addKey(this.timeline, ref.track, this.time, this.timeline.tracks[ref.track].keys![its().key].value);
         this.selected = copy;
         this.edit(timeline, "Copy a key");
       }, true),
-      button("Delete", "Delete this key (Delete)", () => this.remove(this.ref!), true)));
+      button("Delete", "Delete this key (Delete)", () => this.remove(its()), true)));
     return out;
   }
 
@@ -692,7 +690,7 @@ export class TimelineEditor {
     const { duration } = this.timeline, natural = this.natural(this.timeline.tracks[track].items![0]);
     const change = (to: Partial<Block>, key?: string) => {
       now = { ...now, ...to };
-      this.edit(this.withBlock(this.timeline, track, now), "Change an animation", { key });
+      this.edit(changeTrack(this.timeline, track, { keys: blockKeys(now) }), "Change an animation", { key });
     };
     return [
       numberRow("Starts at", block.start, (start) => change({ start }, "timeline:block:start"), { step: SNAP, min: 0, max: duration, unit: "s" }),
@@ -789,9 +787,9 @@ export class TimelineEditor {
           let timeline: SceneTimeline;
           if (property === "progress" && !animated) { // once, from here on, at its own speed
             const block = { start: this.time, length: Math.max(SNAP, this.natural(id!)), times: 1, from: 0, to: 1 };
-            const added = setBlock(this.timeline, id!, block);
-            timeline = added.timeline;
-            this.selected = { track: added.track };
+            const { tracks } = this.timeline;
+            timeline = { ...this.timeline, tracks: [...tracks, { property, items: [id!], keys: blockKeys(block) }] };
+            this.selected = { track: tracks.length };
           } else {
             const added = animate(this.timeline, property, id, this.time, value);
             // Round the middle of the scene as it is now: it moves when anything does.

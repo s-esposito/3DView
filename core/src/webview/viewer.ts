@@ -3723,8 +3723,9 @@ export class Viewer {
     this.onRequestAdd?.(kind);
   }
 
-  resetView(): void {
-    this.takeView();
+  /** `person`: a person did it, not the page, which leaves the view with the timeline's camera. */
+  resetView(person = true): void {
+    if (person) this.takeView();
     if (this.homeView?.once) this.homeView = null;
     this.fitCamera();
   }
@@ -3789,8 +3790,8 @@ export class Viewer {
   }
 
   /** Jump to one of Blender's 6 cardinal views (Numpad 1/3/7 and Ctrl+1/3/7). */
-  setStandardView(view: StandardView): void {
-    this.takeView();
+  setStandardView(view: StandardView, person = true): void {
+    if (person) this.takeView();
     const cam = this.activeCamera;
     const dir = standardViewDirection(view);
     const wasRolled = this.rollDeg !== 0;
@@ -3870,8 +3871,8 @@ export class Viewer {
   }
 
   /** Frame an item, preserving the viewing direction; falls back to framing the entire scene. */
-  frameItem(id: string | null): void {
-    this.takeView();
+  frameItem(id: string | null, person = true): void {
+    if (person) this.takeView();
     const layer = id ? this.byId.get(id) : undefined;
     const local = layer ? itemBounds(layer) : undefined;
     if (!local) {

@@ -725,11 +725,11 @@ function handleHostMessage(msg: HostToWebview) {
       host.postMessage({ type: "manifest", requestId: msg.requestId, manifest: viewer.manifest() });
       break;
     case "setStandardView":
-      viewer.setStandardView(msg.view);
+      viewer.setStandardView(msg.view, false);
       break;
     case "resetView":
-      if (msg.id) viewer.frameItem(msg.id);
-      else viewer.resetView();
+      if (msg.id) viewer.frameItem(msg.id, false);
+      else viewer.resetView(false);
       break;
     case "setPhysics": {
       const { type: _type, id, ...params } = msg;

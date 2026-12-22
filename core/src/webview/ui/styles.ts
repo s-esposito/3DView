@@ -127,9 +127,9 @@ body:has(.viewer-transport) .viewer-panes span{bottom:calc(var(--viewer-bars) + 
 .viewer-foot .viewer-seg-opt svg{width:13px;height:13px}
 /* Bottom centre: the scene's timeline, and under it the simulation's playback bar. What else is down there goes
    above them, by --viewer-bars. */
-.viewer-bars{position:fixed;left:50%;bottom:calc(12px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:10;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none}
-body:has(.viewer-transport){--viewer-bars:52px}
-body:has(.viewer-transport+.viewer-transport){--viewer-bars:100px}
+.viewer-bars{position:fixed;left:50%;bottom:calc(12px + var(--foot,0px) + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:10;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none}
+body:has(.viewer-transport){--viewer-bars:calc(52px + var(--foot,0px))}
+body:has(.viewer-transport+.viewer-transport){--viewer-bars:calc(100px + var(--foot,0px))}
 .viewer-transport{pointer-events:auto;display:flex;align-items:center;gap:6px;max-width:calc(100vw - 24px);box-sizing:border-box;padding:5px 6px 5px 8px;font:12px var(--vscode-font-family,sans-serif);color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 80%,transparent);backdrop-filter:var(--viewer-blur);-webkit-backdrop-filter:var(--viewer-blur);border:1px solid color-mix(in srgb,var(--vscode-widget-border,#ffffff) 55%,transparent);border-radius:99em;box-shadow:var(--glass-shadow);user-select:none;touch-action:manipulation}
 .viewer-transport .viewer-iconbtn{width:28px;height:28px;justify-content:center}
 .viewer-transport .viewer-iconbtn svg{width:15px;height:15px}
@@ -152,12 +152,15 @@ body:has(.viewer-transport+.viewer-transport){--viewer-bars:100px}
    Rows of a name and a lane, 8px in from its ends, in one box that scrolls; the playhead, over all lanes, at --at. */
 body{--tl-h:min(300px,45vh)}
 .viewer-bars:has(.viewer-editor){left:calc(12px + env(safe-area-inset-left,0px));right:calc(12px + env(safe-area-inset-right,0px));transform:none}
-body:has(.viewer-editor){--viewer-bars:calc(var(--tl-h) + 8px)}
-body:has(.viewer-editor+.viewer-transport){--viewer-bars:calc(var(--tl-h) + 60px)}
+/* The footer goes under what takes the whole width. */
+body:has(.viewer-editor):has(.viewer-foot){--foot:32px}
+body:has(.viewer-editor) .viewer-foot{position:fixed;right:calc(12px + env(safe-area-inset-right,0px));bottom:calc(12px + env(safe-area-inset-bottom,0px))}
+body:has(.viewer-editor){--viewer-bars:calc(var(--tl-h) + 8px + var(--foot,0px))}
+body:has(.viewer-editor+.viewer-transport){--viewer-bars:calc(var(--tl-h) + 60px + var(--foot,0px))}
 body:has(.viewer-editor) :is(.viewer-ui,.viewer-popup){bottom:calc(var(--viewer-bars) + 12px + env(safe-area-inset-bottom,0px))}
 body:has(.viewer-editor) .viewer-panes span{bottom:calc(var(--viewer-bars) + 6px + env(safe-area-inset-bottom,0px))}
 .viewer-editor{--names:196px;--line:color-mix(in srgb,var(--vscode-foreground,#ddd) 10%,transparent);--dim:var(--vscode-descriptionForeground,#999);--accent:var(--vscode-focusBorder,#0e639c);pointer-events:auto;align-self:stretch;height:var(--tl-h);box-sizing:border-box;display:flex;flex-direction:column;font:12px var(--vscode-font-family,sans-serif);color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 92%,transparent);backdrop-filter:var(--viewer-blur);-webkit-backdrop-filter:var(--viewer-blur);border:1px solid color-mix(in srgb,var(--vscode-widget-border,#ffffff) 55%,transparent);border-radius:12px;box-shadow:var(--glass-shadow);user-select:none;-webkit-user-select:none;touch-action:manipulation}
-.viewer-tl-top{flex:none;display:flex;align-items:center;gap:4px;padding:6px 8px;border-bottom:1px solid var(--line)}
+.viewer-tl-top{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:6px 8px;border-bottom:1px solid var(--line)}
 .viewer-tl-top .viewer-iconbtn{min-width:28px;height:28px}
 .viewer-tl-clock{min-width:9.5em;padding:0 4px;font-variant-numeric:tabular-nums}
 .viewer-tl-clock span,.viewer-tl-label small,.viewer-tl-caption{color:var(--dim)}
@@ -211,8 +214,8 @@ body:has(.viewer-editor) .viewer-panes span{bottom:calc(var(--viewer-bars) + 6px
 .viewer-tl-items{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
 .viewer-tl-item{display:inline-flex;align-items:center;gap:2px;max-width:100%;padding:2px 4px 2px 8px;border-radius:99em;background:color-mix(in srgb,var(--vscode-foreground,#ddd) 10%,transparent)}
 .viewer-tl-item .viewer-iconbtn{min-width:16px;min-height:16px;padding:2px;font-size:9px}
-.viewer-btn.viewer-tl-back{width:auto;flex:none;margin:0;display:inline-flex;align-items:center;gap:5px;padding:4px 12px;white-space:nowrap}
-.viewer-tl-top>.viewer-btn{width:auto;flex:none;margin:0;padding:4px 12px;white-space:nowrap}
+.viewer-btn.viewer-tl-back{display:inline-flex;align-items:center;gap:5px}
+:is(.viewer-tl-top,.viewer-transport)>.viewer-btn{width:auto;flex:none;margin:0;padding:4px 12px;white-space:nowrap}
 .viewer-tl-key.selected{z-index:1}
 .viewer-tl-key.selected::before{background:var(--accent);box-shadow:0 0 0 1.5px var(--vscode-editorWidget-background,#1e1e1e),0 0 0 3px var(--accent)}
 .viewer-tl-key:focus-visible::before{outline:2px solid var(--vscode-foreground,#ddd);outline-offset:3px}
@@ -408,7 +411,9 @@ body:has(.viewer-transport,.viewer-editor) #status{translate:0 calc(-1*var(--vie
    web app, viewport-fit=cover); env() is 0 everywhere else, so desktop is unchanged. */
 .viewer-ui{top:calc(12px + env(safe-area-inset-top,0px));right:calc(12px + env(safe-area-inset-right,0px));bottom:calc(12px + env(safe-area-inset-bottom,0px))}
 /* While the playback bar is up, the column ends above it (on a narrow window they would meet). */
-@media (max-width:1240px){body:has(.viewer-transport) :is(.viewer-ui,.viewer-popup){bottom:calc(var(--viewer-bars) + 12px + env(safe-area-inset-bottom,0px))}} /* wider, the bars are beside the column */
+@media (max-width:1240px){body:has(.viewer-transport):has(.viewer-foot){--foot:32px}
+body:has(.viewer-transport) .viewer-foot{position:fixed;right:calc(12px + env(safe-area-inset-right,0px));bottom:calc(12px + env(safe-area-inset-bottom,0px))}
+body:has(.viewer-transport) :is(.viewer-ui,.viewer-popup){bottom:calc(var(--viewer-bars) + 12px + env(safe-area-inset-bottom,0px))}} /* wider, the bars are beside the column */
 .viewer-popup{left:calc(12px + env(safe-area-inset-left,0px));bottom:calc(12px + env(safe-area-inset-bottom,0px))}
 .viewer-status-cancel{pointer-events:auto;flex:none;padding:5px 12px;cursor:pointer;color:inherit;background:color-mix(in srgb,currentColor 14%,transparent);border:1px solid color-mix(in srgb,currentColor 20%,transparent);border-radius:99em;font:inherit}
 /* Touch browsers keep :hover on the last element tapped, which would leave a header
@@ -419,8 +424,8 @@ body:has(.viewer-transport,.viewer-editor) #status{translate:0 calc(-1*var(--vie
    in the text fields so iOS doesn't zoom the page when one is focused. */
 @media (pointer:coarse){
 .viewer-rail-btn{width:38px;height:38px}
-body:has(.viewer-transport){--viewer-bars:60px}
-body:has(.viewer-transport+.viewer-transport){--viewer-bars:116px}
+body:has(.viewer-transport){--viewer-bars:calc(60px + var(--foot,0px))}
+body:has(.viewer-transport+.viewer-transport){--viewer-bars:calc(116px + var(--foot,0px))}
 .viewer-timeline input[type=range]{--thumb:18px;height:36px}
 .viewer-timeline input[type=range]::-webkit-slider-thumb{margin-top:-7px}
 .viewer-transport .viewer-iconbtn{width:36px;height:36px}

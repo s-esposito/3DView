@@ -136,8 +136,8 @@ export function animate(
   return setKey(timeline, property, id, t, (stateAt(timeline, property, id, t)?.value ?? value));
 }
 
-/** Another pattern (undefined: none) or other items for a track; one left with nothing to say, or of no item, goes. */
-export function changeTrack(timeline: SceneTimeline, track: number, change: Partial<Pick<TimelineTrack, "pattern" | "items" | "center">>): SceneTimeline {
+/** Other keys, items, or another pattern (undefined: none) for a track; one left with nothing to say, or of no item, goes. */
+export function changeTrack(timeline: SceneTimeline, track: number, change: Partial<Pick<TimelineTrack, "keys" | "pattern" | "items" | "center">>): SceneTimeline {
   const { pattern, ...on } = { ...timeline.tracks[track], ...change };
   if ((!on.keys?.length && !pattern) || on.items?.length === 0) return removeTrack(timeline, track);
   return withTrack(timeline, track, { ...on, ...(pattern && { pattern }) });
@@ -166,14 +166,11 @@ export function blockOf({ property, keys = [], pattern }: TimelineTrack): Block 
   return even && length >= TICK && from !== to ? { start, length, times, from, to } : null;
 }
 
-/** The keys of a block for the item `id`, on its `progress` track or a new one. */
-export function setBlock(timeline: SceneTimeline, id: string, { start, length, times, from, to }: Block): { timeline: SceneTimeline; track: number } {
-  const keys = Array.from({ length: times }, (_, i): TimelineKey[] => [
+/** What a block is as a track's keys. */
+export function blockKeys({ start, length, times, from, to }: Block): TimelineKey[] {
+  return Array.from({ length: times }, (_, i): TimelineKey[] => [
     { t: round(start + i * length), value: from, ease: "linear" }, { t: round(start + (i + 1) * length), value: to },
   ]).flat();
-  const track = trackOf(timeline, "progress", id);
-  if (track >= 0) return { timeline: withTrack(timeline, track, { ...timeline.tracks[track], keys }), track };
-  return { timeline: { ...timeline, tracks: [...timeline.tracks, { property: "progress", items: [id], keys }] }, track: timeline.tracks.length };
 }
 
 /** Another length. The keys keep their times, those past the end too (a longer one has them again), or

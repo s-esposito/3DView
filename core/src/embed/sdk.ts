@@ -5,7 +5,7 @@
 import type {
   AddOptions, AddPrimitiveMsg, AppearanceParams, BodyParams, CaptureMsg, EnvironmentParams, HeadParams,
   HostToWebview, LightParams, LightStringParams, MaterialParams, PhysicsMode, PhysicsMsg, PhysicsParams,
-  SceneTimeline, TimelineVideoOptions,
+  SceneTimeline, TimelineVideoOptions, TimelineView,
   PrimitiveShape, SceneManifest, SetViewMsg, StandardView, VideoOptions, ViewerConfig, ViewerSnapshot, WebviewToHost,
 } from "../shared/messages";
 import { isEnvironmentPreset } from "../shared/messages";
@@ -198,7 +198,7 @@ export class EmbeddedViewer {
   }
   /** Play or pause the scene's timeline, or go to a time in it, in seconds (API 12, experimental); `view`: see with
    *  the camera it moves, or freely (API 13). */
-  timeline(action?: "play" | "pause", time?: number, view?: "camera" | "free"): void {
+  timeline(action?: "play" | "pause", time?: number, view?: TimelineView): void {
     this.send({ type: "timeline", action, time, view });
   }
   setPhysicsMode(id: string, mode: PhysicsMode): void {
