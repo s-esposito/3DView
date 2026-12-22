@@ -102,6 +102,8 @@ export const MANIFEST_MESSAGE_TYPES = new Set([
   "selectItem",
   "setFrame",
   "setPlaying",
+  "setTimeline",
+  "timeline",
   "setPhysicsMode",
   "physics",
   "setPhysics",

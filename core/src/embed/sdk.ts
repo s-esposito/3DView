@@ -3,7 +3,7 @@
 // over the same messages and events the IDE hosts use (messages.ts), nothing of its own. Each
 // method is named after the message it sends. A plain script that defines the global `ThreeDView`.
 import type {
-  AddOptions, AddPrimitiveMsg, AppearanceParams, BodyParams, HeadParams, CaptureMsg, EnvironmentParams, HostToWebview, LightParams, MaterialParams, PhysicsMode, PhysicsMsg, PhysicsParams,
+  AddOptions, AddPrimitiveMsg, AppearanceParams, BodyParams, HeadParams, CaptureMsg, EnvironmentParams, HostToWebview, LightParams, MaterialParams, PhysicsMode, PhysicsMsg, SceneTimeline, PhysicsParams,
   PrimitiveShape, SceneManifest, SetViewMsg, StandardView, VideoOptions, ViewerConfig, ViewerSnapshot, WebviewToHost,
 } from "../shared/messages";
 import { isEnvironmentPreset } from "../shared/messages";
@@ -181,6 +181,14 @@ export class EmbeddedViewer {
   }
   setPlaying(id: string, playing: boolean): void {
     this.send({ type: "setPlaying", id, playing });
+  }
+  /** Give the scene a timeline, or (null) none (API 12, experimental). */
+  setTimeline(timeline: SceneTimeline | null): void {
+    this.send({ type: "setTimeline", timeline });
+  }
+  /** Play or pause the scene's timeline, or go to a time in it, in seconds (API 12, experimental). */
+  timeline(action?: "play" | "pause", time?: number): void {
+    this.send({ type: "timeline", action, time });
   }
   setPhysicsMode(id: string, mode: PhysicsMode): void {
     this.send({ type: "setPhysicsMode", id, mode });

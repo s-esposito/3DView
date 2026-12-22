@@ -1,0 +1,153 @@
+// What a timeline can animate: one entry per property. A new one is an entry here and its name in
+// messages.ts TimelineProperty; the checks, the player and an editor read this list.
+import * as THREE from "three";
+import type { TimelineProperty } from "../../shared/messages";
+import { LightLayer } from "../lightLayer";
+import type { SceneLayer } from "../sceneLayer";
+
+/** What the values of a property are, as the player computes with them. */
+interface ValueTypes {
+  number: number;
+  vector: THREE.Vector3;
+  rotation: THREE.Quaternion;
+  color: THREE.Color;
+  switch: boolean;
+}
+export type ValueType = keyof ValueTypes;
+
+/** What is drawn, for the properties of no item: the camera of the draw and what it looks at (both in the
+ *  world), the way from the scene's frame to the world, and the scene's ambient light. */
+export interface Stage {
+  camera: THREE.Camera;
+  target: THREE.Vector3;
+  root: THREE.Object3D;
+  /** The middle of the scene, in its own frame. */
+  center: THREE.Vector3;
+  ambient: number;
+}
+
+interface Entry<T extends ValueType, On> {
+  type: T;
+  /** Whether it is a property of this item. */
+  has?: (item: SceneLayer) => boolean;
+  read(on: On, stage: Stage): ValueTypes[T];
+  /** Show `value`; `restore` in the player puts back what it changes. */
+  apply(on: On, value: ValueTypes[T], stage: Stage, center?: THREE.Vector3): void;
+}
+const item = <T extends ValueType, L extends SceneLayer = SceneLayer>(e: Entry<T, L>) => ({ ...e, of: "item" as const });
+const scene = <T extends ValueType>(e: Entry<T, Stage>) => ({ ...e, of: "scene" as const });
+const isLight = (l: SceneLayer) => l instanceof LightLayer;
+const placed = (l: SceneLayer) => l.kind !== "environment"; // an environment has no place, and is in use, not visible
+
+const UP = new THREE.Vector3(0, 1, 0);
+const _turn = new THREE.Quaternion();
+
+/** Turn `position` and `quaternion` by `degrees` about the vertical axis through `center`. */
+function orbit(position: THREE.Vector3, quaternion: THREE.Quaternion, center: THREE.Vector3, degrees: number): void {
+  _turn.setFromAxisAngle(UP, THREE.MathUtils.degToRad(degrees));
+  position.sub(center).applyQuaternion(_turn).add(center);
+  quaternion.premultiply(_turn);
+}
+
+const worldQuaternion = (o: THREE.Object3D) => o.getWorldQuaternion(new THREE.Quaternion());
+
+/** In the order they are applied: an orbit turns an item from where its position has it, and what is not
+ *  visible has no intensity. */
+export const PROPERTIES = {
+  position: item<"vector">({
+    type: "vector", has: placed, read: (l) => l.object.position.clone(), apply: (l, v) => void l.object.position.copy(v),
+  }),
+  rotation: item<"rotation">({
+    type: "rotation", has: placed, read: (l) => l.object.quaternion.clone(), apply: (l, q) => void l.object.quaternion.copy(q),
+  }),
+  scale: item<"vector">({
+    type: "vector", has: (l) => placed(l) && !isLight(l), read: (l) => l.object.scale.clone(), apply: (l, v) => void l.object.scale.copy(v),
+  }),
+  orbit: item<"number">({
+    type: "number", has: placed, read: () => 0,
+    apply: (l, degrees, stage, center) => orbit(l.object.position, l.object.quaternion, center ?? stage.center, degrees),
+  }),
+  intensity: item<"number", LightLayer>({
+    type: "number", has: isLight, read: (l) => l.settings.intensity,
+    apply: (l, v) => void (l.settings = { ...l.settings, intensity: Math.max(0, v) }),
+  }),
+  color: item<"color", LightLayer>({
+    type: "color", has: isLight, read: (l) => new THREE.Color(l.settings.color),
+    apply: (l, c) => void (l.settings = { ...l.settings, color: c.getHex() }),
+  }),
+  visible: item<"switch">({
+    type: "switch", has: placed, read: () => true,
+    apply: (l, on) => { // one a person hid stays hidden
+      if (on) return;
+      // A light shines at no strength: without it, three would build every lit mesh's shader again.
+      if (l instanceof LightLayer) l.settings = { ...l.settings, intensity: 0 };
+      else l.visible = l.object.visible = false;
+    },
+  }),
+  ambient: scene<"number">({
+    type: "number", read: (s) => s.ambient, apply: (s, v) => void (s.ambient = Math.max(0, v)),
+  }),
+  cameraPosition: scene<"vector">({
+    type: "vector",
+    read: (s) => s.root.worldToLocal(s.camera.position.clone()),
+    apply: (s, v) => {
+      s.camera.position.copy(s.root.localToWorld(v.clone()));
+      s.camera.lookAt(s.target);
+    },
+  }),
+  cameraTarget: scene<"vector">({
+    type: "vector",
+    read: (s) => s.root.worldToLocal(s.target.clone()),
+    apply: (s, v) => {
+      s.target.copy(s.root.localToWorld(v.clone()));
+      s.camera.lookAt(s.target);
+    },
+  }),
+  cameraOrbit: scene<"number">({
+    type: "number", read: () => 0,
+    apply: (s, degrees) => orbit(s.camera.position, s.camera.quaternion, s.target, degrees * upSign(s.root)),
+  }),
+} satisfies Record<TimelineProperty, unknown>;
+
+/** Turning the scene Upright turns its vertical axis over: the same way round for the camera as for the items. */
+const upSign = (root: THREE.Object3D) => (UP.clone().applyQuaternion(worldQuaternion(root)).y < 0 ? -1 : 1);
+
+export const PROPERTY_NAMES = Object.keys(PROPERTIES) as TimelineProperty[];
+
+/** `value` from a key as its type computes with it, or why it is none. */
+export function parseValue(type: ValueType, value: unknown): ValueTypes[ValueType] {
+  const numbers = (n: number) => Array.isArray(value) && value.length === n && value.every(Number.isFinite);
+  switch (type) {
+    case "number":
+      if (typeof value === "number" && Number.isFinite(value)) return value;
+      throw new Error("a number");
+    case "switch":
+      if (typeof value === "boolean") return value;
+      throw new Error("true or false");
+    case "vector":
+      if (numbers(3)) return new THREE.Vector3(...(value as [number, number, number]));
+      throw new Error("[x, y, z]");
+    case "rotation":
+      if (numbers(3)) {
+        const [x, y, z] = (value as number[]).map(THREE.MathUtils.degToRad);
+        return new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z));
+      }
+      throw new Error("[x, y, z] in degrees");
+    case "color": {
+      if (typeof value === "string") {
+        const color = new THREE.Color(NaN, NaN, NaN).setStyle(value);
+        if (!Number.isNaN(color.r)) return color;
+      }
+      throw new Error("a CSS color");
+    }
+  }
+}
+
+/** From `a` to `b`: per component, colours in linear light, rotations the short way round. */
+export function mixValues(a: ValueTypes[ValueType], b: ValueTypes[ValueType], f: number): ValueTypes[ValueType] {
+  if (typeof a === "number") return a + ((b as number) - a) * f;
+  if (typeof a === "boolean") return a;
+  if (a instanceof THREE.Quaternion) return a.clone().slerp(b as THREE.Quaternion, f);
+  if (a instanceof THREE.Color) return a.clone().lerp(b as THREE.Color, f);
+  return a.clone().lerp(b as THREE.Vector3, f);
+}

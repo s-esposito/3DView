@@ -36,6 +36,19 @@ function baseSnapshot(overrides: Partial<ViewerSnapshot> = {}): ViewerSnapshot {
   };
 }
 
+test("the scene's timeline comes last, playing or at its time, and is read back", () => {
+  const timeline = { duration: 4, loop: false, tracks: [{ property: "ambient" as const, pattern: { kind: "pulse" as const } }] };
+  const saved = (time: number, playing: boolean) => {
+    const manifest = buildSceneManifest(baseSnapshot({ timeline: { ...timeline, time, playing } }));
+    const messages = parseManifest(JSON.parse(JSON.stringify(manifest)), "https://x.org/scene.json");
+    return messages.slice(messages.findIndex((m) => m.type === "setTimeline"));
+  };
+  const set = { type: "setTimeline", timeline };
+  assert.deepEqual(saved(0, false), [set]);
+  assert.deepEqual(saved(1.5, false), [set, { type: "timeline", time: 1.5 }]);
+  assert.deepEqual(saved(1.5, true), [set, { type: "timeline", action: "play" }]);
+});
+
 test("buildSceneManifest emits valid scene.json that round-trips through parseManifest", () => {
   const snap = baseSnapshot({
     items: [

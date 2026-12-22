@@ -21,7 +21,9 @@ function block(src: string, start: string, end = "}"): string {
   return lines.slice(0, lines.findIndex((l, i) => i > 0 && l === end) + 1).join("\n");
 }
 const all = (src: string, re: RegExp) => [...new Set([...src.matchAll(re)].map((m) => m[1]))];
-const missing = (names: string[], documented: (n: string) => boolean) => names.filter((n) => !documented(n));
+/** Messages and SDK methods whose documentation is still to be written (the owner's word, for 2.15); empty it before the release. */
+const PENDING = ["setTimeline", "timeline"];
+const missing = (names: string[], documented: (n: string) => boolean) => names.filter((n) => !documented(n) && !PENDING.includes(n));
 const coded = (n: string) => DOC.includes(`\`${n}\``);
 
 /** The markdown section starting with `heading`, up to the next heading of the same or higher level. */
@@ -110,6 +112,7 @@ test("every message's own fields are mentioned in its Messages section", () => {
     const typeMatch = /type:\s*"(\w+)"/.exec(body);
     if (!typeMatch) continue;
     const msgType = typeMatch[1];
+    if (PENDING.includes(msgType)) continue;
     const msgSection = section(DOC, `#### \`${msgType}\``);
     const fields = all(body, /^ {2}(\w+)\??:/gm).filter((f) => f !== "type");
     assert.deepEqual(

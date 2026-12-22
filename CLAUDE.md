@@ -365,6 +365,15 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                            Scene Inspector's Physics section (buildPhysicsSection); Follow
                            is in Display's View and follows the selected object; lines
                            updated in place via Viewer.onPhysics
+    timeline/            the scene's timeline (`setTimeline` / `timeline` messages; experimental in 2.15), each file
+                         knowing only the one before it:
+      sources.ts           what gives a value at a time: keys (eases, `hold`, two keys at one time = a jump) and
+                           patterns (pulse / blink / flicker, `spread` over the items, fitted to a loop). Functions
+                           of the time alone, so a seek, a loop and a video frame agree. Pure
+      properties.ts        PROPERTIES: one entry per property (type, which items have it, read, apply), in the
+                           order they apply. A new one is an entry here + its name in TimelineProperty
+      player.ts            compileTimeline (checks, with errors that name the track and key) + TimelinePlayer: the
+                           clock, and `show`, which lays the values over the scene and returns what takes them back
     config.ts            the embedding configuration (messages.ts ViewerConfig: look, chrome,
                          interaction) — presets "full" (default) / "presentation", expand();
                          given as window.__viewerHost.config (read before the first render) or a
@@ -743,6 +752,12 @@ routinely carries `dense/fused.ply` and friends.
 - **Every lighting switch is off by default** (Shaded, Studio, Light markers, Skybox, Relight, Cast
   shadows): a scene opens unlit. Set in `Viewer` / `SceneLighting` / `AssetLayer`, mirrored by the
   demo's `RESET_CONFIG`; a lit demo example sets `show.shaded` in its `scene.json`.
+- **The timeline is laid over the scene for a draw, and taken back** (`Viewer.draw` → `showTimeline`): undo,
+  saving, getState, bounds and the gizmo see the items as they were set; only `matrixWorld` stays as drawn, so
+  the pointer hits what is on screen. A property that writes something `player.ts keepItem` / `keepCamera` does not
+  put back must be added there. A light it switches off shines at intensity 0 (never hidden: three would rebuild
+  every lit shader), and its reach goes by where it was put (`LightLayer.home`). Camera tracks act on the
+  view's own camera only, not a fly-through's.
 - **At most one environment is in use in a pane** (`Viewer.useEnvironment`, the one place `visible` changes on
   an `EnvironmentLayer`; `applyEnvironment` binds its maps to the scene and `SceneLighting`). With none,
   or while its file loads, the scene has the built-in Room, which is no item: it lights, but is a backdrop only in a scene

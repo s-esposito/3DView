@@ -166,6 +166,7 @@ export class ControlPanel {
   /** How to move each temporal item's playhead, by item id — repopulated on every
    *  render, so playback updates the live slider instead of rebuilding the panel. */
   private readonly playheads = new Map<string, (frame: number, frameCount?: number) => void>();
+  private moveTimeline?: (time: number) => void;
   /** "Render video" settings, kept across panel re-renders; `item` is unset until
    *  picked, which means the first reconstruction with cameras. */
   private readonly video = { item: "", ...VIDEO_DEFAULTS, overrideFov: false, fov: 60 };
@@ -196,6 +197,7 @@ export class ControlPanel {
     document.getElementById("viewer-panes")?.remove();
     this.physicsLines.clear(); // the lines built below re-register
     this.playheads.clear();
+    this.moveTimeline = undefined;
     const s = this.viewer.getState();
     if (s.split > 1) {
       const sliced = s.splitMode === "slices";
@@ -942,6 +944,7 @@ export class ControlPanel {
       return body;
     }
 
+    if (s.timeline) body.append(this.buildSceneTimeline(s.timeline));
     for (const item of s.items) {
       const row = document.createElement("div");
       row.className = "viewer-scene-item";
@@ -1386,53 +1389,39 @@ export class ControlPanel {
    * through `playheads`.
    */
   private buildTimeline(item: SceneItem): HTMLElement {
-    const wrap = document.createElement("div");
-    wrap.className = "viewer-timeline";
-
-    let playing = item.playing;
-    const play = document.createElement("button");
-    play.className = "viewer-iconbtn";
-    const paintPlay = () => {
-      play.innerHTML = playing ? ICON_PAUSE : ICON_PLAY;
-      play.title = playing ? "Pause" : "Play";
-    };
-    play.addEventListener("click", () => {
-      playing = !playing;
-      this.viewer.setItemPlaying(item.id, playing);
-      paintPlay();
-    });
-    paintPlay();
-
-    const range = document.createElement("input");
-    range.type = "range";
-    range.min = "1";
-    range.max = String(item.frameCount);
-    range.step = "1";
-    range.value = String(item.frame + 1);
-
-    const at = document.createElement("span");
-    at.className = "viewer-timeline-at";
     let frames = item.frameCount;
-    const paintAt = (frame: number) => {
-      at.textContent = `${frame + 1}/${frames}`;
-    };
-    paintAt(item.frame);
-
-    range.addEventListener("input", () => {
-      const frame = Number(range.value) - 1;
-      this.viewer.setItemFrame(item.id, frame);
-      paintAt(frame);
+    const bar = playbackBar({
+      playing: item.playing, min: 1, max: frames, step: 1, value: item.frame + 1,
+      text: (v) => `${v}/${frames}`,
+      onPlay: (on) => this.viewer.setItemPlaying(item.id, on),
+      onScrub: (v) => this.viewer.setItemFrame(item.id, v - 1),
     });
     // Playback moves the same two controls, without rebuilding them.
     this.playheads.set(item.id, (frame, frameCount = frames) => {
       frames = frameCount;
-      range.max = String(frames);
-      range.value = String(frame + 1);
-      paintAt(frame);
+      bar.move(frame + 1, frames);
     });
+    return bar.element;
+  }
 
-    wrap.append(play, range, at);
-    return wrap;
+  /** The scene's own timeline (Viewer.setTimeline), above the items it animates. */
+  private buildSceneTimeline({ duration, time, playing }: NonNullable<ViewerState["timeline"]>): HTMLElement {
+    const bar = playbackBar({
+      playing, min: 0, max: duration, step: 0.01, value: time,
+      text: (v) => `${v.toFixed(1)}/${+duration.toFixed(1)} s`,
+      onPlay: (on) => this.viewer.playTimeline(on),
+      onScrub: (v) => this.viewer.seekTimeline(v),
+    });
+    this.moveTimeline = (at) => bar.move(at);
+    bar.element.classList.add("scene");
+    bar.element.setAttribute("role", "group");
+    bar.element.setAttribute("aria-label", "Scene timeline");
+    return bar.element;
+  }
+
+  /** Move the scene timeline's playhead (the Viewer's onTimeline, while it plays). */
+  setTimelineTime(time: number): void {
+    this.moveTimeline?.(time);
   }
 
   /**
@@ -1779,6 +1768,49 @@ function itemDescription(item: SceneItem): string {
   if (item.cameraCount > 0) return `${type} · ${item.cameraCount} cameras`;
   if (item.frameCount > 0) return `${type} · ${item.frameCount} frames`;
   return type;
+}
+
+/** Play / pause, a scrubber, and where it is. Moves in place: a rebuild would lose what is being dragged. */
+function playbackBar({ playing, min, max, step, value, text, onPlay, onScrub }: {
+  playing: boolean; min: number; max: number; step: number; value: number;
+  text: (value: number) => string; onPlay: (on: boolean) => void; onScrub: (value: number) => void;
+}): { element: HTMLElement; move: (value: number, max?: number) => void } {
+  const element = document.createElement("div");
+  element.className = "viewer-timeline";
+  const play = document.createElement("button");
+  play.className = "viewer-iconbtn";
+  const paintPlay = () => {
+    play.innerHTML = playing ? ICON_PAUSE : ICON_PLAY;
+    play.title = playing ? "Pause" : "Play";
+  };
+  play.addEventListener("click", () => {
+    playing = !playing;
+    onPlay(playing);
+    paintPlay();
+  });
+  paintPlay();
+  const range = document.createElement("input");
+  range.type = "range";
+  range.min = String(min);
+  range.max = String(max);
+  range.step = String(step);
+  range.value = String(value);
+  const at = document.createElement("span");
+  at.className = "viewer-timeline-at";
+  at.textContent = text(value);
+  range.addEventListener("input", () => {
+    onScrub(Number(range.value));
+    at.textContent = text(Number(range.value));
+  });
+  element.append(play, range, at);
+  return {
+    element,
+    move: (to, end) => {
+      if (end !== undefined) range.max = String(end);
+      range.value = String(to);
+      at.textContent = text(to);
+    },
+  };
 }
 
 /** Human-readable scene summary, e.g. "1 reconstruction · 2 assets". */

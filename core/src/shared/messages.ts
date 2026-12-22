@@ -402,11 +402,13 @@ export interface ViewerSnapshot {
   config: ViewerConfig;
   /** The simulation; null while no item takes part in it. */
   physics: { running: boolean } | null;
+  /** The scene's timeline (setTimeline), where it is, in seconds, and whether it plays; null without one (API 12). */
+  timeline?: (SceneTimeline & { time: number; playing: boolean }) | null;
 }
 
 /** The embedding API's version, in `ready`: raised whenever a message, event or field is added
  *  (additions only; an embedder feature-detects with it). */
-export const API_VERSION = 11;
+export const API_VERSION = 12;
 
 /** Remove an item from the scene, or one still loading (it never appears); answered by `removed`. */
 export interface RemoveItemMsg {
@@ -756,6 +758,73 @@ export interface ExportManifestMsg {
   requestId?: string | number;
 }
 
+/** What a timeline can animate. Of its `items`: `visible`, `position`, `rotation` (degrees), `scale`, `orbit`
+ *  (degrees about the vertical axis through the track's `center`), and a light's `intensity` and `color`. Of the
+ *  scene: `ambient`, `cameraPosition`, `cameraTarget`, and `cameraOrbit` (degrees around what it looks at). */
+export type TimelineProperty =
+  | "visible" | "position" | "rotation" | "scale" | "orbit" | "intensity" | "color"
+  | "ambient" | "cameraPosition" | "cameraTarget" | "cameraOrbit";
+
+/** How a value goes from a key to the next one: at one speed, gently at both ends, gently at the start or at the
+ *  end only; "hold" stays, then jumps at the next key; four numbers are CSS's `cubic-bezier`. */
+export type TimelineEase = "linear" | "smooth" | "in" | "out" | "hold" | [number, number, number, number];
+
+export interface TimelineKey {
+  /** Seconds from the start. The value stands from this very time on; of two keys at one time, the later one. */
+  t: number;
+  /** A number, true / false (which always holds), [x, y, z], or a CSS colour, as the property has it. */
+  value: number | boolean | string | [number, number, number];
+  /** Default "smooth". */
+  ease?: TimelineEase;
+}
+
+/** What scales a number over and over: "pulse" fades and swells, "blink" switches, "flicker" is uneven as a flame. */
+export interface TimelinePattern {
+  kind: "pulse" | "blink" | "flicker";
+  /** Seconds it takes to come round (0.4 or more, default 2); fitted to a whole number of times in a loop. */
+  period?: number;
+  /** How much of the value it takes away at the most (0 to 1, default 1). */
+  depth?: number;
+  /** How many periods the last of the items is behind the first (default 0: all together). */
+  spread?: number;
+  /** A blink's share of the period with all of the value (0 to 1, default 0.5). */
+  duty?: number;
+}
+
+/** One property over time: its `keys` give the value (without any, the one it has), a `pattern` scales it. */
+export interface TimelineTrack {
+  property: TimelineProperty;
+  /** The ids of the items it animates; not for the scene's own properties. One that is not there is skipped. */
+  items?: string[];
+  keys?: TimelineKey[];
+  pattern?: TimelinePattern;
+  /** A point on the axis of an `orbit`, in the scene's frame (default: the scene's centre). */
+  center?: [number, number, number];
+}
+
+export interface SceneTimeline {
+  /** Seconds. */
+  duration: number;
+  /** Whether it starts again at its end (default true). */
+  loop?: boolean;
+  /** Of two on one property of an item, the later one counts, but patterns add up. */
+  tracks: TimelineTrack[];
+}
+
+/** Give the scene a timeline, at its start and paused, or (null) none. It changes what is drawn, never the items
+ *  themselves. API 12, experimental: its format may still change. */
+export interface SetTimelineMsg {
+  type: "setTimeline";
+  timeline: SceneTimeline | null;
+}
+
+/** Play or pause the scene's timeline, or go to a time in it (seconds). API 12, experimental. */
+export interface TimelineMsg {
+  type: "timeline";
+  action?: "play" | "pause";
+  time?: number;
+}
+
 /** What `physics` can do to one item (`id`): put it back at rest, drop it, or break it. */
 export const PHYSICS_ITEM_ACTIONS = ["reset", "drop", "shatter", "explode", "volley", "crumble"] as const;
 export type PhysicsItemAction = (typeof PHYSICS_ITEM_ACTIONS)[number];
@@ -812,6 +881,8 @@ export type HostToWebview =
   | SelectItemMsg
   | SetFrameMsg
   | SetPlayingMsg
+  | SetTimelineMsg
+  | TimelineMsg
   | SetPhysicsModeMsg
   | PhysicsMsg
   | SetPhysicsMsg

@@ -11,7 +11,7 @@ import type {
   CameraView, Bounds, ModelData, AddKind, ViewerConfig, ViewerEvent, ItemType, PhysicsMode, ViewerSnapshot,
   PanelName, ShowName, SplitMode, AppearanceParams, LightParams, MaterialParams, ToneMappingMode, PlaybackMode, SavedLight,
   EnvironmentParams, AddEnvironmentMsg, ConfigureMsg, SetItemPanesMsg, PhysicsParams, SceneManifest, ColmapModelRef,
-  AddPrimitiveMsg, PrimitiveShape, SetTransformMsg, SetItemVisibleMsg, BodyParams,
+  AddPrimitiveMsg, PrimitiveShape, SceneTimeline, SetTransformMsg, SetItemVisibleMsg, BodyParams,
 } from "../shared/messages";
 import { API_VERSION, PRIMITIVE_SHAPES, isEnvironmentPreset } from "../shared/messages";
 import { buildSceneManifest, type ManifestItemSource } from "../shared/manifest";
@@ -52,6 +52,7 @@ import { ALL_PANES, gridOf, layout, paneAt, paneNumbers, paneSet, slices, splitL
 import { PaneEnvironments, SKY_BLUR } from "./paneEnvironments";
 import { fetchBytesWithProgress, type ProgressUpdate } from "./loadingTracker";
 import { MAX_LIGHTS, SceneLighting, threeToneMapping } from "./lighting";
+import { TimelinePlayer } from "./timeline/player";
 import { DEFAULT_LIGHT, LightLayer, aimed, lightFields, mergeLight, registerLightNodes, type LightSettings } from "./lightLayer";
 import { HistoryStack } from "./history";
 import { fullFigure, type FigureState } from "./gnm/params";
@@ -272,6 +273,8 @@ export interface ViewerState {
   linkTimelines: boolean;
   /** Playback draws between frames what can be (a glTF's animation, a GNM Head's). */
   interpolate: boolean;
+  /** The scene's timeline; null without one. */
+  timeline: { duration: number; time: number; playing: boolean } | null;
   splitMode: SplitMode;
   /** Where the lines between the slices lie (split.ts splitLines). */
   splitAt: number[];
@@ -526,6 +529,9 @@ export class Viewer {
   private playbackMode: PlaybackMode = "loop";
   private linkTimelines: boolean = CONFIG_DEFAULTS.linkTimelines;
   private interpolate: boolean = CONFIG_DEFAULTS.interpolate;
+  private readonly timeline = new TimelinePlayer();
+  /** The scene's timeline is at another time. */
+  onTimeline?: (time: number) => void;
   private splitMode: SplitMode = CONFIG_DEFAULTS.splitMode;
   private splitAt: number[] = [];
   private lastStep = 0;
@@ -801,6 +807,7 @@ export class Viewer {
       playbackFps: this.playbackFps,
       playbackMode: this.playbackMode,
       linkTimelines: this.linkTimelines,
+      timeline: this.timeline.timeline && { duration: this.timeline.timeline.duration, time: this.timeline.time, playing: this.timeline.playing },
       interpolate: this.interpolate,
       splitMode: this.splitMode,
       splitAt: [...this.splitAt],
@@ -1283,6 +1290,47 @@ export class Viewer {
     if (!on) for (const l of this.playingLayers) l.setFrame(l.frame); // back on a frame
     this.requestRender();
     this.onChange?.();
+  }
+
+  /** Give the scene a timeline, or (null) none; throws on one that is wrong. */
+  setTimeline(timeline: SceneTimeline | null): void {
+    this.timeline.set(timeline);
+    this.requestRender();
+    this.onChange?.();
+  }
+
+  playTimeline(on: boolean): void {
+    this.timeline.play(on);
+    this.requestRender();
+    this.onChange?.();
+  }
+
+  seekTimeline(time: number): void {
+    this.timeline.seek(time);
+    this.requestRender();
+    this.onTimeline?.(this.timeline.time);
+  }
+
+  /** Lay the timeline over the scene for a draw with `camera`; what it returns takes it back. */
+  private showTimeline(camera: THREE.Camera): () => void {
+    if (!this.timeline.timeline) return () => {};
+    const ambient = this.lighting.ambient;
+    const stage = {
+      camera, target: this.controls.target.clone(), root: this.root, ambient,
+      center: this.root.worldToLocal(this.sceneSphere().center.clone()),
+    };
+    // A fly-through has a camera path of its own.
+    const back = this.timeline.show((id) => this.byId.get(id), stage, camera === this.activeCamera);
+    const light = (value: number) => {
+      this.lighting.setAmbient(value);
+      this.scene.environmentIntensity = this.lighting.ambient;
+    };
+    if (stage.ambient === ambient) return back;
+    light(stage.ambient);
+    return () => {
+      light(ambient);
+      back();
+    };
   }
 
   /** Play another of a glTF's animations (setClip); its timeline stays where it is. */
@@ -3174,6 +3222,7 @@ export class Viewer {
         interaction: { ...this.allowed },
       },
       physics: this.physics.runs.length > 0 ? { running: this.physics.running } : null,
+      timeline: this.timeline.timeline && { ...this.timeline.timeline, time: this.timeline.time, playing: this.timeline.playing },
     };
   }
 
@@ -3703,6 +3752,7 @@ export class Viewer {
     const frustumsShown = frustums.map((o) => o.visible);
     const points = this.adaptPoints(h / this.viewRects()[0].height, h);
     const render = (this.videoRender = { cancelled: false, split: this.split, wide, sliced, at: this.splitAt });
+    const played = this.timeline.playing ? this.timeline.time : undefined;
     frustums.forEach((o) => (o.visible = false));
     renderer.setPixelRatio(1);
     renderer.setSize(width, height, false);
@@ -3712,6 +3762,7 @@ export class Viewer {
         frames.length,
         video.fps,
         async (i) => {
+          if (played !== undefined) this.timeline.seek(played + i / video.fps);
           this.onProgress?.("video", "Rendering video", {
             phase: `Frame ${i + 1}/${frames.length}`,
             fraction: (i + 1) / frames.length,
@@ -3729,6 +3780,7 @@ export class Viewer {
     } finally {
       this.splats?.endVideo(camera);
       this.videoRender = undefined;
+      if (played !== undefined) this.timeline.seek(played);
       this.onProgress?.("video", "Rendering video", null);
       points.restore();
       frustums.forEach((o, i) => (o.visible = frustumsShown[i]));
@@ -3771,8 +3823,17 @@ export class Viewer {
     };
   }
 
-  /** Render `camera`'s view, in each pane of a split. */
+  /** Render `camera`'s view, in each pane of a split, as the timeline has it. */
   private draw(camera: THREE.Camera, live = false): void {
+    const back = this.showTimeline(camera);
+    try {
+      this.drawPanes(camera, live);
+    } finally {
+      back();
+    }
+  }
+
+  private drawPanes(camera: THREE.Camera, live: boolean): void {
     const renderer = this.renderer!;
     const count = this.paneCount;
     const panes = [...Array(count).keys()];
@@ -4035,6 +4096,11 @@ export class Viewer {
 
     this.advancePlayback();
     this.advancePhysics();
+    if (this.timeline.tick(dtSec)) {
+      this.needsRender = true;
+      this.onTimeline?.(this.timeline.time);
+      if (!this.timeline.playing) this.onChange?.(); // at its end
+    }
     let moving: boolean;
     if (this.walk.active) {
       moving = this.walk.tick(dtSec);

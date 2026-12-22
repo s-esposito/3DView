@@ -358,7 +358,8 @@ export class SceneLighting {
       } else {
         light.object.updateWorldMatrix(true, false);
         this.tmpPos.setFromMatrixPosition(light.object.matrixWorld);
-        const reach = Math.max(this.tmpPos.distanceToSquared(center), 1e-12);
+        // From where it was put: one the timeline moves is dimmer further away, not turned up to match.
+        const reach = Math.max((light.home ?? this.tmpPos).distanceToSquared(center), 1e-12);
         // A spot is a point light's cone: the same intensity along its axis.
         shining.intensity = pointLightIntensity(intensity, reach);
         u.directional.value = 0;

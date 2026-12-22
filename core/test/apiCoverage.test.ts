@@ -98,6 +98,9 @@ const API: Record<string, string> = {
   cancelVideo: "cancelVideo",
   manifest: "exportManifest",
   saveManifest: "exportManifest",
+  setTimeline: "setTimeline",
+  playTimeline: "timeline",
+  seekTimeline: "timeline",
 };
 
 /** What a person has and a page does not, and why. */

@@ -110,6 +110,7 @@ viewer.onProgress = (id, label, update) => {
 // Playback moves a temporal item's playhead; the panel updates that one slider in
 // place (a re-render would rebuild it several times a second, losing any drag).
 viewer.onFrame = (id, frame, frameCount) => panel.setPlayhead(id, frame, frameCount);
+viewer.onTimeline = (time) => panel.setTimelineTime(time);
 viewer.onPhysics = (id, status) => panel.setPhysicsStatus(id, status);
 viewer.onFps = (fps) => panel.setFps(fps);
 
@@ -604,11 +605,13 @@ function handleHostMessage(msg: HostToWebview) {
       viewer.renameItem(msg.id, msg.label);
       break;
     case "addLight": {
+      loading.done("host");
       const { type: _type, panes: _panes, ...light } = msg;
       viewer.addLight(light);
       break;
     }
     case "addPrimitive": {
+      loading.done("host");
       const { type: _type, panes: _panes, ...primitive } = msg;
       viewer.addPrimitive(primitive);
       break;
@@ -620,6 +623,7 @@ function handleHostMessage(msg: HostToWebview) {
       break;
     }
     case "addEnvironment": {
+      loading.done("host");
       const { type: _type, panes: _panes, ...environment } = msg;
       viewer.addEnvironment(environment);
       break;
@@ -664,6 +668,17 @@ function handleHostMessage(msg: HostToWebview) {
     case "setPlaying":
       viewer.setItemPlaying(msg.id, msg.playing);
       panel.render();
+      break;
+    case "setTimeline":
+      try {
+        viewer.setTimeline(msg.timeline);
+      } catch (err) {
+        showError((err as Error).message);
+      }
+      break;
+    case "timeline":
+      if (msg.time !== undefined) viewer.seekTimeline(msg.time);
+      if (msg.action) viewer.playTimeline(msg.action === "play");
       break;
     case "setPhysicsMode":
       physicsSettled = Promise.all([viewer.setPhysicsMode(msg.id, msg.mode), physicsSettled])

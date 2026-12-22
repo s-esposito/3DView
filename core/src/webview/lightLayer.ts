@@ -95,6 +95,8 @@ export class LightLayer implements SceneLayer {
   /** Child at local (0, 0, 1) so `directionalLight` and `spotLight` shine along local +Z (`lookAt` faces it). */
   readonly directionalTarget = new THREE.Object3D();
   visible = true;
+  /** Where it was put, in the world, while the timeline has it elsewhere. */
+  home?: THREE.Vector3;
 
   private readonly markerGroup = new THREE.Group();
   private readonly sphereMat = new THREE.MeshBasicMaterial();

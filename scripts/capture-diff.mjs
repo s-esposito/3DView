@@ -1040,7 +1040,7 @@ const api3 = async (base, gpu, at) => {
   };
   const lookOf = (state) => Object.fromEntries(Object.keys(want).map((k) => [k, state.config[k]]));
   const viewer = await ThreeDView.mount(box, { src, config: look });
-  expect("apiVersion", viewer.apiVersion, 11);
+  expect("apiVersion", viewer.apiVersion, 12);
   expect("config at startup", lookOf(await viewer.getState()), want);
 
   at("load");
@@ -1257,6 +1257,41 @@ const api3 = async (base, gpu, at) => {
   expect("frame and playback held while it loaded", [anim2.frame >= 12, anim2.playing], [true, true]);
   expect("an animated mesh can take part in the physics", anim2.physics?.modes, ["off", "static", "dynamic"]);
   viewer.removeItem("anim2");
+
+  // The scene's timeline (API 12): it changes what is drawn, never the items.
+  at("timeline");
+  const film = await ThreeDView.mount(document.body.appendChild(document.createElement("div")), { src, config: { show: { shaded: true, grid: false, axes: false } } });
+  const filmed = loaded(film, ["cube", "lamp"]);
+  film.addPrimitive("cube", "box");
+  film.addLight("lamp", { position: [0, -2, -2], intensity: 3 });
+  await filmed;
+  const still = await film.capture();
+  const base0 = await film.getState();
+  const tale = { duration: 8, tracks: [
+    { property: "position", items: ["cube", "not-there"], keys: [{ t: 0, value: [0, 0, 0] }, { t: 4, value: [1, 0, 0] }, { t: 8, value: [0, 0, 0] }] },
+    { property: "color", items: ["lamp"], keys: [{ t: 0, value: "red", ease: "hold" }, { t: 5, value: "blue" }] },
+    { property: "visible", items: ["lamp"], keys: [{ t: 0, value: true }, { t: 7, value: false }] },
+    { property: "cameraOrbit", keys: [{ t: 0, value: 0, ease: "linear" }, { t: 8, value: 360 }] },
+  ] };
+  film.setTimeline(tale);
+  const shot = async (time) => (film.timeline(undefined, time), film.capture());
+  const three = await shot(3), five = await shot(5), dark = await shot(7.5);
+  expect("the same picture at the same time", await shot(3) === three, true);
+  expect("another at another", new Set([still, three, five, dark]).size, 4);
+  const base1 = await film.getState();
+  expect("where it is", [base1.timeline.time, base1.timeline.playing, base1.timeline.tracks.length], [3, false, 4]);
+  expect("the items and the view as they were", [base1.items, base1.camera], [base0.items, base0.camera]);
+  expect("saved", (await film.exportManifest()).sources.slice(-2), [{ type: "setTimeline", timeline: tale }, { type: "timeline", time: 3 }]);
+  film.setTimeline({ duration: 1, tracks: [{ property: "nothing" }] });
+  expect("a wrong one changes nothing", (await film.getState()).timeline.tracks.length, 4);
+  film.timeline("play");
+  await new Promise((r) => setTimeout(r, 500));
+  film.timeline("pause");
+  const went = (await film.getState()).timeline;
+  expect("played", [went.time > 3, went.playing], [true, false]);
+  film.setTimeline(null);
+  expect("the still picture back", [await film.capture() === still, (await film.getState()).timeline], [true, null]);
+  film.destroy();
 
   // A split view: an item may start in some panes; an environment there leaves the others theirs.
   at("split");
