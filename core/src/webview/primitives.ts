@@ -37,12 +37,14 @@ const unit = (v: unknown, fallback: number) =>
   typeof v === "number" && Number.isFinite(v) ? Math.min(Math.max(v, 0), 1) : fallback;
 
 /** `params` merged into `base`, clamped, what is not valid ignored (three keeps the colour it has for
- *  one it cannot read); what does not apply to a primitive (wrap, relight) ignored. */
+ *  one it cannot read), null the default; what does not apply to a primitive (wrap, relight, textures) ignored. */
 export function mergePrimitiveMaterial(base: PrimitiveMaterial, params: MaterialParams): PrimitiveMaterial {
+  const d = DEFAULT_PRIMITIVE_MATERIAL;
   return {
-    color: params.color !== undefined ? new THREE.Color().setHex(base.color).set(params.color).getHex() : base.color,
-    roughness: unit(params.roughness, base.roughness),
-    metalness: unit(params.metalness, base.metalness),
+    color: params.color === null ? d.color
+      : params.color !== undefined ? new THREE.Color().setHex(base.color).set(params.color).getHex() : base.color,
+    roughness: params.roughness === null ? d.roughness : unit(params.roughness, base.roughness),
+    metalness: params.metalness === null ? d.metalness : unit(params.metalness, base.metalness),
     shadowOnly: typeof params.shadowOnly === "boolean" ? params.shadowOnly : base.shadowOnly,
     shadowStrength: unit(params.shadowStrength, base.shadowStrength),
   };

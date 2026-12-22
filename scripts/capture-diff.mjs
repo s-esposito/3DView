@@ -93,6 +93,31 @@ function makeHeadTiles() {
   };
 }
 
+/** The sphere with a texture for everything a surface changes: a checkered colour, metal in its upper
+ *  half alone, a glowing tile. Its factors are 1, as a glTF's that carry their textures are. */
+function makeTexturedGltf() {
+  const gltf = JSON.parse(makeSphereGltf({ color: [1, 1, 1, 1], metallic: 1, roughness: 1 }).toString());
+  const { positions } = sphereGeometry();
+  const uv = new Float32Array((positions.length / 3) * 2);
+  for (let i = 0; i < uv.length / 2; i++) uv.set([(positions[3 * i] + 1) / 2, (positions[3 * i + 1] + 1) / 2], 2 * i);
+  const bytes = Buffer.from(uv.buffer);
+  gltf.buffers.push({ byteLength: bytes.length, uri: `data:application/octet-stream;base64,${bytes.toString("base64")}` });
+  gltf.bufferViews.push({ buffer: 1, byteOffset: 0, byteLength: bytes.length });
+  gltf.accessors.push({ bufferView: gltf.bufferViews.length - 1, componentType: 5126, count: uv.length / 2, type: "VEC2" });
+  gltf.meshes[0].primitives[0].attributes.TEXCOORD_0 = gltf.accessors.length - 1;
+  const tile = (x, y) => (x >> 3) + (y >> 3);
+  const images = [
+    (x, y) => (tile(x, y) % 2 ? [230, 230, 230] : [60, 110, 190]),
+    (x, y) => [0, 110, y < 32 ? 255 : 0], // green: roughness, blue: metalness
+    (x, y) => (x >> 3 === 4 && y >> 3 === 5 ? [255, 140, 0] : [0, 0, 0]),
+  ];
+  gltf.images = images.map((pixel) => ({ uri: `data:image/png;base64,${encodePng(64, pixel).toString("base64")}` }));
+  gltf.textures = images.map((_, source) => ({ source }));
+  Object.assign(gltf.materials[0].pbrMetallicRoughness, { baseColorTexture: { index: 0 }, metallicRoughnessTexture: { index: 1 } });
+  Object.assign(gltf.materials[0], { emissiveFactor: [1, 1, 1], emissiveTexture: { index: 2 } });
+  return Buffer.from(JSON.stringify(gltf));
+}
+
 // The sphere with two node animations: "slide" (2 s along +x by 2) and "hop" (1 s, up 1 and back).
 function makeAnimatedGltf() {
   const gltf = JSON.parse(makeSphereGltf({ color: [0.9, 0.4, 0.2, 1] }).toString());
@@ -282,6 +307,7 @@ function buildFixtures() {
   return new Map([
     ["/fixtures/sphere.gltf", { body: makeSphereGltf(), type: "model/gltf+json" }],
     ["/fixtures/lambert-sphere.gltf", { body: makeSphereGltf({ color: [1, 1, 1, 1], metallic: 0, roughness: 1 }), type: "model/gltf+json" }],
+    ["/fixtures/textured.gltf", { body: makeTexturedGltf(), type: "model/gltf+json" }],
     ["/fixtures/animated.gltf", { body: makeAnimatedGltf(), type: "model/gltf+json" }],
     ["/fixtures/metal-sphere.gltf", { body: makeSphereGltf({ color: [0.9, 0.9, 0.9, 1], metallic: 1, roughness: 0.1 }), type: "model/gltf+json" }],
     ["/fixtures/env.hdr", { body: environmentHdr(), type: "application/octet-stream" }],
@@ -453,6 +479,24 @@ function buildScenes(baseUrl) {
         { type: "setTransform", id: "ball", matrix: [0.6,0,0,-0.4, 0,0.6,0,0.2, 0,0,0.6,0, 0,0,0,1] },
         { type: "setTransform", id: "can", matrix: [0.6,0,0,0.4, 0,0.6,0,0.2, 0,0,0.6,0, 0,0,0,1] },
         { type: "setTransform", id: "cone", matrix: [0.6,0,0,1.2, 0,0.6,0,0.2, 0,0,0.6,0, 0,0,0,1] },
+      ],
+    },
+    // A loaded mesh's material (API 9), left to right: the file's own; tinted and smoother; without its
+    // textures; gold without them; and changed, then given back (the same as the first).
+    materials: {
+      waitIds: ["file", "tinted", "bare", "gold", "back"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG },
+        { type: "setView", position: [0, -1.2, -6.4], target: [0, 0, 0] },
+        ...["file", "tinted", "bare", "gold", "back"].flatMap((id, i) => [
+          { type: "addAsset", id, label: id, asset: { uri: `${baseUrl}/fixtures/textured.gltf`, name: "textured.gltf" } },
+          { type: "setTransform", id, matrix: [0.5,0,0,1.1 * (i - 2), 0,0.5,0,0, 0,0,0.5,0, 0,0,0,1] },
+        ]),
+        { type: "setMaterial", id: "tinted", color: "#ff8866", roughness: 0.4 },
+        { type: "setMaterial", id: "bare", textures: false },
+        { type: "setMaterial", id: "gold", color: "#d4a73a", roughness: 0.25, metalness: 1, textures: false },
+        { type: "setMaterial", id: "back", color: "red", roughness: 0, metalness: 0, textures: false },
+        { type: "setMaterial", id: "back", color: null, roughness: null, metalness: null, textures: true },
       ],
     },
     // A shadow catcher (API 7): splats over a shadows-only plane, under a sun; it hides what is below it.
@@ -832,7 +876,7 @@ const api3 = async (base, gpu, at) => {
   };
   const lookOf = (state) => Object.fromEntries(Object.keys(want).map((k) => [k, state.config[k]]));
   const viewer = await ThreeDView.mount(box, { src, config: look });
-  expect("apiVersion", viewer.apiVersion, 8);
+  expect("apiVersion", viewer.apiVersion, 9);
   expect("config at startup", lookOf(await viewer.getState()), want);
 
   at("load");
@@ -912,6 +956,28 @@ const api3 = async (base, gpu, at) => {
   expect("saved", saved, ["floor", "cone"]);
   viewer.removeItem("floor");
   viewer.removeItem("cone");
+
+  // A loaded mesh's material (API 9): asked for while it loads, read back, saved, given back; a
+  // sequence of meshes has one for all its frames.
+  at("materials");
+  const mug = viewer.add({ url: base + "/fixtures/textured.gltf", id: "mug" });
+  viewer.setMaterial("mug", { color: "gold", roughness: 0.3 });
+  await mug;
+  const material = async (id) => item(await viewer.getState(), id).material ?? null;
+  expect("changed while it loaded", await material("mug"), { color: "#ffd700", roughness: 0.3 });
+  viewer.setMaterial("mug", { roughness: null, textures: false, wrap: 0.5 });
+  const changed = { color: "#ffd700", textures: false };
+  expect("merged", await material("mug"), changed);
+  const savedMaterial = (await viewer.exportManifest()).sources.filter((m) => m.type === "setMaterial" && m.id === "mug");
+  expect("saved", savedMaterial, [{ type: "setMaterial", id: "mug", ...changed }]);
+  viewer.setMaterial("mug", { color: null, textures: true });
+  expect("the file's own again", await material("mug"), null);
+  viewer.removeItem("mug");
+  await viewer.add({ sequence: ["sphere", "textured"].map((n) => base + "/fixtures/" + n + ".gltf"), id: "meshes" });
+  viewer.setMaterial("meshes", { metalness: 0.5 });
+  viewer.setFrame("meshes", 1);
+  expect("one for all frames", await material("meshes"), { metalness: 0.5 });
+  viewer.removeItem("meshes");
 
   // A GNM Head (an .npz of GNM's): told apart from tracks by its arrays, stood up in the view.
   at("gnm head");

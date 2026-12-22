@@ -297,6 +297,16 @@ test("a primitive is saved as addPrimitive, its material, and always its placeme
   assert.deepEqual(parseManifest(manifest, "https://x.org/scene.json"), manifest.sources);
 });
 
+test("a mesh's changed material is saved as setMaterial, rounded; an unchanged one is not", () => {
+  const item = (id: string, material?: object): ViewerSnapshot["items"][number] => ({
+    id, label: id, type: "mesh", visible: true, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], bounds: null,
+    frameCount: 0, frame: 0, playing: false, physics: { mode: "off", modes: ["off", "static", "dynamic"] }, material,
+  });
+  const manifest = buildSceneManifest(baseSnapshot({ items: [item("mug", { color: "#d4a73a", metalness: 0.333333, textures: false }), item("cup")] }));
+  assert.deepEqual(manifest.sources.filter((m) => m.type === "setMaterial"),
+    [{ type: "setMaterial", id: "mug", color: "#d4a73a", metalness: 0.33333, textures: false }]);
+});
+
 test("a GNM head's shape and pose are saved as setHead, rounded", () => {
   const head = (fields: ViewerSnapshot["items"][number]["head"]) => buildSceneManifest(baseSnapshot({ items: [{
     id: "h", label: "gnm_head.npz", type: "head", visible: true,

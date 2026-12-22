@@ -141,6 +141,13 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          Each mesh keeps its loaded (lit PBR, incl. GLB textures)
                          material + a derived unlit-albedo twin; "Shaded" swaps
                          between them (unlit is the default), "Wireframe" sets both
+    surface.ts           a loaded mesh's (or head's) material as setMaterial changes it: colour, roughness,
+                         metalness (null: the file's) and whether its textures are drawn. A value is the
+                         material's factor, so three's maps still multiply it; without textures a factor that
+                         only carried its map goes neutral (metalness 0, no glow). AssetLayer keeps each lit
+                         material's FileMaterial in its ShadingPair: whatever changes what the file gave (a
+                         head's atlas) writes there, then drawSurface; the file's maps go back on before
+                         disposal, which frees only textures a material holds
     gltfClips.ts         GltfClips: a glTF's animations (skinned, morph, node) through three's
                          AnimationMixer, one at a time (setClip), posed at a time in seconds:
                          the AssetLayer's own timeline, frame k = k / playbackFps (setRate keeps
@@ -432,7 +439,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          sss decode), lights.test.ts (light param merge + defaults),
                          tracks.test.ts (NumPy reader + track polylines),
                          split.test.ts, naming.test.ts, uriList.test.ts, temporal.test.ts,
-                         cameraPath.test.ts, sideFiles.test.ts, shadows.test.ts, primitives.test.ts, config.test.ts, embed.test.ts,
+                         cameraPath.test.ts, sideFiles.test.ts, shadows.test.ts, primitives.test.ts, surface.test.ts, config.test.ts, embed.test.ts,
                          embeddingDocs.test.ts, apiCoverage.test.ts (everything the panel and the keys
                          call on the Viewer has an API counterpart, or a reason), physics.test.ts, voxelize.test.ts,
                          rigid.test.ts, chunkedObject.test.ts, gnm.test.ts (GNM Head and its decoder vs
@@ -1015,7 +1022,7 @@ Step-by-step playbook for cutting a release `vX.Y.Z` from `dev` to `main`.
 1. **Pre-flight on `dev`** — ensure working tree is clean and all checks pass:
    ```bash
    npm run lint && npm run check && npm run build && npm test
-   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,spot-shadows,environment,environment-hdr,split,primitives,shadow-catcher,gnm-head,gnm-head-textured,gltf-anim --max-diff 1
+   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,spot-shadows,environment,environment-hdr,split,primitives,shadow-catcher,materials,gnm-head,gnm-head-textured,gltf-anim --max-diff 1
    node scripts/capture-diff.mjs verify-embed
    ```
    (`gnm-head` and `gnm-head-textured` need `GNM_HEAD=<path to GNM's gnm_head.npz>`, 53 MB, from huggingface.co/google/gnm-v3
