@@ -775,11 +775,15 @@ routinely carries `dense/fused.ply` and friends.
   shadows): a scene opens unlit. Set in `Viewer` / `SceneLighting` / `AssetLayer`, mirrored by the
   demo's `RESET_CONFIG`; a lit demo example sets `show.shaded` in its `scene.json`.
 - **The timeline is laid over the scene for a draw, and taken back** (`Viewer.draw` → `showTimeline`): undo,
-  saving, getState, bounds and the gizmo see the items as they were set; whatever
+  saving, getState and bounds see the items as they were set; whatever
   reads the scene for the pointer goes through `Viewer.asDrawn` (OrbitControls puts the camera back every frame). An entry's
   `keep` (`properties.ts`) puts back what its `apply` changes. A light it switches off shines at intensity 0 (never hidden: three would rebuild
   every lit shader), and its reach goes by where it was put (`LightLayer.home`). Camera tracks act on the
   view's own camera only, not a fly-through's.
+  What a person changes in the panel (`ControlPanel.keyable`: the row of a setting that can be animated, with its diamond) or by
+  hand (`Viewer.hold` / `letGo`: the item takes its drawn place while the gizmo or L has it) goes to `Viewer.writeKeys` first:
+  its key at the playhead where it has keys, else the item's own setting. A page's messages always change the item's own.
+  A new `PROPERTIES` entry with a row in the panel gets a `keyable` there.
   The exception is `progress` (an item's own animation: `Viewer.timelineOf`): playback, so it really moves the frame
   and is not put back; such an item is `driven`: it leaves its own playback and Link timelines, and has no bar.
   Unfolded, the editor covers the bottom of the view: `Viewer.coverBottom` has the camera fit and centre what is above

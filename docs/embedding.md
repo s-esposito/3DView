@@ -909,6 +909,9 @@ A person plays, pauses and scrubs it in the bar at the bottom of the view (`conf
 (`interaction.edit`, API 13), the bar unfolds into an editor of its tracks and keys, and in a scene without a
 timeline the button begins one. `getState` and the scene manifest have the timeline as they left it.
 
+There, changing what is animated in the panel or with the gizmo also writes a key at the playhead.
+Your own messages (`setTransform`, `setLight`…) always change the item itself, which shows once nothing animates it.
+
 #### `timeline`
 
 ```json

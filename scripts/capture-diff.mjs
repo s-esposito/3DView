@@ -1322,6 +1322,20 @@ const api3 = async (base, gpu, at) => {
   film.iframe.contentWindow.dispatchEvent(new KeyboardEvent("keydown", { key: "z", code: "KeyZ", ctrlKey: true }));
   film.iframe.contentWindow.dispatchEvent(new KeyboardEvent("keydown", { key: "z", code: "KeyZ", ctrlKey: true }));
   expect("undone", [(await places()), (await film.getState()).timeline.time], [tale.tracks[0].keys, 2]);
+  // The Inspector shows what the timeline has it at; a change writes a key, and the item keeps its own place.
+  const { matrix } = item(await film.getState(), "cube");
+  film.selectItem("cube");
+  await film.getState();
+  const x = () => doc.querySelector('.viewer-dock .viewer-xform-num[aria-label="Position X"]');
+  expect("the animated value", x().value, "0.5");
+  x().value = "3";
+  x().dispatchEvent(new Event("input", { bubbles: true }));
+  expect("a key of the field's", [(await places())[1], item(await film.getState(), "cube").matrix], [{ t: 2, value: [3, 0, 0] }, matrix]);
+  const diamond = () => doc.querySelector('.viewer-dock .viewer-key[aria-label$=": position"]');
+  expect("said so", diamond().classList.contains("on"), true);
+  diamond().click();
+  expect("deleted at its diamond", [(await places()), x().value], [tale.tracks[0].keys, "0.5"]);
+  film.selectItem(null);
   film.configure({ interaction: { edit: false } });
   await film.getState();
   expect("a page that lets nobody edit has the bar alone", [scrubber()?.value, unfold(), doc.querySelector(".viewer-editor")], ["2", null, null]);

@@ -7,7 +7,7 @@ import type { SceneTimeline, TimelineEase, TimelineTrack } from "../src/shared/m
 import { DEFAULT_LIGHT, LightLayer } from "../src/webview/lightLayer";
 import { bulbValues, DEFAULT_LIGHT_STRING, lightStringFields, mergeLightString } from "../src/webview/lightString";
 import type { SceneLayer } from "../src/webview/sceneLayer";
-import { addKey, animate, changeKey, deleteKey, keyValue, moveKey, setDuration, sorted, trackOf, valueAt } from "../src/webview/timeline/edit";
+import { addKey, animate, changeKey, deleteKey, keyValue, moveKey, setDuration, setValues, sorted, stateAt, trackOf, valueAt } from "../src/webview/timeline/edit";
 import { compileTimeline, TimelinePlayer } from "../src/webview/timeline/player";
 import { parseValue } from "../src/webview/timeline/properties";
 import { eased, keyed, patterned, type Key, type Pattern } from "../src/webview/timeline/sources";
@@ -308,4 +308,29 @@ test("an edited timeline goes on from where the old one was, unless it is wrong"
   assert.equal(player.time, 2);
   assert.throws(() => player.replace({ duration: 0, tracks: [] }));
   assert.equal(player.timeline!.duration, 2);
+});
+
+test("a setting's place in the timeline: its value and whether a key is there; what is animated takes new values", () => {
+  const timeline: SceneTimeline = {
+    duration: 10,
+    tracks: [
+      { property: "position", items: ["a"], keys: [{ t: 8, value: [4, 0, 0], ease: "linear" }, { t: 0, value: [0, 0, 0], ease: "linear" }] },
+      { property: "rotation", items: ["a"], keys: [{ t: 2, value: [0, 200, 0] }] },
+      { property: "color", items: ["l"], keys: [{ t: 0, value: "red" }] },
+      { property: "intensity", items: ["l"], pattern: { kind: "pulse" } },
+    ],
+  };
+  assert.deepEqual(stateAt(timeline, "position", "a", 4), { value: [2, 0, 0], here: false });
+  assert.deepEqual(stateAt(timeline, "rotation", "a", 2), { value: [0, 200, 0], here: true }, "as the key says it");
+  assert.deepEqual(stateAt(timeline, "color", "l", 0), { value: "#ff0000", here: true });
+  assert.deepEqual(stateAt(timeline, "intensity", "l", 1), { here: false }, "a pattern alone");
+  assert.equal(stateAt(timeline, "scale", "a", 1), undefined);
+
+  const copy = JSON.stringify(timeline);
+  const { tracks } = setValues(timeline, "a", 4, { position: [9, 0, 0], rotation: [0, 0, 5], scale: [2, 2, 2] });
+  assert.deepEqual(tracks[0].keys!.map((k) => [k.t, k.value]), [[0, [0, 0, 0]], [4, [9, 0, 0]], [8, [4, 0, 0]]]);
+  assert.deepEqual(tracks[1].keys!.map((k) => k.t), [2, 4]);
+  assert.equal(tracks.length, 4, "no track of its own for the scale");
+  assert.equal(setValues(timeline, "l", 4, { intensity: 2 }).tracks[3].keys, undefined, "a pattern alone goes over the light's own");
+  assert.equal(JSON.stringify(timeline), copy);
 });

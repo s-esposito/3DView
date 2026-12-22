@@ -43,6 +43,9 @@ function parsePattern(pattern: TimelinePattern): Pattern {
   };
 }
 
+/** Whether a property is where an item is (what the gizmo changes), however it says so. */
+const isPlace = (property: TimelineProperty) => entryOf(property).keep === entryOf("position").keep;
+
 const same = (a: Value, b: Value) => a instanceof THREE.Vector3 && a.distanceTo(b as THREE.Vector3) < 1e-6;
 
 /** A track of a timeline ready to play; throws if it says something wrong. */
@@ -95,6 +98,8 @@ export class TimelinePlayer {
   private spec: SceneTimeline | null = null;
   private tracks: Track[] = [];
   private shown = false;
+  /** An item being moved by hand: it is where the hand has it. */
+  held: string | null = null;
 
   /** An edited timeline in place of the one it has: where it is, and playing if it did. */
   replace(timeline: SceneTimeline): void {
@@ -118,6 +123,11 @@ export class TimelinePlayer {
   /** Whether it says where this item is in its own animation, which then does not play by itself. */
   drives(id: string): boolean {
     return this.tracks.some((t) => t.property === "progress" && t.items.includes(id));
+  }
+
+  /** Whether it has a say in where this item is. */
+  places(id: string): boolean {
+    return this.tracks.some((t) => t.items.includes(id) && isPlace(t.property));
   }
 
   private get loops(): boolean {
@@ -180,7 +190,7 @@ export class TimelinePlayer {
         if (entry.of === "item") {
           items.forEach((id, i) => {
             const layer = find(id); // not there (yet): nothing to animate
-            if (layer && entry.has!(layer, stage)) put(layer, i, items.length);
+            if (layer && entry.has!(layer, stage) && !(id === this.held && isPlace(property))) put(layer, i, items.length);
           });
         } else if (camera || !entry.camera) put(stage, 0, 1);
       }

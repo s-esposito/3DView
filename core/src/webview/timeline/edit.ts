@@ -19,7 +19,7 @@ export const TICK = 0.01;
 const round = (x: number, digits = 4) => Number(x.toFixed(digits));
 const near = (a: number, b: number) => Math.abs(a - b) < TICK / 2;
 /** A time to set a key at: a whole tick within the timeline, or its very end, which a closed path must reach. */
-const tick = (t: number, { duration }: SceneTimeline) => (t > duration - TICK / 2 ? duration : Math.max(0, round(t, 2)));
+export const tick = (t: number, { duration }: SceneTimeline) => (t > duration - TICK / 2 ? duration : Math.max(0, round(t, 2)));
 /** `list` with `added` in place of the `n` at `at`. */
 const splice = <T>(list: readonly T[], at: number, n: number, ...added: T[]) => [...list.slice(0, at), ...added, ...list.slice(at + n)];
 const lastWhere = <T>(list: readonly T[], is: (x: T) => boolean) => list.map(is).lastIndexOf(true);
@@ -100,6 +100,30 @@ export function trackOf(timeline: SceneTimeline, property: TimelineProperty, id:
   const its = (t: TimelineTrack) => t.property === property && (id === null || !!t.items?.includes(id));
   const keyed = lastWhere(timeline.tracks, (t) => its(t) && !!t.keys?.length);
   return keyed >= 0 ? keyed : lastWhere(timeline.tracks, its);
+}
+
+/** How the timeline has a property of the item `id` (null: the scene) at `t`: its value, if it has keys, and whether
+ *  one is there. Undefined when nothing animates it. */
+export function stateAt(
+  timeline: SceneTimeline, property: TimelineProperty, id: string | null, t: number
+): { value?: KeyValue; here: boolean } | undefined {
+  const at = trackOf(timeline, property, id);
+  if (at < 0) return undefined;
+  const track = timeline.tracks[at], key = keyAt(track, t);
+  if (!track.keys?.length) return { here: false };
+  // On a key, what it says: angles come back another way from the rotation they make.
+  const said = key >= 0 && entryOf(property).type !== "color";
+  return { value: said ? track.keys[key].value : keyValue(valueAt(timeline, at, t)!), here: key >= 0 };
+}
+
+/** The keys at `t` of what is animated already take these values; the rest is left out. */
+export function setValues(
+  timeline: SceneTimeline, id: string | null, t: number, values: Partial<Record<TimelineProperty, KeyValue>>
+): SceneTimeline {
+  return Object.entries(values).reduce((to, [property, value]) => {
+    const track = trackOf(to, property as TimelineProperty, id);
+    return track >= 0 && to.tracks[track].keys?.length ? addKey(to, track, t, value).timeline : to;
+  }, sorted(timeline));
 }
 
 /** A key at `t` for `property` of the item `id` (null: the scene), on its track or a new one. */

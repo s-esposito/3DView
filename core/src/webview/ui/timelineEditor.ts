@@ -11,7 +11,7 @@ import { compileTrack, DEFAULT_PATTERN } from "../timeline/player";
 import { entryOf } from "../timeline/properties";
 import { patterned, valueOfKeys } from "../timeline/sources";
 import type { Viewer, ViewerState } from "../viewer";
-import { button, checkbox, colorRow, hint, ICON_PAUSE, ICON_PLAY, iconButton, menuButton, numberRow, vectorRow } from "./components";
+import { button, checkbox, colorRow, hint, ICON_KEY, ICON_PAUSE, ICON_PLAY, iconButton, menuButton, numberRow, vectorRow } from "./components";
 
 /** What a new timeline is, in seconds. */
 const NEW_DURATION = 10;
@@ -54,7 +54,6 @@ const DIAMOND = "M7 5l7 7-7 7-7-7z";
 const ICONS = {
   before: `<svg ${ICON}><path d="M5 12l6-5v10z"/><path transform="translate(11)" d="${DIAMOND}"/></svg>`,
   after: `<svg ${ICON}><path d="${DIAMOND}"/><path d="M20 12l-5-5v10z"/></svg>`,
-  key: `<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><path d="M7 1.4L12.6 7 7 12.6 1.4 7z" stroke="currentColor" stroke-width="1.4"/></svg>`,
   unfold: `<svg ${ICON}><path d="M6 15l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2"/></svg>`,
   fold: `<svg ${ICON}><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2"/></svg>`,
 };
@@ -93,6 +92,8 @@ export class TimelineEditor {
   private rows = div("");
   private side = div("");
   private clock = div("");
+  private play = document.createElement("button");
+  private playing = false;
   private root = div("");
 
   /** `render`: rebuild the panel, and with it this. */
@@ -122,6 +123,9 @@ export class TimelineEditor {
     this.item = s.selected;
     this.labels = new Map(s.items.map((i) => [i.id, i.label]));
 
+    this.playing = playing;
+    this.play = pictured("", "", () => this.viewer.playTimeline(!this.playing));
+    this.paintPlay();
     this.clock = div("viewer-tl-clock");
     this.rows = div("viewer-tl-rows");
     this.side = div("viewer-tl-side");
@@ -129,7 +133,7 @@ export class TimelineEditor {
     scroller.addEventListener("scroll", () => (this.scrollTop = scroller.scrollTop), { passive: true });
     const spacer = div("viewer-tl-spacer");
     const top = div("viewer-tl-top",
-      pictured(playing ? ICON_PAUSE : ICON_PLAY, playing ? "Pause" : "Play", () => this.viewer.playTimeline(!playing)),
+      this.play,
       this.clock,
       pictured(ICONS.before, "To the key before", () => this.toKey(-1)),
       pictured(ICONS.after, "To the next key", () => this.toKey(1)),
@@ -149,11 +153,29 @@ export class TimelineEditor {
   }
 
   /** The playhead is elsewhere (it plays, or was sent there). */
-  move(time: number): void {
+  move(time: number, playing = this.playing): void {
     this.time = time;
+    if (playing !== this.playing) {
+      this.playing = playing;
+      this.paintPlay();
+    }
     this.root.style.setProperty("--at", String(time / this.timeline.duration));
     this.clock.replaceChildren(`${time.toFixed(2)} `, Object.assign(document.createElement("span"), { textContent: `/ ${seconds(this.timeline.duration)}` }));
     this.rows.querySelectorAll<HTMLElement>(".viewer-tl-here").forEach((b) => this.paintHere(b));
+  }
+
+  private paintPlay(): void {
+    this.play.innerHTML = this.playing ? ICON_PAUSE : ICON_PLAY;
+    this.play.title = this.playing ? "Pause" : "Play";
+    this.play.setAttribute("aria-label", this.play.title);
+  }
+
+  /** Its keys were written elsewhere (the Inspector's fields), without the panel being built anew. */
+  refresh(): void {
+    if (!this.root.isConnected) return;
+    this.take(this.viewer.sceneTimeline!);
+    this.drawRows();
+    this.drawSide();
   }
 
   /** Take over the Viewer's timeline, which undo or a page may have changed: what was selected stays so, where
@@ -347,7 +369,7 @@ export class TimelineEditor {
       this.select({ track });
       if (items.length && items[0] !== this.item && this.labels.has(items[0])) this.viewer.selectItem(items[0]);
     });
-    const here = pictured(ICONS.key, "", () => this.toggleHere(track));
+    const here = pictured(ICON_KEY, "", () => this.toggleHere(track));
     here.classList.add("viewer-tl-here");
     here.dataset.of = String(track);
     const cell = div("viewer-tl-name", name);

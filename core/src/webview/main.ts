@@ -111,7 +111,7 @@ viewer.onProgress = (id, label, update) => {
 // Playback moves a temporal item's playhead; the panel updates that one slider in
 // place (a re-render would rebuild it several times a second, losing any drag).
 viewer.onFrame = (id, frame, frameCount) => panel.setPlayhead(id, frame, frameCount);
-viewer.onTimeline = (time) => panel.setTimelineTime(time);
+viewer.onTimeline = (time, playing) => panel.setTimelineTime(time, playing);
 viewer.onPhysics = (id, status) => panel.setPhysicsStatus(id, status);
 viewer.onFps = (fps) => panel.setFps(fps);
 

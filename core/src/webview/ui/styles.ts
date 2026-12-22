@@ -137,6 +137,17 @@ body:has(.viewer-transport+.viewer-transport){--viewer-bars:100px}
 .viewer-transport-lines{flex:0 1 auto;min-width:0;width:16em;padding:0 4px;display:flex;flex-direction:column;line-height:1.3}
 .viewer-transport-line,.viewer-transport-hint{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .viewer-transport-line{font-size:11px;color:var(--vscode-descriptionForeground,#999)}
+/* A setting the timeline can animate: its diamond in the panel's margin, so no row is moved by one. */
+.viewer-keyable{position:relative}
+.viewer-keyable:has(>.viewer-colorrow){margin-top:12px}
+.viewer-keyable>.viewer-colorrow{margin-top:0}
+.viewer-key{position:absolute;left:-14px;top:0;bottom:0;margin:auto 0;width:14px;height:20px;padding:0;display:flex;align-items:center;justify-content:center;border:none;background:none;cursor:pointer;color:var(--vscode-descriptionForeground,#999);opacity:.75}
+.viewer-xform .viewer-key{left:-20px}
+.viewer-key svg{width:9px;height:9px}
+.viewer-key path{fill:none}
+.viewer-key.on path{fill:currentColor}
+.viewer-key.animated{color:var(--vscode-focusBorder,#0e639c);opacity:1}
+.viewer-key:hover,.viewer-key:focus-visible{opacity:1;color:var(--vscode-foreground,#ddd)}
 /* The timeline's bar unfolded (timelineEditor.ts): over the whole width, so what is beside it goes above, at any width.
    Rows of a name and a lane, 8px in from its ends, in one box that scrolls; the playhead, over all lanes, at --at. */
 body{--tl-h:min(300px,45vh)}

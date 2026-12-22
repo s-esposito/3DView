@@ -53,9 +53,9 @@ import { ALL_PANES, gridOf, layout, paneAt, paneNumbers, paneSet, slices, splitL
 import { PaneEnvironments, SKY_BLUR } from "./paneEnvironments";
 import { fetchBytesWithProgress, type ProgressUpdate } from "./loadingTracker";
 import { MAX_LIGHTS, SceneLighting, threeToneMapping } from "./lighting";
-import { keyValue, type KeyValue } from "./timeline/edit";
+import { animate, deleteKey, keyAt, keyValue, setValues, sorted, stateAt, tick, trackOf, type KeyValue } from "./timeline/edit";
 import { TimelinePlayer } from "./timeline/player";
-import { entryOf, PROPERTY_NAMES, type Stage } from "./timeline/properties";
+import { entryOf, parseValue, PROPERTY_NAMES, type Stage } from "./timeline/properties";
 import { DEFAULT_LIGHT_STRING, LightString, lightStringFields, mergeLightString, type LightStringSettings } from "./lightString";
 import { DEFAULT_LIGHT, LightLayer, aimed, lightFields, mergeLight, registerLightNodes, type LightSettings } from "./lightLayer";
 import { HistoryStack } from "./history";
@@ -540,8 +540,10 @@ export class Viewer {
   private linkTimelines: boolean = CONFIG_DEFAULTS.linkTimelines;
   private interpolate: boolean = CONFIG_DEFAULTS.interpolate;
   private readonly timeline = new TimelinePlayer();
-  /** The scene's timeline is at another time. */
-  onTimeline?: (time: number) => void;
+  /** The scene's timeline is at another time, or is another. */
+  onTimeline?: (time: number, playing: boolean) => void;
+  /** The item being moved by hand where the timeline has a say in its place (`hold`). */
+  private held: { layer: SceneLayer; own: Place; drawn: Place } | null = null;
   private splitMode: SplitMode = CONFIG_DEFAULTS.splitMode;
   private splitAt: number[] = [];
   private lastStep = 0;
@@ -677,6 +679,15 @@ export class Viewer {
     for (const type of ["pointerdown", "pointermove"] as const) {
       canvas.addEventListener(type, (e) => this.aimGizmo(e), true);
     }
+    // Around the gizmo's own: a drag starts from where the item is by then.
+    canvas.addEventListener("pointerdown", (e) => {
+      if (e.button === 0 && this.gizmo.object) this.hold(this.byId.get(this.selectedId ?? ""));
+    }, true);
+    canvas.addEventListener("pointerdown", () => {
+      if (!this.held || this.placingLight) return;
+      if (this.gizmo.dragging) this.stopOnTick();
+      else this.letGo();
+    });
     this.gizmo.addEventListener("change", () => this.requestRender());
     this.gizmo.addEventListener("mouseDown", () => {
       this.gizmoPressed = true;
@@ -690,6 +701,9 @@ export class Viewer {
       if (e.value && object) {
         this.scaleBefore.copy(object.scale);
         this.dragBefore = readTransform(object);
+      } else if (this.held) {
+        this.dragBefore = null;
+        this.letGo();
       } else if (this.selectedId) {
         const id = this.selectedId;
         const before = this.dragBefore;
@@ -1376,6 +1390,54 @@ export class Viewer {
     else this.timeline.set(timeline);
     for (const l of driven) timelineOf(l)?.setFrame(timelineOf(l)!.frame); // back on a frame
     this.requestRender();
+    this.tellTimeline();
+  }
+
+  private tellTimeline(): void {
+    this.onTimeline?.(this.timeline.time, this.timeline.playing);
+  }
+
+  get sceneTimeline(): SceneTimeline | null {
+    return this.timeline.timeline;
+  }
+
+  /** How the timeline has a setting of an item (null: of the scene) now: its value, if it has keys, and whether one
+   *  is here; undefined when it does not animate it. */
+  animated(id: string | null, property: TimelineProperty): ReturnType<typeof stateAt> {
+    const { timeline, time } = this.timeline;
+    return timeline ? stateAt(timeline, property, id, time) : undefined;
+  }
+
+  /** A person changed settings of an item (null: of the scene): those that have keys take the values at the
+   *  playhead, which stops. False when none has: they are the item's own to change. As one keyed `editTimeline`,
+   *  so a slider can stream it. */
+  writeKeys(id: string | null, values: Partial<Record<TimelineProperty, KeyValue>>): boolean {
+    const names = (Object.keys(values) as TimelineProperty[]).filter((p) => this.animated(id, p)?.value !== undefined);
+    if (names.length === 0) return false;
+    const t = this.stopOnTick();
+    this.editTimeline(setValues(this.timeline.timeline!, id, t, values), `Change ${names.join(" and ")}`, { key: `timeline:${id}:${names}` });
+    return true;
+  }
+
+  /** A key at the playhead for a setting, with the value it has; the one that is there goes. */
+  toggleKey(id: string | null, property: TimelineProperty): void {
+    const value = this.animatable(id).find((p) => p.property === property)?.value;
+    if (value === undefined || !this.timeline.timeline) return;
+    const t = this.stopOnTick(), timeline = sorted(this.timeline.timeline);
+    const track = trackOf(timeline, property, id), key = track < 0 ? -1 : keyAt(timeline.tracks[track], t);
+    if (key >= 0) this.editTimeline(deleteKey(timeline, { track, key }), "Delete a key");
+    else this.editTimeline(animate(timeline, property, id, t, value).timeline, "Add a key");
+  }
+
+  /** Stop the timeline for a key, at a time one can have: the time. */
+  private stopOnTick(): number {
+    const t = tick(this.timeline.time, this.timeline.timeline!);
+    if (this.timeline.playing) {
+      this.timeline.play(false);
+      this.refreshTextures();
+      this.seekTimeline(t);
+    } else if (t !== this.timeline.time) this.seekTimeline(t);
+    return t;
   }
 
   /** A person's edit of the timeline (null: it is gone), to undo. `key`: of those of one key in a row, one step,
@@ -1414,7 +1476,7 @@ export class Viewer {
   seekTimeline(time: number): void {
     this.timeline.seek(time);
     this.requestRender();
-    this.onTimeline?.(this.timeline.time);
+    this.tellTimeline();
   }
 
   /** Lay the timeline over the scene for a draw with `camera`; what it returns takes it back. */
@@ -1462,6 +1524,48 @@ export class Viewer {
     } finally {
       back();
     }
+  }
+
+  /** An item is about to be moved by hand (the gizmo, the L key): where the timeline has a say in its place, it
+   *  takes the one it is drawn at, and follows the hand from there. */
+  private hold(layer: SceneLayer | undefined): void {
+    if (this.held || !layer || !this.timeline.places(layer.id)) return;
+    const { object } = layer, own = placeOf(object), drawn = this.asDrawn(() => placeOf(object));
+    if (layer instanceof LightLayer) layer.home = object.getWorldPosition(new THREE.Vector3()); // its reach goes by it
+    putPlace(object, drawn);
+    this.timeline.held = layer.id;
+    this.held = { layer, own, drawn };
+  }
+
+  /** The hand lets go: what it changed goes to the keys at the playhead, or, of what has none, to the item. */
+  private letGo(): void {
+    const { layer, own, drawn } = this.held!, { id, object } = layer, to = placeOf(object);
+    this.held = this.timeline.held = null;
+    putPlace(object, own);
+    if (layer instanceof LightLayer) layer.home = undefined;
+    if (this.byId.get(id) !== layer) return; // removed meanwhile
+    this.requestRender();
+    const keyed = (property: TimelineProperty) => this.animated(id, property)?.value;
+    // An orbit turns what the keys (or the item) say: the change is made before that turn.
+    const position = new THREE.Vector3(...((keyed("position") as Vec3 | undefined) ?? own.position.toArray()));
+    const angles = keyed("rotation");
+    const rotation = angles ? (parseValue("rotation", angles) as THREE.Quaternion) : own.quaternion;
+    const unturn = rotation.clone().multiply(drawn.quaternion.clone().invert());
+    const values: Partial<Record<"position" | "rotation" | "scale", Vec3>> = {};
+    if (!to.position.equals(drawn.position)) {
+      values.position = keyValue(to.position.clone().sub(drawn.position).applyQuaternion(unturn).add(position)) as Vec3;
+    }
+    if (!to.quaternion.equals(drawn.quaternion)) values.rotation = keyValue(unturn.multiply(to.quaternion)) as Vec3;
+    if (!to.scale.equals(drawn.scale)) values.scale = keyValue(to.scale) as Vec3;
+    this.changePlace(id, values);
+    this.onChange?.();
+  }
+
+  /** A person placed an item: its keys at the playhead, where it has them, and else its own place. */
+  changePlace(id: string, values: Partial<ItemTransform>): void {
+    const own = Object.entries(values).filter(([p]) => this.animated(id, p as TimelineProperty)?.value === undefined);
+    this.writeKeys(id, values);
+    if (own.length > 0) this.setItemTransform(id, Object.fromEntries(own));
   }
 
   /** Play another of a glTF's animations (setClip); its timeline stays where it is. */
@@ -3201,10 +3305,13 @@ export class Viewer {
     const selected = lights.find((l) => l.id === this.selectedId);
     const next = on ? (selected ?? lights[0] ?? null) : null;
     if (next && !was) {
-      this.placeLightBefore = readTransform(next.object);
+      this.hold(next);
+      if (this.held) this.stopOnTick();
+      else this.placeLightBefore = readTransform(next.object);
     }
     this.placingLight = next;
     if (this.placingLight) this.placeLight();
+    else if (this.held) this.letGo();
     else if (was) {
       this.placed(was.id, false); // said once, when placed: not on every move
       const before = this.placeLightBefore;
@@ -4344,7 +4451,7 @@ export class Viewer {
     this.advancePhysics();
     if (this.timeline.tick(dtSec)) {
       this.needsRender = true;
-      this.onTimeline?.(this.timeline.time);
+      this.tellTimeline();
       if (!this.timeline.playing) this.onChange?.(); // at its end
     }
     let moving: boolean;
@@ -4423,6 +4530,17 @@ function readTransform(object: THREE.Object3D): ItemTransform {
     rotation: [x, y, z].map(THREE.MathUtils.radToDeg) as Vec3,
     scale: object.scale.toArray() as Vec3,
   };
+}
+
+/** Where an object is, exactly. */
+interface Place { position: THREE.Vector3; quaternion: THREE.Quaternion; scale: THREE.Vector3 }
+const placeOf = ({ position, quaternion, scale }: THREE.Object3D): Place =>
+  ({ position: position.clone(), quaternion: quaternion.clone(), scale: scale.clone() });
+function putPlace(object: THREE.Object3D, { position, quaternion, scale }: Place): void {
+  object.position.copy(position);
+  object.quaternion.copy(quaternion);
+  object.scale.copy(scale);
+  object.updateMatrix();
 }
 
 function sameVec3(a: Vec3, b: Vec3): boolean {
