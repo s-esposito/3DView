@@ -47,10 +47,9 @@ export function surfaceFields(s: Surface): MaterialParams {
   );
 }
 
-const MAPS = [
-  "map", "normalMap", "bumpMap", "roughnessMap", "metalnessMap", "aoMap", "emissiveMap", "lightMap",
-  "alphaMap", "displacementMap",
-] as const;
+/** Factors that say how strong a map is, and nothing without it: a glTF's are 1 (all metal, all glass). */
+const CARRIED = { metalnessMap: "metalness", transmissionMap: "transmission", clearcoatMap: "clearcoat", iridescenceMap: "iridescence" } as const;
+type Carried = keyof typeof CARRIED;
 
 /** What a material had when it was loaded: all that a Surface changes. */
 export interface FileMaterial {
@@ -58,17 +57,21 @@ export interface FileMaterial {
   roughness: number;
   metalness: number;
   emissive?: THREE.Color;
-  maps: Partial<Record<(typeof MAPS)[number], THREE.Texture>>;
+  /** Every texture it has, by its field. */
+  maps: Record<string, THREE.Texture | undefined>;
+  /** The factors its maps carry. */
+  carried: Partial<Record<Carried, number>>;
 }
 
 export function readFileMaterial(material: THREE.Material): FileMaterial {
-  const m = material as THREE.MeshStandardMaterial; // or a MeshBasicMaterial (an unlit glTF's): no light, fewer fields
+  const m = material as THREE.MeshPhysicalMaterial; // or a MeshBasicMaterial (an unlit glTF's): no light, fewer fields
   return {
     color: m.color.clone(),
     roughness: m.roughness,
     metalness: m.metalness,
     emissive: m.emissive?.clone(),
-    maps: Object.fromEntries(MAPS.filter((key) => m[key]).map((key) => [key, m[key]])),
+    maps: Object.fromEntries(Object.entries(m).filter(([, value]) => value instanceof THREE.Texture)),
+    carried: Object.fromEntries((Object.keys(CARRIED) as Carried[]).filter((map) => m[map]).map((map) => [map, m[CARRIED[map]]])),
   };
 }
 
@@ -88,27 +91,29 @@ export function shownSurface(materials: THREE.Material[], files: FileMaterial[],
     color: first.color.getHex(),
     roughness: first.roughness ?? null,
     metalness: first.metalness ?? null,
-    textures: files.some((file) => Object.keys(file.maps).length > 0) ? surface.textures : null,
+    textures: files.some((file) => Object.values(file.maps).some(Boolean)) ? surface.textures : null,
   };
 }
 
 /** Draw `lit`, loaded as `file`, as `surface` says; and its unlit twin, which has its colour and colour map. */
 export function applySurface(lit: THREE.Material, unlit: THREE.Material, file: FileMaterial, surface: Surface): void {
-  const m = lit as THREE.MeshStandardMaterial;
+  const m = lit as THREE.MeshPhysicalMaterial;
   const twin = unlit as THREE.MeshBasicMaterial;
   const bare = !surface.textures;
   m.color.set(surface.color ?? file.color);
   if (m.isMeshStandardMaterial) {
     m.roughness = surface.roughness ?? file.roughness;
-    // A factor there to carry its map says nothing without it (a glTF's are 1: all metal, all aglow).
-    m.metalness = surface.metalness ?? (bare && file.maps.metalnessMap ? 0 : file.metalness);
+    m.metalness = file.metalness;
+    for (const map of Object.keys(file.carried) as Carried[]) m[CARRIED[map]] = bare ? 0 : file.carried[map]!;
+    m.metalness = surface.metalness ?? m.metalness;
     if (bare && file.maps.emissiveMap) m.emissive.set(0x000000);
     else m.emissive.copy(file.emissive!);
   }
-  for (const key of MAPS) {
+  const fields = m as unknown as Record<string, THREE.Texture | null>;
+  for (const key of Object.keys(file.maps)) {
     const map = (surface.textures && file.maps[key]) || null;
-    if (!(key in m) || (m[key] ?? null) === map) continue;
-    m[key] = map;
+    if (fields[key] === map) continue;
+    fields[key] = map;
     m.needsUpdate = true; // whether there is a map is compiled in
   }
   twin.color.copy(m.color);

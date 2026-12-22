@@ -1102,12 +1102,13 @@ export class ControlPanel {
     }
     if (splat && !splat.native && !splat.relight) return section("Material", rows);
     if (m.color !== null) rows.push(colorRow("Color", m.color, (c) => set({ color: hexColor(c) })));
-    if (m.roughness !== null && m.metalness !== null) {
+    const finish = m.roughness !== null && m.metalness !== null; // an unlit glTF has neither
+    if (finish) {
       // A material splat's own values are only scaled: no preset would make it that material.
       if (!splat?.native) rows.push(this.materialPresets(id));
       const info = splat?.native ? "Scales the file's own, Gaussian by Gaussian."
         : m.textures ? "Scales the file's own texture, where it has one." : undefined;
-      rows.push(...finishSliders(m.roughness, m.metalness, set, info, splat && { roughness: 1, metalness: splat.native ? 1 : 0 }));
+      rows.push(...finishSliders(m.roughness!, m.metalness!, set, info, splat && { roughness: 1, metalness: splat.native ? 1 : 0 }));
     }
     if (m.textures !== null) {
       rows.push(checkbox("Use textures", m.textures, (textures) => set({ textures }),
@@ -1122,7 +1123,7 @@ export class ControlPanel {
     rows.push(button("Reset material", () => set({
       color: null, roughness: null, metalness: null, textures: true, ...(splat && { wrap: 0 }),
     }), true));
-    if (!shaded) rows.push(hint(splat ? UNSHADED_HINT : "Roughness and metalness show with Shaded on (Display, Lighting)."));
+    if (!shaded && finish) rows.push(hint(splat ? UNSHADED_HINT : "Roughness and metalness show with Shaded on (Display, Lighting)."));
     return section("Material", rows);
   }
 

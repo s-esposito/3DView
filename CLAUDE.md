@@ -144,7 +144,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
     surface.ts           a loaded mesh's (or head's) material as setMaterial changes it: colour, roughness,
                          metalness (null: the file's) and whether its textures are drawn. A value is the
                          material's factor, so three's maps still multiply it; without textures a factor that
-                         only carried its map goes neutral (metalness 0, no glow). AssetLayer keeps each lit
+                         only carried its map goes neutral (metalness, transmission… 0, no glow). AssetLayer keeps each lit
                          material's FileMaterial in its ShadingPair: whatever changes what the file gave (a
                          head's atlas) writes there, then drawSurface; the file's maps go back on before
                          disposal, which frees only textures a material holds. The panel shows `shownSurface`
@@ -240,7 +240,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          when `note` finds a light, mesh or splat object changed, with a "primer"
                          render before Radix shades, fitted to splatExtent (the bulk of a capture,
                          not its far strays: a sun's box, a point or spot light's near and far). Anything new that changes a silhouette without changing a
-                         matrix, geometry, position attribute's version or SplatObject.version must be `note`d there. Never
+                         matrix, geometry, position attribute's version, material's version or SplatObject.version must be `note`d there. Never
                          set light.castShadow back to false: off is shadow.intensity 0
     split.ts             the split view's pure part: pane sets (bits; numbers 1-4 in the API),
                          layout() (pane rectangles), slices() + splitLines() (the slice mode's) and paneAt()

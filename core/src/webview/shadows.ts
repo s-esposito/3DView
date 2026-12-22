@@ -248,6 +248,8 @@ export class LightShadows {
       // The positions' version: a geometry rewritten in place (a GNM Head) changes nothing else.
       const shape = mesh.geometry.getAttribute("position") as THREE.BufferAttribute | undefined;
       this.note(mesh.id, mesh.geometry.id, shape?.version ?? 0, mesh.castShadow ? 1 : 0, ...mesh.matrixWorld.elements);
+      // A material's textures cut its shape out (a leaf's alpha): its version changes as they come and go.
+      this.note(...materials.map((m) => m.version));
       // An animated glTF moves through its bones and morph weights, not its geometry.
       const skinned = mesh as THREE.SkinnedMesh;
       if (skinned.isSkinnedMesh && !skeletons.has(skinned.skeleton)) {

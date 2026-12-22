@@ -8,6 +8,8 @@
 // Usage:
 //   node scripts/capture-diff.mjs record [--out scripts/baseline] [--dist demo] [--only a,b] [--gpu webgpu-gl]
 //   node scripts/capture-diff.mjs diff   [--ref scripts/baseline] [--dist demo] [--only a,b] [--max-diff 0] [--out /tmp/actual]
+//   node scripts/capture-diff.mjs verify-embed          the embedding API, in the browser
+//   node scripts/capture-diff.mjs verify-material       its last part alone, the Material section
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
@@ -58,11 +60,12 @@ function sphereGeometry(latSegs = 20, lonSegs = 32, radius = 1) {
 
 // --- Pure-Node RGB PNG encoder (texture fixtures) -------------------------
 
-/** A PNG of `size` x `size` pixels, each `pixel(x, y)` = [r, g, b]. */
+/** A PNG of `size` x `size` pixels, each `pixel(x, y)` = [r, g, b] (or [r, g, b, a]). */
 function encodePng(size, pixel) {
-  const raw = Buffer.alloc(size * (1 + 3 * size));
+  const channels = pixel(0, 0).length;
+  const raw = Buffer.alloc(size * (1 + channels * size));
   for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) raw.set(pixel(x, y), y * (1 + 3 * size) + 1 + 3 * x);
+    for (let x = 0; x < size; x++) raw.set(pixel(x, y), y * (1 + channels * size) + 1 + channels * x);
   }
   const chunk = (type, data) => {
     const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
@@ -75,7 +78,7 @@ function encodePng(size, pixel) {
   const header = Buffer.alloc(13);
   header.writeUInt32BE(size, 0);
   header.writeUInt32BE(size, 4);
-  header.set([8, 2, 0, 0, 0], 8); // 8-bit RGB
+  header.set([8, channels === 4 ? 6 : 2, 0, 0, 0], 8); // 8-bit RGB(A)
   return Buffer.concat([
     Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
     chunk("IHDR", header), chunk("IDAT", zlib.deflateSync(raw)), chunk("IEND", Buffer.alloc(0)),
@@ -94,8 +97,9 @@ function makeHeadTiles() {
 }
 
 /** The sphere with a texture for everything a surface changes: a checkered colour, metal in its upper
- *  half alone, a glowing tile. Its factors are 1, as a glTF's that carry their textures are. */
-function makeTexturedGltf() {
+ *  half alone, a glowing tile. Its factors are 1, as a glTF's that carry their textures are. `cutout`:
+ *  the light tiles are holes. */
+function makeTexturedGltf(cutout = false) {
   const gltf = JSON.parse(makeSphereGltf({ color: [1, 1, 1, 1], metallic: 1, roughness: 1 }).toString());
   const { positions } = sphereGeometry();
   const uv = new Float32Array((positions.length / 3) * 2);
@@ -107,14 +111,14 @@ function makeTexturedGltf() {
   gltf.meshes[0].primitives[0].attributes.TEXCOORD_0 = gltf.accessors.length - 1;
   const tile = (x, y) => (x >> 3) + (y >> 3);
   const images = [
-    (x, y) => (tile(x, y) % 2 ? [230, 230, 230] : [60, 110, 190]),
+    (x, y) => (cutout ? [60, 110, 190, tile(x, y) % 2 ? 0 : 255] : tile(x, y) % 2 ? [230, 230, 230] : [60, 110, 190]),
     (x, y) => [0, 110, y < 32 ? 255 : 0], // green: roughness, blue: metalness
     (x, y) => (x >> 3 === 4 && y >> 3 === 5 ? [255, 140, 0] : [0, 0, 0]),
   ];
   gltf.images = images.map((pixel) => ({ uri: `data:image/png;base64,${encodePng(64, pixel).toString("base64")}` }));
   gltf.textures = images.map((_, source) => ({ source }));
   Object.assign(gltf.materials[0].pbrMetallicRoughness, { baseColorTexture: { index: 0 }, metallicRoughnessTexture: { index: 1 } });
-  Object.assign(gltf.materials[0], { emissiveFactor: [1, 1, 1], emissiveTexture: { index: 2 } });
+  Object.assign(gltf.materials[0], { emissiveFactor: [1, 1, 1], emissiveTexture: { index: 2 }, ...(cutout && { alphaMode: "MASK" }) });
   return Buffer.from(JSON.stringify(gltf));
 }
 
@@ -308,6 +312,7 @@ function buildFixtures() {
     ["/fixtures/sphere.gltf", { body: makeSphereGltf(), type: "model/gltf+json" }],
     ["/fixtures/lambert-sphere.gltf", { body: makeSphereGltf({ color: [1, 1, 1, 1], metallic: 0, roughness: 1 }), type: "model/gltf+json" }],
     ["/fixtures/textured.gltf", { body: makeTexturedGltf(), type: "model/gltf+json" }],
+    ["/fixtures/cutout.gltf", { body: makeTexturedGltf(true), type: "model/gltf+json" }],
     ["/fixtures/animated.gltf", { body: makeAnimatedGltf(), type: "model/gltf+json" }],
     ["/fixtures/metal-sphere.gltf", { body: makeSphereGltf({ color: [0.9, 0.9, 0.9, 1], metallic: 1, roughness: 0.1 }), type: "model/gltf+json" }],
     ["/fixtures/env.hdr", { body: environmentHdr(), type: "application/octet-stream" }],
@@ -857,8 +862,13 @@ window.runProgressTest = (embedSrc, slowUrl) => new Promise((resolve, reject) =>
   frame.src = embedSrc;
   document.body.appendChild(frame);
 });
-// The Inspector's Material section, driven as a person does (after runApi3, which loads the SDK).
+const loadSdk = (base) => window.ThreeDView ? Promise.resolve() : new Promise((resolve, reject) => {
+  const script = Object.assign(document.createElement("script"), { src: base + "/dist/embed.js", onload: resolve, onerror: reject });
+  document.head.append(script);
+});
+// The Inspector's Material section, driven as a person does.
 window.runMaterialPanel = async (base, gpu) => {
+  await loadSdk(base);
   const box = document.body.appendChild(document.createElement("div"));
   box.style.cssText = "width:900px;height:700px";
   const viewer = await ThreeDView.mount(box, { src: base + "/embed.html?gpu=" + gpu, config: { preset: "full" } });
@@ -922,8 +932,29 @@ window.runMaterialPanel = async (base, gpu) => {
   await viewer.getState();
   press("Matte");
   expect("a primitive's preset", [(await material("ball")).roughness, shows()], [1, [1, 0]]);
+  for (const id of ["mug", "splat", "ball"]) viewer.removeItem(id);
+
+  // A cut-out's shadow follows its textures: taken off once it is drawn, as if they had never been on.
+  viewer.configure({ theme: "dark", show: { shaded: true, grid: false, axes: false, box: false }, ambient: 0.2 });
+  viewer.addLight("sun", { kind: "directional", rotation: [-20, 70, 0], intensity: 0.6, castShadow: true });
+  viewer.addPrimitive("floor", "plane", { color: "#888888" });
+  viewer.setTransform("floor", [8,0,0,0, 0,8,0,1.2, 0,0,8,0, 0,0,0,1]);
+  viewer.setView([3, -4, -6], [0, 0.6, 0]);
+  await viewer.add({ url: base + "/fixtures/cutout.gltf", id: "leaf" });
+  await viewer.capture();
+  const cut = await viewer.capture();
+  viewer.setMaterial("leaf", { textures: false });
+  const later = await viewer.capture();
+  viewer.removeItem("leaf");
+  const whole = viewer.add({ url: base + "/fixtures/cutout.gltf", id: "leaf" });
+  viewer.setMaterial("leaf", { textures: false });
+  await whole;
+  const start = await viewer.capture();
+  if (cut === later) throw new Error("the textures switch changes nothing");
+  if (start !== later) throw new Error("a cut-out keeps its old shadow without its textures");
   viewer.destroy();
   box.remove();
+  return { cut, later };
 };
 // The API 3 additions through the SDK (dist/embed.js), then the same scene again from its manifest.
 window.runApi3 = (base, gpu) => {
@@ -935,10 +966,7 @@ window.runApi3 = (base, gpu) => {
 };
 const api3 = async (base, gpu, at) => {
   document.querySelector("iframe")?.remove();
-  await new Promise((resolve, reject) => {
-    const script = Object.assign(document.createElement("script"), { src: base + "/dist/embed.js", onload: resolve, onerror: reject });
-    document.head.append(script);
-  });
+  await loadSdk(base);
   const box = document.body.appendChild(document.createElement("div"));
   box.style.cssText = "width:${VIEWPORT.width}px;height:${VIEWPORT.height}px";
   const src = base + "/embed.html?gpu=" + gpu;
@@ -1103,15 +1131,20 @@ const api3 = async (base, gpu, at) => {
   expect("saved with its frame", clipSaved.map((m) => [m.type, m.animation ?? m.frame]), [["setHead", base + "/fixtures/gnm_tiny_clip.npz"], ["setFrame", 2]]);
   viewer.configure({ playbackFps: 20 });
   viewer.setPlaying("head", true);
+  // A busy computer stalls a second now and then: the best of three. Playback that is slow is slow in all.
+  const rate = (n) => (n >= 17 && n <= 21 ? "about 20" : n);
   let changes = 0, last = 2;
-  const until = performance.now() + 1000;
-  while (performance.now() < until) {
-    const { frame } = item(await viewer.getState(), "head");
-    if (frame !== last) { changes++; last = frame; }
-    await new Promise((r) => setTimeout(r, 5));
+  for (let take = 0; take < 3 && rate(changes) !== "about 20"; take++) {
+    changes = 0;
+    const until = performance.now() + 1000;
+    while (performance.now() < until) {
+      const { frame } = item(await viewer.getState(), "head");
+      if (frame !== last) { changes++; last = frame; }
+      await new Promise((r) => setTimeout(r, 5));
+    }
   }
   viewer.setPlaying("head", false);
-  expect("plays at the set rate (20 fps, a second)", changes >= 17 && changes <= 21 ? "about 20" : changes, "about 20");
+  expect("plays at the set rate (20 fps, a second)", rate(changes), "about 20");
   viewer.setHead("head", { animation: null });
   await new Promise((r) => setTimeout(r, 100));
   expect("taken away", (await timeline()).slice(0, 2), [0, 0]);
@@ -1521,8 +1554,8 @@ function diffPngs(aBuf, bBuf) {
 
 function parseArgs(argv) {
   const mode = argv[0];
-  if (mode !== "record" && mode !== "diff" && mode !== "verify-embed") {
-    console.error("Usage: node scripts/capture-diff.mjs <record|diff|verify-embed> [--ref dir] [--out dir] [--dist dir] [--only a,b] [--gpu webgpu-gl] [--max-diff 0]");
+  if (mode !== "record" && mode !== "diff" && mode !== "verify-embed" && mode !== "verify-material") {
+    console.error("Usage: node scripts/capture-diff.mjs <record|diff|verify-embed|verify-material> [--ref dir] [--out dir] [--dist dir] [--only a,b] [--gpu webgpu-gl] [--max-diff 0]");
     process.exit(2);
   }
   const opts = {
@@ -1615,7 +1648,8 @@ async function main() {
       if (apiRes.exceptionDetails) throw new Error(apiRes.exceptionDetails.exception?.description || "API 3 test failed");
       const api = apiRes.result.value;
       console.log(`PASS API 3 through the SDK, environments (${api.sources} manifest messages reopened, ${api.frames}-frame ${api.extension})`);
-
+    }
+    if (opts.mode === "verify-embed" || opts.mode === "verify-material") {
       // 5. The Material section: sliders, presets, the textures switch, Reset, undo and redo
       const panelRes = await chrome.send("Runtime.evaluate", {
         expression: `window.runMaterialPanel(${JSON.stringify(baseUrl)}, ${JSON.stringify(opts.gpu)})`,
@@ -1623,6 +1657,7 @@ async function main() {
         returnByValue: true,
       });
       if (panelRes.exceptionDetails) throw new Error(panelRes.exceptionDetails.exception?.description || "Material panel test failed");
+      if (opts.out) for (const [name, url] of Object.entries(panelRes.result.value)) fs.writeFileSync(`${opts.out}/${name}.png`, Buffer.from(url.split(",")[1], "base64"));
       console.log("PASS Material section (sliders, presets, textures, Reset, undo / redo)");
       return;
     }

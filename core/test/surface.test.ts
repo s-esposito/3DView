@@ -54,6 +54,25 @@ test("without textures nothing turns to metal or glows; all of it comes back", (
   assert.deepEqual([lit.metalness, lit.roughness, lit.emissive.getHex(), lit.color.getHex()], [1, 1, 0xffffff, 0x808080]);
 });
 
+test("every texture goes, a physical material's too, with the factors that carry them", () => {
+  const map = new THREE.Texture();
+  const lit = new THREE.MeshPhysicalMaterial({ transmission: 1, transmissionMap: map, clearcoat: 0.5, clearcoatNormalMap: map, sheenColorMap: map });
+  const unlit = new THREE.MeshBasicMaterial();
+  const file = readFileMaterial(lit);
+  applySurface(lit, unlit, file, { ...FILE_SURFACE, textures: false });
+  assert.deepEqual([lit.transmissionMap, lit.clearcoatNormalMap, lit.sheenColorMap], [null, null, null]);
+  assert.deepEqual([lit.transmission, lit.clearcoat], [0, 0.5], "a clearcoat with no map of its strength stays");
+  applySurface(lit, unlit, file, FILE_SURFACE);
+  assert.deepEqual([lit.transmissionMap, lit.sheenColorMap, lit.transmission], [map, map, 1]);
+});
+
+test("a head's textures taken away leave no switch for them", () => {
+  const lit = new THREE.MeshStandardMaterial();
+  const file = readFileMaterial(lit);
+  file.maps.map = undefined; // as AssetLayer.setAtlas does
+  assert.equal(shownSurface([lit], [file], FILE_SURFACE).textures, null);
+});
+
 test("a factor of its own stays without textures; a slider compiles nothing", () => {
   const lit = new THREE.MeshStandardMaterial({ metalness: 0.7, emissive: 0x112233 });
   const unlit = new THREE.MeshBasicMaterial();
