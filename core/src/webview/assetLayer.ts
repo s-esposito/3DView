@@ -772,10 +772,7 @@ function loadAsset(
   switch (ext) {
     case "glb":
     case "gltf":
-      return load(new GLTFLoader(abortable(signal)), uri, onProgress).then((gltf) => {
-        const clips = gltf.animations.length > 0 ? new GltfClips(gltf.scene, gltf.animations) : undefined;
-        return { ...finalize(gltf.scene), clips };
-      });
+      return loadGltf(uri, onProgress, signal);
     case "obj":
       return loadObj(uri, onProgress, signal).then((group) => finalize(matte(group)));
     case "ply":
@@ -813,10 +810,21 @@ export async function loadSplatCloud(
   return decodeSplats(bytes, name, (phase) => onProgress?.({ phase, fraction: null }));
 }
 
+/** The file by our own fetch: three's loaders share one download among those who ask for a URL at a time, so
+ *  stopping one item's would fail another's. */
+async function loadGltf(uri: string, onProgress?: Progress, signal?: AbortSignal): Promise<LoadedAsset> {
+  const bytes = await fetchBytesWithProgress(uri, onProgress, signal);
+  onProgress?.({ phase: "Decoding", fraction: null });
+  const file = bytes.byteLength === bytes.buffer.byteLength ? bytes.buffer : bytes.slice().buffer;
+  const gltf = await new GLTFLoader(abortable(signal)).parseAsync(file, THREE.LoaderUtils.extractUrlBase(uri));
+  const clips = gltf.animations.length > 0 ? new GltfClips(gltf.scene, gltf.animations) : undefined;
+  return { ...finalize(gltf.scene), clips };
+}
+
 /** An .obj with the materials of its `mtllib` (colours, textures), found next to it, or among the
  *  files dropped with it; without one, or when it cannot be loaded, the meshes are plain grey. */
 async function loadObj(uri: string, onProgress?: Progress, signal?: AbortSignal): Promise<THREE.Group> {
-  const obj = await load<string>(new THREE.FileLoader(abortable(signal)), uri, onProgress);
+  const obj = new TextDecoder().decode(await fetchBytesWithProgress(uri, onProgress, signal));
   const loader = new OBJLoader();
   let textures = Promise.resolve();
   const lib = /^\s*mtllib\s+(.+?)\s*$/m.exec(obj)?.[1];

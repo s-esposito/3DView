@@ -26,6 +26,10 @@ export function withKey<T extends HTMLElement>(el: T, key: string): T {
   return el;
 }
 
+const TRANSPORT_SVG = `viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"`;
+export const ICON_PLAY = `<svg ${TRANSPORT_SVG}><path d="M8 5v14l11-7z"/></svg>`;
+export const ICON_PAUSE = `<svg ${TRANSPORT_SVG}><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>`;
+
 const ICON_INFO = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.2v3.6"/><circle cx="8" cy="4.8" r=".65" fill="currentColor" stroke="none"/></svg>`;
 
 let tooltipEl: HTMLDivElement | null = null;
@@ -528,6 +532,7 @@ export function numberRow(
 ): HTMLElement {
   const row = document.createElement("label");
   row.className = "viewer-number";
+  const held = (v: number) => Math.min(max, Math.max(min, v));
   const caption = document.createElement("span");
   caption.textContent = unit ? `${label} (${unit})` : label;
   const input = document.createElement("input");
@@ -540,7 +545,10 @@ export function numberRow(
   input.title = label;
   input.addEventListener("input", () => {
     const v = input.valueAsNumber;
-    if (Number.isFinite(v)) onInput(Math.min(max, Math.max(min, v)));
+    if (Number.isFinite(v)) onInput(held(v));
+  });
+  input.addEventListener("change", () => { // what was taken, once typed
+    if (Number.isFinite(input.valueAsNumber)) input.value = fmtField(held(input.valueAsNumber));
   });
   row.append(caption, withStepper(input));
   return row;

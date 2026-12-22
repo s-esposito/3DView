@@ -144,7 +144,6 @@ body{--tl-h:min(300px,45vh)}
 body:has(.viewer-editor){--viewer-bars:calc(var(--tl-h) + 8px)}
 body:has(.viewer-editor+.viewer-transport){--viewer-bars:calc(var(--tl-h) + 60px)}
 body:has(.viewer-editor) :is(.viewer-ui,.viewer-popup){bottom:calc(var(--viewer-bars) + 12px + env(safe-area-inset-bottom,0px))}
-body:has(.viewer-editor) #status{translate:0 calc(-1*var(--viewer-bars))}
 body:has(.viewer-editor) .viewer-panes span{bottom:calc(var(--viewer-bars) + 6px + env(safe-area-inset-bottom,0px))}
 .viewer-editor{--names:196px;--line:color-mix(in srgb,var(--vscode-foreground,#ddd) 10%,transparent);--dim:var(--vscode-descriptionForeground,#999);--accent:var(--vscode-focusBorder,#0e639c);pointer-events:auto;align-self:stretch;height:var(--tl-h);box-sizing:border-box;display:flex;flex-direction:column;font:12px var(--vscode-font-family,sans-serif);color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 92%,transparent);backdrop-filter:var(--viewer-blur);-webkit-backdrop-filter:var(--viewer-blur);border:1px solid color-mix(in srgb,var(--vscode-widget-border,#ffffff) 55%,transparent);border-radius:12px;box-shadow:var(--glass-shadow);user-select:none;-webkit-user-select:none;touch-action:manipulation}
 .viewer-tl-top{flex:none;display:flex;align-items:center;gap:4px;padding:6px 8px;border-bottom:1px solid var(--line)}
@@ -342,7 +341,7 @@ body:has(.viewer-editor) .viewer-panes span{bottom:calc(var(--viewer-bars) + 6px
 @keyframes viewer-squish{0%{scale:1 1}45%{scale:1.32 1}100%{scale:1 1}}
 @keyframes viewer-seg-squish{0%{scale:1 1}45%{scale:1.12 1}100%{scale:1 1}}
 #status{z-index:20}
-body:has(.viewer-transport) #status{translate:0 calc(-1*var(--viewer-bars))}
+body:has(.viewer-transport,.viewer-editor) #status{translate:0 calc(-1*var(--viewer-bars))}
 /* The host places #status; what it looks like is the message's own, as a panel's. */
 #status:has(.viewer-status){padding:0;background:transparent;border:none;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
 .viewer-status{display:inline-flex;flex-direction:column;align-items:stretch;gap:7px;max-width:min(480px,calc(100vw - 48px));box-sizing:border-box;padding:9px 14px;font:12px/1.45 var(--vscode-font-family,sans-serif);color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 80%,transparent);backdrop-filter:var(--viewer-blur);-webkit-backdrop-filter:var(--viewer-blur);border:1px solid color-mix(in srgb,var(--vscode-widget-border,#ffffff) 55%,transparent);border-radius:12px;box-shadow:var(--glass-shadow)}

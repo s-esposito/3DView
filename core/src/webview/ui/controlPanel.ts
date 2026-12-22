@@ -33,6 +33,8 @@ import {
   checkbox,
   slider,
   colorRow,
+  ICON_PAUSE,
+  ICON_PLAY,
   button,
   filePicker,
   choiceRow,
@@ -81,10 +83,6 @@ const TYPE_ICONS: Record<ItemType, string> = {
   lightString: `<svg ${TYPE_SVG}><path d="M3 5c4 5 14 5 18 0"/><path d="M6.5 8v2.5M12 9v2.5M17.5 8v2.5"/><circle cx="6.5" cy="13" r="2.3"/><circle cx="12" cy="14" r="2.3"/><circle cx="17.5" cy="13" r="2.3"/></svg>`,
   head: `<svg ${TYPE_SVG}><path d="M8 20v-3.5C5.5 15 5 12.5 5 10a7 7 0 0 1 14 0c0 1 .6 1.7 1.5 3L19 14v2.5c0 .8-.7 1.5-1.5 1.5H16v2"/></svg>`,
 };
-
-// Play / pause, for a temporal item's timeline and the playback bar.
-const ICON_PLAY = `<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>`;
-const ICON_PAUSE = `<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>`;
 
 const ICON_TIMELINE = `<svg ${RAIL_SVG}><path d="M3 9h5M3 15h9M16 9h5M16 15h5"/><path d="M12 7v13"/><path d="M9.8 3.5h4.4L12 7z" fill="currentColor"/></svg>`;
 const ICON_SIMULATION = `<svg ${RAIL_SVG}><circle cx="12" cy="10.5" r="7"/><path d="M10.3 7.8v5.4l4.4-2.7z" fill="currentColor"/><path d="M4 21h16"/></svg>`;
@@ -327,7 +325,7 @@ export class ControlPanel {
     for (const b of bars) {
       const on = s.ui[b.id] === true && (b.id !== "timeline" || !!s.timeline);
       button(b, on, () => {
-        if (b.id === "timeline") this.editor.toggled(s.timeline?.spec ?? null, on); // none yet: it begins one
+        if (b.id === "timeline" && s.interaction.edit) this.editor.toggled(s.timeline?.spec ?? null, on); // none yet: it begins one
         // Shoot and Blast are the bar's: without it, nothing would say that a click breaks things.
         if (on && b.id === "simulation") this.viewer.setClickMode("select");
         this.viewer.configure({ ui: { [b.id]: on ? "hidden" : true } });

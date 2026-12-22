@@ -1310,7 +1310,9 @@ const api3 = async (base, gpu, at) => {
   const doc = film.iframe.contentDocument;
   const unfold = () => doc.querySelector('[aria-label^="Edit the timeline"]');
   await film.getState();
+  const folded = await film.capture();
   unfold().click();
+  expect("a capture is of the whole view, not of what the editor leaves of it", await film.capture() === folded, true);
   const places = async () => (await film.getState()).timeline.tracks.find((t) => t.property === "position").keys;
   doc.querySelector('.viewer-tl-here[data-of="0"]').click();
   expect("a key at the playhead", (await places())[1], { t: 2, value: [0.5, 0, 0] });

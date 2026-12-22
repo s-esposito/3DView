@@ -3,7 +3,7 @@
 import * as THREE from "three";
 import type { SceneTimeline, TimelineKey, TimelineProperty, TimelineTrack } from "../../shared/messages";
 import { hexColor } from "../config";
-import { compileTrack } from "./player";
+import { compileTrack, DEFAULT_PATTERN } from "./player";
 import { entryOf, type Value } from "./properties";
 import { valueOfKeys } from "./sources";
 
@@ -18,6 +18,8 @@ export interface KeyRef {
 export const TICK = 0.01;
 const round = (x: number, digits = 4) => Number(x.toFixed(digits));
 const near = (a: number, b: number) => Math.abs(a - b) < TICK / 2;
+/** A time to set a key at: a whole tick within the timeline, or its very end, which a closed path must reach. */
+const tick = (t: number, { duration }: SceneTimeline) => (t > duration - TICK / 2 ? duration : Math.max(0, round(t, 2)));
 /** `list` with `added` in place of the `n` at `at`. */
 const splice = <T>(list: readonly T[], at: number, n: number, ...added: T[]) => [...list.slice(0, at), ...added, ...list.slice(at + n)];
 const lastWhere = <T>(list: readonly T[], is: (x: T) => boolean) => list.map(is).lastIndexOf(true);
@@ -26,6 +28,9 @@ const lastWhere = <T>(list: readonly T[], is: (x: T) => boolean) => list.map(is)
 export function sorted(timeline: SceneTimeline): SceneTimeline {
   return { ...timeline, tracks: timeline.tracks.map((t) => (t.keys ? { ...t, keys: [...t.keys].sort((a, b) => a.t - b.t) } : t)) };
 }
+
+/** The place of the key at `t` among a track's, or -1; of two (a jump), the later one's. */
+export const keyAt = ({ keys = [] }: TimelineTrack, t: number): number => lastWhere(keys, (k) => near(k.t, t));
 
 /** A property's value as a key has it: what parseValue reads back. */
 export function keyValue(value: Value): KeyValue {
@@ -51,7 +56,7 @@ function withTrack(timeline: SceneTimeline, at: number, track: TimelineTrack): S
  *  its value as the key before it did, so the stretch it splits goes on alike. */
 export function addKey(timeline: SceneTimeline, track: number, t: number, value?: KeyValue): { timeline: SceneTimeline; ref: KeyRef } {
   const on = timeline.tracks[track], keys = on.keys ?? [];
-  const there = lastWhere(keys, (k) => near(k.t, t));
+  const there = keyAt(on, t);
   if (there >= 0) {
     const ref = { track, key: there };
     return { timeline: value === undefined ? timeline : changeKey(timeline, ref, { value }), ref };
@@ -59,7 +64,7 @@ export function addKey(timeline: SceneTimeline, track: number, t: number, value?
   const has = value ?? keyValue(valueAt(timeline, track, t)!);
   const key = keys.filter((k) => k.t < t).length;
   const ease = (keys[key - 1] ?? keys[0])?.ease;
-  const added: TimelineKey = { t: round(t, 2), value: has, ...(ease !== undefined && { ease }) };
+  const added: TimelineKey = { t: tick(t, timeline), value: has, ...(ease !== undefined && { ease }) };
   return { timeline: withTrack(timeline, track, { ...on, keys: splice(keys, key, 0, added) }), ref: { track, key } };
 }
 
@@ -73,7 +78,7 @@ export function changeKey(timeline: SceneTimeline, { track, key }: KeyRef, chang
  *  time it stays on the side it came from: a jump. */
 export function moveKey(timeline: SceneTimeline, { track, key }: KeyRef, t: number): { timeline: SceneTimeline; ref: KeyRef } {
   const on = timeline.tracks[track], from = on.keys![key];
-  const moved = { ...from, t: round(THREE.MathUtils.clamp(t, 0, timeline.duration), 2) };
+  const moved = { ...from, t: tick(t, timeline) };
   const rest = splice(on.keys!, key, 1);
   const to = rest.filter((k, i) => k.t < moved.t || (k.t === moved.t && i < key)).length;
   return { timeline: withTrack(timeline, track, { ...on, keys: splice(rest, to, 0, moved) }), ref: { track, key: to } };
@@ -117,7 +122,7 @@ export function setDuration(timeline: SceneTimeline, duration: number, stretch: 
     tracks: timeline.tracks.map((t) => ({
       ...t,
       ...(t.keys && { keys: t.keys.map((k) => ({ ...k, t: round(k.t * f) })) }),
-      ...(t.pattern && { pattern: { ...t.pattern, period: round((t.pattern.period ?? 2) * f) } }),
+      ...(t.pattern && { pattern: { ...t.pattern, period: round((t.pattern.period ?? DEFAULT_PATTERN.period) * f) } }),
     })),
   };
 }

@@ -263,6 +263,11 @@ test("editing: keys come, change, move past each other and go, and the timeline 
   assert.equal(moveKey(two, ref, 99).timeline.tracks[0].keys![2].t, 10, "not out of it");
   assert.deepEqual([moveKey(two, ref, 8).ref.key, moveKey(two, { track: 0, key: 2 }, 2).ref.key], [1, 2], "a jump, from its side");
 
+  for (const duration of [8.333, 8.337]) {
+    const odd = { ...two, duration };
+    assert.equal(moveKey(odd, ref, 99).timeline.tracks[0].keys![2].t, duration, "at the very end, not a rounding beside it");
+  }
+
   assert.equal(deleteKey(before, { track: 1, key: 0 }).tracks[1].keys, undefined, "the pattern stays");
   const none = deleteKey(deleteKey(before, { track: 0, key: 0 }), { track: 0, key: 0 });
   assert.deepEqual(none.tracks.map((t) => t.items), [["b"]]);

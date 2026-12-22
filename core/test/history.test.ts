@@ -110,3 +110,16 @@ test("HistoryStack ignores re-entrant pushes during replay and enforces maxEntri
   assert.equal(h.redo(), "Set 3");
   assert.equal(state, 3);
 });
+
+test("HistoryStack: drop forgets the edits of one thing, and leaves the others", () => {
+  const h = new HistoryStack();
+  const none = () => {};
+  h.push({ label: "Move A", undo: none, redo: none });
+  h.push({ label: "Add a key", of: "timeline", undo: none, redo: none });
+  h.push({ label: "Move B", undo: none, redo: none });
+  h.push({ label: "Move a key", of: "timeline", undo: none, redo: none });
+  h.undo(); // to the redo stack
+  h.drop("timeline");
+  assert.equal(h.canRedo, false);
+  assert.deepEqual([h.undo(), h.undo(), h.undo()], ["Move B", "Move A", null]);
+});

@@ -553,6 +553,8 @@ export class Viewer {
   private needsRender = true;
   /** How much of the view something covers from the bottom, in pixels (coverBottom). */
   private covered = 0;
+  /** What makes an orthographic view's sideways pan follow the pointer (fitAspect). */
+  private orthoPanX = 1;
   // The camera-path video being rendered, if any; while set, the live render loop
   // stands down (the canvas is the video's frame buffer, and shows its frames).
   private videoRender?: { cancelled: boolean; split: number; wide: boolean; sliced: boolean; at: number[]; timed?: THREE.Camera };
@@ -587,6 +589,11 @@ export class Viewer {
     this.orthoCamera = new THREE.OrthographicCamera(-initAspect, initAspect, 1, -1, 0.01, 1e6);
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enableDamping = true;
+    // It pans by the canvas' size, and the view may be a part of it (fitAspect). `panSpeed` sets that right, but
+    // for an orthographic view's width, which is measured by the canvas' width.
+    const controls = this.controls as unknown as { _pan(x: number, y: number): void };
+    const pan = controls._pan;
+    controls._pan = (x, y) => pan.call(controls, this.projection === "orthographic" ? x * this.orthoPanX : x, y);
     // Hybrid Blender navigation: MMB = orbit, Shift+MMB = pan, Ctrl+MMB = zoom,
     // while LMB = orbit and RMB = pan remain active for trackpads and web embeds.
     this.controls.mouseButtons = {
@@ -1358,6 +1365,7 @@ export class Viewer {
   /** Give the scene a timeline, or (null) none; throws on one that is wrong. */
   setTimeline(timeline: SceneTimeline | null): void {
     this.putTimeline(timeline, false);
+    this.history.drop("timeline");
     this.onChange?.();
   }
 
@@ -1377,7 +1385,7 @@ export class Viewer {
   } = {}): void {
     this.putTimeline(timeline, true);
     const redo = (to: SceneTimeline | null) => this.putTimeline(to, true);
-    this.history.push({ label, key, undo: () => redo(before), redo: () => redo(timeline) });
+    this.history.push({ label, key, of: "timeline", undo: () => redo(before), redo: () => redo(timeline) });
     if (!key) this.onChange?.();
   }
 
@@ -4187,6 +4195,7 @@ export class Viewer {
     // Both go by the whole canvas' height.
     const share = window.innerHeight / height;
     this.controls.panSpeed = share;
+    this.orthoPanX = window.innerWidth / pane.width / share;
     this.gizmo.size = GIZMO_SIZE * share;
     this.camera.aspect = pane.width / height;
     resizeOrthoCamera(this.orthoCamera, this.camera.aspect);
