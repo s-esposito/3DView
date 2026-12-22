@@ -3,7 +3,7 @@
 // over the same messages and events the IDE hosts use (messages.ts), nothing of its own. Each
 // method is named after the message it sends. A plain script that defines the global `ThreeDView`.
 import type {
-  AddOptions, AddPrimitiveMsg, AppearanceParams, HeadParams, CaptureMsg, EnvironmentParams, HostToWebview, LightParams, MaterialParams, PhysicsMode, PhysicsMsg, PhysicsParams,
+  AddOptions, AddPrimitiveMsg, AppearanceParams, BodyParams, HeadParams, CaptureMsg, EnvironmentParams, HostToWebview, LightParams, MaterialParams, PhysicsMode, PhysicsMsg, PhysicsParams,
   PrimitiveShape, SceneManifest, SetViewMsg, StandardView, VideoOptions, ViewerConfig, ViewerSnapshot, WebviewToHost,
 } from "../shared/messages";
 import { isEnvironmentPreset } from "../shared/messages";
@@ -158,6 +158,11 @@ export class EmbeddedViewer {
   /** Reshape a GNM Head (API 8): the fields given merge in (named expressions, identity, pose). */
   setHead(id: string, params: HeadParams): void {
     this.send({ type: "setHead", id, ...params });
+  }
+
+  /** Shape and pose a GNM body (API 10). */
+  setBody(id: string, params: BodyParams): void {
+    this.send({ type: "setBody", id, ...params });
   }
 
   /** Put another of a glTF's animations on its timeline (an index into getState's `clips`). */

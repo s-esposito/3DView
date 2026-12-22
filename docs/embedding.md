@@ -127,6 +127,7 @@ Formats:
 | Point tracks | `.npz` `.npy` | 3D tracks over time |
 | Breakable physics object | `.npz` | holding `physics_scene` + `physics_splats` (the README's Features) |
 | GNM Head | `.npz` | [GNM](https://github.com/google/GNM)'s `gnm_head.npz`: a parametric head, shaped and posed with [`setHead`](#sethead) (API 8) |
+| GNM Body | `.npz` | GNM's `gnm_body.npz`: a whole parametric body, face and hands included, with [`setBody`](#setbody) (API 10) |
 | COLMAP model | a folder with `cameras`, `images`, `points3D` (`.bin` or `.txt`) | photos from a separate folder |
 
 A `.ply` is told apart by what it holds, not by its name.
@@ -173,6 +174,7 @@ holds messages until then for you.
 | 7 | 2.10 | primitives ([`addPrimitive`](#addprimitive)); [`setMaterial`](#setmaterial): `color`, `roughness`, `metalness`, `shadowOnly`, `shadowStrength`; `primitives` on `syncLights` |
 | 8 | 2.11 | GNM heads: item type `"head"`, [`setHead`](#sethead) (with animations and textures), `items[].head`; glTF animations on the item timeline ([`setClip`](#setclip), `items[].clips`); [configuration](#configuration): `interpolate` |
 | 9 | 2.12 | [`setMaterial`](#setmaterial) on loaded meshes and GNM heads: `color`, `roughness`, `metalness` (`null`: the file's own), `textures`; on lit and relit splats: `roughness`, `metalness` |
+| 10 | 2.13 | GNM bodies: item type `"body"`, [`setBody`](#setbody), `items[].body` |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -267,6 +269,7 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `setMaterial(id, params)` | change an item's material: a splat's (`wrap`, `relight`; API 2; more in API 9), a primitive's (API 7) or a mesh's (API 9) |
 | `setAppearance(id, params)` | change how an item is drawn: points, frustums, tracks ([`setAppearance`](#setappearance), API 3) |
 | `setHead(id, params)` | shape and pose a GNM head ([`setHead`](#sethead), API 8) |
+| `setBody(id, params)` | shape and pose a GNM body ([`setBody`](#setbody), API 10) |
 | `setClip(id, clip)` | put another of a glTF's animations on its timeline ([`setClip`](#setclip), API 8) |
 | `selectItem(id \| null)` | selects an item, or nothing |
 | `setFrame(id, frame)` | shows a sequence's frame |
@@ -312,7 +315,7 @@ its range is brought to the nearest end of it.
 | `playbackFps` | number (`1`–`60`) | `10` | playback frame rate for temporal sequences |
 | `playbackMode` | `"loop"` \| `"bounce"` | `"loop"` | wrap back to frame 0 (`loop`) or ping-pong (`bounce`) |
 | `linkTimelines` | boolean | `false` | every sequence plays, pauses and scrubs with the others, on the same frame; a shorter one stays on its last until the longest wraps (API 3) |
-| `interpolate` | boolean | `false` | playback draws between frames what can be drawn there: a glTF's animation, a GNM head's; sequences of files still step (API 8) |
+| `interpolate` | boolean | `false` | playback draws between frames what can be drawn there: a glTF's animation, a GNM head's or body's; sequences of files still step (API 8) |
 | `adaptivePointSize` | boolean | `true` | captures and videos size points by the cloud's own spacing, so that it fills in at their resolution (API 3) |
 | `camera.fov` | number (`5`–`150`) | `60` | vertical field of view, in degrees (API 3) |
 | `camera.roll` | number (`-180`–`180`) | `0` | tilt about the viewing direction, in degrees (API 3) |
@@ -553,7 +556,7 @@ old one once it is loaded; if it cannot be, the old one stays. Not an environmen
 
 #### `setMaterial`
 
-API 2. Change the material of a splat item, a primitive (API 7), or a loaded mesh or GNM head (API 9): the
+API 2. Change the material of a splat item, a primitive (API 7), or a loaded mesh, GNM head (API 9) or GNM body (API 10): the
 fields given merge in, and each applies to the items it names. Non-asset or unknown ids are ignored; may
 arrive while the asset is still loading.
 
@@ -641,7 +644,7 @@ float32 or float64:
 Each is optional, but one of `expression` and `rotations` is needed. What the animation leaves out, the
 head's own fields give. While one plays, the head has a timeline as a sequence does: `frameCount`,
 [`setFrame`](#setframe), [`setPlaying`](#setplaying), `playbackFps`, `linkTimelines`. Opened as an item of
-its own, such an `.npz` fails: it needs a head.
+its own, such an `.npz` fails: it needs a head or a body.
 
 ##### UDIM tiles
 
@@ -655,6 +658,45 @@ whole tile):
 | `1004`, `1005` | the right eye: inside, outside |
 | `1006` | teeth and gums |
 | `1007` | tongue |
+
+#### `setBody`
+
+API 10. Shape and pose a [GNM](https://github.com/google/GNM) body (an item of type `"body"`, from the
+`gnm_body.npz` of [GNM v4](https://huggingface.co/google/gnm-v4)). Its fields are [`setHead`](#sethead)'s,
+expressions, animations and textures included, and `getState` gives them in `items[].body`. Ignored for
+anything else, as `setHead` is for a body.
+
+```json
+{ "type": "setBody", "id": "body", "expressions": { "happy": 0.8 }, "head": [0, 20, 0], "identitySeed": 7 }
+```
+
+What differs from a head:
+
+| Field | |
+|-------|-|
+| `identity` | GNM Body's 352 coefficients: 61 bone lengths, then build, face, teeth, hands and eyes. A head's do not fit a body |
+| `joints` | the other joints' rotations, by GNM's names: `{ "left_elbow": [0, 90, 0] }`. Replaces the whole pose; `{}` is the rest pose. A name the body does not have is ignored |
+| `identitySeed` | draws those, the bone lengths together as GNM does, so that limbs keep human proportions |
+| `animation` | `rotations` are (frames, 64, 3), each joint's in its bone's own frame, as GNM takes them; `identity` is (352) or (frames, 352) |
+| `textures` | tile `1001` is the skin of the whole body, laid out otherwise than a head's; the others are the same |
+
+A joint's rotation is GNM's own, in degrees: an axis-angle vector (its direction the axis, its length the
+angle, each number `-180`–`180`) along the axes of the joint's bone, the third of which is the bone itself.
+Left and right mirror each other: the same numbers on both sides make a symmetric pose.
+
+| Joints | First number | Second | Third |
+|--------|--------------|--------|-------|
+| `spine_1`, `spine_2`, `spine_3` | lean right | bend forward | turn left |
+| `left_arm`, `right_arm` | lower the arm | swing it forward | twist |
+| `left_elbow`, `right_elbow` | | bend | twist the forearm |
+| `left_leg`, `right_leg` | out | backward | twist |
+| `left_knee`, `right_knee` | | bend | twist the shin |
+
+The others: `hips` (the whole body), and for each side `shoulder`, `hand`, `foot`, `toe_base` and
+`hand_{thumb,index,middle,ring,pinky}_{1..4}` (their second number curls a finger).
+
+It stands on the floor in GNM's rest pose, the arms held away from the sides. The hips stay where they are
+when the legs are posed: move the item to put its feet back on the floor.
 
 #### `setClip`
 
@@ -694,7 +736,7 @@ instead. Cheap to resend: an unchanged matrix costs nothing, so a page may strea
 { "type": "setFrame", "id": "run", "frame": 3 }
 ```
 
-Shows a sequence's frame (0-based, clamped), or the animation's of a head or a glTF (API 8); every sequence's with
+Shows a sequence's frame (0-based, clamped), or the animation's of a head, a body or a glTF (API 8); every sequence's with
 [`linkTimelines`](#configuration).
 
 #### `setPlaying`
@@ -703,7 +745,7 @@ Shows a sequence's frame (0-based, clamped), or the animation's of a head or a g
 { "type": "setPlaying", "id": "run", "playing": true }
 ```
 
-Plays a sequence (it loops), or a head's or a glTF's animation (API 8), or pauses it; every one with
+Plays a sequence (it loops), or a head's, a body's or a glTF's animation (API 8), or pauses it; every one with
 [`linkTimelines`](#configuration).
 
 ### Camera and look
@@ -760,7 +802,7 @@ The physics is experimental. Items are not in it by default, except breakable `.
 - `"dynamic"`: it falls, collides and can be hit.
 
 `getState()` lists the modes each item can take: reconstructions are `off` / `static`, breakable
-objects `off` / `dynamic`, and sequences and tracks none. A floor sits at the scene's bottom; the
+objects `off` / `dynamic`, and sequences, tracks, GNM heads and bodies none. A floor sits at the scene's bottom; the
 person can turn it off in the Physics panel.
 
 #### `physics`
@@ -934,8 +976,9 @@ By a click in a [split view](#setitempanes), it also has the `pane` clicked, fro
 
 The reply to `getState`.
 - `items[].type`: `reconstruction`, `sequence`, `mesh`, `splats`, `points`, `tracks`, `physics` (a breakable
-  object), `light`, `environment` or `head` (a GNM head, API 8).
+  object), `light`, `environment`, `head` (a GNM head, API 8) or `body` (a GNM body, API 10).
 - `items[].head`: a GNM head's [`setHead`](#sethead) fields that differ from the neutral head (API 8).
+- `items[].body`: a GNM body's [`setBody`](#setbody) fields, likewise (API 10).
 - `items[].clips`, `items[].clip`: a glTF's animations by name, and the one on its timeline (API 8).
 - `items[].panes`: the panes it is in, as [`setItemPanes`](#setitempanes) takes them (API 3).
 - `items[].matrix`: row-major, as `setTransform` takes it.
@@ -950,7 +993,7 @@ While an item takes part, `items[].physics` also has its `shape` and, for a brea
 `items[]` also carries `light: { color, intensity, kind?, castShadow?, angle?, penumbra?, shadowSoftness? }` (a field at its default left out) on `"light"` items and `material: { wrap, relight?, roughness?, metalness? }`
 on lit and relit splat items (API 2; the last two, where set, API 9), `primitive: { shape }` and `material: { color, roughness?, metalness?,
 shadowOnly?, shadowStrength? }` (a field at its default left out) on primitives (API 7), `material: { color?, roughness?,
-metalness?, textures? }` on meshes and heads (what `setMaterial` changed, absent when nothing; API 9), and `environment: { source, name?, rotation }` on `"environment"` items, whose
+metalness?, textures? }` on meshes, heads and bodies (what `setMaterial` changed, absent when nothing; API 9), and `environment: { source, name?, rotation }` on `"environment"` items, whose
 `visible` says which one is in use (API 3). `config` includes `show.studio`, `ambient` and `toneMapping`.
 
 #### `captured`

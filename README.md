@@ -25,7 +25,7 @@ Click any scene below to open it live in the browser (no install required):
   </tr>
   <tr>
     <td width="50%" align="center"><a href="https://s-esposito.github.io/3DView/?example=basketball"><img src="docs/teasers/basketball.jpg" alt="4D Basketball"></a><br><a href="https://s-esposito.github.io/3DView/?example=basketball">4D Basketball</a> — Dynamic 4DGS <code>.spz</code> sequence with bounce playback; a warm point lamp and a cool spot cast its sharp and soft shadows, each tinted by the other light</td>
-    <td width="50%" align="center"><a href="https://s-esposito.github.io/3DView/?example=head"><img src="docs/teasers/head.jpg" alt="Expressive Head (GNM)"></a><br><a href="https://s-esposito.github.io/3DView/?example=head">Expressive Head (GNM)</a> — Google's parametric GNM Head (<code>.npz</code>) playing a five-second performance on its timeline: smile, surprise, wink and pucker, with head and eye motion, drawn between frames; shape it yourself in the Inspector (Expression, Pose, Identity)</td>
+    <td width="50%" align="center"><a href="https://s-esposito.github.io/3DView/?example=body"><img src="docs/teasers/body.jpg" alt="Living Bronze (GNM Body)"></a><br><a href="https://s-esposito.github.io/3DView/?example=body">Living Bronze (GNM Body)</a> — Google's parametric GNM Body (<code>.npz</code>) as a bronze statue come alive: an eight-second loop of face, hands and body on its timeline, its soft shadow on the wall; repose, reshape or recast it in the Inspector (Pose, Expression, Identity, Material)</td>
   </tr>
 </table>
 
@@ -40,7 +40,7 @@ Open **[s-esposito.github.io/3DView](https://s-esposito.github.io/3DView/)** and
 Install the latest release in one command:
 
 ```bash
-curl -fsSL https://github.com/s-esposito/3DView/releases/download/v2.12.0/3dview-2.12.0.vsix -o /tmp/3dview.vsix && code --install-extension /tmp/3dview.vsix --force && rm /tmp/3dview.vsix
+curl -fsSL https://github.com/s-esposito/3DView/releases/download/v2.13.0/3dview-2.13.0.vsix -o /tmp/3dview.vsix && code --install-extension /tmp/3dview.vsix --force && rm /tmp/3dview.vsix
 ```
 
 Open files via the **3DView** Activity Bar icon, Command Palette (*Open Reconstruction* / *Open Asset* / *Open Asset Folder* / *Open Empty Viewer*), right-click in the Explorer (**Open in 3DView**), or drag-and-drop (**hold Shift** when dragging from VS Code's own Explorer). **Open Asset Folder** opens every asset inside a directory at once — useful for 4D sequences and Remote-SSH windows where multi-file dialogs aren't available.
@@ -69,6 +69,7 @@ Or drive the viewer programmatically with the JS SDK (`/v2/dist/embed.js`: `Thre
 | **Material 3DGS (Relightable)** | `.ply` (`roughness` / `metallic` + `nx ny nz`, optional `sss`) | Full PBR shading (GGX specular, wrapped diffuse, subsurface scattering, PMREM IBL) synced with scene lights and tone mapping. |
 | **3D Meshes** | `.glb`, `.gltf`, `.obj`, `.ply` | Unlit albedo by default (incl. embedded textures, and an `.obj`'s `.mtl` textures), with lit PBR (`Shift+S`) and wireframe (`W`) modes. A glTF's animations (skinned, morph-target or node) play on its timeline; pick one in the Inspector. |
 | **GNM Head** | `.npz` ([GNM](https://github.com/google/GNM)'s `gnm_head.npz`) | Google's parametric head: shape its **Expression** (20 named ones, mixed), **Pose** and **Identity** in the Inspector, play an **Animation** (GNM's parameters per frame, in an `.npz`) on its timeline, and give it **Textures** (GNM's UDIM tiles). |
+| **GNM Body** | `.npz` ([GNM v4](https://huggingface.co/google/gnm-v4)'s `gnm_body.npz`) | Google's parametric body, with the head's face and controls: **Expression**, **Pose** (ready-made ones, or a slider per movement), random **Identity** in human proportions, **Animation** and **Textures**. |
 | **Point Clouds** | `.ply` (without faces/SH) | Auto-detected; uncolored clouds get distinct palette colors per scene item, and each has its own **Point size**. |
 | **3D Point Tracks** | `.npz`, `.npy` | `(steps, tracks, 3)` positions + optional `(steps, tracks)` visibility mask; sliders for trail length, opacity, density, pixel width, and temporal smoothing. |
 | **Breakable 3DGS Physics** | `.npz` (`physics_scene` + `physics_splats`) | Voxel-chunked rigid-body splats simulated in [Box3D](https://github.com/erincatto/box3d) WASM (Drop, Shoot, Blast, Shatter, Crumble). |

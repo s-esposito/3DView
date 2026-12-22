@@ -62,7 +62,7 @@ const API: Record<string, string> = {
   setEnvironment: "setEnvironment",
   placeEnvironment: "setEnvironment", // a dropped file; a page gives its URL
   setMaterial: "setMaterial",
-  setHead: "setHead",
+  setFigure: "setHead", // and "setBody"
   setClip: "setClip",
   setAppearance: "setAppearance",
   selectItem: "selectItem",
@@ -114,7 +114,7 @@ const PANEL_ONLY: Record<string, string> = {
 /** Plumbing between the modules: nothing a person does. */
 const INTERNAL = new Set([
   "getState", "settings", "isRenderingVideo", "isWalking", "projectionMode", "pointerScreen", "rendererUp",
-  "expectItem", "whenLoaded", "rememberModel", "fail", "savedLights", "savedEnvironment", "savedSplit", "savedPrimitives",
+  "expectItem", "whenLoaded", "rememberModel", "fail", "figureKind", "savedLights", "savedEnvironment", "savedSplit", "savedPrimitives",
 ]);
 
 const used = new Set(

@@ -1,7 +1,7 @@
 // Pure serializer turning a ViewerSnapshot (+ per-item source hints) into a
 // replayable `scene.json` manifest (parseManifest-compatible, embed.html?manifest=...).
 import type {
-  AddAssetMsg, AddGroupMsg, AddItem, ColmapModelRef, HeadParams, HostToWebview, ItemState, LoadColmapMsg, SceneManifest, ViewerSnapshot,
+  AddAssetMsg, AddGroupMsg, AddItem, ColmapModelRef, HostToWebview, ItemState, LoadColmapMsg, SceneManifest, ViewerSnapshot,
 } from "./messages";
 import { APPEARANCE_DEFAULTS, CONFIG_DEFAULTS, PHYSICS_DEFAULTS } from "./configDefaults";
 import { isEnvironmentPreset, MAX_PANES } from "./messages";
@@ -70,7 +70,7 @@ export function resolveDroppedManifest(
     if ((m.type === "addEnvironment" || m.type === "setEnvironment") && m.source && !isEnvironmentPreset(m.source)) {
       return { ...m, source: mapUri(m.source), name: m.name ?? basename(m.source) };
     }
-    if (m.type === "setHead" && (m.animation || m.textures)) {
+    if ((m.type === "setHead" || m.type === "setBody") && (m.animation || m.textures)) {
       const tiles = m.textures && Object.entries(m.textures);
       return {
         ...m,
@@ -112,12 +112,12 @@ const round = (n: number) => Math.round(n * 1e5) / 1e5;
 const roundAll = <T extends object>(fields: T): T =>
   Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, typeof v === "number" ? round(v) : v])) as T;
 const roundVec3 = (v: [number, number, number]): [number, number, number] => [round(v[0]), round(v[1]), round(v[2])];
-/** A GNM Head's fields, numbers rounded as the rest are (its coefficient lists included). */
-const roundHead = (head: HeadParams): HeadParams =>
-  Object.fromEntries(Object.entries(head).map(([key, value]) => [
-    key,
-    Array.isArray(value) ? value.map(round) : typeof value === "object" ? roundAll(value) : value,
-  ])) as HeadParams;
+/** Every number in `v` rounded, however deep. */
+function roundDeep<T>(v: T): T {
+  if (typeof v === "number") return round(v) as T;
+  if (Array.isArray(v)) return v.map(roundDeep) as T;
+  return v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, roundDeep(x)])) as T : v;
+}
 
 function isIdentity(m: readonly number[]): boolean {
   for (let i = 0; i < 16; i++) {
@@ -300,10 +300,11 @@ export function buildSceneManifest(
         ...(wrap > 0 ? { wrap: round(wrap) } : {}),
       });
     }
-    if (item.head && Object.keys(item.head).length > 0) {
-      const { animation, animationName, textures, textureNames, ...shape } = item.head;
+    const figure = item.head ?? item.body;
+    if (figure && Object.keys(figure).length > 0) {
+      const { animation, animationName, textures, textureNames, ...shape } = figure;
       out.push({
-        type: "setHead", id: item.id, ...roundHead(shape),
+        type: item.head ? "setHead" : "setBody", id: item.id, ...roundDeep(shape),
         ...(animation && { animation: portableUri(animation, animationName ?? "animation.npz").uri }),
         ...(textures && { textures: Object.fromEntries(Object.entries(textures).map(([tile, uri]) =>
           [tile, portableUri(uri, textureNames?.[tile] ?? `${tile}.png`).uri])) }),

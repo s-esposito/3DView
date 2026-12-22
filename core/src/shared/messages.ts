@@ -337,7 +337,7 @@ export interface ViewerConfig {
 export type ConfigureMsg = { type: "configure" } & ViewerConfig;
 
 /** What a scene item holds: a COLMAP reconstruction, a sequence of frames, or one asset. */
-export type ItemType = "reconstruction" | "sequence" | "mesh" | "splats" | "points" | "tracks" | "physics" | "light" | "environment" | "head";
+export type ItemType = "reconstruction" | "sequence" | "mesh" | "splats" | "points" | "tracks" | "physics" | "light" | "environment" | "head" | "body";
 
 /** Whether an item takes part in the physics: not at all, as a static body (an environment that
  *  only stops others), or as a dynamic one that moves (a breakable object is always the last). */
@@ -381,6 +381,8 @@ export interface ItemState {
   appearance?: AppearanceParams;
   /** A GNM Head's shape and pose (setHead), those not at their default (API 8); undefined for anything else. */
   head?: HeadParams;
+  /** A GNM Body's (setBody), as `head` is a head's (API 10). */
+  body?: BodyParams;
   /** A glTF's animations, by name (API 8); undefined without any. */
   clips?: string[];
   /** The one on its timeline (setClip), an index into `clips`. */
@@ -402,7 +404,7 @@ export interface ViewerSnapshot {
 
 /** The embedding API's version, in `ready`: raised whenever a message, event or field is added
  *  (additions only; an embedder feature-detects with it). */
-export const API_VERSION = 9;
+export const API_VERSION = 10;
 
 /** Remove an item from the scene, or one still loading (it never appears); answered by `removed`. */
 export interface RemoveItemMsg {
@@ -617,6 +619,22 @@ export interface HeadParams {
  *  ignored for anything else. */
 export type SetHeadMsg = { type: "setHead"; id: string } & HeadParams;
 
+/** A GNM Body's shape and pose (API 10): an item loaded from GNM's `gnm_body.npz`. What a head has, but
+ *  `identity` is the body's 352 coefficients (bone lengths, build, face…), `identitySeed` draws those, and
+ *  an animation's rotations are the body's 64 joints'. */
+export interface BodyParams extends HeadParams {
+  /** The body's joints turned, by GNM's names. Replaces the whole pose; `{}` is the rest pose. The neck,
+   *  head and eyes have fields of their own. */
+  joints?: JointAngles;
+}
+
+/** Joints' rotations by name: each an axis-angle vector in degrees along the axes of its bone's frame
+ *  (GNM's own `rotations`, in degrees); the third axis is the bone, so the third number twists it. */
+export type JointAngles = Record<string, [number, number, number]>;
+
+/** Change a GNM Body's shape and pose (API 10), as setHead does a head's. */
+export type SetBodyMsg = { type: "setBody"; id: string } & BodyParams;
+
 /** Put another of a glTF's animations on its timeline (API 8): an index into ItemState.clips. Its
  *  timeline stays where it is. Held until the item is in; ignored for anything else. */
 export interface SetClipMsg { type: "setClip"; id: string; clip: number }
@@ -786,6 +804,7 @@ export type HostToWebview =
   | SetEnvironmentMsg
   | SetMaterialMsg
   | SetHeadMsg
+  | SetBodyMsg
   | SetClipMsg
   | SetAppearanceMsg
   | SelectItemMsg

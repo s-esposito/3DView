@@ -11,7 +11,7 @@ import type {
   CameraView, Bounds, ModelData, AddKind, ViewerConfig, ViewerEvent, ItemType, PhysicsMode, ViewerSnapshot,
   PanelName, ShowName, SplitMode, AppearanceParams, LightParams, MaterialParams, ToneMappingMode, PlaybackMode, SavedLight,
   EnvironmentParams, AddEnvironmentMsg, ConfigureMsg, SetItemPanesMsg, PhysicsParams, SceneManifest, ColmapModelRef,
-  AddPrimitiveMsg, PrimitiveShape, SetTransformMsg, SetItemVisibleMsg, HeadParams,
+  AddPrimitiveMsg, PrimitiveShape, SetTransformMsg, SetItemVisibleMsg, BodyParams,
 } from "../shared/messages";
 import { API_VERSION, PRIMITIVE_SHAPES, isEnvironmentPreset } from "../shared/messages";
 import { buildSceneManifest, type ManifestItemSource } from "../shared/manifest";
@@ -54,12 +54,12 @@ import { fetchBytesWithProgress, type ProgressUpdate } from "./loadingTracker";
 import { MAX_LIGHTS, SceneLighting, threeToneMapping } from "./lighting";
 import { DEFAULT_LIGHT, LightLayer, aimed, lightFields, mergeLight, registerLightNodes, type LightSettings } from "./lightLayer";
 import { HistoryStack } from "./history";
-import { fullHead, type HeadState } from "./gnm/params";
-import { HeadAnimation } from "./gnm/animation";
+import { fullFigure, type FigureState } from "./gnm/params";
+import { FigureAnimation } from "./gnm/animation";
 import { buildAtlas } from "./gnm/atlas";
 import { UDIM_TILES } from "./gnm/udim";
 import { readNpz } from "./npz";
-import type { GnmHead } from "./gnm/head";
+import type { GnmFigure } from "./gnm/figure";
 import {
   DEFAULT_PRIMITIVE_MATERIAL, Primitive, mergePrimitiveMaterial, primitiveFields, shapeName, type PrimitiveMaterial,
 } from "./primitives";
@@ -171,8 +171,8 @@ export interface SceneItem {
   surface?: ShownSurface;
   /** A primitive's shape and material; undefined for anything else. */
   primitive?: { shape: PrimitiveShape } & PrimitiveMaterial;
-  /** A GNM Head's parameters, every field filled; undefined for anything else. */
-  head?: HeadState;
+  /** A GNM Head's or Body's parameters, every field filled; undefined for anything else. */
+  figure?: FigureState;
   /** A glTF's animations (their names), and the one playing. */
   clips?: string[];
   clip?: number;
@@ -494,7 +494,7 @@ export class Viewer {
   private readonly models = new Map<string, ColmapModelRef>();
   /** Deferred setPlaying intents for temporal items that arrived while still loading (e.g. manifests). */
   private readonly pendingPlaying = new Map<string, boolean>();
-  /** What is being read for a head (headFile), by "kind:id": the last one asked for; for an animation,
+  /** What is being read for a figure (figureFile), by "kind:id": the last one asked for; for an animation,
    *  with the frame / playback asked for meanwhile. */
   private readonly loads = new Map<string, Held>();
   /** The scene unit asked for (setPhysicsUnit), applied to the physics once the slider settles. */
@@ -790,7 +790,7 @@ export class Viewer {
       hasCameras: recon.some((l) => l.cameraCount > 0),
       hasAssets: this.layers.some((l) => l.kind === "asset"),
       hasMeshes: this.assetLayers().some(
-        (l) => l.type === "mesh" || (l.isSplat && this.splatMode === "ellipsoids")
+        (l) => l.type === "mesh" || l.figure || (l.isSplat && this.splatMode === "ellipsoids")
       ),
       hasSplat: this.assetLayers().some((l) => l.isSplat),
       hasLights: this.lightLayers().length > 0,
@@ -853,10 +853,10 @@ export class Viewer {
           material: this.itemMaterialState(l),
           surface: this.drawnAsset(l)?.shownSurface,
           ...(l instanceof AssetLayer && l.primitive && { primitive: { shape: l.primitive.shape, ...l.primitive.settings } }),
-          ...(l instanceof AssetLayer && l.head && { head: l.head.state }),
+          ...(l instanceof AssetLayer && l.figure && { figure: l.figure.state }),
           ...(l instanceof AssetLayer && l.clipNames && { clips: l.clipNames, clip: l.clip }),
-          ...(l instanceof AssetLayer && l.head?.animation && { animates: {
-            expression: !!l.head.animation.expression, pose: !!l.head.animation.rotations, identity: !!l.head.animation.identity,
+          ...(l instanceof AssetLayer && l.figure?.animation && { animates: {
+            expression: !!l.figure.animation.expression, pose: !!l.figure.animation.rotations, identity: !!l.figure.animation.identity,
           } }),
           appearance: this.shownAppearance(l),
         }));
@@ -978,7 +978,7 @@ export class Viewer {
           }
         }
         const { position, quaternion, scale } = layer.object;
-        if (layer.head && position.lengthSq() === 0 && quaternion.equals(UNTURNED) && scale.equals(UNSCALED)) {
+        if (layer.figure && position.lengthSq() === 0 && quaternion.equals(UNTURNED) && scale.equals(UNSCALED)) {
           // Stood up in the view: GNM's +y is up, the data frame's is down while Upright is on. Not
           // when a host or a manifest placed it while it loaded: its placement wins.
           layer.object.rotation.set(this.orientation === "upright" ? Math.PI : 0, 0, 0);
@@ -2884,47 +2884,53 @@ export class Viewer {
     if (discrete) this.onChange?.();
   }
 
-  /** Reshape a GNM Head (setHead): the fields given merge in. Anything else is left alone. The
+  /** Which GNM model an item is, once loaded; undefined for anything else. */
+  figureKind(id: string): "head" | "body" | undefined {
+    return this.figureOf(id)?.kind;
+  }
+
+  /** Reshape a GNM Head or Body (setHead, setBody): the fields given merge in. Anything else is left alone. The
    *  Inspector is not rebuilt (a slider is being dragged); `refresh` asks for it (a button). An
    *  animation is read first (loadAnimation). */
-  setHead(id: string, params: HeadParams, record = true, refresh = false): void {
-    const head = this.headOf(id);
-    if (!head) return;
+  setFigure(id: string, params: BodyParams, record = true, refresh = false): void {
+    const figure = this.figureOf(id);
+    if (!figure) return;
     const { animation, animationName, textures, textureNames, ...shape } = params;
-    if (animation !== undefined && (animation !== head.state.animation || this.loads.has(`animation:${id}`))) {
+    if (animation !== undefined && (animation !== figure.state.animation || this.loads.has(`animation:${id}`))) {
       void this.loadAnimation(id, animation, animationName, record);
     }
-    if (textures !== undefined && (JSON.stringify(textures) !== JSON.stringify(head.state.textures) || this.loads.has(`textures:${id}`))) {
+    if (textures !== undefined && (JSON.stringify(textures) !== JSON.stringify(figure.state.textures) || this.loads.has(`textures:${id}`))) {
       void this.loadTextures(id, textures, textureNames, record);
     }
-    const before = head.state;
-    if (!head.set(shape)) return;
-    if (record) this.recordHead(id, "Head", before, refresh ? undefined : `head:${id}`);
-    this.requestRender();
+    const before = figure.state;
+    if (!figure.set(shape)) return;
+    if (record) this.recordFigure(id, figure.kind === "head" ? "Head" : "Body", before, refresh ? undefined : `figure:${id}`);
+    this.recomputeBounds();
+    this.rebuildHelpers(); // requests a render
     if (refresh) this.onChange?.();
   }
 
-  /** Put a change of a head, from `before` to how it is now, on the undo stack. */
-  private recordHead(id: string, what: string, before: HeadState, key?: string): void {
-    const after = this.headOf(id)!.state;
+  /** Put a change of a figure, from `before` to how it is now, on the undo stack. */
+  private recordFigure(id: string, what: string, before: FigureState, key?: string): void {
+    const after = this.figureOf(id)!.state;
     this.history.push({
       key,
       label: `${what} ${this.byId.get(id)!.label}`,
-      undo: () => this.setHead(id, fullHead(before), false, true),
-      redo: () => this.setHead(id, fullHead(after), false, true),
+      undo: () => this.setFigure(id, fullFigure(before), false, true),
+      redo: () => this.setFigure(id, fullFigure(after), false, true),
     });
   }
 
-  /** Read a head's animation and play it from its first frame (or take it away: null). The last one asked
+  /** Read a figure's animation and play it from its first frame (or take it away: null). The last one asked
    *  for wins; a frame or playback asked for meanwhile waits for it. A file that cannot be read leaves the
-   *  head as it was. */
+   *  figure as it was. */
   private async loadAnimation(id: string, url: string | null, name: string | undefined, record: boolean): Promise<void> {
     const held: Held = {};
     const named = name ?? (url && urlName(url)) ?? null;
-    const current = await this.headFile(id, `animation:${id}`, held, named ?? "Animation", record, async (head) => {
-      const clip = url === null ? undefined : new HeadAnimation(await readNpz(await fetchBytesWithProgress(url)), head.model);
+    const current = await this.figureFile(id, `animation:${id}`, held, named ?? "Animation", record, async (figure) => {
+      const clip = url === null ? undefined : new FigureAnimation(await readNpz(await fetchBytesWithProgress(url)), figure.model);
       return (layer) => {
-        head.setAnimation(clip, url, named);
+        figure.setAnimation(clip, url, named);
         if (!clip) this.playingLayers.delete(layer);
         else this.alignTimelines(layer);
       };
@@ -2935,49 +2941,50 @@ export class Viewer {
     if (held.frame !== undefined || held.playing !== undefined) this.onChange?.(); // its row's playhead and button
   }
 
-  /** Read a head's texture tiles into its atlas (or take them away: null), as loadAnimation does a clip. */
+  /** Read a figure's texture tiles into its atlas (or take them away: null), as loadAnimation does a clip. */
   private async loadTextures(
     id: string, textures: Record<string, string> | null, names: Record<string, string> | undefined, record: boolean
   ): Promise<void> {
     const given = textures && Object.entries(textures).filter(([tile, url]) => typeof url === "string" && UDIM_TILES.includes(Number(tile)));
     const tiles = given?.length ? Object.fromEntries(given) : null; // none is no textures
     const named = tiles && Object.fromEntries(Object.keys(tiles).map((tile) => [tile, names?.[tile] ?? urlName(tiles[tile])]));
-    await this.headFile(id, `textures:${id}`, {}, "Textures", record, async () => {
+    await this.figureFile(id, `textures:${id}`, {}, "Textures", record, async () => {
       const atlas = tiles ? await buildAtlas(tiles) : undefined;
       return (layer) => {
-        layer.head?.setTextures(tiles, named);
+        layer.figure?.setTextures(tiles, named);
         layer.setAtlas(atlas);
       };
     });
   }
 
   /**
-   * Read one of a head's files (`read`), then apply what it read (the function it returns), recorded
-   * for undo. The last one asked for under `key` (`token`) wins; a head removed meanwhile takes nothing.
-   * A file that cannot be read leaves the head as it was, and says so. False when superseded or removed.
+   * Read one of a figure's files (`read`), then apply what it read (the function it returns), recorded
+   * for undo. The last one asked for under `key` (`token`) wins; a figure removed meanwhile takes nothing.
+   * A file that cannot be read leaves the figure as it was, and says so. False when superseded or removed.
    */
-  private async headFile(
+  private async figureFile(
     id: string, key: string, token: Held, what: string, record: boolean,
-    read: (head: GnmHead) => Promise<(layer: AssetLayer) => void>
+    read: (figure: GnmFigure) => Promise<(layer: AssetLayer) => void>
   ): Promise<boolean> {
     this.loads.set(key, token);
-    const head = this.headOf(id);
+    const figure = this.figureOf(id);
     let apply: ((layer: AssetLayer) => void) | undefined;
     let error: unknown;
     try {
-      if (head) apply = await read(head);
+      if (figure) apply = await read(figure);
     } catch (e) {
       error = e;
     }
     if (this.loads.get(key) !== token) return false;
     this.loads.delete(key);
     const layer = this.byId.get(id);
-    if (!head || !(layer instanceof AssetLayer) || layer.head !== head) return false;
+    if (!figure || !(layer instanceof AssetLayer) || layer.figure !== figure) return false;
     if (apply) {
-      const before = head.state;
+      const before = figure.state;
       apply(layer);
-      if (record) this.recordHead(id, what, before);
-      this.requestRender();
+      if (record) this.recordFigure(id, what, before);
+      this.recomputeBounds(); // an animation's first frame; not again as it plays
+      this.rebuildHelpers(); // requests a render
     } else {
       this.onError?.(`${what}: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -2985,9 +2992,9 @@ export class Viewer {
     return true;
   }
 
-  private headOf(id: string): GnmHead | undefined {
+  private figureOf(id: string): GnmFigure | undefined {
     const layer = this.byId.get(id);
-    return layer instanceof AssetLayer ? layer.head : undefined;
+    return layer instanceof AssetLayer ? layer.figure : undefined;
   }
 
   /** The asset an item draws: itself, or a sequence's frame. */
@@ -3112,7 +3119,7 @@ export class Viewer {
             primitive: { shape: l.primitive.shape },
             material: primitiveFields(l.primitive.settings),
           }),
-          ...(l instanceof AssetLayer && l.head && { head: l.head.fields }),
+          ...(l instanceof AssetLayer && l.figure && { [l.figure.kind]: l.figure.fields }),
           ...(l instanceof AssetLayer && l.clipNames && { clips: l.clipNames, clip: l.clip }),
           ...(() => {
             const surface = this.drawnAsset(l)?.surface;
