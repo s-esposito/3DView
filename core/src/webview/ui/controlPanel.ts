@@ -1018,7 +1018,7 @@ export class ControlPanel {
         row.append(actions);
       }
       body.append(row);
-      if (item.frameCount > 1) {
+      if (item.frameCount > 1 && !item.driven) {
         body.append(this.buildTimeline(item));
       }
     }

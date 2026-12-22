@@ -759,10 +759,10 @@ export interface ExportManifestMsg {
 }
 
 /** What a timeline can animate. Of its `items`: `visible`, `position`, `rotation` (degrees), `scale`, `orbit`
- *  (degrees about the vertical axis through the track's `center`), and a light's `intensity` and `color`. Of the
- *  scene: `ambient`, `cameraPosition`, `cameraTarget`, and `cameraOrbit` (degrees around what it looks at). */
+ *  (degrees about the vertical axis through the track's `center`), a light's `intensity` and `color`, and the
+ *  `progress` of a sequence, an animated figure or glTF: 0 its first frame, 1 its last. Of the scene: `ambient`, `cameraPosition`, `cameraTarget`, and `cameraOrbit` (degrees around what it looks at). */
 export type TimelineProperty =
-  | "visible" | "position" | "rotation" | "scale" | "orbit" | "intensity" | "color"
+  | "visible" | "position" | "rotation" | "scale" | "orbit" | "intensity" | "color" | "progress"
   | "ambient" | "cameraPosition" | "cameraTarget" | "cameraOrbit";
 
 /** How a value goes from a key to the next one: at one speed, gently at both ends, gently at the start or at the

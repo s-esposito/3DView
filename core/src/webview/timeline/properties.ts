@@ -24,12 +24,15 @@ export interface Stage {
   /** The middle of the scene, in its own frame. */
   center: THREE.Vector3;
   ambient: number;
+  /** The frames an item has of its own (a sequence, an animation), if any, and what goes to a position in them. */
+  frames(item: SceneLayer): { count: number; at: number } | undefined;
+  goTo(item: SceneLayer, position: number): void;
 }
 
 interface Entry<T extends ValueType, On> {
   type: T;
   /** Whether it is a property of this item. */
-  has?: (item: SceneLayer) => boolean;
+  has?: (item: SceneLayer, stage: Stage) => boolean;
   read(on: On, stage: Stage): ValueTypes[T];
   /** Show `value`; `restore` in the player puts back what it changes. */
   apply(on: On, value: ValueTypes[T], stage: Stage, center?: THREE.Vector3): void;
@@ -74,6 +77,12 @@ export const PROPERTIES = {
   color: item<"color", LightLayer>({
     type: "color", has: isLight, read: (l) => new THREE.Color(l.settings.color),
     apply: (l, c) => void (l.settings = { ...l.settings, color: c.getHex() }),
+  }),
+  // Not taken back after the draw: where an item is in its animation is playback, not how it was set.
+  progress: item<"number">({
+    type: "number", has: (l, stage) => (stage.frames(l)?.count ?? 0) > 1,
+    read: (l, stage) => stage.frames(l)!.at / (stage.frames(l)!.count - 1),
+    apply: (l, v, stage) => stage.goTo(l, THREE.MathUtils.clamp(v, 0, 1) * (stage.frames(l)!.count - 1)),
   }),
   visible: item<"switch">({
     type: "switch", has: placed, read: () => true,

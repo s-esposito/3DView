@@ -194,6 +194,8 @@ export interface SceneItem {
   frame: number;
   /** Whether the playback clock is advancing this item. */
   playing: boolean;
+  /** The scene's timeline says which frame it shows (its `progress`). */
+  driven: boolean;
   /** How it is drawn, the fields that apply to what it shows now; undefined when none does. */
   appearance?: ShownAppearance;
   /** Cameras in this item (a reconstruction's frustums); 0 for assets and temporal items. */
@@ -855,6 +857,7 @@ export class Viewer {
           frameCount: timelineOf(l)?.frameCount ?? 0,
           frame: timelineOf(l)?.frame ?? 0,
           playing: this.playingLayers.has(l as Timeline),
+          driven: this.timeline.drives(l.id),
           cameraCount: l instanceof ReconstructionLayer ? l.cameraCount : 0,
           light: l instanceof LightLayer ? { ...l.settings } : undefined,
           environment: l instanceof EnvironmentLayer ? l.settings : undefined,
@@ -1274,8 +1277,9 @@ export class Viewer {
     return undefined;
   }
 
+  /** What plays by itself: not what the scene's timeline drives. */
   private sequences(): Timeline[] {
-    return this.layers.map(timelineOf).filter((l): l is Timeline => l !== undefined);
+    return this.layers.map(timelineOf).filter((l): l is Timeline => l !== undefined && !this.timeline.drives(l.id));
   }
 
   /** The sequences that move with one: all of them when linked, else itself alone. */
@@ -1294,13 +1298,16 @@ export class Viewer {
 
   /** Give the scene a timeline, or (null) none; throws on one that is wrong. */
   setTimeline(timeline: SceneTimeline | null): void {
+    const driven = this.layers.filter((l) => this.timeline.drives(l.id));
     this.timeline.set(timeline);
+    for (const l of driven) timelineOf(l)?.setFrame(timelineOf(l)!.frame); // back on a frame
     this.requestRender();
     this.onChange?.();
   }
 
   playTimeline(on: boolean): void {
     this.timeline.play(on);
+    if (!on) this.refreshTextures(); // of the frames it stopped on
     this.requestRender();
     this.onChange?.();
   }
@@ -1318,6 +1325,16 @@ export class Viewer {
     const stage = {
       camera, target: this.controls.target.clone(), root: this.root, ambient,
       center: this.root.worldToLocal(this.sceneSphere().center.clone()),
+      frames: (l: SceneLayer) => {
+        const own = timelineOf(l);
+        return own && { count: own.frameCount, at: own.frame };
+      },
+      goTo: (l: SceneLayer, position: number) => {
+        const own = timelineOf(l)!;
+        const to = this.interpolate ? position : Math.round(position);
+        if (own instanceof AssetLayer) own.goTo(to);
+        else this.showFrame(own, Math.round(to), false);
+      },
     };
     // A fly-through has a camera path of its own.
     const back = this.timeline.show((id) => this.byId.get(id), stage, camera === this.activeCamera);
@@ -4019,7 +4036,8 @@ export class Viewer {
    * while the tab is hidden; the frame it advances to is what requestRender draws.
    */
   private advancePlayback(): void {
-    if (this.playingLayers.size === 0) {
+    const playing = [...this.playingLayers].filter((l) => !this.timeline.drives(l.id));
+    if (playing.length === 0) {
       this.lastStep = 0;
       return;
     }
@@ -4031,7 +4049,7 @@ export class Viewer {
       // On the fps's own cadence (a step that lands on a later display frame does not slow the next),
       // from now after a stall.
       this.lastStep = now - this.lastStep < 2 * step ? this.lastStep + step : now;
-      for (const layer of lead ? [lead] : this.playingLayers) {
+      for (const layer of lead ? [lead] : playing) {
         const next = this.nextFrame(layer);
         if (this.playbackMode === "bounce") this.playDirs.set(layer, next < layer.frame ? -1 : 1);
         for (const l of this.linkedWith(layer)) {
@@ -4044,7 +4062,7 @@ export class Viewer {
       // gives it (linked, the lead's next one, held at its own end).
       const f = (now - this.lastStep) / step;
       const leadNext = lead && this.nextFrame(lead);
-      for (const layer of this.playingLayers) {
+      for (const layer of playing) {
         if (!(layer instanceof AssetLayer)) continue;
         const next = leadNext === undefined ? this.nextFrame(layer) : Math.min(leadNext, layer.frameCount - 1);
         if (Math.abs(next - layer.frame) !== 1) continue;

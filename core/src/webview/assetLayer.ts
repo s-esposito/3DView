@@ -329,6 +329,13 @@ export class AssetLayer implements FrameSource {
     else this.clips?.pose(position / this.rate);
   }
 
+  /** Be at a position in it, between two frames or on one (the scene's timeline). */
+  goTo(position: number): void {
+    if (this.gnmFigure) return this.gnmFigure.goTo(position);
+    this.clipFrame = Math.round(position);
+    this.clips?.pose(position / this.rate);
+  }
+
   /** The timeline's frames per second: a glTF clip has one frame each 1/fps (the time it shows is kept). */
   setRate(fps: number): void {
     if (fps === this.rate) return;

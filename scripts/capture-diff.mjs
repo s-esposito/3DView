@@ -1289,6 +1289,15 @@ const api3 = async (base, gpu, at) => {
   film.timeline("pause");
   const went = (await film.getState()).timeline;
   expect("played", [went.time > 3, went.playing], [true, false]);
+  // An item's own animation: the timeline has it, not its own playback.
+  await film.add({ url: base + "/fixtures/animated.gltf", id: "anim" });
+  film.setPlaying("anim", true);
+  film.setTimeline({ duration: 4, tracks: [{ property: "progress", items: ["anim"], keys: [{ t: 0, value: 0, ease: "linear" }, { t: 4, value: 1 }] }] });
+  const animAt = async (time) => (await shot(time), (await film.getState()).items.find((i) => i.id === "anim"));
+  const half = await animAt(2), whole = await animAt(4);
+  await new Promise((r) => setTimeout(r, 300));
+  expect("halfway, at its end, and staying there", [half.frame, whole.frame, (await animAt(4)).frame], [Math.round((whole.frameCount - 1) / 2), whole.frameCount - 1, whole.frameCount - 1]);
+  film.removeItem("anim");
   film.setTimeline(null);
   expect("the still picture back", [await film.capture() === still, (await film.getState()).timeline], [true, null]);
   film.destroy();

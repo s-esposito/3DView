@@ -76,6 +76,11 @@ export class TimelinePlayer {
     this.playing = false;
   }
 
+  /** Whether it says where this item is in its own animation, which then does not play by itself. */
+  drives(id: string): boolean {
+    return this.tracks.some((t) => t.property === "progress" && t.items.includes(id));
+  }
+
   private get loops(): boolean {
     return this.spec?.loop !== false;
   }
@@ -116,7 +121,7 @@ export class TimelinePlayer {
     const duration = this.loops ? this.spec!.duration : undefined;
     for (const { property, items, keys, pattern, center } of this.tracks) {
       const entry = PROPERTIES[property] as {
-        of: "item" | "scene"; has?: (l: SceneLayer) => boolean;
+        of: "item" | "scene"; has?: (l: SceneLayer, stage: Stage) => boolean;
         read(on: unknown, stage: Stage): ReturnType<typeof parseValue>;
         apply(on: unknown, value: ReturnType<typeof parseValue>, stage: Stage, center?: THREE.Vector3): void;
       };
@@ -129,7 +134,7 @@ export class TimelinePlayer {
       if (entry.of === "item") {
         items.forEach((id, i) => {
           const layer = find(id); // not there (yet): nothing to animate
-          if (layer && entry.has!(layer)) put(layer, i, items.length);
+          if (layer && entry.has!(layer, stage)) put(layer, i, items.length);
         });
       } else if (camera || property === "ambient") put(stage, 0, 1);
     }

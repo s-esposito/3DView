@@ -56,7 +56,11 @@ function scene(tracks: TimelineTrack[], more: Partial<SceneTimeline> = {}) {
   const items: Record<string, SceneLayer> = { a: thing(), b: thing(), lamp: new LightLayer("lamp", "Lamp", { ...DEFAULT_LIGHT, intensity: 2, color: 0xff0000 }, 1) };
   const root = new THREE.Group();
   root.add(...Object.values(items).map((l) => l.object));
-  const stage = { camera: new THREE.PerspectiveCamera(), target: new THREE.Vector3(), root, center: new THREE.Vector3(), ambient: 0.6 };
+  const clip = { count: 21, at: 4 };
+  const stage = {
+    frames: (l: SceneLayer) => (l === items.a ? clip : undefined), goTo: (_: SceneLayer, to: number) => void (clip.at = to),
+    camera: new THREE.PerspectiveCamera(), target: new THREE.Vector3(), root, center: new THREE.Vector3(), ambient: 0.6,
+  };
   stage.camera.position.set(0, 0, 5);
   const player = new TimelinePlayer();
   player.set({ duration: 10, tracks, ...more });
@@ -64,7 +68,7 @@ function scene(tracks: TimelineTrack[], more: Partial<SceneTimeline> = {}) {
     player.seek(time);
     return player.show((id) => items[id], stage, camera);
   };
-  return { items, stage, player, show };
+  return { items, clip, stage, player, show };
 }
 
 test("values are laid over the scene, then taken back", () => {
@@ -104,6 +108,19 @@ test("values are laid over the scene, then taken back", () => {
   items.b.visible = false;
   show(1)();
   assert.equal(items.b.visible, false, "hidden by a person");
+});
+
+test("an item's own animation goes where the timeline says, and stays", () => {
+  const { clip, player, show } = scene([
+    { property: "progress", items: ["a", "b"], keys: [{ t: 0, value: 0, ease: "linear" }, { t: 5, value: 1, ease: "linear" }, { t: 10, value: 0 }] },
+  ]);
+  show(2.5)();
+  assert.equal(clip.at, 10);
+  show(5)();
+  assert.equal(clip.at, 20, "the last frame");
+  show(7.5)();
+  assert.equal(clip.at, 10, "and back");
+  assert.deepEqual([player.drives("a"), player.drives("lamp")], [true, false]);
 });
 
 test("colours go through linear light, rotations the short way", () => {
