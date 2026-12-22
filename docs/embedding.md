@@ -611,7 +611,8 @@ after the message that adds the item. `getState` gives the fields that apply in 
 
 API 8. Shape and pose a [GNM](https://github.com/google/GNM) head (an item of type `"head"`): the fields
 given merge in. Held until the head is in; ignored for anything else. `getState` gives the fields that
-differ from the neutral head in `items[].head`.
+differ from the neutral head in `items[].head`. Where to get the models and how to make an animation:
+the [GNM guide](https://github.com/s-esposito/3DView/blob/main/docs/gnm.md).
 
 ```json
 { "type": "setHead", "id": "head", "expressions": { "happy": 0.8 }, "head": [10, -20, 0], "identitySeed": 7 }
@@ -665,7 +666,7 @@ whole tile):
 API 10. Shape and pose a [GNM](https://github.com/google/GNM) body (an item of type `"body"`, from the
 `gnm_body.npz` of [GNM v4](https://huggingface.co/google/gnm-v4)). Its fields are [`setHead`](#sethead)'s,
 expressions, animations and textures included, and `getState` gives them in `items[].body`. Ignored for
-anything else, as `setHead` is for a body.
+anything else, as `setHead` is for a body. See also the [GNM guide](https://github.com/s-esposito/3DView/blob/main/docs/gnm.md).
 
 ```json
 { "type": "setBody", "id": "body", "expressions": { "happy": 0.8 }, "head": [0, 20, 0], "identitySeed": 7 }

@@ -5,7 +5,7 @@ Code auto-loads this file each session, so it is the single source of truth for
 "how this project is built." **Keep it current: whenever you change architecture,
 module responsibilities, invariants, build/commands, or conventions, update this
 file in the same change.** Roadmap/status lives in [TODO.md](TODO.md); user-facing
-docs live in [README.md](README.md).
+docs live in [README.md](README.md) and [docs/](docs/) (embedding, GNM).
 
 ## Working Principles
 
@@ -73,8 +73,10 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          opensArchives: whether the "+" menu offers "COLMAP (zip)" —
                          the "archive" AddKind — only the demo sets it;
                          syncsLights: whether the host persists lights (and a preset
-                         environment, the primitives, the split and the items' panes) across panel recreates via `syncLights`
-                         messages — VS Code sets it)
+                         environment, the primitives, the split and the items' panes) via `syncLights`
+                         messages — no bundled host sets it any more; syncsScene: whether the host keeps
+                         the whole scene: the webview posts it as a manifest (`syncScene`, once a second
+                         at most, never while loading) — VS Code sets it)
     naming.ts            compareNatural + sharedFolderName: how items opened together
                          are ordered and named, shared by the hosts and the webview
     uriList.ts           text/uri-list: the payload a drag that names files (rather
@@ -234,8 +236,11 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          and a spot's map are read by textureGatherCompare, the one compare a
                          compute stage has). `shadowSoftness`: three's `shadow.radius` through a
                          filter of ours (`shadow.filterNode`, set before the light first casts:
-                         three's own PCF at radius 1, so sharp is unchanged, else 16 Vogel taps)
-                         and the same 16 taps per Gaussian in SplatReceiver
+                         three's own PCF at radius 1, else 16 Vogel taps, each compared with the lit
+                         surface's own plane there: `slope`)
+                         and the same 16 taps per Gaussian in SplatReceiver. A point or spot light's
+                         margin is a share of the distance (`nearer`), never three's fixed `bias`: map
+                         depth goes as 1 / z, and with near at 1 cm that bias hid shadows for half a meter
                          LightShadows (created with the first casting light) redraws the maps only
                          when `note` finds a light, mesh or splat object changed, with a "primer"
                          render before Radix shades, fitted to splatExtent (the bulk of a capture,
@@ -461,16 +466,25 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
   scripts/check-boundaries.mjs   boundary guard (run by core's build)
 vscode/                3dview — VS Code extension (Node + vscode) → out/extension.js
   src/host/
-    extension.ts         activate(): commands (openReconstruction/openAsset/
-                         openAssetFolder/openViewer), pickers, quick-pick
+    extension.ts         activate(): commands, pickers, quick-pick. What the viewer's own panel offers
+                         gets no command, menu or setting here
+    scene.ts             the one form a scene has in this host: manifest messages with file URLs (opening
+                         and saving a scene.json, restoring, reloading an item). Pure, node-tested
+    editors.ts           custom editors: a file in a tab of its own. `3dview.binary` (glb, splat, spz,
+                         ksplat: the default) and `3dview.file` (the rest, scene.json: "Reopen With…"),
+                         as a view type has one priority; Set as Default Viewer for… writes
+                         `workbench.editorAssociations`
     colmapLoad.ts        fs discovery + load: detectFormat/findModelDirs/findImagesDir/loadModel (Node fs)
-    panel.ts             ViewerPanel singleton: webview lifecycle, CSP, image URIs, scene-item
-                         tracking (ids, + a group id for items opened in one action)
-                         + replay; injects the VS Code __viewerHost adapter
+    panel.ts             ViewerPanel, one per viewer: the shared one (commands, Explorer, Recents; it
+                         comes back after a restart by a WebviewPanelSerializer) and one per editor tab.
+                         Webview lifecycle, CSP, URIs, the scene as last reported (`syncScene`), sent
+                         again when the webview starts over; watches the scene's files (`3dview.autoReload`)
+                         and re-adds a changed item; injects the VS Code __viewerHost adapter
     modelData.ts         parsed model → render-ready ModelData DTO
     recents.ts           the Activity Bar view: a recents launcher (workspaceState)
                          + the TreeView drop target that opens dropped URIs
-  test/colmapLoad.test.ts   fs discovery/load round-trip
+  test/colmapLoad.test.ts · scene.test.ts   fs discovery/load round-trip; the scene's forms
+  scripts/verify-vscode.mjs   the extension in a real, isolated VS Code (needs `xvfb-run`; `--shots <folder>`)
   esbuild.js (extension + copies core's webview.js) · tsconfig · .vscodeignore · media/
 demo/                  3dview-demo — GitHub Pages web host → dist/
   src/host.ts            installs window.__viewerHost (file-picker bridge; blob-URL loadColmap/addAsset)
@@ -601,19 +615,15 @@ waits, later ones for that item do too (order is kept); a held selection or view
 newer one was sent (`LAST_COUNTS`).
 
 **Scene-item flow (multiple reconstructions + assets):** the host assigns each item
-a stable `id` and tracks the list in `panel.ts`. The Scene "+" menu posts
+a stable `id` (VS Code: `nextId` in `panel.ts`). The Scene "+" menu posts
 `requestAdd` → host runs the matching command's picker → posts `addReconstruction`/
-`addAsset` with the id. Removing an item (Scene list ✕) removes it webview-side and
-posts `removed` so the host forgets it (won't replay it). Items opened by one action
-(`ViewerPanel.openMany` — "all N models", a multi-file pick) also carry a **group
-id**, travel as one `addGroup`, and are replayed together; `removed` matches an
-item's id *or* its group's, so dropping a temporal item makes the host forget every
-member. `addGroup` normally asks the user whether the members are one temporal item
+`addAsset` with the id. Removing an item (Scene list ✕) removes it webview-side; what VS Code keeps is
+what `syncScene` reports, so it needs no list of its own. Items opened by one action
+(a multi-file pick) travel as one `addGroup`. `addGroup` normally asks the user whether the members are one temporal item
 or N separate ones; a host that **discovered** them itself (walking a per-frame
 capture directory, so it already knows they are timesteps) answers in advance with
 `grouping: "temporal" | "separate"`, and the modal is skipped. Omitted still asks, so
-every host that does not set it behaves exactly as before. The group id lives on the panel's in-memory `Item`, never on `OpenTarget`,
-which is the persisted Recents schema.
+every host that does not set it behaves exactly as before. `OpenTarget` (`scene.ts`) is the persisted Recents schema.
 
 **Appearance belongs to the item** (`Appearance` in `sceneLayer.ts`: point size, frustum size / width /
 color, track trail / opacity / density / width / smoothing): the Viewer keeps one per item id (`looks`),
@@ -645,15 +655,14 @@ told the filesystem *path*, so the webview reads them into `blob:` URLs and emit
 **same** `loadColmap`/`addAsset`/`addGroup` messages a host would (id self-assigned
 `dnd-*`), converging on the same `main.ts` handler — it works identically in every
 host with no host code and no CSP change (`blob:` is already allowed on
-`connect-src`). Its by-design consequences: such items are NOT in the host's tracked
-list, so they get no VS Code Recents entry and aren't replayed if the panel is ever
-recreated, and images load in-memory rather than streamed on-demand. **URIs** (a drag
+`connect-src`). Its by-design consequences: such items have no path, so they get no
+VS Code Recents entry and don't come back after a restart, and images load in-memory rather than streamed on-demand. **URIs** (a drag
 out of the editor's own file explorer, or of an editor tab): there are no bytes at
 all, only `text/uri-list` (decoded by `shared/uriList.ts`, the one reader both the
 webview and the hosts use), so the webview hands the URIs back to the host
 (`openUris` → `ViewerPanel.onOpenUris` → `openDropped` in `extension.ts`, the same
 funnel the Recents-tree drop and the Explorer right-click use) and the host opens
-them by path — which is what restores Recents, replay and streamed images, and is
+them by path — which is what gives Recents, restoring and streamed images, and is
 the *only* route that can work over a remote connection, where the dragged file
 lives on the extension host and not on the machine running the webview. **A host
 opts into that route at the bridge** (`HostBridge.opensUris`): only VS Code sets it,
@@ -813,9 +822,8 @@ routinely carries `dense/fused.ply` and friends.
   reloads the whole webview ("restart from scratch"). To avoid that on every add,
   `rootsFor` allows the **filesystem/drive root** of each opened path, so adding
   content from any new folder is already covered and the panel is reused (no
-  reload). `ViewerPanel` still tracks the scene-item list (id + `OpenTarget`) and
-  **replays** it if a recreate is ever forced (e.g. a different drive on Windows);
-  ids are stable across recreates (module-level counter). The broad root is safe
+  reload). If a new root is needed (another drive on Windows) the webview starts over
+  and is sent its scene again. The broad root is safe
   because the host only ever builds URIs for opened content (mesh files; images
   under a model's dir, path-escape-guarded). Don't narrow `rootsFor` back to exact
   folders — it reintroduces the reload-on-add bug.
@@ -1036,7 +1044,7 @@ Step-by-step playbook for cutting a release `vX.Y.Z` from `dev` to `main`.
 1. **Pre-flight on `dev`** — ensure working tree is clean and all checks pass:
    ```bash
    npm run lint && npm run check && npm run build && npm test
-   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,spot-shadows,environment,environment-hdr,split,primitives,shadow-catcher,materials,splat-materials,gnm-head,gnm-head-textured,gnm-body,gltf-anim --max-diff 1
+   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,spot-shadows,room-shadows,environment,environment-hdr,split,primitives,shadow-catcher,materials,splat-materials,gnm-head,gnm-head-textured,gnm-body,gltf-anim --max-diff 1
    node scripts/capture-diff.mjs verify-embed
    ```
    (`gnm-head` and `gnm-head-textured` need `GNM_HEAD=<path to GNM's gnm_head.npz>`, 53 MB, from huggingface.co/google/gnm-v3
