@@ -30,6 +30,9 @@ const host = getHostBridge();
 const status = document.getElementById("status")!;
 /** Whether the overlay shows an error: an empty scene keeps it rather than its hint. */
 let errorShown = false;
+/** Until when a change of the scene leaves it up, so that it can be read (a moment of performance.now). */
+let errorUntil = 0;
+const ERROR_MS = 4000;
 /** An error to show again: the progress of what was loading beside it takes it off the screen. */
 let missedError: string | undefined;
 /** Whether the empty scene's hint was closed: it does not come back. */
@@ -473,9 +476,15 @@ function showStatus(message: string, busy = false, fraction: number | null = nul
 
 function showError(message: string) {
   loading.done("host");
-  showStatus(`Error: ${message}`);
+  const text = `Error: ${message}`;
+  putError(text);
+  missedError = loading.summary() ? text : undefined;
+}
+
+function putError(text: string) {
+  showStatus(text);
   errorShown = true;
-  missedError = loading.summary() ? statusText!.textContent! : undefined;
+  errorUntil = performance.now() + ERROR_MS;
 }
 
 /** Keep the progress bar visible whenever any load is in flight; otherwise hide once the scene
@@ -487,13 +496,12 @@ function updateStatus() {
     return;
   }
   if (missedError) {
-    showStatus(missedError);
+    putError(missedError);
     missedError = undefined;
-    errorShown = true;
     return;
   }
   const empty = viewer.getState().items.every((item) => item.kind === "environment");
-  if (empty && errorShown) {
+  if (errorShown && (empty || performance.now() < errorUntil)) {
     return;
   }
   if (empty && !hintClosed && viewer.settings.interaction.edit) {

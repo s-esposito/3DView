@@ -811,7 +811,7 @@ routinely carries `dense/fused.ply` and friends.
   signal to three's `FileLoader` for an item's main file: it shares one download per URL, so one item's removal would fail another's. A model's side files
   (`.bin`, `.mtl`) do go through it, each asset under a URL of its own (`abortable` in assetLayer.ts). An add with an id in use takes that
   item's place (`expectItem`): without a `removed` if it was still loading, else without fitting the view (`inPlace`: VS Code's reload).
-  A stopped load frees its `blob:` URLs, unless it was sent again (`SENT_AGAIN`). Tell an error (`onError`) last: a change, or the end of a load, hides it.
+  A stopped load frees its `blob:` URLs, unless it was sent again (`SENT_AGAIN`). Tell an error (`onError`) last: a change more than 4 s later, or a load beside it, hides it.
 - **At most one environment is in use in a pane** (`Viewer.useEnvironment`, the one place `visible` changes on
   an `EnvironmentLayer`; `applyEnvironment` binds its maps to the scene and `SceneLighting`). With none,
   or while its file loads, the scene has the built-in Room, which is no item: it lights, but is a backdrop only in a scene

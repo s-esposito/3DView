@@ -297,6 +297,8 @@ export class LightShadows {
       }
       if (mesh.morphTargetInfluences) this.note(mesh.id, ...mesh.morphTargetInfluences);
       let box = mesh.userData.extent as THREE.Box3 | undefined; // splat ellipsoids bring their own
+      // Its whole clip's (GltfClips): its geometry's is of the bind pose, wherever its bones have it.
+      if (skinned.isSkinnedMesh) box ??= skinned.boundingBox ?? undefined;
       if (!box) {
         if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
         box = mesh.geometry.boundingBox!;

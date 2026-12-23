@@ -4,8 +4,8 @@
 // interpolates.
 import * as THREE from "three";
 
-/** The most poses `extent` is measured at, and the most skinned vertices it goes over for it. */
-const POSES = 33, SKINNED = 500_000;
+/** The poses `extent` is measured at, and about the most skinned vertices each one takes: more are sampled. */
+const POSES = 33, SKINNED = 15_000;
 
 export class GltfClips {
   readonly names: string[];
@@ -35,16 +35,22 @@ export class GltfClips {
       if (o instanceof THREE.SkinnedMesh) skinned.push(o);
     });
     const vertices = skinned.reduce((n, m) => n + m.geometry.getAttribute("position").count, 0);
-    const poses = Math.max(2, Math.min(POSES, Math.floor(SKINNED / Math.max(1, vertices))));
+    const share = Math.min(1, SKINNED / Math.max(1, vertices)), vertex = new THREE.Vector3();
     const own = skinned.map(() => new THREE.Box3());
     this.extent = new THREE.Box3();
     root.parent = null; // measured in its parent's frame, not in the world
-    for (let i = 0; i < poses; i++) {
-      this.pose((this.duration * i) / (poses - 1));
+    for (let i = 0; i < POSES; i++) {
+      this.pose((this.duration * i) / (POSES - 1));
       root.updateMatrixWorld(true);
       skinned.forEach((m, k) => {
-        m.computeBoundingBox();
-        own[k].union(m.boundingBox!);
+        const box = (m.boundingBox = new THREE.Box3()), { count } = m.geometry.getAttribute("position");
+        const taken = i === 0 ? count : Math.ceil(count * share); // the first pose whole
+        for (let v = 0; v < taken; v++) {
+          // Samples are spread by the golden ratio: a fixed step could keep to one side of a regular mesh.
+          const at = taken === count ? v : Math.floor(((v * 0.6180339887498949) % 1) * count);
+          box.expandByPoint(m.getVertexPosition(at, vertex));
+        }
+        own[k].union(box);
       });
       this.extent.expandByObject(root);
     }
