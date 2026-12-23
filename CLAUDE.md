@@ -792,12 +792,12 @@ routinely carries `dense/fused.ply` and friends.
   The exception is `progress` (an item's own animation: `Viewer.timelineOf`): playback, so it really moves the frame
   and is not put back; such an item is `driven`: it leaves its own playback and Link timelines, and has no bar.
   The editor's keys (`TimelineEditor.onKey`) also come to it from `main.ts` (`ControlPanel.timelineKey`): a rebuild takes the
-  focus off it. Selected are `selected` (the side is of it) and `more`; an edit of several keys is one of `edit.ts` (`moveKeys`,
+  focus off it. Whether a key press is typing is `isTyping` (components.ts): a slider or checkbox just used does not take the shortcuts away. Selected are `selected` (the side is of it) and `more`; an edit of several keys is one of `edit.ts` (`moveKeys`,
   `retime`, `deleteKeys`, `copyKeys`, `pasteKeys`), and gives their new places, as KeyRefs count on the keys' order.
   What ends such a drag without its release (blur, removal, another timeline) goes through `dropHeld`; what reads or changes the
   item's own place meanwhile through `atOwn`.
   A view that the timeline's camera has goes free when a person turns it: `Viewer.away` is then the view's own pose from before.
-  A new way for a person to move the view calls `takeView` first (a page's messages do not: `person` false); what saves or films the view uses that own pose, not the free one.
+  A new way for a person to move the view calls `takeView` first (a page's messages do not: `person` false); what saves or films the view uses that own pose, not the free one. A `ViewPose` has an orthographic view's `zoom` and height too.
   Unfolded, the editor covers the bottom of the view: `Viewer.coverBottom` has the camera fit and centre what is above
   it (`fitAspect`'s view offset); captures and videos are of the whole view, so a new one must leave it out too.
   A timeline that a page or another example sets (`setTimeline`) drops the edits of the one before from undo.

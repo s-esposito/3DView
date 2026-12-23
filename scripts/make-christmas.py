@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """The Christmas example, made of our own shapes only: `python3.12 scripts/make-christmas.py <folder>`
 writes tree.glb (a fir, its baubles, gifts, the snow it stands in), snow.glb (snowfall, an animation that
-loops) and scene.json (them, three strings of lights, four lights and a 20 s timeline). Needs numpy.
+loops) and scene.json (them, a gift that falls, three strings of lights, four lights and a 20 s timeline). Needs numpy.
+
+The timeline is the gallery's show of what a timeline can do: keep one of each kind of track, ease and pattern in it.
 
 Made y up, in metres, and written y down, as the viewer's scenes are."""
 import json
@@ -346,9 +348,11 @@ def scene():
     top = HEIGHT + 0.10
     out = [18, 19.6]  # everything goes dark, and it starts again
     flight = [(0, 0.5, 2.1, -1.9), (3, 1.9, 1.9, -1.7), (7.5, 2.7, 0.9, 1.5), (12, -1.2, 1.3, 3.9), (16, -4.3, 1.5, -0.6), (20, 0.5, 2.1, -1.9)]
+    spot = lambda up: [0.42, round(-0.13 - up, 3), 1.02]
+    gift = ["gift", "ribbon-1", "ribbon-2"]
     timeline = dict(duration=20, tracks=[
         # The star, then the garland from the bottom up, then the little lights; the night takes them back.
-        track("intensity", ["star"], keys((0.6, 0), (1.3, 2.4, "out"), (2.2, 1.4), (out[0], 1.4), (out[1], 0))),
+        track("intensity", ["star"], keys((0.6, 0, [0.3, 0, 0.35, 2.2]), (2, 1.4), (out[0], 1.4), (out[1], 0))),  # up beyond, and back
         track("intensity", ["star-light"], keys((0.6, 0), (1.3, 0.1), (2.2, 0.04), (out[0], 0.04), (out[1], 0))),
         track("reveal", ["garland"], keys((2, 0, "linear"), (7, 1))),
         track("intensity", ["garland"], keys((out[0] - 0.6, 2.2), (out[1] - 0.3, 0)), pattern=dict(kind="pulse", period=2, depth=0.7, spread=5)),
@@ -359,17 +363,30 @@ def scene():
         track("color", ["glow"], keys((7, "#ff9a4a"), (8.5, "#ff4a4a"), (10, "#4a8cff"), (11.5, "#48e08a"), (13.5, "#ffb060"))),
         track("intensity", ["fire"], keys((3, 0), (8, 0.06), (12.5, 0.06), (14.5, 0.2), (17, 0.2), (out[1], 0)), pattern=dict(kind="flicker", period=1.5, depth=0.2)),
         track("progress", ["snowfall"], keys((0, 0, "linear"), (10, 1), (10, 0, "linear"), (20, 1))),
+        track("ambient", None, keys((2, 0.05), (8, 0.09), (out[0], 0.09), (out[1], 0.05))),
+        # A gift falls into the snow, and bounces: its three parts on the same tracks.
+        track("visible", gift, keys((0, False), (9.6, True), (out[1], False))),
+        track("position", gift, keys((9.6, spot(2.6), "in"), (10.4, spot(0), "out"), (10.65, spot(0.22), "in"), (10.9, spot(0), "out"),
+                                     (11.02, spot(0.05), "in"), (11.14, spot(0)))),
+        track("rotation", gift, keys((9.6, [25, -60, 15], "out"), (10.4, [0, 20, 0], "out"), (11.14, [0, 34, 0]))),
         # One flight round the tree without a stop: by the star as it lights, down along the garland, out to all of it.
         track("cameraPosition", None, keys(*((t, [x, -y, z], "through") for t, x, y, z in flight))),
         track("cameraTarget", None, keys(*((t, [0, -y, 0], "through") for t, y in ((0, 2.0), (3, 1.75), (7.5, 0.8), (12, 1.05), (16, 1.12), (20, 2.0))))),
     ])
     light = lambda id, label, position, **more: dict(type="addLight", id=id, label=label, position=points([position])[0], **more)
+    def part(id, label, size, color, **more):
+        x, y, z = spot(0)
+        return [dict(type="addPrimitive", id=id, label=label, shape="box", color=color, **more),
+                dict(type="setTransform", id=id, matrix=[size[0], 0, 0, x, 0, size[1], 0, y, 0, 0, size[2], z, 0, 0, 0, 1])]
     return dict(version=2, sources=[
         dict(type="configure", theme="dark", background="#0a1230", show=dict(grid=False, axes=False, box=False, shaded=True, lightMarkers=False),
              upright=True, ambient=0.07, toneMapping="aces", interpolate=True, camera=dict(fov=40)),
         dict(type="setView", position=[0, -1.35, -4.5], target=[0, -1.12, 0]),
         dict(type="addAsset", id="tree", label="Fir", asset=dict(uri="tree.glb", name="tree.glb")),
         dict(type="addAsset", id="snowfall", label="Snowfall", asset=dict(uri="snow.glb", name="snow.glb")),
+        *part("gift", "Gift", (0.26, 0.26, 0.26), "#2446a8", roughness=0.45),
+        *part("ribbon-1", "Gift ribbon", (0.266, 0.266, 0.04), "#ffc25a", roughness=0.3, metalness=0.8),
+        *part("ribbon-2", "Gift ribbon, across", (0.04, 0.266, 0.266), "#ffc25a", roughness=0.3, metalness=0.8),
         dict(type="addLightString", id="garland", label="Garland", points=coil(8, 0.4, 0.86), count=230, size=0.022, glow=6,
              colors=["#ff3b30", "#ffb02e", "#34c759", "#2f7bff", "#ff4fd8"], intensity=1.5, wire="#0c1c12"),
         dict(type="addLightString", id="twinkle", label="Little lights", points=coil(13, 2.0, 0.84), count=420, size=0.009, glow=7,

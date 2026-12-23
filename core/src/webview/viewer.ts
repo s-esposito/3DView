@@ -639,7 +639,7 @@ export class Viewer {
       if (e.button === 1) e.preventDefault();
     });
     this.controls.addEventListener("start", () => {
-      if (this.timelineView !== "camera" || this.ui.timeline !== true) return;
+      if (this.taking || this.timelineView !== "camera" || this.ui.timeline !== true) return; // of each finger
       this.taking = this.drawnView();
       this.leaveCamera(this.taking);
     });
@@ -1009,6 +1009,7 @@ export class Viewer {
   }
 
   addAsset(id: string, label: string, uri: string, name: string): void {
+    if (this.loading.has(id)) this.removeItem(id); // sent again meanwhile: this one is meant
     const signal = this.expectItem(id);
     const layer = new AssetLayer(id, label, uri, cloudColor(this.colorTurn++));
     this.layers.push(layer);
@@ -1510,21 +1511,22 @@ export class Viewer {
   }
 
   private leaveCamera(to: ViewPose): void {
-    this.away = { position: this.activeCamera.position.clone(), target: this.controls.target.clone() };
+    this.away = this.pose();
     this.putView(to);
   }
 
   /** Tell, once, that a person has turned the view away from the timeline's camera. */
   private viewTurned(): void {
     if (!this.taking) return;
-    const { position, target } = this.taking, least = 1e-6 * position.distanceTo(target);
-    if (this.activeCamera.position.distanceTo(position) <= least && this.controls.target.distanceTo(target) <= least) return;
+    const { position, target, zoom } = this.taking, now = this.pose(), least = 1e-6 * position.distanceTo(target);
+    if (now.position.distanceTo(position) <= least && now.target.distanceTo(target) <= least && now.zoom === zoom) return;
     this.freeView();
   }
 
   /** See with the timeline's camera again. */
   backToCamera(): void {
     if (!this.away) return;
+    this.interaction.exitPov(); // its up and lens were that camera's
     this.returnToCamera();
     this.refreshTextures();
     this.onChange?.();
@@ -1540,20 +1542,31 @@ export class Viewer {
     if (this.ui.timeline === true) this.freeView();
   }
 
-  private putView({ position, target }: ViewPose): void {
-    this.snapControls(() => {
-      this.activeCamera.position.copy(position);
-      this.controls.target.copy(target);
-    });
+  private pose(): ViewPose {
+    const { zoom, top } = this.orthoCamera;
+    return { position: this.activeCamera.position.clone(), target: this.controls.target.clone(), zoom, top };
+  }
+
+  private takePose(pose: ViewPose): void {
+    this.activeCamera.position.copy(pose.position);
+    this.controls.target.copy(pose.target);
+    this.orthoCamera.zoom = pose.zoom;
+    this.orthoCamera.top = pose.top;
+    this.orthoCamera.bottom = -pose.top;
+    resizeOrthoCamera(this.orthoCamera, this.camera.aspect);
+  }
+
+  private putView(pose: ViewPose): void {
+    this.snapControls(() => this.takePose(pose));
     this.requestRender();
   }
 
   /** What the view shows now: the camera's place and what it looks at, in the world. */
   private drawnView(): ViewPose {
+    if (this.away) return this.pose();
     const camera = this.activeCamera.clone(), stage = this.stage(camera);
-    if (this.away) return { position: camera.position, target: stage.target };
     return this.timeline.trace(null, [this.timeline.time], (id) => this.byId.get(id), stage,
-      () => ({ position: camera.position.clone(), target: stage.target.clone() }))[0];
+      () => ({ ...this.pose(), position: camera.position.clone(), target: stage.target.clone() }))[0];
   }
 
   /** Keys at the playhead for the timeline's camera, which then sees what the view shows now. */
@@ -1629,7 +1642,17 @@ export class Viewer {
   /** The camera the timeline moves, where it is without it; of the whole view. */
   private timelineCamera(): THREE.PerspectiveCamera | THREE.OrthographicCamera {
     const camera = this.activeCamera.clone();
-    if (this.away) camera.position.copy(this.away.position);
+    if (this.away) {
+      const { position, target, zoom, top } = this.away;
+      camera.position.copy(position);
+      camera.up.set(0, 1, 0);
+      camera.lookAt(target);
+      camera.rotateZ(THREE.MathUtils.degToRad(this.rollDeg));
+      if (camera instanceof THREE.OrthographicCamera) {
+        Object.assign(camera, { zoom, top, bottom: -top });
+        resizeOrthoCamera(camera, this.camera.aspect);
+      }
+    }
     camera.clearViewOffset();
     return camera;
   }
@@ -3761,12 +3784,19 @@ export class Viewer {
   /** Switch between Perspective and Orthographic projection without jumping the framing (Numpad 5). */
   setProjection(mode: ProjectionMode): void {
     if (mode === this.projection) return;
-    if (mode === "orthographic") {
-      syncOrthoFromPerspective(this.orthoCamera, this.camera, this.controls.target, diagonalOf(this.bounds));
-    } else {
-      syncPerspectiveFromOrtho(this.camera, this.orthoCamera, this.controls.target);
-    }
-    this.projection = mode;
+    const to = this.away ? [this.away, this.pose()] : [this.pose()]; // the view's own pose too, while it is free
+    const swapped = to.map((pose) => {
+      this.projection = mode === "orthographic" ? "perspective" : "orthographic";
+      this.takePose(pose);
+      if (mode === "orthographic") {
+        syncOrthoFromPerspective(this.orthoCamera, this.camera, this.controls.target, diagonalOf(this.bounds));
+      } else {
+        syncPerspectiveFromOrtho(this.camera, this.orthoCamera, this.controls.target);
+      }
+      this.projection = mode;
+      return this.pose();
+    });
+    if (this.away) this.away = swapped[0]; // the last is what the view shows
     this.controls.object = this.activeCamera;
     this.gizmo.camera = this.activeCamera;
     this.controls.update();
@@ -4117,18 +4147,12 @@ export class Viewer {
       }
     }
     // Saved, it opens with the timeline's camera, going from where it did.
-    const { away, activeCamera, controls } = this, seen = away && { position: activeCamera.position.clone(), target: controls.target.clone() };
-    if (away) {
-      activeCamera.position.copy(away.position);
-      controls.target.copy(away.target);
-    }
+    const seen = this.pose();
+    if (this.away) this.takePose(this.away);
     try {
       return buildSceneManifest(this.snapshot(), meta);
     } finally {
-      if (seen) {
-        activeCamera.position.copy(seen.position);
-        controls.target.copy(seen.target);
-      }
+      this.takePose(seen);
     }
   }
 
@@ -4809,8 +4833,9 @@ function readTransform(object: THREE.Object3D): ItemTransform {
 /** The least an item is scaled to: at 0 it has no shape to come back from. */
 const MIN_SCALE = 1e-3;
 
-/** A camera's place and what it looks at, in the world. */
-interface ViewPose { position: THREE.Vector3; target: THREE.Vector3 }
+/** A camera's place and what it looks at, in the world, and how much an orthographic one sees (its half height, `top`,
+ *  over `zoom`). */
+interface ViewPose { position: THREE.Vector3; target: THREE.Vector3; zoom: number; top: number }
 
 /** Where an object is, exactly. */
 interface Place { position: THREE.Vector3; quaternion: THREE.Quaternion; scale: THREE.Vector3 }

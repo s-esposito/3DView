@@ -19,7 +19,7 @@ import { compareNatural, sharedFolderName } from "../shared/naming";
 import { ControlPanel } from "./ui/controlPanel";
 import { InfoPopup, dismissViewPieMenu, showClickMark, showColmapChooser, askTemporalGrouping, showShortcuts, showViewPieMenu } from "./ui/overlays";
 import { ensureStyles } from "./ui/styles";
-import { iconButton, isTouchOnly } from "./ui/components";
+import { iconButton, isTouchOnly, isTyping } from "./ui/components";
 import { loadColmapFromUrls } from "./colmapLoader";
 import { installDropZone } from "./dropZone";
 import { LoadingTracker, type ProgressCallback } from "./loadingTracker";
@@ -177,9 +177,7 @@ const TOGGLE_KEYS: Record<string, GlobalToggle> = {
 };
 window.addEventListener("keydown", (e) => {
   if (
-    e.target instanceof HTMLInputElement ||
-    e.target instanceof HTMLTextAreaElement ||
-    e.target instanceof HTMLSelectElement ||
+    isTyping(e.target) ||
     !viewer.settings.ui.keyboard ||
     viewer.isWalking ||
     document.getElementById("viewer-modal")

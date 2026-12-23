@@ -13,13 +13,14 @@ export interface KeyRef {
   track: number;
   key: number;
 }
+export const sameKey = (a: KeyRef, b: KeyRef) => a.track === b.track && a.key === b.key;
 
 /** Two times closer than this (seconds) are one: the least the editor sets. */
 export const TICK = 0.01;
 const round = (x: number, digits = 4) => Number(x.toFixed(digits));
 /** Four digits, of a small number too (a scene can be tiny); what is left of a zero is zero. */
 const digits = (x: number) => (Math.abs(x) < 1e-9 ? 0 : Math.abs(x) < 1 ? Number(x.toPrecision(4)) : round(x));
-/** Not less than, by more than floating point: 0.125 is the key of the tick 0.13. */
+/** One tick, floating point aside: a key at 0.125 is that of 0.13. */
 const near = (a: number, b: number) => Math.abs(a - b) < TICK / 2 + 1e-9;
 /** A time to set a key at: a whole tick within the timeline, or its very end, which a closed path must reach. */
 export const tick = (t: number, { duration }: SceneTimeline) => (t > duration - TICK / 2 ? duration : Math.max(0, round(t, 2)));
@@ -58,6 +59,7 @@ function withTrack(timeline: SceneTimeline, at: number, track: TimelineTrack): S
 /** A key at `t` with `value`, or with what the track has there; one that is there takes the value. It leaves
  *  its value as the key before it did, so the stretch it splits goes on alike. */
 export function addKey(timeline: SceneTimeline, track: number, t: number, value?: KeyValue): { timeline: SceneTimeline; ref: KeyRef } {
+  t = tick(t, timeline);
   const on = timeline.tracks[track], keys = on.keys ?? [];
   const there = keyAt(on, t);
   if (there >= 0) {
@@ -67,7 +69,7 @@ export function addKey(timeline: SceneTimeline, track: number, t: number, value?
   const has = value ?? keyValue(valueAt(timeline, track, t)!);
   const key = keys.filter((k) => k.t < t).length;
   const ease = (keys[key - 1] ?? keys[0])?.ease;
-  const added: TimelineKey = { t: tick(t, timeline), value: has, ...(ease !== undefined && { ease }) };
+  const added: TimelineKey = { t, value: has, ...(ease !== undefined && { ease }) };
   return { timeline: withTrack(timeline, track, { ...on, keys: splice(keys, key, 0, added) }), ref: { track, key } };
 }
 
@@ -114,7 +116,7 @@ export function deleteKeys(timeline: SceneTimeline, refs: readonly KeyRef[]): Sc
 export function copyKeys(timeline: SceneTimeline, refs: readonly KeyRef[]): TimelineTrack[] {
   const first = Math.min(...refs.map((r) => timeOf(timeline, r)));
   return timeline.tracks.flatMap(({ pattern: _, ...on }, track) => {
-    const keys = (on.keys ?? []).filter((_, key) => refs.some((r) => r.track === track && r.key === key));
+    const keys = (on.keys ?? []).filter((_, key) => refs.some((r) => sameKey(r, { track, key })));
     return keys.length > 0 ? [{ ...on, keys: keys.map((k) => ({ ...k, t: k.t - first })) }] : [];
   });
 }

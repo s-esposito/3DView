@@ -227,6 +227,13 @@ export function checkbox(
   return wrap;
 }
 
+/** Whether keys pressed here are typed, or choose in a list: the shortcuts' they are not. A slider or a checkbox that was
+ *  just used takes none of them away. */
+export function isTyping(target: EventTarget | null): boolean {
+  if (target instanceof HTMLInputElement) return !["range", "checkbox", "color", "file"].includes(target.type);
+  return target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement;
+}
+
 /** A row that can be told to show another value, without reporting it. */
 export type Showing<T> = HTMLElement & { show(value: T): void };
 
@@ -564,15 +571,13 @@ export function numberRow(
   input.step = String(step);
   if (Number.isFinite(min)) input.min = String(min);
   if (Number.isFinite(max)) input.max = String(max);
+  let taken = value;
   input.value = fmtField(value);
   input.title = label;
   input.addEventListener("input", () => {
-    const v = input.valueAsNumber;
-    if (Number.isFinite(v)) onInput(held(v));
+    if (Number.isFinite(input.valueAsNumber)) onInput((taken = held(input.valueAsNumber)));
   });
-  input.addEventListener("change", () => { // what was taken, once typed
-    if (Number.isFinite(input.valueAsNumber)) input.value = fmtField(held(input.valueAsNumber));
-  });
+  input.addEventListener("change", () => (input.value = fmtField(taken))); // once typed, or left empty
   row.append(caption, withStepper(input));
   return row;
 }
@@ -612,6 +617,7 @@ function withStepper(input: HTMLInputElement): HTMLElement {
       step(STEP_DELAY_MS);
     });
     for (const type of ["pointerup", "pointerleave", "pointercancel"]) arrow.addEventListener(type, stop);
+    arrow.addEventListener("pointerup", () => input.blur()); // the shortcuts' keyboard again (undo)
     arrows.append(arrow);
   }
   field.append(input, arrows);

@@ -399,3 +399,9 @@ test("a track's pattern and items; one with nothing left goes", () => {
   assert.deepEqual(changeTrack(timeline, 0, { items: ["b"] }).tracks[0].items, ["b"]);
   assert.equal(changeTrack(timeline, 0, { items: [] }).tracks.length, 0);
 });
+
+test("a key put past either end is the one there", () => {
+  const timeline: SceneTimeline = { duration: 10, tracks: [{ property: "ambient", keys: [{ t: 0, value: 0 }, { t: 10, value: 1 }] }] };
+  assert.deepEqual([addKey(timeline, 0, -0.1).ref.key, addKey(timeline, 0, 10.1).ref.key], [0, 1]);
+  assert.equal(addKey(timeline, 0, -0.1, 5).timeline.tracks[0].keys!.length, 2);
+});

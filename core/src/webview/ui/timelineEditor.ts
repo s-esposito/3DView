@@ -5,14 +5,14 @@ import { TIMELINE_EASES, TIMELINE_PATTERNS, type SceneTimeline, type TimelineEas
 import { hexColor } from "../config";
 import {
   addKey, animate, blockKeys, blockOf, changeKey, changeTrack, copyKeys, deleteKeys, keyAt, keyValue, moveKey, moveKeys, pasteKeys, removeTrack, retime,
-  setDuration, sorted, TICK, timeOf, trackOf, valueAt,
+  sameKey, setDuration, sorted, TICK, timeOf, trackOf, valueAt,
   type Block, type KeyRef, type KeyValue,
 } from "../timeline/edit";
 import { compileTrack, DEFAULT_PATTERN } from "../timeline/player";
 import { entryOf } from "../timeline/properties";
 import { curveOf, patterned, valueOfKeys } from "../timeline/sources";
 import type { SceneItem, Viewer, ViewerState } from "../viewer";
-import { button, checkbox, choiceRow, colorRow, hexToNum, hint, ICON_KEY, ICON_PAUSE, ICON_PLAY, iconButton, isTouchOnly, menuButton, numberRow, vectorRow } from "./components";
+import { button, checkbox, choiceRow, colorRow, hexToNum, hint, ICON_KEY, ICON_PAUSE, ICON_PLAY, iconButton, isTouchOnly, isTyping, menuButton, numberRow, vectorRow } from "./components";
 
 /** What a new timeline is, in seconds. */
 const NEW_DURATION = 10;
@@ -62,13 +62,15 @@ const PATTERNS: Record<TimelinePattern["kind"], { label: string; title: string }
 const SVG = "http://www.w3.org/2000/svg";
 const ICON = `viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"`;
 const DIAMOND = "M7 5l7 7-7 7-7-7z";
+const curved = (path: string) =>
+  `<svg viewBox="0 0 24 20" width="22" height="18" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="${path}"/></svg>`;
 const ICONS = {
   before: `<svg ${ICON}><path d="M5 12l6-5v10z"/><path transform="translate(11)" d="${DIAMOND}"/></svg>`,
   after: `<svg ${ICON}><path d="${DIAMOND}"/><path d="M20 12l-5-5v10z"/></svg>`,
   view: `<svg ${ICON}><path d="M4 7h10v10H4zM15 11l5-3.5v9L15 13z"/></svg>`,
   unfold: `<svg ${ICON}><path d="M6 15l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2"/></svg>`,
   settings: `<svg ${ICON}><path d="M4 8h10M18 8h2M4 16h2M10 16h10" stroke="currentColor" stroke-width="2"/><circle cx="16" cy="8" r="2.2"/><circle cx="8" cy="16" r="2.2"/></svg>`,
-  curve: `<svg viewBox="0 0 24 20" width="22" height="18" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 17C16 17 8 3 21 3M3 17h7M21 3h-7"/></svg>`,
+  curve: curved("M3 17C16 17 8 3 21 3M3 17h7M21 3h-7"),
   fold: `<svg ${ICON}><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2"/></svg>`,
 };
 
@@ -84,6 +86,7 @@ const pictured = (icon: string, title: string, press: () => void) => {
   el.setAttribute("aria-label", title);
   return el;
 };
+const isSlider = (target: EventTarget | null) => target instanceof HTMLInputElement && target.type === "range";
 const seconds = (t: number) => `${Number(t.toFixed(2))} s`;
 
 export class TimelineEditor {
@@ -96,7 +99,7 @@ export class TimelineEditor {
   private more: KeyRef[] = [];
   /** Copied keys (copyKeys). */
   private copied: TimelineTrack[] = [];
-  /** On a phone the side is a sheet over the rows, there for what is selected: or, when this is on, for the timeline. */
+  /** On a phone the side is a sheet under the rows, there for what is selected: or, when this is on, for the timeline. */
   private settings = false;
   private stretch = false;
   /** The timeline before the drag under way. */
@@ -134,6 +137,11 @@ export class TimelineEditor {
 
   get shown(): boolean {
     return this.root.isConnected;
+  }
+
+  /** The ruler has as many labels as there is room for. */
+  resized(): void {
+    if (this.shown) this.rows.firstElementChild?.replaceWith(this.buildRuler());
   }
 
   foldButton(): HTMLButtonElement {
@@ -250,11 +258,18 @@ export class TimelineEditor {
       const at = same(tracks[of.track]) ? of.track : tracks.findIndex(same);
       if (at < 0) return null;
       const keys = tracks[at].keys ?? [];
-      const there = key ? [keys.indexOf(key), keys.findIndex((k) => k.t === key.t)].find((i) => i >= 0) : undefined;
-      return { track: at, ...(there !== undefined && { key: there }) };
+      // The same key, or the same place among as many at the same times: a key only at its time is another.
+      const alike = keys.length === track.keys?.length && keys.every((k, i) => k.t === track.keys![i].t);
+      const there = !key ? -1 : alike ? of!.key! : keys.indexOf(key);
+      return { track: at, ...(there >= 0 && { key: there }) };
     };
-    this.selected = now(this.selected);
-    this.more = this.more.map(now).filter((r): r is KeyRef => r?.key !== undefined);
+    const first = now(this.selected);
+    const keys = [first, ...this.more.map(now)].filter((r): r is KeyRef => r?.key !== undefined);
+    if (keys.length > 0) this.choose(keys); // the first may be gone, and others not
+    else {
+      this.selected = first;
+      this.more = [];
+    }
   }
 
   /** The panel is built anew while a key is dragged: the key goes back, unless the timeline is another by now. */
@@ -302,8 +317,14 @@ export class TimelineEditor {
     this.drawSide();
   }
 
-  private selectKeys(refs: KeyRef[]): void {
+  private selectKeys(refs: readonly KeyRef[]): void {
     this.select(refs[0] ?? null, refs.slice(1));
+  }
+
+  /** The same, before the rows are drawn anew. */
+  private choose(refs: readonly KeyRef[]): void {
+    this.selected = refs[0] ?? null;
+    this.more = refs.slice(1);
   }
 
   /** The diamond of a track's row: a key at the playhead, or none any more. */
@@ -343,7 +364,7 @@ export class TimelineEditor {
     this.time = this.viewer.pauseForKey();
     const { timeline, refs } = pasteKeys(this.timeline, this.copied, this.time);
     if (refs.length === 0) return;
-    [this.selected, ...this.more] = refs;
+    this.choose(refs);
     this.refocus = true;
     this.edit(timeline, refs.length > 1 ? "Paste keys" : "Paste a key");
   }
@@ -355,16 +376,16 @@ export class TimelineEditor {
     const its = this.selected ? [this.selected.track] : tracks.flatMap((t, i) =>
       (this.item === null ? this.groupOf(i).id === CAMERA : t.items?.includes(this.item)) && t.keys?.length ? [i] : []);
     const open = its.filter((i) => !blockOf(tracks[i]));
+    if (open.length === 0) return;
     this.time = this.viewer.pauseForKey();
     if (open.length === 1) return this.add(open[0], this.time);
-    if (open.length === 0) return;
     let timeline = this.timeline;
     const refs = open.map((track) => {
       const added = addKey(timeline, track, this.time);
       timeline = added.timeline;
       return added.ref;
     });
-    [this.selected, ...this.more] = refs;
+    this.choose(refs);
     if (timeline !== this.timeline) this.edit(timeline, "Add keys");
     else this.selectKeys(refs);
   }
@@ -383,7 +404,8 @@ export class TimelineEditor {
 
   /** A key pressed in the editor, or where nothing else takes it: whether it was one of its own. */
   onKey(e: KeyboardEvent): boolean {
-    if (!this.shown || e.target instanceof HTMLInputElement || e.altKey) return false;
+    if (!this.shown || isTyping(e.target) || e.altKey || this.viewer.isRenderingVideo) return false;
+    if (this.dragged) return true; // not in the middle of one
     const { refs } = this, key = e.key.toLowerCase();
     if (e.ctrlKey || e.metaKey) {
       if (key === "a") this.selectKeys(this.shownKeys());
@@ -395,9 +417,11 @@ export class TimelineEditor {
     } else if (refs.length === 0) return false;
     else if (key === "delete" || key === "backspace") this.remove(refs);
     else if (key === "escape") this.select(null);
+    else if (isSlider(e.target)) return false;
     else if (key === "arrowleft" || key === "arrowright") {
       const moved = moveKeys(this.timeline, refs, (key === "arrowleft" ? -1 : 1) * (e.shiftKey ? TICK : SNAP));
-      [this.selected, ...this.more] = moved.refs;
+      if (timeOf(moved.timeline, moved.refs[0]) === timeOf(this.timeline, refs[0])) return true; // at an end
+      this.choose(moved.refs);
       this.refocus = true;
       this.edit(moved.timeline, refs.length > 1 ? "Move keys" : "Move a key", { key: "timeline:nudge" });
       this.drawSide();
@@ -428,7 +452,7 @@ export class TimelineEditor {
       groups.set(id, { label, tracks: [...(groups.get(id)?.tracks ?? []), i] });
     });
     // The camera's and the scene's first, the items' as they came.
-    const order = [...groups].sort(([a], [b]) => Number(ofScene(b)) - Number(ofScene(a)));
+    const order = [...groups].sort(([a], [b]) => Number(ofScene(b)) - Number(ofScene(a))), shown = this.shownKeys();
     this.rows.replaceChildren(this.buildRuler());
     for (const [id, group] of order) {
       if (group.tracks.length === 1) {
@@ -443,8 +467,10 @@ export class TimelineEditor {
       name.className = "viewer-tl-label";
       const lane = div("viewer-tl-in");
       const times = new Map<number, KeyRef[]>();
-      for (const ref of this.shownKeys()) {
-        if (group.tracks.includes(ref.track)) times.set(timeOf(this.timeline, ref), [...(times.get(timeOf(this.timeline, ref)) ?? []), ref]);
+      for (const ref of shown) {
+        if (!group.tracks.includes(ref.track)) continue;
+        const t = timeOf(this.timeline, ref);
+        times.set(t, [...(times.get(t) ?? []), ref]);
       }
       for (const [t, refs] of times) {
         const dot = document.createElement("button");
@@ -475,7 +501,8 @@ export class TimelineEditor {
 
   private buildRuler(): HTMLElement {
     const { duration } = this.timeline;
-    const room = Math.min(12, Math.max(3, Math.floor(window.innerWidth / 90))); // labels beside each other
+    const wide = window.innerWidth, long = wide - (wide > 760 ? 500 : wide > 600 ? 360 : 180); // beside the names and the side
+    const room = Math.min(12, Math.max(3, Math.floor(long / 60))); // labels beside each other
     const step = [0.1, 0.2, 0.5, 1, 2, 5, 10, 30, 60, 300, 600].find((s) => duration / s <= room) ?? duration;
     const ticks = div("viewer-tl-in");
     for (let i = 0; i * step <= duration + 1e-9; i++) {
@@ -566,7 +593,7 @@ export class TimelineEditor {
   /** What a dragged key or block is put on: the ends, the playhead and the keys that stay. */
   private stops(but: readonly KeyRef[]): number[] {
     const { tracks, duration } = this.timeline;
-    const kept = tracks.flatMap(({ keys = [] }, track) => keys.filter((_, key) => !but.some((r) => r.track === track && r.key === key)));
+    const kept = tracks.flatMap(({ keys = [] }, track) => keys.filter((_, key) => !but.some((r) => sameKey(r, { track, key }))));
     return [0, duration, this.time, ...kept.map((k) => k.t).filter((t) => t < duration)];
   }
 
@@ -575,7 +602,9 @@ export class TimelineEditor {
   }
 
   private paintHere(b: HTMLElement): void {
-    const there = keyAt(this.timeline.tracks[Number(b.dataset.of)], this.time) >= 0;
+    const track = this.timeline.tracks[Number(b.dataset.of)];
+    if (!track) return; // removed by an edit that the rows are yet to follow
+    const there = keyAt(track, this.time) >= 0;
     if (b.title && b.classList.contains("on") === there) return;
     b.classList.toggle("on", there);
     b.title = there ? "Delete the key at the playhead" : "Add a key at the playhead";
@@ -612,7 +641,7 @@ export class TimelineEditor {
     if (e.button !== 0) return;
     const held = own.every((r) => this.isSelected(r.track, r.key)), adds = e.shiftKey || e.ctrlKey || e.metaKey;
     if (adds) {
-      const others = this.refs.filter((r) => !own.some((o) => o.track === r.track && o.key === r.key));
+      const others = this.refs.filter((r) => !own.some((o) => sameKey(o, r)));
       this.selectKeys(held ? others : [...others, ...own]);
       if (held) return;
     } else if (!held) this.selectKeys(own);
@@ -628,9 +657,9 @@ export class TimelineEditor {
       const moved = moveKeys(before, refs, this.snap(this.timeOf(m, lane) + offset, m, lane, stops) - t);
       for (const { key, i } of shown) key.style.left = at(timeOf(moved.timeline, moved.refs[i]));
       for (const [track, its] of lanes) its.firstElementChild!.replaceWith(this.drawValue(track, moved.timeline));
-      const led = refs.findIndex((r) => r.track === own[0].track && r.key === own[0].key);
+      const led = refs.findIndex((r) => sameKey(r, own[0]));
       el.style.left = at(timeOf(moved.timeline, moved.refs[led]));
-      [this.selected, ...this.more] = moved.refs;
+      this.choose(moved.refs);
       return moved.timeline;
     }, () => !adds && this.selectKeys(own)); // a click on one of several is of that one
   }
@@ -694,7 +723,7 @@ export class TimelineEditor {
       const inside = Array.from(rows.querySelectorAll<HTMLElement>(".viewer-tl-key")).flatMap((k) => {
         const r = k.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
         const ref = { track: Number(k.dataset.track), key: Number(k.dataset.key) };
-        const has = others.some((o) => o.track === ref.track && o.key === ref.key);
+        const has = others.some((o) => sameKey(o, ref));
         return !has && cx >= area.left && cx <= area.right && cy >= area.top && cy <= area.bottom ? [ref] : [];
       });
       this.selectKeys([...others, ...inside]);
@@ -740,11 +769,12 @@ export class TimelineEditor {
       this.follow(e, el, end || front ? "Change an animation's speed" : "Move an animation", (m) => {
         const by = this.timeOf(m, lane) - grabbed;
         const to = { ...block };
-        if (end) to.length = Math.min(duration - start, Math.max(least, snap(start + total + by, m) - start)) / times;
+        // One past the end goes on from the end that is seen.
+        if (end) to.length = Math.min(duration - start, Math.max(least, snap(Math.min(start + total, duration) + by, m) - start)) / times;
         else if (front) {
           to.start = Math.max(0, Math.min(start + total - least, snap(start + by, m)));
           to.length = (start + total - to.start) / times;
-        } else to.start = Math.max(0, Math.min(duration - Math.min(total, duration), snap(start + by, m)));
+        } else to.start = Math.max(0, Math.min(Math.max(start, duration - total), snap(start + by, m)));
         lay(to);
         return changeTrack(before, track, { keys: blockKeys(to) });
       });
@@ -805,6 +835,7 @@ export class TimelineEditor {
   private drawSide(): void {
     const { refs } = this;
     if (this.selected) this.settings = false;
+    const scroller = this.rows.parentElement, room = scroller?.clientHeight ?? 0;
     this.root.classList.toggle("sheet", !!this.selected || this.settings);
     const close = iconButton("✕", "Close", () => {
       this.settings = false;
@@ -813,6 +844,9 @@ export class TimelineEditor {
     close.classList.add("viewer-tl-close");
     this.side.replaceChildren(close, ...(refs.length > 1 ? this.keysSide(refs)
       : refs.length > 0 ? this.keySide(refs[0]) : this.selected ? this.trackSide(this.selected.track) : this.timelineSide()));
+    if (this.selected && scroller && scroller.clientHeight < room) { // the sheet has come up over its row
+      this.rows.querySelector(`.viewer-tl-row[data-track="${this.selected.track}"]`)?.scrollIntoView({ block: "nearest" });
+    }
   }
 
   private title(track: number): HTMLElement {
@@ -841,7 +875,7 @@ export class TimelineEditor {
       out.push(colorRow("Color", hexToNum(shown), (c) => change(hexColor(c))));
     } else out.push(div("viewer-tl-caption", `X, Y, Z${field.unit ? ` (${field.unit})` : ""}`), vectorRow(label, key.value as [number, number, number], field.step, change));
 
-    if (type !== "switch" && ref.key < keys!.length - 1) out.push(...this.easeSide([ref]));
+    if (type !== "switch" && ref.key < keys!.length - 1) out.push(...this.easeSide(this.easing()));
     out.push(...this.smoothPath(ref.track));
     out.push(this.keyActions());
     return out;
@@ -865,17 +899,22 @@ export class TimelineEditor {
     let start = first, length = long;
     const change = (key: string) => {
       const moved = retime(from, refs, (t) => start + (long > 0 ? ((t - first) * length) / long : 0));
-      [this.selected, ...this.more] = moved.refs;
+      this.choose(moved.refs);
       this.edit(moved.timeline, "Move keys", { key: `timeline:keys:${key}` });
     };
-    const eased = refs.filter((r) => entryOf(from.tracks[r.track].property).type !== "switch");
+    const eased = this.easing();
     return [
       div("viewer-tl-title", `${refs.length} keys`),
-      numberRow("From", first, (t) => ((start = t), change("from")), { step: SNAP, min: 0, max: from.duration, unit: "s" }),
-      ...(long > 0 ? [numberRow("Over", long, (t) => ((length = t), change("over")), { step: SNAP, min: TICK, max: from.duration, unit: "s" })] : []),
+      numberRow("From", first, (t) => ((start = Math.min(t, from.duration - length)), change("from")), { step: SNAP, min: 0, max: from.duration - long, unit: "s" }),
+      ...(long > 0 ? [numberRow("Over", long, (t) => ((length = Math.min(t, from.duration - start)), change("over")), { step: SNAP, min: SNAP, max: from.duration - first, unit: "s" })] : []),
       ...(eased.length > 0 ? this.easeSide(eased) : []),
       this.keyActions(),
     ];
+  }
+
+  /** The selected keys that can ease; where they are now, which a field may have changed. */
+  private easing(): KeyRef[] {
+    return this.refs.filter((r) => entryOf(this.timeline.tracks[r.track].property).type !== "switch");
   }
 
   /** How keys go on to the next: a choice, and the handles of an own curve. */
@@ -883,7 +922,7 @@ export class TimelineEditor {
     const { tracks } = this.timeline;
     const eases = refs.map((r) => tracks[r.track].keys![r.key].ease ?? "smooth"), has = eases[0];
     const all = eases.every((x) => String(x) === String(has)), own = all && Array.isArray(has);
-    const eased = (to: TimelineEase) => refs.reduce((t, r) => changeKey(t, r, { ease: to }), this.timeline);
+    const eased = (to: TimelineEase) => this.easing().reduce((t, r) => changeKey(t, r, { ease: to }), this.timeline);
     const label = refs.length > 1 ? "Change how keys ease" : "Change how a key eases";
     const row = div("viewer-tl-eases");
     const choice = (picture: string, title: string, on: boolean, ease: TimelineEase) => {
@@ -894,7 +933,7 @@ export class TimelineEditor {
     for (const name of TIMELINE_EASES) {
       if (name === "through" && refs.some((r) => entryOf(tracks[r.track].property).type !== "vector")) continue;
       const { title, path } = EASES[name];
-      choice(`<svg viewBox="0 0 24 20" width="22" height="18" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="${path}"/></svg>`, title, all && has === name, name);
+      choice(curved(path), title, all && has === name, name);
     }
     if (own || !isTouchOnly()) choice(ICONS.curve, "Your own curve: drag its two handles", own, curveOf(has));
     const said = !all ? "each its own way" : Array.isArray(has) ? "a curve of its own" : EASES[has].title.split(":")[0];
@@ -1062,7 +1101,7 @@ export class TimelineEditor {
     return [
       div("viewer-tl-title", "Timeline"),
       numberRow("Length", duration, (d) => this.edit(setDuration(from, d, this.stretch), "Change the timeline's length", { key: "timeline:length" }),
-        { step: 1, min: 0.5, max: 3600, unit: "s" }),
+        { step: 0.5, min: 0.5, max: 3600, unit: "s" }),
       checkbox("Stretch the keys with it", this.stretch, (on) => {
         this.stretch = on;
         from = this.timeline;
@@ -1080,6 +1119,8 @@ export class TimelineEditor {
         label: animated ? `${label} ✓` : label,
         title: animated ? "Animated already: a key at the playhead" : property === "progress" ? "Play its animation from the playhead on" : "A first key at the playhead, with what it is now",
         onClick: () => {
+          const track = trackOf(this.timeline, property, id);
+          if (track >= 0 && blockOf(this.timeline.tracks[track])) return this.select({ track }); // a key would break it up
           const value = this.valueSet(property, id);
           if (value === undefined) return;
           this.time = this.viewer.pauseForKey();

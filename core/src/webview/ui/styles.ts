@@ -166,7 +166,7 @@ body:has(.viewer-editor) .viewer-panes span{bottom:calc(var(--viewer-bars) + 6px
 .viewer-tl-clock span,.viewer-tl-label small,.viewer-tl-caption{color:var(--dim)}
 .viewer-tl-spacer{flex:1}
 .viewer-tl-animate>.viewer-iconbtn{padding:0 12px;border-radius:99em;background:color-mix(in srgb,var(--vscode-foreground,#ddd) 10%,transparent);white-space:nowrap}
-.viewer-tl-animate>.viewer-menu{left:0;right:auto;top:auto;bottom:100%;margin:0 0 6px;max-height:min(420px,50vh);overflow-y:auto}
+.viewer-tl-animate>.viewer-menu{left:0;right:auto;top:auto;bottom:100%;margin:0 0 6px;max-height:min(420px,calc(100vh - var(--viewer-bars) - 36px));overflow-y:auto}
 .viewer-tl-main{flex:1;min-height:0;display:flex}
 .viewer-tl-scroll{scroll-padding-top:26px;flex:1;min-width:0;overflow:hidden auto;overscroll-behavior:contain}
 .viewer-tl-rows{position:relative;min-height:100%}
@@ -228,7 +228,7 @@ body:has(.viewer-editor) .viewer-panes span{bottom:calc(var(--viewer-bars) + 6px
 .viewer-tl-playhead.guide::before{display:none}
 .viewer-tl-playhead[hidden]{display:none}
 .viewer-tl-empty{margin-left:var(--names);padding:14px 26px}
-.viewer-tl-side{flex:none;width:236px;box-sizing:border-box;padding:10px 12px;display:flex;flex-direction:column;gap:9px;overflow:hidden auto;border-left:1px solid var(--line)}
+.viewer-tl-side{position:relative;flex:none;width:236px;box-sizing:border-box;padding:10px 12px;display:flex;flex-direction:column;gap:9px;overflow:hidden auto;border-left:1px solid var(--line)}
 .viewer-tl-side>*{flex:none;margin:0}
 .viewer-tl-side .viewer-xform-row{grid-template-columns:repeat(3,1fr)}
 .viewer-tl-side .viewer-xform-label{display:none}
@@ -239,10 +239,9 @@ body:has(.viewer-editor) .viewer-panes span{bottom:calc(var(--viewer-bars) + 6px
 .viewer-tl-curve .ends{stroke:var(--line)}
 .viewer-tl-curve .line{stroke:var(--accent);stroke-width:2}
 .viewer-tl-curve button{position:absolute;width:12px;height:12px;margin:-6px;padding:0;border:2px solid var(--accent);border-radius:50%;background:var(--vscode-editorWidget-background,#1e1e1e);cursor:grab;touch-action:none}
-.viewer-tl-side{position:relative}
 .viewer-tl-settings,.viewer-tl-side>.viewer-tl-close{display:none}
 .viewer-tl-eases{display:flex;gap:4px}
-.viewer-tl-eases .viewer-iconbtn{flex:1;height:26px;border-radius:6px;background:color-mix(in srgb,var(--vscode-foreground,#ddd) 8%,transparent)}
+.viewer-tl-eases .viewer-iconbtn{flex:1;min-width:0;padding:0;height:26px;border-radius:6px;background:color-mix(in srgb,var(--vscode-foreground,#ddd) 8%,transparent)}
 .viewer-tl-eases [aria-pressed="true"]{color:var(--accent);background:color-mix(in srgb,var(--accent) 20%,transparent)}
 .viewer-tl-side>.viewer-tl-actions{display:flex;gap:6px;margin-top:auto;padding-top:2px}
 .viewer-tl-side>.viewer-btn,.viewer-tl-actions .viewer-btn{margin-top:0}
@@ -250,12 +249,13 @@ body:has(.viewer-editor) .viewer-panes span{bottom:calc(var(--viewer-bars) + 6px
 .viewer-number{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .viewer-number .viewer-xform-field{width:96px}
 @media (max-width:760px){.viewer-editor{--names:128px}.viewer-tl-side{width:180px}}
-/* A phone: the side is a sheet over the rows, for what is selected. */
+/* A phone: the side is a sheet under the rows, for what is selected. */
 @media (max-width:600px){
 body{--tl-h:min(440px,55vh)}
-.viewer-tl-main{position:relative}
+.viewer-tl-main{flex-direction:column}
+.viewer-tl-animate>.viewer-menu{left:auto;right:0}
 .viewer-tl-settings{display:inline-flex}
-.viewer-tl-side{display:none;z-index:4;position:absolute;inset:auto 0 0;width:auto;max-height:60%;border:none;border-top:1px solid var(--line);background:var(--vscode-editorWidget-background,#1e1e1e);box-shadow:0 -6px 18px color-mix(in srgb,#000 30%,transparent)}
+.viewer-tl-side{display:none;width:auto;max-height:60%;border:none;border-top:1px solid var(--line)}
 .viewer-editor.sheet .viewer-tl-side{display:flex}
 .viewer-tl-side>.viewer-tl-close{display:inline-flex;position:absolute;top:4px;right:6px}
 }

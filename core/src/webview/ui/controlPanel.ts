@@ -195,7 +195,10 @@ export class ControlPanel {
     private readonly options: { archives?: boolean } = {}
   ) {
     this.editor = new TimelineEditor(viewer, () => this.render());
-    window.addEventListener("resize", () => this.makeWay());
+    window.addEventListener("resize", () => {
+      this.editor.resized();
+      this.makeWay();
+    });
   }
 
   /** Open ``panel`` (null: none, the rail alone), as the configuration asks (Viewer.onOpenPanel);
@@ -1538,8 +1541,10 @@ export class ControlPanel {
     if (!timeline || !this.moveTimeline) return false;
     if (this.editor.onKey(e)) return true;
     if (e.ctrlKey || e.metaKey || e.altKey) return false;
-    // Space presses the button that Tab went to, not one that was clicked.
-    const on = e.target instanceof HTMLButtonElement && !e.target.matches(".viewer-tl-key") ? e.target : null;
+    // Space presses the button or checkbox that Tab went to, not one that was clicked; the arrows move a slider, but the playhead's.
+    const on = e.target instanceof HTMLElement && e.target.matches("button:not(.viewer-tl-key),input[type=checkbox]") ? e.target : null;
+    const slides = e.target instanceof HTMLElement && e.target.matches("input[type=range]") && !e.target.closest(".viewer-transport");
+    if (slides && e.key.startsWith("Arrow")) return false;
     if (e.key === " " && !on?.matches(":focus-visible")) {
       on?.blur();
       if (!e.repeat) this.viewer.playTimeline(!timeline.playing);
