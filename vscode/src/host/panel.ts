@@ -311,9 +311,9 @@ export class ViewerPanel {
         }
         if (messages.length === 0) continue;
         // It takes the place of the one there, and the view stays; an environment's place it cannot take, and
-        // the only item, back after it could not be read, would have the view fitted to it.
+        // the only content, back after it could not be read, would have the view fitted to it.
         if (m.type === "addEnvironment") this.post({ type: "removeItem", id: m.id });
-        else if (view && !inScene.has(m.id)) this.post({ ...view, once: true } as HostToWebview);
+        else if (view && addsIn(scene).every((x) => x.type === "addEnvironment")) this.post({ ...view, once: true } as HostToWebview);
         messages.forEach((x) => this.post(x));
       }
     });

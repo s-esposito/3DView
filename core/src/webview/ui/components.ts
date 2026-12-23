@@ -555,9 +555,10 @@ export function vectorRow(
   });
 }
 
-/** A label and one number to type or step, with its `unit`; reports complete numbers, held in its range. */
+/** A label and one number to type or step, with its `unit`; reports complete numbers, held in its range.
+ *  `onInput` may give back another that it took instead. */
 export function numberRow(
-  label: string, value: number, onInput: (value: number) => void,
+  label: string, value: number, onInput: (value: number) => number | void,
   { step, min = -Infinity, max = Infinity, unit }: { step: number; min?: number; max?: number; unit?: string }
 ): HTMLElement {
   const row = document.createElement("label");
@@ -575,7 +576,9 @@ export function numberRow(
   input.value = fmtField(value);
   input.title = label;
   input.addEventListener("input", () => {
-    if (Number.isFinite(input.valueAsNumber)) onInput((taken = held(input.valueAsNumber)));
+    if (!Number.isFinite(input.valueAsNumber)) return;
+    const to = held(input.valueAsNumber);
+    taken = onInput(to) ?? to;
   });
   input.addEventListener("change", () => (input.value = fmtField(taken))); // once typed, or left empty
   row.append(caption, withStepper(input));

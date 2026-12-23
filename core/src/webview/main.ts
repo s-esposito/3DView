@@ -30,7 +30,7 @@ const host = getHostBridge();
 const status = document.getElementById("status")!;
 /** Whether the overlay shows an error: an empty scene keeps it rather than its hint. */
 let errorShown = false;
-/** The error that the progress of another load took off the screen. */
+/** An error to show again: the progress of what was loading beside it takes it off the screen. */
 let missedError: string | undefined;
 /** Whether the empty scene's hint was closed: it does not come back. */
 let hintClosed = false;
@@ -433,6 +433,7 @@ function showStatus(message: string, busy = false, fraction: number | null = nul
       const close = iconButton("✕", "Close", () => {
         if (!errorShown) hintClosed = true;
         errorShown = false;
+        missedError = undefined;
         updateStatus(); // after an error, an empty scene's hint
       });
       close.setAttribute("aria-label", "Close this message");
@@ -472,9 +473,9 @@ function showStatus(message: string, busy = false, fraction: number | null = nul
 
 function showError(message: string) {
   loading.done("host");
-  missedError = undefined;
   showStatus(`Error: ${message}`);
   errorShown = true;
+  missedError = loading.summary() ? statusText!.textContent! : undefined;
 }
 
 /** Keep the progress bar visible whenever any load is in flight; otherwise hide once the scene
@@ -482,7 +483,6 @@ function showError(message: string) {
 function updateStatus() {
   const active = loading.summary();
   if (active) {
-    if (errorShown) missedError = statusText!.textContent!; // told once the others are in
     showStatus(active.text, true, active.fraction);
     return;
   }

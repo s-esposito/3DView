@@ -1560,7 +1560,7 @@ export class Viewer {
 
   /** See with the timeline's camera again. */
   backToCamera(): void {
-    this.walk.cancel(); // a page may ask
+    if (this.timeline.camera) this.walk.cancel(); // a page may ask
     if (!this.away) return;
     this.interaction.exitPov(); // its up and lens were that camera's
     this.returnToCamera();

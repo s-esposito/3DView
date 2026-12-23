@@ -965,8 +965,8 @@ export class TimelineEditor {
     const eased = this.easing();
     return [
       div("viewer-tl-title", `${refs.length} keys`),
-      numberRow("From", first, (t) => change("from", { start: t }), { step: SNAP, min: 0, max: from.duration - long, unit: "s" }),
-      ...(long > 0 ? [numberRow("Over", long, (t) => change("over", { length: t }), { step: SNAP, min: SNAP, max: from.duration - first, unit: "s" })] : []),
+      numberRow("From", first, (t) => (change("from", { start: t }), start), { step: SNAP, min: 0, max: from.duration, unit: "s" }),
+      ...(long > 0 ? [numberRow("Over", long, (t) => (change("over", { length: t }), length), { step: SNAP, min: SNAP, max: from.duration, unit: "s" })] : []),
       ...(eased.length > 0 ? this.easeSide(eased) : []),
       this.keyActions(),
     ];
