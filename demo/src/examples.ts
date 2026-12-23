@@ -38,10 +38,10 @@ export const DEMO_EXAMPLES: readonly DemoExample[] = [
     manifest: `${BUCKET}/sloth/scene.json`,
   },
   {
-    id: "basketball",
-    title: "4D Basketball",
-    tag: "4DGS on a timeline · Moving lights · 25 MB",
-    manifest: `${BUCKET}/basketball/scene-timeline.json`,
+    id: "camel",
+    title: "Walking Camel",
+    tag: "4DGS on a timeline · Moving lights · 24 MB",
+    manifest: `${BUCKET}/camel/scene.json`,
   },
   {
     id: "helmet",
@@ -57,8 +57,8 @@ export const DEMO_EXAMPLES: readonly DemoExample[] = [
   },
 ];
 
-/** Examples since merged into another, by their old id: shared links to them keep working. */
-const MERGED_INTO: Readonly<Record<string, string>> = { relight: "bust", lamps: "basketball", skies: "helmet", head: "body" };
+/** Examples since merged into another or replaced, by their old id: shared links to them keep working. */
+const MERGED_INTO: Readonly<Record<string, string>> = { relight: "bust", lamps: "camel", basketball: "camel", skies: "helmet", head: "body" };
 
 const ICON_SPARK = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>`;
 const ICON_CHEVRON = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`;
