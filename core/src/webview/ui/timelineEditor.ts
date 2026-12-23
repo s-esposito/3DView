@@ -179,8 +179,7 @@ export class TimelineEditor {
   toggled(timeline: SceneTimeline | null, shown: boolean): void {
     if (!timeline) {
       this.open = true;
-      this.selected = null;
-      this.more = [];
+      this.choose([]);
       this.viewer.editTimeline({ duration: NEW_DURATION, tracks: [] }, "New timeline");
     } else if (shown && timeline.tracks.length === 0) this.viewer.editTimeline(null, "Remove the timeline");
   }
@@ -393,8 +392,7 @@ export class TimelineEditor {
     if (!keys?.length && value === undefined) return; // none of its items is there
     const { timeline, ref } = addKey(this.timeline, track, t, value);
     if (timeline === this.timeline) return this.select(ref); // there is one
-    this.selected = ref;
-    this.more = [];
+    this.choose([ref]);
     this.refocus = true;
     this.edit(timeline, "Add a key");
   }

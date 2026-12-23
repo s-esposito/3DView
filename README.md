@@ -16,7 +16,7 @@ Click any scene below to open it live in the browser (no install required):
 
 <table>
   <tr>
-    <td width="50%" align="center" valign="top"><a href="https://s-esposito.github.io/3DView/?example=christmas"><img src="docs/teasers/christmas.jpg" alt="Christmas Tree"></a><br><a href="https://s-esposito.github.io/3DView/?example=christmas">Christmas Tree</a> — One timeline for a whole scene: the camera circles a fir as its star lights up, 700 bulbs come on one after another, twinkle and chase, and snow falls; save it as a video, upright, square or wide</td>
+    <td width="50%" align="center" valign="top"><a href="https://s-esposito.github.io/3DView/?example=christmas"><img src="docs/teasers/christmas.jpg" alt="Christmas Tree"></a><br><a href="https://s-esposito.github.io/3DView/?example=christmas">Christmas Tree</a> — One timeline for a whole scene: the camera circles a fir as its star lights up, 700 bulbs come on one after another, twinkle and chase, and snow falls; unfold its bar to edit every key, or save it as a video, upright, square or wide</td>
     <td width="50%" align="center" valign="top"><a href="https://s-esposito.github.io/3DView/?example=bust"><img src="docs/teasers/bust.jpg" alt="Marble Bust"></a><br><a href="https://s-esposito.github.io/3DView/?example=bust">Marble Bust</a> — Material 3DGS (<code>roughness</code> + <code>sss</code>) on a plinth among shapes of gold, copper and plastic, over a shadows-only floor; split in slices: environment light only on the left, a soft-shadowed spot and sun on the right; drag the line</td>
   </tr>
   <tr>

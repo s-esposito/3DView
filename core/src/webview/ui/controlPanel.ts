@@ -263,11 +263,6 @@ export class ControlPanel {
         s.ui.themeSwitcher ? this.buildThemeSwitcher(s) : null));
     }
     document.body.appendChild(ui);
-    const body = ui.querySelector<HTMLElement>(".viewer-body");
-    if (body && this.open) {
-      body.scrollTop = this.scrollTops.get(this.open) ?? 0;
-      body.addEventListener("scroll", hideTooltip, { passive: true });
-    }
     const bars = document.createElement("div");
     bars.id = "viewer-bars";
     bars.className = "viewer-bars";
@@ -277,6 +272,12 @@ export class ControlPanel {
       else if (s.timeline) bars.append(this.buildSceneTimeline(s));
     }
     if (bars.childElementCount > 0) document.body.appendChild(bars);
+    // Once the bars are there: they make the panel lower.
+    const body = ui.querySelector<HTMLElement>(".viewer-body");
+    if (body && this.open) {
+      body.scrollTop = this.scrollTops.get(this.open) ?? 0;
+      body.addEventListener("scroll", hideTooltip, { passive: true });
+    }
     this.makeWay();
   }
 
@@ -1616,22 +1617,12 @@ export class ControlPanel {
       this.render(); // a click, not a keystroke — re-reading the fields is safe here
     });
 
-    wrap.append(
-      this.keyable(item.id, "position", item.transform.position, (v) => this.viewer.setItemTransform(item.id, { position: v }),
-        (now, change) => vectorRow("Position", now, positionStep, change))
-    );
-    if (!rotateLocked) {
-      wrap.append(
-        this.keyable(item.id, "rotation", item.transform.rotation, (v) => this.viewer.setItemTransform(item.id, { rotation: v }),
-          (now, change) => vectorRow("Rotation°", now, 1, change))
-      );
-    }
-    if (!isLight) {
-      wrap.append(
-        lockable(this.keyable(item.id, "scale", item.transform.scale, (v) => this.viewer.setItemTransform(item.id, { scale: v }),
-          (now, change) => vectorRow("Scale", now, 0.1, change)), scaleLocked)
-      );
-    }
+    const row = (property: "position" | "rotation" | "scale", label: string, step: number) =>
+      this.keyable(item.id, property, item.transform[property], (v) => this.viewer.setItemTransform(item.id, { [property]: v }),
+        (now, change) => vectorRow(label, now, step, change));
+    wrap.append(row("position", "Position", positionStep));
+    if (!rotateLocked) wrap.append(row("rotation", "Rotation°", 1));
+    if (!isLight) wrap.append(lockable(row("scale", "Scale", 0.1), scaleLocked));
     wrap.append(reset);
     return wrap;
   }

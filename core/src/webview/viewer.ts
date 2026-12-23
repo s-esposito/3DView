@@ -432,10 +432,10 @@ export class Viewer {
   private readonly scratchHi = new THREE.Vector3();
   private readonly scratchCenter = new THREE.Vector3();
   private bounds: Bounds = { min: [-1, -1, -1], max: [1, 1, 1] };
-  /** The host's starting viewpoint (see SetViewMsg), in the scene's own frame;
-   *  null fits the camera to the scene's bounds instead. */
   /** The item to select again once it is back: it was, when its place was taken (expectItem). */
   private reselect: string | null = null;
+  /** The host's starting viewpoint (see SetViewMsg), in the scene's own frame;
+   *  null fits the camera to the scene's bounds instead. */
   private homeView: { position: Vec3; target: Vec3; once: boolean } | null = null;
 
   // Scene-wide display state.
@@ -510,7 +510,7 @@ export class Viewer {
   /** Play was asked for while items were loading: ask again once they are in, as a World with
    *  nothing moving in it yet puts itself to sleep. */
   private playAfterLoad = false;
-  /** Those of them that take the place of an item that was all there (its file read again). */
+  /** Loading items that take the place of an item that was all there (its file read again). */
   private readonly inPlace = new Set<string>();
   /** COLMAP models fetched from http(s), by item or frame id (rememberModel). */
   private readonly models = new Map<string, ColmapModelRef>();
@@ -733,17 +733,7 @@ export class Viewer {
         this.dragBefore = null;
         this.placed(id, !this.scaleBefore.equals(object?.scale ?? this.scaleBefore));
         const layer = this.byId.get(id);
-        if (before && layer) {
-          const after = readTransform(layer.object);
-          if (!sameTransform(before, after)) {
-            this.history.push({
-              of: itemEdits(id),
-              label: `Transform ${layer.label}`,
-              undo: () => this.applyTransformSnapshot(id, before),
-              redo: () => this.applyTransformSnapshot(id, after),
-            });
-          }
-        }
+        if (layer) this.recordPlace(layer, before, "Transform");
       }
     });
     this.scene.add(this.gizmo.getHelper());
@@ -1041,7 +1031,7 @@ export class Viewer {
 
   addAsset(id: string, label: string, uri: string, name: string): void {
     const signal = this.expectItem(id);
-    const layer = new AssetLayer(id, label, uri, cloudColor(this.colorTurn++));
+    const layer = new AssetLayer(id, label, fileOf({ uri, name }), cloudColor(this.colorTurn++));
     this.layers.push(layer);
     this.byId.set(id, layer);
     this.root.add(layer.object);
@@ -1224,7 +1214,7 @@ export class Viewer {
     const none = () => this.fail(id, [`${label}: no frame could be loaded.`, ...problems.slice(0, 1)].join(" "), signal);
     if (frames.length === 0) return none(); // every member failed to fetch
     const first = frames[0];
-    const source = first.kind === "reconstruction" ? first.source : first.uri;
+    const source = first.kind === "reconstruction" ? first.source : fileOf(first);
     // Attaching frame 1 fits the view if the scene was empty — on that one frame.
     // Re-fit once the rest have landed, so the first thing opened is framed by all
     // of its content and not by a prefix of it.
@@ -1291,9 +1281,8 @@ export class Viewer {
   }
 
   /**
-   * Decode every frame of a would-be 3DGS sequence, and take ownership of their
-   * bytes; undefined when this isn't one, leaving the files untouched for the
-   * caller to load a frame at a time. Attempted only when every frame is a
+   * Decode every frame of a would-be 3DGS sequence; undefined when this isn't one,
+   * for the caller to load a frame at a time. Attempted only when every frame is a
    * splat-shaped file, so the give-up cases — a `.ply` that turns out to be a mesh,
    * a decode failure — cost at most the one download that revealed it.
    */
@@ -1345,7 +1334,7 @@ export class Viewer {
     // One layer holding every frame, or one layer per frame — the same timeline
     // either way; only who owns the frames differs.
     const swappable = clouds.every((cloud) => sameSplatLayout(cloud, clouds[0]));
-    const made = frames.map((f) => ({ id: f.id, label: f.label, source: f.kind === "asset" ? f.uri : f.source }));
+    const made = frames.map((f) => ({ id: f.id, label: f.label, source: f.kind === "asset" ? fileOf(f) : f.source }));
     const build = (held: SplatCloud[], at: number) => {
       const layer = new AssetLayer(frames[at].id, frames[at].label, made[at].source ?? label, fallbackColor);
       layer.adoptSplatFrames(held, this.assetOptions(id));
@@ -1378,14 +1367,8 @@ export class Viewer {
     if (frame.kind === "reconstruction") {
       return this.buildReconstruction(item, frame.id, frame.label, frame.data, frame.source);
     }
-    const layer = new AssetLayer(frame.id, frame.label, frame.uri, fallbackColor);
-    try {
-      await layer.load(frame.uri, frame.name, this.assetOptions(item), onProgress, signal);
-    } finally {
-      // Fetched exactly once above; free a blob: URL (a dropped / demo file) so it
-      // isn't pinned for the session. A no-op on non-blob host URLs.
-      URL.revokeObjectURL(frame.uri);
-    }
+    const layer = new AssetLayer(frame.id, frame.label, fileOf(frame), fallbackColor);
+    await layer.load(frame.uri, frame.name, this.assetOptions(item), onProgress, signal); // addTemporal frees its URL
     return layer;
   }
 
@@ -1441,7 +1424,7 @@ export class Viewer {
     const driven = this.layers.filter((l) => this.timeline.drives(l.id));
     if (edit && timeline && this.timeline.timeline) this.timeline.replace(timeline);
     else this.timeline.set(timeline);
-    for (const l of driven) timelineOf(l)?.setFrame(timelineOf(l)!.frame); // back on a frame
+    for (const l of driven) if (!this.timeline.drives(l.id)) timelineOf(l)?.setFrame(timelineOf(l)!.frame); // back on a frame
     if (!edit || !this.timeline.camera) this.away = this.taking = null; // the view stays where it is
     if (this.timeline.camera && !this.away) this.interaction.exitPov(); // the lens and the up are not a POV's any more
     if (this.turning) this.startTurn();
@@ -1646,7 +1629,7 @@ export class Viewer {
     this.pathsOf = [];
     if (on) this.scene.add((this.paths = new TimelinePaths()).group);
     else {
-      this.paths!.clear();
+      this.paths!.dispose();
       this.paths!.group.removeFromParent();
       this.paths = null;
     }
@@ -1662,8 +1645,7 @@ export class Viewer {
     const away = this.timelineView === "free" && this.outOfCamera(2 * size);
     const item = this.held ? undefined : this.byId.get(this.selectedId ?? "");
     const its = item?.visible && this.timeline.places(item.id) ? item : undefined;
-    const color = themeColor("--vscode-focusBorder", 0x0e639c);
-    const now = [spec, away, this.bounds, this.root.rotation.x, color.getHex(), its, ...(its?.object.matrix.elements ?? []), away && time, away && this.camera.fov, away && this.camera.aspect];
+    const now = [spec, away, this.bounds, this.root.rotation.x, this.themeName, its, ...(its?.object.matrix.elements ?? []), away && time, away && this.camera.fov, away && this.camera.aspect];
     if (now.length === this.pathsOf.length && now.every((x, i) => x === this.pathsOf[i])) return;
     this.pathsOf = now;
     if (!spec) return paths.clear();
@@ -1691,7 +1673,7 @@ export class Viewer {
       });
       its.object.updateMatrixWorld(true);
     }
-    paths.show(own, moves, seen, size, color);
+    paths.show(own, moves, seen, size, themeColor("--vscode-focusBorder", 0x0e639c));
   }
 
   /** The camera the timeline moves, where it is without it; of the whole view. */
@@ -2645,18 +2627,18 @@ export class Viewer {
     if (layer instanceof LightLayer || (layer instanceof AssetLayer && layer.primitive)) {
       this.onLightsChange?.(); // persist typed coordinates to hosts without rebuilding Inspector
     }
-    if (before) {
-      const after = readTransform(layer.object);
-      if (!sameTransform(before, after)) {
-        this.history.push({
-          of: itemEdits(id),
-          key: `xform:${id}`,
-          label: `Transform ${layer.label}`,
-          undo: () => this.applyTransformSnapshot(id, before),
-          redo: () => this.applyTransformSnapshot(id, after),
-        });
-      }
-    }
+    if (before) this.recordPlace(layer, before, "Transform", `xform:${id}`);
+  }
+
+  /** Put an item's move, from `before` to where it is now, on the undo stack. */
+  private recordPlace({ id, label, object }: SceneLayer, before: ItemTransform, what: string, key?: string): void {
+    const after = readTransform(object);
+    if (sameTransform(before, after)) return;
+    this.history.push({
+      of: itemEdits(id), key, label: `${what} ${label}`,
+      undo: () => this.applyTransformSnapshot(id, before),
+      redo: () => this.applyTransformSnapshot(id, after),
+    });
   }
 
   private applyTransformSnapshot(id: string, xform: ItemTransform): void {
@@ -2777,7 +2759,7 @@ export class Viewer {
   /** A person takes an item away. With the last one goes the home view, which was for what is gone now. */
   discardItem(id: string): void {
     this.removeItem(id);
-    if (this.contentCount() === 0) this.homeView = null;
+    if (this.contentCount() === 0 && this.loading.size === 0) this.homeView = null;
   }
 
   /** `again`: it was loading, and its load starts over, of which the host does not hear. `back`: another of
@@ -3660,18 +3642,7 @@ export class Viewer {
       this.placed(was.id, false); // said once, when placed: not on every move
       const before = this.placeLightBefore;
       this.placeLightBefore = null;
-      if (before) {
-        const after = readTransform(was.object);
-        if (!sameTransform(before, after)) {
-          const id = was.id;
-          this.history.push({
-            of: itemEdits(id),
-            label: `Move ${was.label}`,
-            undo: () => this.applyTransformSnapshot(id, before),
-            redo: () => this.applyTransformSnapshot(id, after),
-          });
-        }
-      }
+      if (before) this.recordPlace(was, before, "Move");
     }
   }
 
@@ -3866,6 +3837,7 @@ export class Viewer {
 
   /** Switch between Perspective and Orthographic projection without jumping the framing (Numpad 5). */
   setProjection(mode: ProjectionMode): void {
+    delete this.away?.projection; // the timeline's camera takes it too
     if (mode === this.projection) return;
     const swap = (pose: ViewPose) => {
       this.projection = mode === "orthographic" ? "perspective" : "orthographic";
@@ -4057,7 +4029,6 @@ export class Viewer {
     this.homeView = { position, target, once };
     this.fitCamera(true);
   }
-
 
   exitPov(): void {
     // With the timeline's camera it is in none, and the view is not the person's.
@@ -4951,6 +4922,8 @@ interface ViewPose {
   /** Of `away`: what a standard view or a walk, which have none of their own, took off the free view. */
   roll?: number; projection?: ProjectionMode;
 }
+/** What an asset is said to come from, and is saved as: of a dropped or picked file only its name says it. */
+const fileOf = ({ uri, name }: { uri: string; name: string }): string => (uri.startsWith("blob:") ? name : uri);
 /** What the undo entries of an item are dropped by. */
 const itemEdits = (id: string): string => `item:${id}`;
 

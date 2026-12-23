@@ -17,7 +17,7 @@ export const DEMO_EXAMPLES: readonly DemoExample[] = [
     id: "christmas",
     title: "Christmas Tree",
     tag: "Timeline · 700 lights · Snowfall · 14 MB",
-    manifest: `${BUCKET}/christmas/scene.json`,
+    manifest: `${BUCKET}/christmas/scene-2.16.json`,
   },
   {
     id: "bust",

@@ -284,7 +284,7 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `setPhysics(id, params)` | an item's `strength`, `shatterSpeed`, `shape` ([`setPhysics`](#setphysics), API 3) |
 | `physics(action, options?)` | `"play"` \| `"pause"` \| `"restoreAll"`; with `{ id, height? }` (API 3), one item's: `"reset"`, `"drop"`, `"shatter"`, ... ([`physics`](#physics)); `{ clickMode }` |
 | `setTimeline(timeline \| null)` | give the scene a timeline, or none ([`setTimeline`](#settimeline), API 12) |
-| `timeline(action?, time?, view?)` | `"play"` or `"pause"` it, go to a time in it, free the view from its camera or go back to it ([`timeline`](#timeline), API 12) |
+| `timeline(action?, time?, view?)` | `"play"` or `"pause"` it, go to a time in it, free the view from its camera or go back to it ([`timeline`](#timeline), API 12; `view`: API 13) |
 | `getState() → Promise<ViewerSnapshot>` | the viewer's state |
 | `capture(options?) → Promise<dataURL>` | a PNG of the view; `{ scale?, transparent? }` |
 | `renderVideo(id, options?, onProgress?) → Promise<{ data, extension }>` | a video through a reconstruction's cameras ([`renderVideo`](#rendervideo)); `onProgress(frame, frames)` (API 3) |
@@ -842,6 +842,7 @@ API 12, experimental: the format may still change in a 2.x release. One timeline
 lights, fades and switches items, plays their animations, and moves the camera. It changes what is **drawn**, not
 the items themselves: `getState`, undo and a saved scene have them as they were set, and `setTimeline` with
 `null` leaves the scene as it was. (Only `progress` really moves an item in its own animation.)
+So does the physics: things collide with an item where it was set, not where the timeline draws it.
 
 #### `setTimeline`
 
@@ -928,7 +929,8 @@ Without a timeline nothing happens.
 
 `view` (API 13), for a timeline that moves the camera: `"free"` lets the view go its own way from where the camera is, as a
 person does by turning it (while the bar is shown, to go back with), and `"camera"` goes back, as playing does. A video is
-always the camera's.
+always the camera's. Your own `setView`, `setStandardView` and `resetView` do not free it: while the timeline has the
+camera, they show only once the view is `"free"`.
 
 ### Physics
 

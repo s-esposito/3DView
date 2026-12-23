@@ -526,6 +526,7 @@ export function vectorRow(
   row.append(caption);
 
   const current: [number, number, number] = [...values], inputs: HTMLInputElement[] = [];
+  let typing = -1; // "0" on the way to "0.6" stays, whatever is made of it
   (["X", "Y", "Z"] as const).forEach((axis, i) => {
     const input = document.createElement("input");
     input.type = "number";
@@ -540,7 +541,9 @@ export function vectorRow(
         return; // mid-edit ("", "-", "1e") — wait for a complete number
       }
       current[i] = v;
+      typing = i;
       onInput([...current]);
+      typing = -1;
     });
     inputs.push(input);
     row.append(withStepper(input));
@@ -550,7 +553,7 @@ export function vectorRow(
       to.forEach((v, i) => {
         if (v === current[i]) return; // what is being typed stays as it is ("1.")
         current[i] = v;
-        inputs[i].value = fmtField(v);
+        if (i !== typing) inputs[i].value = fmtField(v);
       });
     },
   });

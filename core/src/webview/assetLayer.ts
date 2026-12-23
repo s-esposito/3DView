@@ -48,7 +48,6 @@ import {
 } from "./tracks";
 import type { TrackSet } from "./tracks";
 import {
-  downloadProgress,
   fetchBytesWithProgress,
   yieldToPaint,
   type ProgressCallback,
@@ -125,7 +124,7 @@ export class AssetLayer implements FrameSource {
   constructor(
     readonly id: string,
     public label: string,
-    /** Asset file URI, surfaced as the Scene-list hover tooltip. */
+    /** Asset file URI (of a `blob:`, the file's name), surfaced as the Scene-list hover tooltip. */
     readonly source: string,
     /** Color for a point cloud that carries none of its own. One palette entry per
      *  scene item, so a sequence's frames all come up the same color. Required: a
@@ -836,7 +835,7 @@ async function loadObj(uri: string, onProgress?: Progress, signal?: AbortSignal)
     try {
       url = new URL(lib, new URL(uri, location.href)).href;
     } catch { /* a blob: URL is no folder: the dropped files resolve it */ }
-    const materials = await load<MTLLoader.MaterialCreator>(new MTLLoader(manager), url).catch((err) => {
+    const materials = await new MTLLoader(manager).loadAsync(url).catch((err) => {
       console.warn(`3DView: ${lib} not loaded, so the .obj is untextured:`, err);
       return undefined;
     });
@@ -860,39 +859,6 @@ function abortable(signal?: AbortSignal, find = (url: string) => url): THREE.Loa
   manager.setURLModifier((url) => (/^(data|blob):/i.test(find(url)) ? find(url) : find(url) + own));
   signal?.addEventListener("abort", () => manager.abort());
   return manager;
-}
-
-/** Promisified loader.load with normalized errors and download/decode progress reporting. */
-function load<T>(
-  loader: {
-    load: (
-      url: string,
-      onLoad: (result: T) => void,
-      onProgress?: (e: ProgressEvent) => void,
-      onError?: (err: unknown) => void
-    ) => void;
-  },
-  uri: string,
-  onProgress?: Progress
-): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    onProgress?.({ phase: "Downloading", fraction: null });
-    loader.load(
-      uri,
-      resolve,
-      onProgress
-        ? (e) => {
-            const total = e.lengthComputable ? e.total : 0;
-            if (total > 0 && e.loaded >= total) {
-              onProgress({ phase: "Decoding", fraction: null });
-            } else {
-              onProgress(downloadProgress(e.loaded, total));
-            }
-          }
-        : undefined,
-      (err) => reject(err instanceof Error ? err : new Error(String(err)))
-    );
-  });
 }
 
 /**

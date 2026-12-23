@@ -36,39 +36,58 @@ export class TimelinePaths {
   private readonly line = new Line2NodeMaterial({ linewidth: 2, worldUnits: false, alphaToCoverage: true });
   private readonly dot = new Line2NodeMaterial({ linewidth: 9, worldUnits: false, alphaToCoverage: true });
 
+  /** One object per line, given another geometry each time: three keeps what it made to draw an object until its
+   *  material or it is disposed of. */
+  private readonly way = this.make(this.group, this.line);
+  private readonly wayKeys = this.make(this.group, this.dot);
+  private readonly itemWay = this.make(this.item, this.line);
+  private readonly itemKeys = this.make(this.item, this.dot);
+
   constructor() {
     this.group.add(this.item);
   }
 
+  private get lines(): LineSegments2[] {
+    return [this.way, this.wayKeys, this.itemWay, this.itemKeys];
+  }
+
   /** Draw the camera's way and the item's, and `camera` if it is to be seen, `size` big; all in the world. */
   show(way: Way | null, item: Way | null, camera: THREE.PerspectiveCamera | THREE.OrthographicCamera | null, size: number, color: THREE.Color): void {
-    this.clear();
     this.line.color.copy(color);
     this.dot.color.copy(color);
     const line = (w: Way | null) => w?.points.slice(1).flatMap((p, i) => [w.points[i], p]) ?? [];
     // A line of next to no length is its round ends: a dot.
     const next = new THREE.Vector3(1e-3 * size, 0, 0);
     const dots = (w: Way | null) => w?.keys.flatMap((k) => [k, k.clone().add(next)]) ?? [];
-    this.add(this.group, [...line(way), ...(camera ? eye(camera, size) : [])], this.line);
-    this.add(this.group, dots(way), this.dot);
-    this.add(this.item, line(item), this.line);
-    this.add(this.item, dots(item), this.dot);
+    this.put(this.way, [...line(way), ...(camera ? eye(camera, size) : [])]);
+    this.put(this.wayKeys, dots(way));
+    this.put(this.itemWay, line(item));
+    this.put(this.itemKeys, dots(item));
   }
 
   clear(): void {
-    for (const o of [...this.group.children, ...this.item.children]) {
-      if (!(o instanceof LineSegments2)) continue;
-      o.removeFromParent();
-      o.geometry.dispose();
-    }
+    for (const l of this.lines) l.visible = false;
   }
 
-  private add(to: THREE.Group, segments: readonly THREE.Vector3[], material: Line2NodeMaterial): void {
-    if (segments.length === 0) return;
-    const geometry = new LineSegmentsGeometry();
-    geometry.setPositions(segments.flatMap((p) => p.toArray()));
-    const lines = new LineSegments2(geometry, material);
+  dispose(): void {
+    for (const l of this.lines) l.geometry.dispose();
+    this.line.dispose();
+    this.dot.dispose();
+  }
+
+  private make(to: THREE.Group, material: Line2NodeMaterial): LineSegments2 {
+    const lines = new LineSegments2(new LineSegmentsGeometry(), material);
     lines.frustumCulled = false;
+    lines.visible = false;
     to.add(lines);
+    return lines;
+  }
+
+  private put(lines: LineSegments2, segments: readonly THREE.Vector3[]): void {
+    lines.visible = segments.length > 0;
+    if (!lines.visible) return;
+    lines.geometry.dispose();
+    lines.geometry = new LineSegmentsGeometry();
+    lines.geometry.setPositions(segments.flatMap((p) => p.toArray()));
   }
 }
