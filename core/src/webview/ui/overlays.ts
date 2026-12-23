@@ -24,9 +24,20 @@ function popupHead(
   return { head, close };
 }
 
-/** What every key and pointer gesture does: the "?" overlay (the footer's "?" or the key).
- *  Closes on Esc (which then goes no further), a click outside or ✕. */
-export function showShortcuts(): void {
+/** The timeline's keys, for "?" and for the timeline's own help. */
+const TIMELINE_KEYS: Array<[string, string]> = [
+  ["Space", "Play / pause"],
+  ["← · →", "Playhead back · on by 0.1 s, or the selected keys (Shift: 0.01 s)"],
+  ["↑ · ↓", "To the next key · the key before"],
+  ["K", "A key at the playhead: on the selected track, or on all of the selected item's"],
+  ["Shift+click · drag a box", "Select several keys (Ctrl+A: all)"],
+  ["Ctrl+C · X · V", "Copy · cut · paste keys at the playhead"],
+  ["Delete · Esc", "Delete the selected keys · select none"],
+];
+
+/** A dialog of things explained, in groups: `fill` adds them. Closes on Esc (which then goes no further), a click
+ *  outside or ✕. */
+function showHelp(title: string, fill: (group: (title: string, rows: HTMLElement[]) => void, list: HTMLElement) => void): void {
   if (document.getElementById("viewer-modal")) {
     return; // another dialog (or this one) is up: it must be answered first
   }
@@ -35,55 +46,15 @@ export function showShortcuts(): void {
   backdrop.className = "viewer-modal-backdrop";
   const box = document.createElement("div");
   box.className = "viewer-modal";
-  const { head, close } = popupHead("Shortcuts", "Close");
+  const { head, close } = popupHead(title, "Close");
   const list = document.createElement("div");
   list.className = "viewer-modal-list viewer-shortcuts";
-  const group = (title: string, rows: Array<[string, string]>) => {
+  fill((title, rows) => {
     const heading = document.createElement("div");
     heading.className = "viewer-section-title";
     heading.textContent = title;
-    list.append(heading, ...rows.map(([k, v]) => keyValue(k, v)));
-  };
-  group(isTouchOnly() ? "Gestures" : "Mouse", isTouchOnly()
-    ? [["One finger", "Orbit"], ["Two fingers", "Zoom and pan"], ["Tap a frustum", "View from that camera"],
-      ["Tap an item", "Select it (Select mode)"], ["Tap a piece", "Shoot: hit that spot. Blast: blow it up (buttons in the playback bar)"]]
-    : [
-      ["MMB / LMB drag", "Orbit (hold Alt to snap to nearest axis)"],
-      ["Shift+MMB / RMB drag", "Pan"],
-      ["Ctrl+MMB / Wheel", "Zoom"],
-      ["Click a frustum", "View from that camera"],
-      ["Click an item", "Select it (Select mode)"],
-      ["Click a piece", "Shoot: hit that spot. Blast: blow it up (buttons in the playback bar)"],
-    ]);
-  if (!isTouchOnly()) {
-    group("Camera (Blender)", [
-      ["1 · 3 · 7 (Ctrl: opposite)", "Front/Back · Right/Left · Top/Bottom"],
-      ["9", "Flip to opposite side"],
-      ["2 · 4 · 6 · 8", "Step-orbit 15° (Shift+4/6 rolls ±15°)"],
-      ["5", "Toggle Perspective / Orthographic"],
-      [". · Home", "Frame selected · Fit all"],
-      ["+ / −", "Zoom in / out"],
-      ["` · Shift+`", "View pie menu · Walk / Fly mode (WASD + Q/E)"],
-    ]);
-    group("Scene & Display", [
-      ["G · R · S", "Move · rotate · scale the selected item (its gizmo)"],
-      ["Ctrl+Z · Ctrl+Shift+Z", "Undo · redo scene edits (transforms, lights, materials, visibility)"],
-      ["P · F · I", "Points · frustums · images"], ["B · Shift+G · A", "Box · grid · axes"],
-      ["Shift+S · W", "Shaded (meshes & lit splats) · wireframe"], ["E", "Next Gaussian mode"], ["U", "Upright Y-up"],
-      ["V", "Split view: off, 2, 3, 4 panes"],
-      ["Hold L", "Move the selected light (else the first) to the pointer"],
-      ["Esc", "Back to Select; leave a camera's view; cancel a render"], ["?", "This list"],
-    ]);
-    group("Timeline", [
-      ["Space", "Play / pause"],
-      ["← · →", "Playhead back · on by 0.1 s, or the selected keys (Shift: 0.01 s)"],
-      ["↑ · ↓", "To the next key · the key before"],
-      ["K", "A key at the playhead: on the selected track, or on all of the selected item's"],
-      ["Shift+click · drag a box", "Select several keys (Ctrl+A: all)"],
-      ["Ctrl+C · X · V", "Copy · cut · paste keys at the playhead"],
-      ["Delete · Esc", "Delete the selected keys · select none"],
-    ]);
-  }
+    list.append(heading, ...rows);
+  }, list);
   const dismiss = () => {
     document.removeEventListener("keydown", onKey);
     backdrop.remove();
@@ -105,6 +76,61 @@ export function showShortcuts(): void {
   box.append(head, list);
   backdrop.append(box);
   document.body.append(backdrop);
+}
+
+/** What every key and pointer gesture does: the "?" overlay (the footer's "?" or the key). */
+export function showShortcuts(): void {
+  showHelp("Shortcuts", (add) => {
+    const group = (title: string, rows: Array<[string, string]>) => add(title, rows.map(([k, v]) => keyValue(k, v)));
+    group(isTouchOnly() ? "Gestures" : "Mouse", isTouchOnly()
+      ? [["One finger", "Orbit"], ["Two fingers", "Zoom and pan"], ["Tap a frustum", "View from that camera"],
+        ["Tap an item", "Select it (Select mode)"], ["Tap a piece", "Shoot: hit that spot. Blast: blow it up (buttons in the playback bar)"]]
+      : [
+        ["MMB / LMB drag", "Orbit (hold Alt to snap to nearest axis)"],
+        ["Shift+MMB / RMB drag", "Pan"],
+        ["Ctrl+MMB / Wheel", "Zoom"],
+        ["Click a frustum", "View from that camera"],
+        ["Click an item", "Select it (Select mode)"],
+        ["Click a piece", "Shoot: hit that spot. Blast: blow it up (buttons in the playback bar)"],
+      ]);
+    if (!isTouchOnly()) {
+      group("Camera (Blender)", [
+        ["1 · 3 · 7 (Ctrl: opposite)", "Front/Back · Right/Left · Top/Bottom"],
+        ["9", "Flip to opposite side"],
+        ["2 · 4 · 6 · 8", "Step-orbit 15° (Shift+4/6 rolls ±15°)"],
+        ["5", "Toggle Perspective / Orthographic"],
+        [". · Home", "Frame selected · Fit all"],
+        ["+ / −", "Zoom in / out"],
+        ["` · Shift+`", "View pie menu · Walk / Fly mode (WASD + Q/E)"],
+      ]);
+      group("Scene & Display", [
+        ["G · R · S", "Move · rotate · scale the selected item (its gizmo)"],
+        ["Ctrl+Z · Ctrl+Shift+Z", "Undo · redo scene edits (transforms, lights, materials, visibility)"],
+        ["P · F · I", "Points · frustums · images"], ["B · Shift+G · A", "Box · grid · axes"],
+        ["Shift+S · W", "Shaded (meshes & lit splats) · wireframe"], ["E", "Next Gaussian mode"], ["U", "Upright Y-up"],
+        ["V", "Split view: off, 2, 3, 4 panes"],
+        ["Hold L", "Move the selected light (else the first) to the pointer"],
+        ["Esc", "Back to Select; leave a camera's view; cancel a render"], ["?", "This list"],
+      ]);
+      group("Timeline", TIMELINE_KEYS);
+    }
+  });
+}
+
+/** What the signs on the timeline mean: each as it is there, and in words. */
+export function showTimelineHelp(groups: Array<[string, Array<[HTMLElement, string]>]>): void {
+  showHelp("Timeline", (add, list) => {
+    list.classList.add("viewer-tl-help");
+    for (const [title, rows] of groups) {
+      add(title, rows.map(([sign, text]) => {
+        const row = document.createElement("div");
+        row.className = "viewer-tl-sign";
+        row.append(sign, text);
+        return row;
+      }));
+    }
+    if (!isTouchOnly()) add("Keyboard", TIMELINE_KEYS.map(([k, v]) => keyValue(k, v)));
+  });
 }
 
 export type PieViewAction = StandardView | "frameSelected" | "toggleProjection";

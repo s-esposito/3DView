@@ -13,6 +13,7 @@ import { entryOf } from "../timeline/properties";
 import { curveOf, patterned, valueOfKeys } from "../timeline/sources";
 import type { SceneItem, Viewer, ViewerState } from "../viewer";
 import { button, checkbox, choiceRow, colorRow, hexToNum, hint, ICON_KEY, ICON_PAUSE, ICON_PLAY, iconButton, isTouchOnly, isTyping, menuButton, numberRow, vectorRow } from "./components";
+import { showTimelineHelp } from "./overlays";
 
 /** What a new timeline is, in seconds. */
 const NEW_DURATION = 10;
@@ -88,6 +89,55 @@ const pictured = (icon: string, title: string, press: () => void) => {
 };
 const isSlider = (target: EventTarget | null) => target instanceof HTMLInputElement && target.type === "range";
 const seconds = (t: number) => `${Number(t.toFixed(2))} s`;
+
+/** The help: the rows' signs and the icons, each as it is there. */
+function help(): void {
+  const sample = (...children: Node[]) => div("viewer-tl-sample", ...children);
+  const key = (...kinds: string[]) => sample(...kinds.map((kind) => div(`viewer-tl-key ${kind}`)));
+  const icon = (html: string) => {
+    const el = sample();
+    el.innerHTML = html;
+    return el;
+  };
+  const lane = (inner: string) => icon(`<div class="viewer-tl-in" style="inset:0">${inner}</div>`);
+  const plot = (...lines: string[]) => lane(`<svg viewBox="0 0 56 24">${lines.join("")}</svg>`);
+  const span = (kind: string) => lane(`<div class="viewer-tl-spans"><div class="${kind}" style="left:0;right:0"></div></div>`);
+  const here = (on: string) => icon(`<span class="viewer-tl-here ${on}">${ICON_KEY}</span>`);
+  const swell = "2,18 8,16 14,11 20,6 26,4 32,6 38,11 44,16 54,18";
+  const ease = (name: NamedEase): [HTMLElement, string] => [icon(curved(EASES[name].path)), EASES[name].title];
+  const strip = sample(div("viewer-tl-strip"));
+  (strip.firstElementChild as HTMLElement).style.background = "linear-gradient(90deg,#ff4a4a,#ffb02e,#4a8cff)";
+  const block = div("viewer-tl-block", div("viewer-tl-seam"));
+  (block.firstElementChild as HTMLElement).style.left = "50%";
+  showTimelineHelp([
+    ["Keys", [
+      [key(""), "A key: the value at that moment, which eases on to the next key"],
+      [key("hold"), "Stays as it is, then jumps at the next key"],
+      [key("through"), "On a smooth path, which passes it without a stop"],
+      [key("from", "to hold"), "Two keys at one moment: a jump from one value to another"],
+      [key("selected"), "Selected: its value and ease are at the side"],
+      [sample(div("viewer-tl-dot")), "On an item's own row: all its keys at that moment, to select and drag together"],
+      [here(""), "Beside a track: adds a key at the playhead"],
+      [here("on"), "There is a key at the playhead: press to delete it"],
+    ]],
+    ["Tracks", [
+      [plot(`<polyline points="${swell}"/>`), "A number, up and down"],
+      [plot(`<polyline class="keys" points="2,8 54,8"/>`, `<polyline class="pattern" points="${swell}"/>`), "Orange: a pattern (pulse, blink, flicker) over what the keys say, dashed"],
+      [span("moves"), "On the move from key to key"],
+      [span("holds"), "Staying where it is until the next key"],
+      [span("on"), "Shown for this long"],
+      [strip, "The color at each moment"],
+      [sample(block), "The item's own animation: drag it, or an end to make it slower or faster. A line across: it starts again"],
+    ]],
+    ["To the next key", [...TIMELINE_EASES.map(ease), [icon(ICONS.curve), "Your own curve"]]],
+    ["Buttons", [
+      [icon(ICONS.before), "To the key before"], [icon(ICONS.after), "To the next key"],
+      [icon(ICONS.view), "Back to the timeline's camera, after you turned the view"],
+      ...(window.innerWidth <= 600 ? [[icon(ICONS.settings), "The timeline's length and loop"] as [HTMLElement, string]] : []),
+      [icon(ICONS.unfold), "Unfold the tracks"], [icon(ICONS.fold), "Fold them away"],
+    ]],
+  ]);
+}
 
 export class TimelineEditor {
   open = false;
@@ -198,7 +248,8 @@ export class TimelineEditor {
       pictured(ICONS.after, "To the next key", () => this.toKey(1)),
       this.buildAnimateMenu(),
       button("Key this view", "A key at the playhead for the camera: what the view shows now", () => this.keyView(), true),
-      spacer, ...this.viewButton(s), settings, this.foldButton());
+      spacer, ...this.viewButton(s), settings,
+      iconButton("?", "What the signs on the timeline mean", help), this.foldButton());
     this.root = div("viewer-editor", top, div("viewer-tl-main", scroller, this.side));
     this.root.setAttribute("role", "region");
     this.root.setAttribute("aria-label", "Timeline editor");
@@ -404,7 +455,7 @@ export class TimelineEditor {
 
   /** A key pressed in the editor, or where nothing else takes it: whether it was one of its own. */
   onKey(e: KeyboardEvent): boolean {
-    if (!this.shown || isTyping(e.target) || e.altKey || this.viewer.isRenderingVideo) return false;
+    if (!this.shown || isTyping(e.target) || e.altKey || this.viewer.isRenderingVideo || document.getElementById("viewer-modal")) return false;
     if (this.dragged) return true; // not in the middle of one
     const { refs } = this, key = e.key.toLowerCase();
     if (e.ctrlKey || e.metaKey) {
@@ -751,7 +802,6 @@ export class TimelineEditor {
     };
     lay(block);
     el.title = "Drag it to another time, or an end to make it slower or faster";
-    el.classList.toggle("back", block.to < block.from);
     for (let i = 1; i < Math.min(block.times, 50); i++) {
       const seam = div("viewer-tl-seam");
       seam.style.left = `${(100 * i) / block.times}%`;

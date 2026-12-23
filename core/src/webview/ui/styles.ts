@@ -159,7 +159,8 @@ body:has(.viewer-editor){--viewer-bars:calc(var(--tl-h) + 8px + var(--foot,0px))
 body:has(.viewer-editor+.viewer-transport){--viewer-bars:calc(var(--tl-h) + 60px + var(--foot,0px))}
 body:has(.viewer-editor) :is(.viewer-ui,.viewer-popup){bottom:calc(var(--viewer-bars) + 12px + env(safe-area-inset-bottom,0px))}
 body:has(.viewer-editor) .viewer-panes span{bottom:calc(var(--viewer-bars) + 6px + env(safe-area-inset-bottom,0px))}
-.viewer-editor{--names:196px;--line:color-mix(in srgb,var(--vscode-foreground,#ddd) 10%,transparent);--dim:var(--vscode-descriptionForeground,#999);--accent:var(--vscode-focusBorder,#0e639c);pointer-events:auto;align-self:stretch;height:var(--tl-h);box-sizing:border-box;display:flex;flex-direction:column;font:12px var(--vscode-font-family,sans-serif);color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 92%,transparent);backdrop-filter:var(--viewer-blur);-webkit-backdrop-filter:var(--viewer-blur);border:1px solid color-mix(in srgb,var(--vscode-widget-border,#ffffff) 55%,transparent);border-radius:12px;box-shadow:var(--glass-shadow);user-select:none;-webkit-user-select:none;touch-action:manipulation}
+:is(.viewer-editor,.viewer-tl-help){--line:color-mix(in srgb,var(--vscode-foreground,#ddd) 10%,transparent);--dim:var(--vscode-descriptionForeground,#999);--accent:var(--vscode-focusBorder,#0e639c)}
+.viewer-editor{--names:196px;pointer-events:auto;align-self:stretch;height:var(--tl-h);box-sizing:border-box;display:flex;flex-direction:column;font:12px var(--vscode-font-family,sans-serif);color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 92%,transparent);backdrop-filter:var(--viewer-blur);-webkit-backdrop-filter:var(--viewer-blur);border:1px solid color-mix(in srgb,var(--vscode-widget-border,#ffffff) 55%,transparent);border-radius:12px;box-shadow:var(--glass-shadow);user-select:none;-webkit-user-select:none;touch-action:manipulation}
 .viewer-tl-top{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:6px 8px;border-bottom:1px solid var(--line)}
 .viewer-tl-top .viewer-iconbtn{min-width:28px;height:28px}
 .viewer-tl-clock{min-width:9.5em;padding:0 4px;font-variant-numeric:tabular-nums}
@@ -249,6 +250,11 @@ body:has(.viewer-editor) .viewer-panes span{bottom:calc(var(--viewer-bars) + 6px
 .viewer-number{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .viewer-number .viewer-xform-field{width:96px}
 @media (max-width:760px){.viewer-editor{--names:128px}.viewer-tl-side{width:180px}}
+/* The help: each sign is the timeline's own, in a small lane, and only a picture there. */
+.viewer-tl-sign{flex:none;display:grid;grid-template-columns:56px 1fr;align-items:center;gap:12px;min-height:26px;line-height:1.4}
+.viewer-tl-sample{position:relative;height:24px;display:flex;align-items:center;justify-content:center;pointer-events:none;color:var(--vscode-foreground,#ddd)}
+.viewer-tl-sample :is(.viewer-tl-key,.viewer-tl-dot){left:50%}
+.viewer-tl-sample .viewer-tl-block{left:0;right:0}
 /* A phone: the side is a sheet under the rows, for what is selected. */
 @media (max-width:600px){
 body{--tl-h:min(440px,55vh)}
