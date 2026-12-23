@@ -155,7 +155,8 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          AnimationMixer, one at a time (setClip), posed at a time in seconds:
                          the AssetLayer's own timeline, frame k = k / playbackFps (setRate keeps
                          the time when the rate changes); clips are LoopOnce + clamped, so pose()
-                         sets the action's time itself (mixer.setTime cannot leave a finished clip)
+                         sets the action's time itself (mixer.setTime cannot leave a finished clip);
+                         `extent`: what the whole clip fills, the item's bounds and its skinned meshes' culling
     temporalLayer.ts     TemporalLayer (SceneLayer): N frames — timesteps of one
                          capture — under one container, drawing one at a time, so
                          the Scene list holds one row with a timeline. Frames are

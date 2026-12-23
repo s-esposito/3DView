@@ -1863,7 +1863,8 @@ export class Viewer {
     const layer = this.byId.get(id);
     if (!(layer instanceof AssetLayer) || !layer.clipNames) return;
     layer.setClip(clip);
-    this.requestRender();
+    this.recomputeBounds();
+    this.rebuildHelpers(); // requests a render
     this.onChange?.();
   }
 
@@ -2671,11 +2672,9 @@ export class Viewer {
   private changeMatrix(id: string, rowMajor: number[], node?: string): void {
     const layer = this.byId.get(id);
     const target = node ? layer?.object.getObjectByName(node) : layer?.object;
-    const key = rowMajor.join();
-    if (!layer || !target || layer.kind === "environment" || rowMajor.length !== 16 || target.userData.hostMatrix === key) {
-      return;
-    }
-    target.userData.hostMatrix = key;
+    if (!layer || !target || layer.kind === "environment" || rowMajor.length !== 16) return;
+    const key = rowMajor.join(), had = target.userData.hostMatrix as { key: string; place: Place } | undefined;
+    if (had?.key === key && samePlace(had.place, target)) return; // there already, and not moved by hand since
     const scaleBefore = target.scale.clone();
     const m = new THREE.Matrix4();
     m.set(...(rowMajor as Parameters<THREE.Matrix4["set"]>));
@@ -2683,6 +2682,7 @@ export class Viewer {
     if (target === layer.object && this.scaleLockedFor(layer)) {
       target.scale.set(1, 1, 1); // a breakable object's scale stays 1 while its physics is on
     }
+    target.userData.hostMatrix = { key, place: placeOf(target) };
     target.updateMatrix(); // bounds below read `matrix`, not the render-time one
     if (target === layer.object) {
       this.placed(id, !target.scale.equals(scaleBefore), false); // its physics: reset, or a new shape
@@ -3867,6 +3867,9 @@ export class Viewer {
     apply?.();
     this.controls.update(); // orient camera cleanly at the new pose
     this.controls.enableDamping = prev;
+    // As it is drawn: the press that moved it goes on to the gizmo, which takes its ray from there.
+    this.activeCamera.rotateZ(THREE.MathUtils.degToRad(this.rollDeg));
+    this.activeCamera.updateMatrixWorld();
   }
 
   /** Jump to one of Blender's 6 cardinal views (Numpad 1/3/7 and Ctrl+1/3/7). */
@@ -4703,6 +4706,7 @@ export class Viewer {
 
   /** Have the gizmo take the pointer in the pane it is in, and stay with that one through a drag. */
   private aimGizmo(e: PointerEvent): void {
+    if (this.gizmo.object) this.asDrawn(() => {}); // it takes its ray from the camera's matrix, which stays the timeline's
     if (this.gizmo.dragging) return;
     this.gizmo.viewport = null;
     if (this.split === 1) return;
@@ -4900,6 +4904,8 @@ interface ViewPose { position: THREE.Vector3; target: THREE.Vector3; zoom: numbe
 
 /** Where an object is, exactly. */
 interface Place { position: THREE.Vector3; quaternion: THREE.Quaternion; scale: THREE.Vector3 }
+const samePlace = (a: Place, b: Place): boolean =>
+  a.position.equals(b.position) && a.quaternion.equals(b.quaternion) && a.scale.equals(b.scale);
 const placeOf = ({ position, quaternion, scale }: THREE.Object3D): Place =>
   ({ position: position.clone(), quaternion: quaternion.clone(), scale: scale.clone() });
 function putPlace(object: THREE.Object3D, { position, quaternion, scale }: Place): void {

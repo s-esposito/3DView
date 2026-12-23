@@ -394,6 +394,8 @@ export class AssetLayer implements FrameSource {
     if (!this.clips) return;
     this.clips.setClip(index, this.clipFrame / this.rate);
     this.setFrame(this.clipFrame);
+    this.currentBounds = boundsOf(this.clips.extent);
+    this.setBoxBounds(this.currentBounds);
   }
 
   /**
@@ -818,7 +820,7 @@ async function loadGltf(uri: string, onProgress?: Progress, signal?: AbortSignal
   const file = bytes.byteLength === bytes.buffer.byteLength ? bytes.buffer : bytes.slice().buffer;
   const gltf = await new GLTFLoader(abortable(signal)).parseAsync(file, THREE.LoaderUtils.extractUrlBase(uri));
   const clips = gltf.animations.length > 0 ? new GltfClips(gltf.scene, gltf.animations) : undefined;
-  return { ...finalize(gltf.scene), clips };
+  return { ...finalize(gltf.scene, clips?.extent), clips };
 }
 
 /** An .obj with the materials of its `mtllib` (colours, textures), found next to it, or among the
@@ -1023,13 +1025,15 @@ function plyToObject(
   );
 }
 
-function finalize(object: THREE.Object3D): LoadedAsset {
-  const box = new THREE.Box3().setFromObject(object);
-  const bounds: Bounds = box.isEmpty()
+function finalize(object: THREE.Object3D, box = new THREE.Box3().setFromObject(object)): LoadedAsset {
+  return { object, bounds: boundsOf(box) };
+}
+
+function boundsOf(box: THREE.Box3): Bounds {
+  return box.isEmpty()
     ? { min: [-1, -1, -1], max: [1, 1, 1] }
     : {
         min: [box.min.x, box.min.y, box.min.z],
         max: [box.max.x, box.max.y, box.max.z],
       };
-  return { object, bounds };
 }
