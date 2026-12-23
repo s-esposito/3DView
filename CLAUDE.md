@@ -797,8 +797,8 @@ routinely carries `dense/fused.ply` and friends.
   What ends such a drag without its release (blur, removal, another timeline) goes through `dropHeld`; what reads or changes the
   item's own place meanwhile through `atOwn`.
   A view that the timeline's camera has goes free when a person turns it: `Viewer.away` is then the view's own pose from before.
-  A new way for a person to move the view calls `takeView` first (a page's messages do not: `person` false); what saves or films the view uses that own pose, not the free one. A `ViewPose` has an orthographic view's `zoom` and height too. `ownView` runs something on
-  that own pose, with the lens the view has outside a POV (`withOwnLens`); a new way to refit the whole scene (U, the first item) sets both (`fitCamera(true)`).
+  A new way for a person to move the view calls `takeView` first (a page's messages do not: `person` false); what saves or films the view uses that own pose, not the free one. A `ViewPose` has an orthographic view's `zoom` and height too. The own pose
+  goes with the lens the view has outside a POV (`withOwnLens`), and the timeline's camera never has a POV's (`exitPov` when it gets the view). A new way to refit the whole scene (U, the first item) sets both (`fitCamera(true)`).
   Unfolded, the editor covers the bottom of the view: `Viewer.coverBottom` has the camera fit and centre what is above
   it (`fitAspect`'s view offset); captures and videos are of the whole view, so a new one must leave it out too.
   A timeline that a page or another example sets (`setTimeline`) drops the edits of the one before from undo.
@@ -809,7 +809,8 @@ routinely carries `dense/fused.ply` and friends.
   `Held.stop`), also aborted by the next one asked for; frustum images stop in `ThumbnailLoader.clear`. Never give a
   signal to three's `FileLoader` for an item's main file: it shares one download per URL, so one item's removal would fail another's. A model's side files
   (`.bin`, `.mtl`) do go through it, each asset under a URL of its own (`abortable` in assetLayer.ts). An add with an id in use takes that
-  item's place (`expectItem`), without a `removed` if it was still loading. Tell an error (`onError`) last: a change, or the end of a load, hides it.
+  item's place (`expectItem`): without a `removed` if it was still loading, else without fitting the view (`inPlace`: VS Code's reload).
+  A stopped load frees its `blob:` URLs, unless it was sent again (`SENT_AGAIN`). Tell an error (`onError`) last: a change, or the end of a load, hides it.
 - **At most one environment is in use in a pane** (`Viewer.useEnvironment`, the one place `visible` changes on
   an `EnvironmentLayer`; `applyEnvironment` binds its maps to the scene and `SceneLighting`). With none,
   or while its file loads, the scene has the built-in Room, which is no item: it lights, but is a backdrop only in a scene

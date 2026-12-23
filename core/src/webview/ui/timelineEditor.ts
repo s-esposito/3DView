@@ -5,7 +5,7 @@ import { TIMELINE_EASES, TIMELINE_PATTERNS, type SceneTimeline, type TimelineEas
 import { hexColor } from "../config";
 import {
   addKey, animate, blockKeys, blockOf, changeKey, changeTrack, copyKeys, deleteKeys, keyAt, keyValue, moveKey, moveKeys, pasteKeys, removeTrack, retime,
-  sameKey, setDuration, sorted, TICK, timeOf, trackOf, valueAt,
+  sameKey, sameTrack, setDuration, sorted, TICK, timeOf, trackOf, valueAt,
   type Block, type KeyRef, type KeyValue,
 } from "../timeline/edit";
 import { compileTrack, DEFAULT_PATTERN } from "../timeline/player";
@@ -305,8 +305,9 @@ export class TimelineEditor {
     const now = (of: { track: number; key?: number } | null) => {
       const track = of && was.tracks[of.track], key = track?.keys?.[of!.key!];
       if (!track) return null;
-      const same = (t?: TimelineTrack) => t?.property === track.property && String(t.items) === String(track.items);
-      const at = same(tracks[of.track]) ? of.track : tracks.findIndex(same);
+      const find = (is: (t: TimelineTrack) => boolean) => (tracks[of!.track] && is(tracks[of!.track]) ? of!.track : tracks.findIndex(is));
+      const its = key ? find((t) => !!t.keys?.includes(key)) : -1; // of two tracks alike, the one it is on
+      const at = its >= 0 ? its : find((t) => sameTrack(t, track));
       if (at < 0) return null;
       const keys = tracks[at].keys ?? [];
       // The same key, or the same place among as many at the same times: a key only at its time is another.
@@ -315,7 +316,8 @@ export class TimelineEditor {
       return { track: at, ...(there >= 0 && { key: there }) };
     };
     const first = now(this.selected);
-    const keys = [first, ...this.more.map(now)].filter((r): r is KeyRef => r?.key !== undefined);
+    // Keys that make a block by now are not shown.
+    const keys = [first, ...this.more.map(now)].filter((r): r is KeyRef => r?.key !== undefined && !blockOf(tracks[r.track]));
     if (keys.length > 0) this.choose(keys); // the first may be gone, and others not
     else {
       this.selected = first;
@@ -387,8 +389,8 @@ export class TimelineEditor {
   private add(track: number, t: number): void {
     const { property, items, keys } = this.timeline.tracks[track];
     // On a pattern alone, the first key is what the item has.
-    const value = keys?.length ? undefined : this.valueSet(property, items?.[0] ?? null);
-    if (!keys?.length && value === undefined) return; // the item is not there
+    const value = keys?.length ? undefined : (items ?? [null]).map((id) => this.valueSet(property, id)).find((v) => v !== undefined);
+    if (!keys?.length && value === undefined) return; // none of its items is there
     const { timeline, ref } = addKey(this.timeline, track, t, value);
     if (timeline === this.timeline) return this.select(ref); // there is one
     this.selected = ref;
@@ -946,19 +948,25 @@ export class TimelineEditor {
   /** Several keys: when they begin, how long they take, and how they ease. */
   private keysSide(refs: KeyRef[]): HTMLElement[] {
     // From how they are now, or what is typed on the way to a number would press them together.
-    const from = this.timeline, times = refs.map((r) => timeOf(from, r));
-    const first = Math.min(...times), long = Math.max(...times) - first;
-    let start = first, length = long;
-    const change = (key: string) => {
+    let from = this.timeline, last = from;
+    const times = refs.map((r) => timeOf(from, r));
+    let first = Math.min(...times), long = Math.max(...times) - first, start = first, length = long;
+    const change = (key: string, to: { start?: number; length?: number }) => {
+      if (this.timeline !== last) { // their curve has changed meanwhile
+        [from, refs, first, long] = [this.timeline, this.refs, start, length];
+      }
+      start = Math.min(to.start ?? start, from.duration - length);
+      length = Math.min(to.length ?? length, from.duration - start);
       const moved = retime(from, refs, (t) => start + (long > 0 ? ((t - first) * length) / long : 0));
       this.choose(moved.refs);
+      last = moved.timeline;
       this.edit(moved.timeline, "Move keys", { key: `timeline:keys:${key}` });
     };
     const eased = this.easing();
     return [
       div("viewer-tl-title", `${refs.length} keys`),
-      numberRow("From", first, (t) => ((start = Math.min(t, from.duration - length)), change("from")), { step: SNAP, min: 0, max: from.duration - long, unit: "s" }),
-      ...(long > 0 ? [numberRow("Over", long, (t) => ((length = Math.min(t, from.duration - start)), change("over")), { step: SNAP, min: SNAP, max: from.duration - first, unit: "s" })] : []),
+      numberRow("From", first, (t) => change("from", { start: t }), { step: SNAP, min: 0, max: from.duration - long, unit: "s" }),
+      ...(long > 0 ? [numberRow("Over", long, (t) => change("over", { length: t }), { step: SNAP, min: SNAP, max: from.duration - first, unit: "s" })] : []),
       ...(eased.length > 0 ? this.easeSide(eased) : []),
       this.keyActions(),
     ];
@@ -978,7 +986,7 @@ export class TimelineEditor {
     const label = refs.length > 1 ? "Change how keys ease" : "Change how a key eases";
     const row = div("viewer-tl-eases");
     const choice = (picture: string, title: string, on: boolean, ease: TimelineEase) => {
-      const b = pictured(picture, title, () => this.edit(eased(ease), label));
+      const b = pictured(picture, title, () => on || this.edit(eased(ease), label)); // an own curve may be another by now
       b.setAttribute("aria-pressed", String(on));
       row.append(b);
     };
@@ -1107,7 +1115,7 @@ export class TimelineEditor {
       [{ value: "none", label: "None", title: "What the keys say, as it is" }, ...TIMELINE_PATTERNS.map((value) => ({ value, ...PATTERNS[value] }))],
       pattern?.kind ?? "none",
       (kind) => {
-        const timeline = changeTrack(this.timeline, track, { pattern: kind === "none" ? undefined : { ...pattern, kind: kind as TimelinePattern["kind"] } });
+        const timeline = changeTrack(this.timeline, track, { pattern: kind === "none" ? undefined : { ...this.timeline.tracks[track].pattern, kind: kind as TimelinePattern["kind"] } });
         if (timeline.tracks.length < this.timeline.tracks.length) this.selected = null;
         this.edit(timeline, "Change a pattern");
       });
@@ -1179,8 +1187,10 @@ export class TimelineEditor {
           this.more = [];
           let timeline: SceneTimeline;
           if (property === "progress" && !animated) { // once, from here on, at its own speed
-            const block = { start: this.time, length: Math.max(SNAP, this.natural(id!)), times: 1, from: 0, to: 1 };
-            const { tracks } = this.timeline;
+            const length = Math.max(SNAP, this.natural(id!)), { tracks, duration } = this.timeline;
+            // At the end, where a timeline that does not loop stops, it ends there.
+            const start = this.time < duration - SNAP ? this.time : Math.max(0, duration - length);
+            const block = { start, length, times: 1, from: 0, to: 1 };
             timeline = { ...this.timeline, tracks: [...tracks, { property, items: [id!], keys: blockKeys(block) }] };
             this.selected = { track: tracks.length };
           } else {

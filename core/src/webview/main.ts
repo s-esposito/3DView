@@ -13,7 +13,7 @@ import { API_VERSION, MAX_PANES } from "../shared/messages";
 import { VIDEO_DEFAULTS } from "../shared/configDefaults";
 import type { EncodedVideo } from "./videoEncoder";
 import { getHostBridge } from "../shared/hostBridge";
-import { Viewer, GlobalToggle } from "./viewer";
+import { Viewer, GlobalToggle, SENT_AGAIN } from "./viewer";
 import type { TemporalFrame } from "./viewer";
 import { compareNatural, sharedFolderName } from "../shared/naming";
 import { ControlPanel } from "./ui/controlPanel";
@@ -30,6 +30,8 @@ const host = getHostBridge();
 const status = document.getElementById("status")!;
 /** Whether the overlay shows an error: an empty scene keeps it rather than its hint. */
 let errorShown = false;
+/** The error that the progress of another load took off the screen. */
+let missedError: string | undefined;
 /** Whether the empty scene's hint was closed: it does not come back. */
 let hintClosed = false;
 /** Concurrent loading tracker: keeps the progress bar up until every in-flight load finishes. */
@@ -111,7 +113,10 @@ viewer.onProgress = (id, label, update) => {
 // Playback moves a temporal item's playhead; the panel updates that one slider in
 // place (a re-render would rebuild it several times a second, losing any drag).
 viewer.onFrame = (id, frame, frameCount) => panel.setPlayhead(id, frame, frameCount);
-viewer.onTimeline = (time, playing) => panel.setTimelineTime(time, playing);
+viewer.onTimeline = (time, playing) => {
+  panel.setTimelineTime(time, playing);
+  if (!playing) syncSceneToHost(); // where it stands is of the scene
+};
 viewer.onPhysics = (id, status) => panel.setPhysicsStatus(id, status);
 viewer.onFps = (fps) => panel.setFps(fps);
 
@@ -467,6 +472,7 @@ function showStatus(message: string, busy = false, fraction: number | null = nul
 
 function showError(message: string) {
   loading.done("host");
+  missedError = undefined;
   showStatus(`Error: ${message}`);
   errorShown = true;
 }
@@ -476,7 +482,14 @@ function showError(message: string) {
 function updateStatus() {
   const active = loading.summary();
   if (active) {
+    if (errorShown) missedError = statusText!.textContent!; // told once the others are in
     showStatus(active.text, true, active.fraction);
+    return;
+  }
+  if (missedError) {
+    showStatus(missedError);
+    missedError = undefined;
+    errorShown = true;
     return;
   }
   const empty = viewer.getState().items.every((item) => item.kind === "environment");
@@ -526,7 +539,8 @@ function waitsForItem(msg: HostToWebview): boolean {
 // the same host-shaped messages from dropped files). Both converge here.
 function handleHostMessage(msg: HostToWebview) {
   if (waitsForItem(msg)) return;
-  if ("panes" in msg && msg.panes && msg.type !== "setItemPanes") viewer.startInPanes(msg.id, msg.panes);
+  if ("panes" in msg && msg.type !== "setItemPanes") viewer.startInPanes(msg.id, msg.panes);
+  else if (msg.type === "addAsset" || msg.type === "addGroup" || msg.type === "loadColmap") viewer.startInPanes(msg.id);
   switch (msg.type) {
     case "loading":
       loading.start("host", "", msg.message, null);
@@ -818,7 +832,7 @@ async function addItems(
   const frames: TemporalFrame[] = [], problems: string[] = [];
   for (const m of ordered) {
     const frame = await toFrame(m, signal, problems);
-    if (signal.aborted) return ordered.forEach(release);
+    if (signal.aborted) return signal.reason === SENT_AGAIN ? undefined : ordered.forEach(release);
     if (frame) {
       frames.push(frame);
     }

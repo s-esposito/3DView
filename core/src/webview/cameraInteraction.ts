@@ -39,8 +39,9 @@ export interface InteractionDeps {
   locate: (clientX: number, clientY: number) => PanePoint | null;
   /** World-space diagonal of the scene, for the POV pivot distance. */
   boundsDiagonal: () => number;
-  /** Called right before flying into a reconstruction camera (switches back to perspective). */
-  onEnterPov?: () => void;
+  /** Called right before flying into a reconstruction camera (switches back to perspective); false: stay
+   *  where the view is, and only select the camera. */
+  onEnterPov?: () => boolean;
   /** Notified with the selected camera on POV entry, and null on exit. */
   onSelect: (cam: CameraView | null) => void;
   /** Request a redraw (hover/selection change colors without moving the camera). */
@@ -213,8 +214,10 @@ export class CameraInteraction {
     this.deselect();
     layer.cameras.select(hit.index);
     this.selected = hit;
-    this.flyTo(cam, layer.object);
-    this.povActive = true;
+    if (this.deps.onEnterPov?.() !== false) {
+      this.flyTo(cam, layer.object);
+      this.povActive = true;
+    }
     this.deps.onSelect(cam);
     this.deps.requestRender();
   }
@@ -234,7 +237,6 @@ export class CameraInteraction {
    *  Poses are layer-local, so they go through the layer's own world matrix — which
    *  carries both the root's upright flip and the item's placement. */
   private flyTo(cam: CameraView, layerObject: THREE.Object3D): void {
-    this.deps.onEnterPov?.();
     const { perspCamera: camera, controls, root } = this.deps;
     const toWorld = this.deps.asDrawn(() => {
       root.updateMatrixWorld(true); // also refreshes layerObject.matrixWorld

@@ -121,6 +121,10 @@ export function copyKeys(timeline: SceneTimeline, refs: readonly KeyRef[]): Time
   });
 }
 
+/** Whether two tracks say the same of the same things: two orbits round different places do not. */
+export const sameTrack = (a: TimelineTrack, b: TimelineTrack): boolean =>
+  a.property === b.property && String(a.items) === String(b.items) && String(a.center) === String(b.center);
+
 /** Copied keys, the first at `t`, on the tracks they are of (again, if one is gone), in place of those there at
  *  the same times. What would be after the end is left out. */
 export function pasteKeys(timeline: SceneTimeline, copied: readonly TimelineTrack[], t: number): { timeline: SceneTimeline; refs: KeyRef[] } {
@@ -128,7 +132,7 @@ export function pasteKeys(timeline: SceneTimeline, copied: readonly TimelineTrac
   for (const { keys, ...on } of copied) {
     const added = keys!.filter((k) => t + k.t < timeline.duration + TICK / 2).map((k) => ({ ...k, t: tick(t + k.t, timeline) }));
     if (added.length === 0) continue;
-    const there = tracks.findIndex((o) => o.property === on.property && String(o.items) === String(on.items));
+    const there = tracks.findIndex((o) => sameTrack(o, on));
     const track = there < 0 ? tracks.length : there, to = tracks[track] ?? on;
     const all = [...(to.keys ?? []).filter((k) => !added.some((a) => near(a.t, k.t))), ...added].sort((a, b) => a.t - b.t);
     tracks[track] = { ...to, keys: all };

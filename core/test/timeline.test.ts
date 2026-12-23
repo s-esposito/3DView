@@ -415,3 +415,11 @@ test("keys before the start or after the end do not push the others; the shortes
     assert.ok(blockOf({ property: "progress", items: ["a"], keys }), `from ${i / 10}`);
   }
 });
+
+test("two orbits round different places are two tracks: a key is pasted on its own", () => {
+  const orbit = (x: number) => ({ property: "orbit" as const, items: ["a"], center: [x, 0, 0] as [number, number, number], keys: [{ t: 0, value: 0 }, { t: 10, value: 90 * x }] });
+  const both = { duration: 10, tracks: [orbit(1), orbit(2)] };
+  const { timeline, refs } = pasteKeys(both, copyKeys(both, [{ track: 1, key: 1 }]), 4);
+  assert.deepEqual(refs, [{ track: 1, key: 1 }]);
+  assert.deepEqual(timeline.tracks.map((t) => t.keys!.length), [2, 3]);
+});

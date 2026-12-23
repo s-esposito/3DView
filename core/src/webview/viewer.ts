@@ -217,6 +217,8 @@ export interface ShownAppearance extends Partial<Appearance> {
 
 /** The longest frustum the panel offers, as a share of the item's extent. */
 const FRUSTUM_REACH = 0.16;
+/** Why a load was stopped: its item was sent again, maybe with the same files (expectItem). */
+export const SENT_AGAIN = "sent again";
 
 const FRUSTUM_FIELDS = ["frustumScale", "frustumLineWidth", "frustumColor"] as const;
 const TRACK_FIELDS = ["trackTrail", "trackOpacity", "trackDensity", "trackLineWidth", "trackSmoothing"] as const;
@@ -506,6 +508,8 @@ export class Viewer {
   /** Play was asked for while items were loading: ask again once they are in, as a World with
    *  nothing moving in it yet puts itself to sleep. */
   private playAfterLoad = false;
+  /** Those of them that take the place of an item that was all there (its file read again). */
+  private readonly inPlace = new Set<string>();
   /** COLMAP models fetched from http(s), by item or frame id (rememberModel). */
   private readonly models = new Map<string, ColmapModelRef>();
   /** Deferred setPlaying intents for temporal items that arrived while still loading (e.g. manifests). */
@@ -563,6 +567,8 @@ export class Viewer {
   // On-demand rendering: render only when the camera is moving (damping) or
   // something requested a redraw, instead of re-rasterizing the cloud every frame.
   private needsRender = true;
+  /** The timeline has shown another frame of a sequence, whose images are read once it stands still. */
+  private staleTextures = false;
   /** How much of the view something covers from the bottom, in pixels (coverBottom). */
   private covered = 0;
   /** What makes an orthographic view's sideways pan follow the pointer (fitAspect). */
@@ -763,9 +769,11 @@ export class Viewer {
       boundsDiagonal: () => diagonalOf(this.bounds),
       onEnterPov: () => {
         this.takeView();
+        if (this.timelineView === "camera") return false; // it keeps the view
         if (this.projection === "orthographic") {
           this.setProjection("perspective");
         }
+        return true;
       },
       onSelect: (cam) => this.onSelect?.(cam),
       requestRender: this.requestRender,
@@ -925,8 +933,8 @@ export class Viewer {
     };
   }
 
-  addReconstruction(id: string, label: string, data: ModelData, source?: string, signal?: AbortSignal): void {
-    if (signal?.aborted) return; // removed while it was fetched
+  addReconstruction(id: string, label: string, data: ModelData, source?: string, signal = this.expectItem(id)): void {
+    if (signal.aborted) return; // removed while it was fetched
     this.attach(this.buildReconstruction(id, id, label, data, source));
     this.loaded(id);
   }
@@ -934,12 +942,15 @@ export class Viewer {
   /** An item is on its way and not yet in the scene (main.ts: a COLMAP model being fetched, a
    *  group's members; addTemporal: its frames decoding). removeItem stops it meanwhile: the signal, which
    *  goes to its downloads, and after which it must not enter the scene, nor anything be said about it.
-   *  An item of that id makes way: silently if it was itself still loading (sent again: this one is meant). */
+   *  An item of that id makes way, and the view stays: silently if it was itself still loading (sent
+   *  again: this one is meant). */
   expectItem(id: string): AbortSignal {
-    if (this.loading.has(id) || this.byId.has(id)) {
-      const panes = this.panes.get(id);
-      this.removeItem(id, this.loading.has(id));
+    const again = this.loading.has(id);
+    if (again || this.byId.has(id)) {
+      const panes = this.panes.get(id), inPlace = !again || this.inPlace.has(id);
+      this.removeItem(id, again);
       if (panes !== undefined) this.panes.set(id, panes);
+      if (inPlace) this.inPlace.add(id);
     }
     const load = new AbortController();
     this.loading.set(id, load);
@@ -961,13 +972,16 @@ export class Viewer {
     else this.models.delete(ref.id);
   }
 
-  /** ``id`` is no longer loading: what waited for it runs if it ``arrived``, else is dropped. */
-  private settleLoad(id: string, arrived: boolean): void {
+  /** ``id`` is no longer loading: what waited for it runs if it ``arrived``, else is dropped.
+   *  ``again``: its load starts over. */
+  private settleLoad(id: string, arrived: boolean, again = false): void {
     this.loading.delete(id);
+    this.inPlace.delete(id);
     this.pendingPlaying.delete(id);
     const waiting = this.afterLoad.get(id) ?? [];
     this.afterLoad.delete(id);
     if (arrived) waiting.forEach((run) => run());
+    if (again) return;
     if (this.playAfterLoad && this.loading.size === 0) this.playPhysics(true);
     if (this.loading.size === 0 && this.unplaced.size > 0) {
       const shapes = [...this.unplaced].map((s) => this.byId.get(s)).filter((l) => l instanceof AssetLayer);
@@ -1052,7 +1066,7 @@ export class Viewer {
         // The scene state may have changed while this was loading; a no-op otherwise.
         this.syncLayerState(layer, id);
         this.syncSplats(); // this asset may be the scene's first splat
-        this.refreshScene(this.contentCount() === 1); // fit only if it's the first item
+        this.refreshScene(this.contentCount() === 1 && !this.inPlace.has(id)); // fit only if it's the first item
         this.loaded(id);
       })
       .catch((err: Error) => {
@@ -1202,7 +1216,7 @@ export class Viewer {
     // Attaching frame 1 fits the view if the scene was empty — on that one frame.
     // Re-fit once the rest have landed, so the first thing opened is framed by all
     // of its content and not by a prefix of it.
-    const fitWhenLoaded = this.contentCount() === 0;
+    const fitWhenLoaded = this.contentCount() === 0 && !this.inPlace.has(id);
     // ONE color for the whole sequence: its frames are timesteps of one capture, so
     // uncolored ones must not change color as the item is scrubbed or played.
     const color = cloudColor(this.colorTurn++);
@@ -1254,7 +1268,8 @@ export class Viewer {
       this.refreshScene(fitWhenLoaded);
       this.loaded(id);
     } finally {
-      for (const f of frames) if (f.kind === "asset") URL.revokeObjectURL(f.uri); // read, or not wanted any more
+      // Read, or not wanted any more.
+      if (signal.reason !== SENT_AGAIN) for (const f of frames) if (f.kind === "asset") URL.revokeObjectURL(f.uri);
       if (!signal.aborted) {
         this.onProgress?.(id, label, null);
         const more = problems.length > 1 ? ` (and ${problems.length - 1} more of its frames)` : "";
@@ -1414,6 +1429,7 @@ export class Viewer {
     else this.timeline.set(timeline);
     for (const l of driven) timelineOf(l)?.setFrame(timelineOf(l)!.frame); // back on a frame
     if (!edit || !this.timeline.camera) this.away = this.taking = null; // the view stays where it is
+    if (this.timeline.camera && !this.away) this.interaction.exitPov(); // the lens and the up are not a POV's any more
     if (this.turning) this.startTurn();
     this.requestRender();
     this.tellTimeline();
@@ -1663,7 +1679,7 @@ export class Viewer {
 
   /** The camera the timeline moves, where it is without it; of the whole view. */
   private timelineCamera(): THREE.PerspectiveCamera | THREE.OrthographicCamera {
-    const camera = this.interaction.withOwnLens(() => this.activeCamera.clone());
+    const camera = this.away ? this.interaction.withOwnLens(() => this.activeCamera.clone()) : this.activeCamera.clone();
     if (this.away) {
       const { position, target, zoom, top } = this.away;
       camera.position.copy(position);
@@ -1738,7 +1754,10 @@ export class Viewer {
         const own = timelineOf(l)!;
         const to = this.interpolate ? position : Math.round(position);
         if (own instanceof AssetLayer) own.goTo(to);
-        else this.showFrame(own, Math.round(to), false);
+        else {
+          this.staleTextures ||= own.frame !== Math.round(to);
+          this.showFrame(own, Math.round(to), false);
+        }
       },
     };
   }
@@ -2524,8 +2543,10 @@ export class Viewer {
   }
 
   /** The panes an item about to be added starts in. */
-  startInPanes(id: string, numbers: readonly number[]): void {
-    if (!this.byId.has(id) || this.loading.has(id)) this.panes.set(id, paneSet(numbers));
+  startInPanes(id: string, numbers?: readonly number[]): void {
+    const again = this.loading.has(id);
+    if (numbers && (again || !this.byId.has(id))) this.panes.set(id, paneSet(numbers));
+    else if (again) this.panes.delete(id);
   }
 
   private panesOf(id: string): PaneSet {
@@ -2731,16 +2752,16 @@ export class Viewer {
     return true;
   }
 
-  /** `silent`: the host does not hear of it. */
-  removeItem(id: string, silent = false): void {
+  /** `again`: it was loading, and its load starts over, of which the host does not hear. */
+  removeItem(id: string, again = false): void {
     this.onProgress?.(id, "", null);
     const layer = this.byId.get(id), load = this.loading.get(id);
-    load?.abort();
-    this.settleLoad(id, false);
+    load?.abort(again ? SENT_AGAIN : undefined);
     this.models.delete(id);
     if (!layer) {
+      this.settleLoad(id, false, again);
       this.panes.delete(id);
-      if (load && !silent) this.onEvent?.({ type: "removed", id }); // still on its way
+      if (load && !again) this.onEvent?.({ type: "removed", id }); // still on its way
       return;
     }
     this.interaction.handleRemoved(id);
@@ -2777,9 +2798,10 @@ export class Viewer {
     this.measuredFrustums.delete(id);
     this.syncSplats(); // that may have been the scene's last splat
     this.recomputeBounds();
+    this.settleLoad(id, false, again); // what waits to be placed goes by the scene without it
     this.rebuildHelpers();
     this.onChange?.();
-    if (!isQuiet(layer) && !silent) this.onEvent?.({ type: "removed", id });
+    if (!isQuiet(layer) && !again) this.onEvent?.({ type: "removed", id });
   }
 
   setGlobal(toggle: GlobalToggle, on: boolean): void {
@@ -3983,30 +4005,13 @@ export class Viewer {
   /** Make `position` looking at `target` (scene frame) the home view, and go there. */
   setHomeView(position: Vec3, target: Vec3, once = false): void {
     this.homeView = { position, target, once };
-    this.goHome();
+    this.fitCamera(true);
   }
 
-  /** The view as the scene opens. One that was saved leaves a freed view where it is (a file read again). */
-  private goHome(): void {
-    if (this.homeView?.once && this.away) this.ownView(() => this.placeHome());
-    else this.fitCamera(true);
-  }
-
-  /** Run `act` on the view's own pose and lens, which are not what a freed view shows. */
-  private ownView<T>(act: () => T): T {
-    if (!this.away) return act();
-    const seen = this.pose();
-    this.takePose(this.away);
-    try {
-      const result = this.interaction.withOwnLens(act);
-      this.away = this.pose();
-      return result;
-    } finally {
-      this.takePose(seen);
-    }
-  }
 
   exitPov(): void {
+    // With the timeline's camera it is in none, and the view is not the person's.
+    if (this.timelineView === "camera") return this.interaction.exitPov();
     this.fitCamera();
   }
 
@@ -4017,7 +4022,7 @@ export class Viewer {
 
   // --- Scene maintenance ----------------------------------------------------
   private attach(layer: SceneLayer): void {
-    const first = this.counts(layer) && this.contentCount() === 0;
+    const first = this.counts(layer) && this.contentCount() === 0 && !this.inPlace.has(layer.id);
     this.layers.push(layer);
     this.byId.set(layer.id, layer);
     this.root.add(layer.object);
@@ -4057,7 +4062,7 @@ export class Viewer {
     this.recomputeBounds();
     this.rebuildHelpers(); // requests a render
     if (fit) {
-      this.goHome();
+      this.fitCamera(true);
     }
     this.refreshTextures();
     this.onChange?.();
@@ -4140,11 +4145,6 @@ export class Viewer {
   /** `own`: the view's own pose too, while a person has the view elsewhere. */
   private fitCamera(own = false): void {
     this.interaction.exitPov(); // its up and lens were that camera's
-    this.placeHome();
-    if (own && this.away) this.away = this.pose();
-  }
-
-  private placeHome(): void {
     this.root.updateMatrixWorld(true);
     const world = transformBounds(this.bounds, this.root.matrixWorld);
     const wMin = new THREE.Vector3().fromArray(world.min);
@@ -4170,6 +4170,7 @@ export class Viewer {
         syncOrthoFromPerspective(this.orthoCamera, this.camera, this.controls.target, diag);
       }
     });
+    if (own && this.away) this.away = this.pose();
     this.requestRender();
   }
 
@@ -4198,7 +4199,15 @@ export class Viewer {
       }
     }
     // Saved, it opens with the timeline's camera, going from where it did.
-    return this.ownView(() => buildSceneManifest(this.snapshot(), meta));
+    const save = () => buildSceneManifest(this.snapshot(), meta);
+    if (!this.away) return save();
+    const seen = this.pose();
+    this.takePose(this.away);
+    try {
+      return this.interaction.withOwnLens(save);
+    } finally {
+      this.takePose(seen);
+    }
   }
 
   /**
@@ -4386,7 +4395,7 @@ export class Viewer {
           else resizeOrthoCamera(camera, view.width / view.height);
           camera.updateProjectionMatrix();
           points = this.adaptPoints(view.height / inWindow, view.height);
-          points.fit(this.camera.fov);
+          points.fit(camera instanceof THREE.PerspectiveCamera ? camera.fov : this.camera.fov);
         }
         this.timeline.seek(i / fps);
         // What plays by itself goes on at its own pace, by the video's clock.
@@ -4794,8 +4803,7 @@ export class Viewer {
     this.advancePhysics();
     if (this.timeline.tick(dtSec)) {
       this.needsRender = true;
-      this.tellTimeline();
-      if (!this.timeline.playing) this.onChange?.(); // at its end
+      this.tellTimeline(); // its end too, without the panel being built anew: something may be typed or dragged there
     }
     let moving: boolean;
     if (this.walk.active) {
@@ -4818,6 +4826,10 @@ export class Viewer {
       this.needsRender = false;
       this.fpsFrames++;
       this.onDrawn?.();
+      if (this.staleTextures && !this.timeline.playing) {
+        this.staleTextures = false;
+        this.refreshTextures();
+      }
     }
     if (now - this.fpsSince >= 500) {
       this.onFps?.(this.fpsFrames ? Math.round((1000 * this.fpsFrames) / (now - this.fpsSince)) : null);
