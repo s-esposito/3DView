@@ -94,6 +94,22 @@ export class CameraInteraction {
     this.deselect();
   }
 
+  /** Run `read` with the lens and the up the view has outside a POV. */
+  withOwnLens<T>(read: () => T): T {
+    const { perspCamera: camera } = this.deps, { fov } = camera, up = camera.up.clone();
+    if (!this.povActive) return read();
+    camera.fov = this.freeFov;
+    camera.up.set(0, 1, 0);
+    camera.updateProjectionMatrix();
+    try {
+      return read();
+    } finally {
+      camera.fov = fov;
+      camera.up.copy(up);
+      camera.updateProjectionMatrix();
+    }
+  }
+
   /** Clear the selection highlight (frustum back to its normal color) but keep
    * the current view — used when the info popup is closed. */
   clearSelection(): void {
@@ -208,6 +224,7 @@ export class CameraInteraction {
     if (this.povActive) {
       this.deps.perspCamera.fov = this.freeFov;
       this.deps.perspCamera.up.set(0, 1, 0);
+      this.deps.getCamera().up.set(0, 1, 0); // orthographic since
       this.deps.perspCamera.updateProjectionMatrix();
       this.povActive = false;
     }
@@ -219,8 +236,10 @@ export class CameraInteraction {
   private flyTo(cam: CameraView, layerObject: THREE.Object3D): void {
     this.deps.onEnterPov?.();
     const { perspCamera: camera, controls, root } = this.deps;
-    root.updateMatrixWorld(true); // also refreshes layerObject.matrixWorld
-    const toWorld = layerObject.matrixWorld;
+    const toWorld = this.deps.asDrawn(() => {
+      root.updateMatrixWorld(true); // also refreshes layerObject.matrixWorld
+      return layerObject.matrixWorld.clone();
+    });
     const m = cam.worldFromCamera; // row-major, maps camera dir -> world (local)
     const center = new THREE.Vector3(cam.center[0], cam.center[1], cam.center[2]).applyMatrix4(
       toWorld

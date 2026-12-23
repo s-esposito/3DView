@@ -829,8 +829,7 @@ async function loadObj(uri: string, onProgress?: Progress, signal?: AbortSignal)
   let textures = Promise.resolve();
   const lib = /^\s*mtllib\s+(.+?)\s*$/m.exec(obj)?.[1];
   if (lib) {
-    const manager = abortable(signal);
-    manager.setURLModifier((url) => sideFileUrl(uri, url));
+    const manager = abortable(signal, (url) => sideFileUrl(uri, url));
     let url = lib;
     try {
       url = new URL(lib, new URL(uri, location.href)).href;
@@ -851,9 +850,12 @@ async function loadObj(uri: string, onProgress?: Progress, signal?: AbortSignal)
   return group;
 }
 
-/** A loading manager whose downloads (all but a texture's) `signal` stops. */
-function abortable(signal?: AbortSignal): THREE.LoadingManager {
-  const manager = new THREE.LoadingManager();
+let loads = 0;
+/** A loading manager whose downloads (all but an .obj's textures) `signal` stops. three has the loads of one URL share
+ *  a download, so each asset asks for its own (the fragment is not sent): stopped for one, it goes on for another. */
+function abortable(signal?: AbortSignal, find = (url: string) => url): THREE.LoadingManager {
+  const manager = new THREE.LoadingManager(), own = `#${++loads}`;
+  manager.setURLModifier((url) => (/^(data|blob):/i.test(find(url)) ? find(url) : find(url) + own));
   signal?.addEventListener("abort", () => manager.abort());
   return manager;
 }

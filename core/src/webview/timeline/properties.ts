@@ -36,6 +36,8 @@ interface Entry<T extends ValueType, On> {
   /** Whether it is a property of this item. */
   has?(item: SceneLayer, stage: Stage): boolean;
   read(on: On, stage: Stage): ValueTypes[T];
+  /** What a pattern without keys scales, where `apply` changes what `read` gives for good. */
+  full?: ValueTypes[T];
   /** Note what `apply` changes; what it returns puts that back. Properties that share one are kept once. */
   keep?(on: On): () => void;
   /** Show `value`. */
@@ -156,7 +158,7 @@ export const PROPERTIES = {
   // Not taken back after the draw: where an item is in its animation is playback, not how it was set.
   progress: item<"number">({
     type: "number", has: (l, stage) => (stage.frames(l)?.count ?? 0) > 1,
-    read: (l, stage) => stage.frames(l)!.at / (stage.frames(l)!.count - 1),
+    read: (l, stage) => stage.frames(l)!.at / (stage.frames(l)!.count - 1), full: 1,
     apply: (l, v, stage) => stage.goTo(l, THREE.MathUtils.clamp(v, 0, 1) * (stage.frames(l)!.count - 1)),
   }),
   visible: item<"switch">({

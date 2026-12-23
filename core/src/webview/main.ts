@@ -102,8 +102,8 @@ viewer.onError = (message) => showError(message);
 viewer.onProgress = (id, label, update) => {
   if (update) {
     loading.update(id, update, label);
-  } else {
-    loading.done(id);
+  } else if (!loading.done(id)) {
+    return; // nothing to take away, and an error may be up
   }
   updateStatus();
 };
@@ -815,21 +815,21 @@ async function addItems(
     return;
   }
   const signal = viewer.expectItem(groupId); // removable while its members are fetched
-  const frames: TemporalFrame[] = [];
+  const frames: TemporalFrame[] = [], problems: string[] = [];
   for (const m of ordered) {
-    const frame = await toFrame(m, signal);
-    if (signal.aborted) return;
+    const frame = await toFrame(m, signal, problems);
+    if (signal.aborted) return ordered.forEach(release);
     if (frame) {
       frames.push(frame);
     }
   }
-  await viewer.addTemporal(groupId, label, frames, signal);
+  await viewer.addTemporal(groupId, label, frames, signal, problems);
 }
 
 /** One group member as a frame the Viewer can build, fetching the model first for
  *  the URL-served kind. Undefined when that fetch failed — the sequence goes on
  *  without it, as it does for a frame the Viewer itself can't build. */
-async function toFrame(m: AddItem, signal: AbortSignal): Promise<TemporalFrame | undefined> {
+async function toFrame(m: AddItem, signal: AbortSignal, problems: string[]): Promise<TemporalFrame | undefined> {
   const { id, label } = m;
   if (m.type === "addAsset") {
     return { kind: "asset", id, label, uri: m.asset.uri, name: m.asset.name };
@@ -851,7 +851,7 @@ async function toFrame(m: AddItem, signal: AbortSignal): Promise<TemporalFrame |
       source: m.source,
     };
   } catch (err) {
-    if (!signal.aborted) showError(err instanceof Error ? err.message : String(err));
+    problems.push(`${label}: ${err instanceof Error ? err.message : String(err)}`);
     return undefined;
   } finally {
     loading.done(id);
@@ -892,9 +892,9 @@ function loadColmapData(m: ColmapModelRef, onProgress: ProgressCallback, signal:
 
 /** Fetch + parse a URL-served COLMAP model and add it to the scene. */
 function loadColmapModel(m: ColmapModelRef) {
+  const signal = viewer.expectItem(m.id); // removable while it is fetched
   loading.start(m.id, m.label, "Loading", null);
   updateStatus();
-  const signal = viewer.expectItem(m.id); // removable while it is fetched
   loadColmapData(m, (u) => {
     loading.update(m.id, u, m.label);
     updateStatus();
@@ -905,8 +905,7 @@ function loadColmapModel(m: ColmapModelRef) {
     )
     .finally(() => {
       if (signal.aborted) return; // removed: one of the same name may be loading by now
-      loading.done(m.id);
-      updateStatus();
+      if (loading.done(m.id)) updateStatus(); // else it failed, and says why
     });
 }
 

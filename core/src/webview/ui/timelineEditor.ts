@@ -1,7 +1,7 @@
 // The timeline's bar unfolded: a row per track, grouped by the items they animate, with keys to drag, and at the
 // side what is selected: a key, a track, or the timeline itself. A thin view over timeline/edit.ts (each edit
 // gives another timeline) and the Viewer, which shows it and can undo it.
-import { TIMELINE_EASES, TIMELINE_PATTERNS, type SceneTimeline, type TimelineEase, type TimelinePattern, type TimelineProperty, type TimelineTrack } from "../../shared/messages";
+import { TIMELINE_EASES, TIMELINE_PATTERNS, type SceneTimeline, type TimelineEase, type TimelineKey, type TimelinePattern, type TimelineProperty, type TimelineTrack } from "../../shared/messages";
 import { hexColor } from "../config";
 import {
   addKey, animate, blockKeys, blockOf, changeKey, changeTrack, copyKeys, deleteKeys, keyAt, keyValue, moveKey, moveKeys, pasteKeys, removeTrack, retime,
@@ -219,7 +219,7 @@ export class TimelineEditor {
 
   build(s: ViewerState): HTMLElement {
     const { spec, time, playing } = s.timeline!;
-    this.take(this.dropped(spec) ?? spec);
+    this.take(spec);
     this.time = time;
     const picked = s.selected !== null && s.selected !== this.item; // in the view or the list: its tracks come into sight
     this.item = s.selected;
@@ -324,12 +324,10 @@ export class TimelineEditor {
   }
 
   /** The panel is built anew while a key is dragged: the key goes back, unless the timeline is another by now. */
-  private dropped(spec: SceneTimeline): SceneTimeline | undefined {
+  dropDrag(): void {
     const before = this.dragged;
     this.dragged = null;
-    if (!before || spec !== this.timeline) return undefined;
-    this.viewer.previewTimeline(before);
-    return before;
+    if (before && this.viewer.sceneTimeline === this.timeline) this.viewer.previewTimeline(before);
   }
 
   // --- Edits ---------------------------------------------------------------------------------
@@ -480,10 +478,14 @@ export class TimelineEditor {
     return true;
   }
 
-  /** The keys there are to see: no block's, none after the end. */
+  private isShown({ t }: TimelineKey): boolean {
+    return t >= 0 && t <= this.timeline.duration;
+  }
+
+  /** The keys there are to see: no block's, none before the start or after the end. */
   private shownKeys(): KeyRef[] {
     return this.timeline.tracks.flatMap((t, track) =>
-      blockOf(t) ? [] : (t.keys ?? []).flatMap((k, key) => (k.t <= this.timeline.duration ? [{ track, key }] : [])));
+      blockOf(t) ? [] : (t.keys ?? []).flatMap((k, key) => (this.isShown(k) ? [{ track, key }] : [])));
   }
 
   // --- The rows --------------------------------------------------------------------------------
@@ -612,7 +614,7 @@ export class TimelineEditor {
     else {
       lane.append(this.drawValue(track, this.timeline));
       keys.forEach((key, i) => {
-        if (key.t <= this.timeline.duration) lane.append(this.buildKey({ track, key: i }, lane));
+        if (this.isShown(key)) lane.append(this.buildKey({ track, key: i }, lane));
       });
     }
     const outer = div("viewer-tl-lane", lane);

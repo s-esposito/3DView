@@ -103,7 +103,7 @@ export const timeOf = (timeline: SceneTimeline, { track, key }: KeyRef): number 
 /** Keys `by` seconds later, all alike: the first or last of them stops at the timeline's end. */
 export function moveKeys(timeline: SceneTimeline, refs: readonly KeyRef[], by: number): ReturnType<typeof retime> {
   const times = refs.map((r) => timeOf(timeline, r));
-  const held = Math.max(-Math.min(...times), Math.min(timeline.duration - Math.max(...times), by));
+  const held = Math.max(Math.min(0, -Math.min(...times)), Math.min(Math.max(0, timeline.duration - Math.max(...times)), by));
   return retime(timeline, refs, (t) => t + held);
 }
 
@@ -213,7 +213,7 @@ export function blockOf({ property, keys = [], pattern }: TimelineTrack): Block 
     const pass = i >> 1, end = i % 2;
     return near(t, start + (pass + end) * length) && value === (end ? to : from) && (end === 1 || ease === "linear");
   });
-  return even && length >= TICK && from !== to ? { start, length, times, from, to } : null;
+  return even && length > TICK / 2 && from !== to ? { start, length, times, from, to } : null;
 }
 
 /** What a block is as a track's keys. */

@@ -70,7 +70,7 @@ export function compileTrack(track: TimelineTrack, { duration, loop }: SceneTime
   parsed.sort((a, b) => a.t - b.t); // stable: of two at one time, the later one is where it jumps to
   const first = parsed[0], last = parsed[parsed.length - 1];
   return {
-    property, items, keys: parsed,
+    property, items: [...new Set(items)], keys: parsed,
     closed: loop !== false && first !== undefined && first.t <= 0 && last.t >= duration && same(first.value, last.value),
     ...(pattern && { pattern: parsePattern(pattern) }),
     ...(center && { center: parseValue("vector", center) as THREE.Vector3 }),
@@ -167,6 +167,13 @@ export class TimelinePlayer {
     return this.tracks.some((t) => entryOf(t.property).camera);
   }
 
+  /** How far the camera's orbit has it turned now, in degrees. */
+  get cameraTurn(): number {
+    const duration = this.loops ? this.spec?.duration : undefined;
+    return this.tracks.filter((t) => t.property === "cameraOrbit" && t.keys.length > 0).reduce((sum, { keys, closed, pattern }) =>
+      sum + (valueOfKeys(keys, this.time, closed) as number) * (pattern ? patterned(pattern, this.time, 0, 1, duration) : 1), 0);
+  }
+
   /** Lay the tracks' values over the scene; call what it returns once it is drawn. `camera`: whether those of
    *  the camera count too. Within another `show`, nothing. */
   show(find: Find, stage: Stage, camera: boolean): () => void {
@@ -203,7 +210,7 @@ export class TimelinePlayer {
             kept.set(on, (kept.get(on) ?? new Set()).add(entry.keep));
             undo.push(entry.keep(on));
           }
-          let value = keys.length > 0 ? valueOfKeys(keys, time, closed) : entry.read(on, stage);
+          let value = keys.length > 0 ? valueOfKeys(keys, time, closed) : entry.full ?? entry.read(on, stage);
           const parts = pattern ? (entry.parts?.(on) ?? 0) : 0;
           if (parts > 0) {
             entry.applyToParts!(on, Float32Array.from({ length: parts }, (_, i) =>

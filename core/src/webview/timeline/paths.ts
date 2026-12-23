@@ -30,35 +30,45 @@ function eye(camera: THREE.PerspectiveCamera | THREE.OrthographicCamera, depth: 
 
 export class TimelinePaths {
   readonly group = new THREE.Group();
+  /** Of `group`, the item's way: drawn only in the panes of a split that have the item. */
+  readonly item = new THREE.Group();
   /** Kept from one drawing to the next, or their shaders would be built again at every step of a drag. */
   private readonly line = new Line2NodeMaterial({ linewidth: 2, worldUnits: false, alphaToCoverage: true });
   private readonly dot = new Line2NodeMaterial({ linewidth: 9, worldUnits: false, alphaToCoverage: true });
 
-  /** Draw these ways, and `camera` if it is to be seen, `size` big; both in the world. */
-  show(ways: readonly Way[], camera: THREE.PerspectiveCamera | THREE.OrthographicCamera | null, size: number, color: THREE.Color): void {
+  constructor() {
+    this.group.add(this.item);
+  }
+
+  /** Draw the camera's way and the item's, and `camera` if it is to be seen, `size` big; all in the world. */
+  show(way: Way | null, item: Way | null, camera: THREE.PerspectiveCamera | THREE.OrthographicCamera | null, size: number, color: THREE.Color): void {
     this.clear();
     this.line.color.copy(color);
     this.dot.color.copy(color);
-    const segments = ways.flatMap(({ points }) => points.slice(1).flatMap((p, i) => [points[i], p]));
-    this.add([...segments, ...(camera ? eye(camera, size) : [])], this.line);
+    const line = (w: Way | null) => w?.points.slice(1).flatMap((p, i) => [w.points[i], p]) ?? [];
     // A line of next to no length is its round ends: a dot.
     const next = new THREE.Vector3(1e-3 * size, 0, 0);
-    this.add(ways.flatMap(({ keys }) => keys.flatMap((k) => [k, k.clone().add(next)])), this.dot);
+    const dots = (w: Way | null) => w?.keys.flatMap((k) => [k, k.clone().add(next)]) ?? [];
+    this.add(this.group, [...line(way), ...(camera ? eye(camera, size) : [])], this.line);
+    this.add(this.group, dots(way), this.dot);
+    this.add(this.item, line(item), this.line);
+    this.add(this.item, dots(item), this.dot);
   }
 
   clear(): void {
-    for (const o of [...this.group.children] as LineSegments2[]) {
+    for (const o of [...this.group.children, ...this.item.children]) {
+      if (!(o instanceof LineSegments2)) continue;
       o.removeFromParent();
       o.geometry.dispose();
     }
   }
 
-  private add(segments: readonly THREE.Vector3[], material: Line2NodeMaterial): void {
+  private add(to: THREE.Group, segments: readonly THREE.Vector3[], material: Line2NodeMaterial): void {
     if (segments.length === 0) return;
     const geometry = new LineSegmentsGeometry();
     geometry.setPositions(segments.flatMap((p) => p.toArray()));
     const lines = new LineSegments2(geometry, material);
     lines.frustumCulled = false;
-    this.group.add(lines);
+    to.add(lines);
   }
 }

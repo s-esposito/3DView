@@ -98,8 +98,9 @@ export class LoadingTracker {
     });
   }
 
-  done(id: string): void {
-    this.tasks.delete(id);
+  /** Whether it was loading. */
+  done(id: string): boolean {
+    return this.tasks.delete(id);
   }
 
   clear(): void {

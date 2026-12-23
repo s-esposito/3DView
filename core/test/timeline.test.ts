@@ -405,3 +405,13 @@ test("a key put past either end is the one there", () => {
   assert.deepEqual([addKey(timeline, 0, -0.1).ref.key, addKey(timeline, 0, 10.1).ref.key], [0, 1]);
   assert.equal(addKey(timeline, 0, -0.1, 5).timeline.tracks[0].keys!.length, 2);
 });
+
+test("keys before the start or after the end do not push the others; the shortest block is one still", () => {
+  const timeline: SceneTimeline = { duration: 10, tracks: [{ property: "ambient", keys: [{ t: -2, value: 0 }, { t: 3, value: 1 }] }] };
+  const refs = [{ track: 0, key: 0 }, { track: 0, key: 1 }];
+  assert.equal(moveKeys(timeline, refs, -0.1).timeline.tracks[0].keys![1].t, 3);
+  for (let i = 0; i < 100; i++) {
+    const keys = blockKeys({ start: i / 10, length: 0.01, times: 10, from: 0, to: 1 });
+    assert.ok(blockOf({ property: "progress", items: ["a"], keys }), `from ${i / 10}`);
+  }
+});

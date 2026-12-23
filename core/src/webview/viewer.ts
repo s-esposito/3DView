@@ -549,6 +549,8 @@ export class Viewer {
   private away: ViewPose | null = null;
   /** The pointer went down on the view, which is free from here once it turns: a click leaves it as it was. */
   private taking: ViewPose | null = null;
+  /** The pointer has the view: OrbitControls is between its start and its end. */
+  private turning = false;
   /** The timeline is being edited: its ways are drawn, by what they were last drawn for. */
   private paths: TimelinePaths | null = null;
   private pathsOf: unknown[] = [];
@@ -639,11 +641,11 @@ export class Viewer {
       if (e.button === 1) e.preventDefault();
     });
     this.controls.addEventListener("start", () => {
-      if (this.taking || this.timelineView !== "camera" || this.ui.timeline !== true) return; // of each finger
-      this.taking = this.drawnView();
-      this.leaveCamera(this.taking);
+      this.turning = true;
+      this.startTurn();
     });
     this.controls.addEventListener("end", () => {
+      this.turning = false;
       this.viewTurned();
       if (this.taking) this.returnToCamera();
       if (this.altSnappedDuringOrbit) {
@@ -931,9 +933,14 @@ export class Viewer {
 
   /** An item is on its way and not yet in the scene (main.ts: a COLMAP model being fetched, a
    *  group's members; addTemporal: its frames decoding). removeItem stops it meanwhile: the signal, which
-   *  goes to its downloads, and after which it must not enter the scene, nor anything be said about it. */
+   *  goes to its downloads, and after which it must not enter the scene, nor anything be said about it.
+   *  An item of that id makes way: silently if it was itself still loading (sent again: this one is meant). */
   expectItem(id: string): AbortSignal {
-    this.loading.get(id)?.abort();
+    if (this.loading.has(id) || this.byId.has(id)) {
+      const panes = this.panes.get(id);
+      this.removeItem(id, this.loading.has(id));
+      if (panes !== undefined) this.panes.set(id, panes);
+    }
     const load = new AbortController();
     this.loading.set(id, load);
     return load.signal;
@@ -975,6 +982,7 @@ export class Viewer {
   fail(id: string, message: string, signal?: AbortSignal): void {
     if (signal?.aborted) return;
     this.settleLoad(id, false);
+    this.onProgress?.(id, "", null); // before the message, which it would hide
     if (!this.byId.has(id)) this.panes.delete(id);
     this.onEvent?.({ type: "itemFailed", id, message });
     this.onError?.(message);
@@ -1009,7 +1017,6 @@ export class Viewer {
   }
 
   addAsset(id: string, label: string, uri: string, name: string): void {
-    if (this.loading.has(id)) this.removeItem(id); // sent again meanwhile: this one is meant
     const signal = this.expectItem(id);
     const layer = new AssetLayer(id, label, uri, cloudColor(this.colorTurn++));
     this.layers.push(layer);
@@ -1183,11 +1190,13 @@ export class Viewer {
    * frame rather than fifty concurrent Spark decodes, and a frame that fails is
    * skipped instead of taking the sequence down with it.
    */
-  async addTemporal(id: string, label: string, frames: TemporalFrame[], signal = this.expectItem(id)): Promise<void> {
-    if (frames.length === 0) {
-      this.fail(id, `${label}: no frame could be loaded.`, signal); // every member failed to fetch
-      return;
-    }
+  async addTemporal(
+    id: string, label: string, frames: TemporalFrame[], signal = this.expectItem(id),
+    /** What went wrong with the frames that could not be: told once the rest are in. */
+    problems: string[] = []
+  ): Promise<void> {
+    const none = () => this.fail(id, [`${label}: no frame could be loaded.`, ...problems.slice(0, 1)].join(" "), signal);
+    if (frames.length === 0) return none(); // every member failed to fetch
     const first = frames[0];
     const source = first.kind === "reconstruction" ? first.source : first.uri;
     // Attaching frame 1 fits the view if the scene was empty — on that one frame.
@@ -1224,7 +1233,7 @@ export class Viewer {
           built = await this.buildFrame(id, frame, progress, color, signal);
         } catch (err) {
           if (signal.aborted) break;
-          this.onError?.(`${frame.label}: ${err instanceof Error ? err.message : String(err)}`);
+          problems.push(`${frame.label}: ${err instanceof Error ? err.message : String(err)}`);
           continue;
         }
         if (signal.aborted) {
@@ -1239,16 +1248,18 @@ export class Viewer {
         }
       }
       if (signal.aborted) return; // what it had is disposed of (removeItem)
-      if (layer.frameCount === 0) {
-        this.fail(id, `${label}: no frame could be loaded.`);
-        return;
-      }
+      if (layer.frameCount === 0) return none();
       layer.frames.forEach((f) => this.syncLayerState(f, id));
       this.syncSplats(); // the sequence may hold the scene's first splat
       this.refreshScene(fitWhenLoaded);
       this.loaded(id);
     } finally {
-      if (!signal.aborted) this.onProgress?.(id, label, null);
+      for (const f of frames) if (f.kind === "asset") URL.revokeObjectURL(f.uri); // read, or not wanted any more
+      if (!signal.aborted) {
+        this.onProgress?.(id, label, null);
+        const more = problems.length > 1 ? ` (and ${problems.length - 1} more of its frames)` : "";
+        if (this.byId.has(id) && problems.length > 0) this.onError?.(problems[0] + more);
+      }
     }
   }
 
@@ -1287,9 +1298,6 @@ export class Viewer {
         return undefined; // stopped, not 3DGS after all, or unreadable — fall back
       }
     }
-    // The bytes are ours now: free a dropped / demo blob so it isn't pinned for the
-    // session, as every other loading path does once it has fetched.
-    assets.forEach((asset) => URL.revokeObjectURL(asset.uri));
     return clouds;
   }
 
@@ -1406,6 +1414,7 @@ export class Viewer {
     else this.timeline.set(timeline);
     for (const l of driven) timelineOf(l)?.setFrame(timelineOf(l)!.frame); // back on a frame
     if (!edit || !this.timeline.camera) this.away = this.taking = null; // the view stays where it is
+    if (this.turning) this.startTurn();
     this.requestRender();
     this.tellTimeline();
   }
@@ -1510,6 +1519,13 @@ export class Viewer {
     this.onChange?.();
   }
 
+  /** The pointer has the view, which the timeline's camera had. */
+  private startTurn(): void {
+    if (this.taking || this.timelineView !== "camera" || this.ui.timeline !== true) return; // of each finger
+    this.taking = this.drawnView();
+    this.leaveCamera(this.taking);
+  }
+
   private leaveCamera(to: ViewPose): void {
     this.away = this.pose();
     this.putView(to);
@@ -1525,9 +1541,11 @@ export class Viewer {
 
   /** See with the timeline's camera again. */
   backToCamera(): void {
+    this.walk.cancel(); // a page may ask
     if (!this.away) return;
     this.interaction.exitPov(); // its up and lens were that camera's
     this.returnToCamera();
+    if (this.turning) this.startTurn(); // still held: it is free again once it turns
     this.refreshTextures();
     this.onChange?.();
   }
@@ -1575,13 +1593,17 @@ export class Viewer {
     const t = this.pauseForKey();
     const { position, target } = this.drawnView();
     // An orbit of the camera goes over its keys: they are what it turns.
-    const turned = this.animated(null, "cameraOrbit")?.value as number | undefined;
+    const turned = this.timeline.cameraTurn;
     const camera = this.activeCamera.clone();
     camera.position.copy(position);
     if (turned) entryOf("cameraOrbit").apply({ ...this.stage(camera), camera, target }, -turned, this.stage(camera));
     const inScene = (v: THREE.Vector3) => keyValue(this.root.worldToLocal(v.clone()));
     const timeline = setKey(sorted(this.timeline.timeline), "cameraPosition", null, t, inScene(camera.position)).timeline;
     this.editTimeline(setKey(timeline, "cameraTarget", null, t, inScene(target)).timeline, "Key the view");
+    if (this.away) { // what no key says stays as the view has it
+      const { zoom, top } = this.pose();
+      Object.assign(this.away, { zoom, top });
+    }
     this.backToCamera();
   }
 
@@ -1613,35 +1635,35 @@ export class Viewer {
     this.pathsOf = now;
     if (!spec) return paths.clear();
     this.root.updateMatrixWorld(true);
-    const find = (id: string) => this.byId.get(id), ways: Way[] = [];
+    const find = (id: string) => this.byId.get(id);
     const even = Array.from({ length: STEPS + 1 }, (_, i) => (spec.duration * i) / STEPS);
-    const way = (id: string | null, stage: Stage, properties: TimelineProperty[], place: () => THREE.Vector3) => {
+    const way = (id: string | null, stage: Stage, properties: TimelineProperty[], place: () => THREE.Vector3): Way | null => {
       const keys = properties.flatMap((p) => spec.tracks[trackOf(spec, p, id)]?.keys ?? []).map((k) => k.t).filter((t) => t <= spec.duration);
       const points = this.timeline.trace(id, even, find, stage, place);
-      if (points.some((p) => p.distanceTo(points[0]) > 1e-6)) ways.push({ points, keys: this.timeline.trace(id, keys, find, stage, place) });
+      return points.some((p) => p.distanceTo(points[0]) > 1e-6) ? { points, keys: this.timeline.trace(id, keys, find, stage, place) } : null;
     };
-    let seen: THREE.PerspectiveCamera | THREE.OrthographicCamera | null = null;
+    let seen: THREE.PerspectiveCamera | THREE.OrthographicCamera | null = null, own: Way | null = null, moves: Way | null = null;
     if (away) {
       seen = this.timelineCamera();
       const camera = seen, stage = this.stage(camera);
-      way(null, stage, ["cameraPosition"], () => camera.position.clone());
+      own = way(null, stage, ["cameraPosition"], () => camera.position.clone());
       const pose = this.timeline.trace(null, [time], find, stage, () => [camera.position.clone(), camera.quaternion.clone()] as const)[0];
       seen.position.copy(pose[0]);
       seen.quaternion.copy(pose[1]);
     }
     if (its) {
-      way(its.id, this.stage(this.activeCamera), ["position"], () => {
+      moves = way(its.id, this.stage(this.activeCamera), ["position"], () => {
         its.object.updateWorldMatrix(false, false);
         return its.object.getWorldPosition(new THREE.Vector3());
       });
       its.object.updateMatrixWorld(true);
     }
-    paths.show(ways, seen, size, color);
+    paths.show(own, moves, seen, size, color);
   }
 
   /** The camera the timeline moves, where it is without it; of the whole view. */
   private timelineCamera(): THREE.PerspectiveCamera | THREE.OrthographicCamera {
-    const camera = this.activeCamera.clone();
+    const camera = this.interaction.withOwnLens(() => this.activeCamera.clone());
     if (this.away) {
       const { position, target, zoom, top } = this.away;
       camera.position.copy(position);
@@ -2503,7 +2525,7 @@ export class Viewer {
 
   /** The panes an item about to be added starts in. */
   startInPanes(id: string, numbers: readonly number[]): void {
-    if (!this.byId.has(id)) this.panes.set(id, paneSet(numbers));
+    if (!this.byId.has(id) || this.loading.has(id)) this.panes.set(id, paneSet(numbers));
   }
 
   private panesOf(id: string): PaneSet {
@@ -2709,7 +2731,8 @@ export class Viewer {
     return true;
   }
 
-  removeItem(id: string): void {
+  /** `silent`: the host does not hear of it. */
+  removeItem(id: string, silent = false): void {
     this.onProgress?.(id, "", null);
     const layer = this.byId.get(id), load = this.loading.get(id);
     load?.abort();
@@ -2717,7 +2740,7 @@ export class Viewer {
     this.models.delete(id);
     if (!layer) {
       this.panes.delete(id);
-      if (load) this.onEvent?.({ type: "removed", id }); // still on its way
+      if (load && !silent) this.onEvent?.({ type: "removed", id }); // still on its way
       return;
     }
     this.interaction.handleRemoved(id);
@@ -2756,7 +2779,7 @@ export class Viewer {
     this.recomputeBounds();
     this.rebuildHelpers();
     this.onChange?.();
-    if (!isQuiet(layer)) this.onEvent?.({ type: "removed", id });
+    if (!isQuiet(layer) && !silent) this.onEvent?.({ type: "removed", id });
   }
 
   setGlobal(toggle: GlobalToggle, on: boolean): void {
@@ -3175,6 +3198,7 @@ export class Viewer {
       take(bakeEnvironment(this.renderer!, { bytes, name: settings.name ?? settings.source }));
     } catch (err) {
       if (!current()) return;
+      this.onProgress?.(id, "", null); // before the message, which it would hide
       const message = `Environment "${environmentName(settings)}": ${err instanceof Error ? err.message : String(err)}`;
       if (layer.loaded) {
         layer.set({ ...layer.loaded, rotation: layer.settings.rotation });
@@ -3530,10 +3554,9 @@ export class Viewer {
       if (record) this.recordFigure(id, what, before);
       this.recomputeBounds(); // an animation's first frame; not again as it plays
       this.rebuildHelpers(); // requests a render
-    } else {
-      this.onError?.(`${what}: ${error instanceof Error ? error.message : String(error)}`);
     }
     this.onChange?.();
+    if (!apply) this.onError?.(`${what}: ${error instanceof Error ? error.message : String(error)}`); // last: a change hides it
     return true;
   }
 
@@ -3784,8 +3807,7 @@ export class Viewer {
   /** Switch between Perspective and Orthographic projection without jumping the framing (Numpad 5). */
   setProjection(mode: ProjectionMode): void {
     if (mode === this.projection) return;
-    const to = this.away ? [this.away, this.pose()] : [this.pose()]; // the view's own pose too, while it is free
-    const swapped = to.map((pose) => {
+    const swap = (pose: ViewPose) => {
       this.projection = mode === "orthographic" ? "perspective" : "orthographic";
       this.takePose(pose);
       if (mode === "orthographic") {
@@ -3795,8 +3817,11 @@ export class Viewer {
       }
       this.projection = mode;
       return this.pose();
-    });
-    if (this.away) this.away = swapped[0]; // the last is what the view shows
+    };
+    // The view's own pose too, while it is free; what the view shows last, as that stays.
+    const seen = this.pose(), { away } = this;
+    if (away) this.away = this.interaction.withOwnLens(() => swap(away));
+    swap(seen);
     this.controls.object = this.activeCamera;
     this.gizmo.camera = this.activeCamera;
     this.controls.update();
@@ -3904,7 +3929,7 @@ export class Viewer {
   frameItem(id: string | null, person = true): void {
     if (person) this.takeView();
     const layer = id ? this.byId.get(id) : undefined;
-    const local = layer ? itemBounds(layer) : undefined;
+    const local = layer ? this.asDrawn(() => itemBounds(layer)) : undefined;
     if (!local) {
       this.fitCamera();
       return;
@@ -3958,7 +3983,27 @@ export class Viewer {
   /** Make `position` looking at `target` (scene frame) the home view, and go there. */
   setHomeView(position: Vec3, target: Vec3, once = false): void {
     this.homeView = { position, target, once };
-    this.fitCamera();
+    this.goHome();
+  }
+
+  /** The view as the scene opens. One that was saved leaves a freed view where it is (a file read again). */
+  private goHome(): void {
+    if (this.homeView?.once && this.away) this.ownView(() => this.placeHome());
+    else this.fitCamera(true);
+  }
+
+  /** Run `act` on the view's own pose and lens, which are not what a freed view shows. */
+  private ownView<T>(act: () => T): T {
+    if (!this.away) return act();
+    const seen = this.pose();
+    this.takePose(this.away);
+    try {
+      const result = this.interaction.withOwnLens(act);
+      this.away = this.pose();
+      return result;
+    } finally {
+      this.takePose(seen);
+    }
   }
 
   exitPov(): void {
@@ -4012,7 +4057,7 @@ export class Viewer {
     this.recomputeBounds();
     this.rebuildHelpers(); // requests a render
     if (fit) {
-      this.fitCamera();
+      this.goHome();
     }
     this.refreshTextures();
     this.onChange?.();
@@ -4089,11 +4134,17 @@ export class Viewer {
   private applyOrientation(): void {
     // COLMAP is +y down / +z forward; "upright" flips 180° about x to read y-up.
     this.root.rotation.set(this.orientation === "upright" ? Math.PI : 0, 0, 0);
-    this.fitCamera();
+    this.fitCamera(true);
   }
 
-  private fitCamera(): void {
+  /** `own`: the view's own pose too, while a person has the view elsewhere. */
+  private fitCamera(own = false): void {
     this.interaction.exitPov(); // its up and lens were that camera's
+    this.placeHome();
+    if (own && this.away) this.away = this.pose();
+  }
+
+  private placeHome(): void {
     this.root.updateMatrixWorld(true);
     const world = transformBounds(this.bounds, this.root.matrixWorld);
     const wMin = new THREE.Vector3().fromArray(world.min);
@@ -4147,13 +4198,7 @@ export class Viewer {
       }
     }
     // Saved, it opens with the timeline's camera, going from where it did.
-    const seen = this.pose();
-    if (this.away) this.takePose(this.away);
-    try {
-      return buildSceneManifest(this.snapshot(), meta);
-    } finally {
-      this.takePose(seen);
-    }
+    return this.ownView(() => buildSceneManifest(this.snapshot(), meta));
   }
 
   /**
@@ -4513,6 +4558,7 @@ export class Viewer {
       }
       // Never in a capture.
       this.gizmo.getHelper().visible = live && this.gizmo.object !== undefined && !!selected && this.inPane(selected, pane);
+      if (this.paths) this.paths.item.visible = !!selected && this.inPane(selected, pane);
       const here = lights.filter((l) => this.inPane(l, pane));
       this.bullets.show(live ? this.physics.shots.filter((shot) => shot.pane === pane) : []);
       this.lighting.update(lights, center, live && this.lightMarkers, (l) => here.includes(l));

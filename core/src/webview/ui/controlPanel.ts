@@ -210,6 +210,7 @@ export class ControlPanel {
   /** Render (or re-render) the UI from current Viewer state. */
   render(): void {
     hideTooltip();
+    this.editor.dropDrag();
     // This rebuilds the UI wholesale — on every rename, remove and load — so a scrolled
     // body would jump back to the top. Carry its offset across.
     const shown = document.querySelector<HTMLElement>("#viewer-ui .viewer-panel");
