@@ -1056,7 +1056,7 @@ const api3 = async (base, gpu, at) => {
   };
   const lookOf = (state) => Object.fromEntries(Object.keys(want).map((k) => [k, state.config[k]]));
   const viewer = await ThreeDView.mount(box, { src, config: look });
-  expect("apiVersion", viewer.apiVersion, 12);
+  expect("apiVersion", viewer.apiVersion, 13);
   expect("config at startup", lookOf(await viewer.getState()), want);
 
   at("load");
@@ -1306,6 +1306,89 @@ const api3 = async (base, gpu, at) => {
   expect("which shows it", [(await press("Timeline")).timeline, scrubber()?.value], [true, "2"]);
   expect("and hides it", [(await press("Timeline")).timeline, scrubber()], ["hidden", null]);
   film.configure({ ui: { timeline: true } });
+  // Unfolded, it edits: what a person changes is what the page gets, and undo takes it back.
+  const doc = film.iframe.contentDocument;
+  const unfold = () => doc.querySelector('[aria-label^="Edit the timeline"]');
+  await film.getState();
+  const folded = await film.capture();
+  unfold().click();
+  expect("a capture is of the whole view, not of what the editor leaves of it", await film.capture() === folded, true);
+  const places = async () => (await film.getState()).timeline.tracks.find((t) => t.property === "position").keys;
+  doc.querySelector('.viewer-tl-here[data-of="0"]').click();
+  expect("a key at the playhead", (await places())[1], { t: 2, value: [0.5, 0, 0] });
+  expect("selected", doc.querySelector(".viewer-tl-title").textContent.endsWith("Position"), true);
+  doc.querySelector('.viewer-tl-eases [title^="Hold"]').click();
+  expect("held", (await places())[1].ease, "hold");
+  film.iframe.contentWindow.dispatchEvent(new KeyboardEvent("keydown", { key: "z", code: "KeyZ", ctrlKey: true }));
+  film.iframe.contentWindow.dispatchEvent(new KeyboardEvent("keydown", { key: "z", code: "KeyZ", ctrlKey: true }));
+  expect("undone", [(await places()), (await film.getState()).timeline.time], [tale.tracks[0].keys, 2]);
+  // The Inspector shows what the timeline has it at; a change writes a key, and the item keeps its own place.
+  const { matrix } = item(await film.getState(), "cube");
+  film.selectItem("cube");
+  await film.getState();
+  const x = () => doc.querySelector('.viewer-dock .viewer-xform-num[aria-label="Position X"]');
+  expect("the animated value", x().value, "0.5");
+  x().value = "3";
+  x().dispatchEvent(new Event("input", { bubbles: true }));
+  expect("a key of the field's", [(await places())[1], item(await film.getState(), "cube").matrix], [{ t: 2, value: [3, 0, 0] }, matrix]);
+  const diamond = () => doc.querySelector('.viewer-dock .viewer-key[aria-label$=": position"]');
+  expect("said so", diamond().classList.contains("on"), true);
+  diamond().click();
+  expect("deleted at its diamond", [(await places()), x().value], [tale.tracks[0].keys, "0.5"]);
+  film.selectItem(null);
+  // The view goes its own way from the timeline's camera, and back; what it sees becomes the camera's keys.
+  {
+    const view = async () => (await film.getState()).timeline.view;
+    const back = () => doc.querySelector(".viewer-tl-back");
+    expect("the camera has the view", [await view(), back()], ["camera", null]);
+    film.resetView();
+    expect("a page's own view leaves it so", [await view(), back()], ["camera", null]);
+    film.timeline(undefined, undefined, "free");
+    expect("free", [await view(), !!back()], ["free", true]);
+    back().click();
+    expect("back to it", [await view(), back()], ["camera", null]);
+    film.timeline(undefined, undefined, "free");
+    await film.getState();
+    [...doc.querySelectorAll(".viewer-editor button")].find((b) => b.textContent === "Key this view").click();
+    const seen = (await film.getState()).timeline;
+    expect("keyed", [seen.view, ...seen.tracks.slice(4).map((t) => [t.property, t.keys.map((k) => k.t)])],
+      ["camera", ["cameraPosition", [2]], ["cameraTarget", [2]]]);
+    film.iframe.contentWindow.dispatchEvent(new KeyboardEvent("keydown", { key: "z", code: "KeyZ", ctrlKey: true }));
+    expect("in one step", (await film.getState()).timeline.tracks.length, 4);
+  }
+  // Several keys at once, by the keyboard, wherever in the viewer it is.
+  {
+    const press = async (key, more = {}) => {
+      film.iframe.contentWindow.dispatchEvent(new KeyboardEvent("keydown", { key, ...more }));
+      return (await film.getState()).timeline;
+    };
+    const times = (t) => t.tracks.map((x) => x.keys.map((k) => k.t));
+    const were = tale.tracks.map((x) => x.keys.map((k) => k.t));
+    await press("a", { ctrlKey: true });
+    const count = were.flat().length;
+    expect("all keys", doc.querySelector(".viewer-tl-title").textContent, count + " keys");
+    expect("those at the ends hold the rest", times(await press("ArrowRight")), were);
+    await press("Escape");
+    expect("to the next key", (await press("ArrowUp")).time, 4);
+    expect("a key for the camera", times(await press("k"))[3], [0, 4, 8]);
+    await press("c", { ctrlKey: true });
+    film.timeline(undefined, 6);
+    await film.getState();
+    expect("pasted at the playhead", times(await press("v", { ctrlKey: true }))[3], [0, 4, 6, 8]);
+    expect("moved", times(await press("ArrowLeft", { shiftKey: true }))[3], [0, 4, 5.99, 8]);
+    expect("deleted", times(await press("Delete"))[3], [0, 4, 8]);
+    expect("played by the space bar", [(await press(" ")).playing, (await press(" ")).playing], [true, false]);
+    for (let i = 0; i < 4; i++) await press("z", { ctrlKey: true });
+    expect("undone", times((await film.getState()).timeline), were);
+    film.timeline(undefined, 2);
+    await film.getState();
+  }
+  film.configure({ interaction: { edit: false } });
+  await film.getState();
+  expect("a page that lets nobody edit has the bar alone", [scrubber()?.value, unfold(), doc.querySelector(".viewer-editor")], ["2", null, null]);
+  film.configure({ interaction: { edit: true } });
+  await film.getState();
+  doc.querySelector('[aria-label^="Fold the timeline"]').click();
   const simulation = () => film.iframe.contentDocument.querySelector('#viewer-bars [aria-label="Simulation"]');
   film.setPhysicsMode("cube", "static");
   film.physics(undefined, { clickMode: "shoot" });

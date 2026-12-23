@@ -98,8 +98,9 @@ export class LoadingTracker {
     });
   }
 
-  done(id: string): void {
-    this.tasks.delete(id);
+  /** Whether it was loading. */
+  done(id: string): boolean {
+    return this.tasks.delete(id);
   }
 
   clear(): void {
@@ -176,13 +177,14 @@ export async function readStreamBytes(
 /**
  * Fetch a URL's raw bytes, streaming download progress via `ReadableStream` whenever a body
  * is available — even when `Content-Length` is absent (reports running MB + indeterminate bar).
- * Throttles updates so fast local fetches don't flood the UI.
+ * Throttles updates so fast local fetches don't flood the UI. `signal` stops the download.
  */
 export async function fetchBytesWithProgress(
   uri: string,
-  onProgress?: ProgressCallback
+  onProgress?: ProgressCallback,
+  signal?: AbortSignal
 ): Promise<Uint8Array<ArrayBuffer>> {
-  const res = await fetch(uri);
+  const res = await fetch(uri, { signal });
   if (!res.ok) {
     throw new Error(`Failed to fetch ${uri}: ${res.status} ${res.statusText}`);
   }

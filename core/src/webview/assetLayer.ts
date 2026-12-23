@@ -48,7 +48,6 @@ import {
 } from "./tracks";
 import type { TrackSet } from "./tracks";
 import {
-  downloadProgress,
   fetchBytesWithProgress,
   yieldToPaint,
   type ProgressCallback,
@@ -125,7 +124,7 @@ export class AssetLayer implements FrameSource {
   constructor(
     readonly id: string,
     public label: string,
-    /** Asset file URI, surfaced as the Scene-list hover tooltip. */
+    /** Asset file URI (of a `blob:`, the file's name), surfaced as the Scene-list hover tooltip. */
     readonly source: string,
     /** Color for a point cloud that carries none of its own. One palette entry per
      *  scene item, so a sequence's frames all come up the same color. Required: a
@@ -394,6 +393,8 @@ export class AssetLayer implements FrameSource {
     if (!this.clips) return;
     this.clips.setClip(index, this.clipFrame / this.rate);
     this.setFrame(this.clipFrame);
+    this.currentBounds = boundsOf(this.clips.extent);
+    this.setBoxBounds(this.currentBounds);
   }
 
   /**
@@ -498,21 +499,23 @@ export class AssetLayer implements FrameSource {
     this.attachCurrent(object);
   }
 
-  /** Load the asset file and add it (plus a bounding box) under this layer's group.
+  /** Load the asset file (until `signal` stops it) and add it (plus a bounding box) under this layer's group.
    *  Content that has options (3DGS mode, track density) is built for `opts`;
    *  `onProgress` reports the current phase (download %, then "Decoding"). */
   async load(
     uri: string,
     name: string,
     opts: AssetOptions,
-    onProgress?: Progress
+    onProgress?: Progress,
+    signal?: AbortSignal
   ): Promise<void> {
     const { object, bounds, cloud, tracks, isCloud, physics, figure, clips } = await loadAsset(
       uri,
       name,
       opts,
       this.fallbackColor,
-      onProgress
+      onProgress,
+      signal
     );
     this.cloud = cloud;
     this.tracks = tracks;
@@ -756,7 +759,6 @@ function matte(group: THREE.Group): THREE.Group {
   return group;
 }
 
-const gltfLoader = new GLTFLoader();
 const plyLoader = new PLYLoader();
 
 function loadAsset(
@@ -764,27 +766,25 @@ function loadAsset(
   name: string,
   opts: AssetOptions,
   fallbackColor: number,
-  onProgress?: Progress
+  onProgress?: Progress,
+  signal?: AbortSignal
 ): Promise<LoadedAsset> {
   const ext = extOf(name);
   switch (ext) {
     case "glb":
     case "gltf":
-      return load(gltfLoader, uri, onProgress).then((gltf) => {
-        const clips = gltf.animations.length > 0 ? new GltfClips(gltf.scene, gltf.animations) : undefined;
-        return { ...finalize(gltf.scene), clips };
-      });
+      return loadGltf(uri, onProgress, signal);
     case "obj":
-      return loadObj(uri, onProgress).then((group) => finalize(matte(group)));
+      return loadObj(uri, onProgress, signal).then((group) => finalize(matte(group)));
     case "ply":
-      return loadPly(uri, name, opts.splatMode, fallbackColor, onProgress);
+      return loadPly(uri, name, opts.splatMode, fallbackColor, onProgress, signal);
     case "splat":
     case "spz":
     case "ksplat":
-      return loadSplat(uri, name, opts.splatMode, onProgress);
+      return loadSplat(uri, name, opts.splatMode, onProgress, signal);
     case "npz":
     case "npy":
-      return loadNumpy(uri, ext === "npy", opts.trackDensity, opts.trackSmoothing, onProgress);
+      return loadNumpy(uri, ext === "npy", opts.trackDensity, opts.trackSmoothing, onProgress, signal);
     default:
       return Promise.reject(new Error(`Unsupported asset format: .${ext}`));
   }
@@ -799,9 +799,10 @@ function loadAsset(
 export async function loadSplatCloud(
   uri: string,
   name: string,
-  onProgress?: Progress
+  onProgress?: Progress,
+  signal?: AbortSignal
 ): Promise<SplatCloud> {
-  const bytes = await fetchBytesWithProgress(uri, onProgress);
+  const bytes = await fetchBytesWithProgress(uri, onProgress, signal);
   if (name.toLowerCase().endsWith(".ply") && !isSplatPly(bytes)) {
     throw new Error(`${name} is a mesh, not a 3DGS file`);
   }
@@ -810,21 +811,31 @@ export async function loadSplatCloud(
   return decodeSplats(bytes, name, (phase) => onProgress?.({ phase, fraction: null }));
 }
 
+/** The file by our own fetch: three's loaders share one download among those who ask for a URL at a time, so
+ *  stopping one item's would fail another's. */
+async function loadGltf(uri: string, onProgress?: Progress, signal?: AbortSignal): Promise<LoadedAsset> {
+  const bytes = await fetchBytesWithProgress(uri, onProgress, signal);
+  onProgress?.({ phase: "Decoding", fraction: null });
+  const file = bytes.byteLength === bytes.buffer.byteLength ? bytes.buffer : bytes.slice().buffer;
+  const gltf = await new GLTFLoader(abortable(signal)).parseAsync(file, THREE.LoaderUtils.extractUrlBase(uri));
+  const clips = gltf.animations.length > 0 ? new GltfClips(gltf.scene, gltf.animations) : undefined;
+  return { ...finalize(gltf.scene, clips?.extent), clips };
+}
+
 /** An .obj with the materials of its `mtllib` (colours, textures), found next to it, or among the
  *  files dropped with it; without one, or when it cannot be loaded, the meshes are plain grey. */
-async function loadObj(uri: string, onProgress?: Progress): Promise<THREE.Group> {
-  const obj = await load<string>(new THREE.FileLoader(), uri, onProgress);
+async function loadObj(uri: string, onProgress?: Progress, signal?: AbortSignal): Promise<THREE.Group> {
+  const obj = new TextDecoder().decode(await fetchBytesWithProgress(uri, onProgress, signal));
   const loader = new OBJLoader();
   let textures = Promise.resolve();
   const lib = /^\s*mtllib\s+(.+?)\s*$/m.exec(obj)?.[1];
   if (lib) {
-    const manager = new THREE.LoadingManager();
-    manager.setURLModifier((url) => sideFileUrl(uri, url));
+    const manager = abortable(signal, (url) => sideFileUrl(uri, url));
     let url = lib;
     try {
       url = new URL(lib, new URL(uri, location.href)).href;
     } catch { /* a blob: URL is no folder: the dropped files resolve it */ }
-    const materials = await load<MTLLoader.MaterialCreator>(new MTLLoader(manager), url).catch((err) => {
+    const materials = await new MTLLoader(manager).loadAsync(url).catch((err) => {
       console.warn(`3DView: ${lib} not loaded, so the .obj is untextured:`, err);
       return undefined;
     });
@@ -840,37 +851,14 @@ async function loadObj(uri: string, onProgress?: Progress): Promise<THREE.Group>
   return group;
 }
 
-/** Promisified loader.load with normalized errors and download/decode progress reporting. */
-function load<T>(
-  loader: {
-    load: (
-      url: string,
-      onLoad: (result: T) => void,
-      onProgress?: (e: ProgressEvent) => void,
-      onError?: (err: unknown) => void
-    ) => void;
-  },
-  uri: string,
-  onProgress?: Progress
-): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    onProgress?.({ phase: "Downloading", fraction: null });
-    loader.load(
-      uri,
-      resolve,
-      onProgress
-        ? (e) => {
-            const total = e.lengthComputable ? e.total : 0;
-            if (total > 0 && e.loaded >= total) {
-              onProgress({ phase: "Decoding", fraction: null });
-            } else {
-              onProgress(downloadProgress(e.loaded, total));
-            }
-          }
-        : undefined,
-      (err) => reject(err instanceof Error ? err : new Error(String(err)))
-    );
-  });
+let loads = 0;
+/** A loading manager whose downloads (all but an .obj's textures) `signal` stops. three has the loads of one URL share
+ *  a download, so each asset asks for its own (the fragment is not sent): stopped for one, it goes on for another. */
+function abortable(signal?: AbortSignal, find = (url: string) => url): THREE.LoadingManager {
+  const manager = new THREE.LoadingManager(), own = `#${++loads}`;
+  manager.setURLModifier((url) => (/^(data|blob):/i.test(find(url)) ? find(url) : find(url) + own));
+  signal?.addEventListener("abort", () => manager.abort());
+  return manager;
 }
 
 /**
@@ -884,9 +872,10 @@ async function loadPly(
   name: string,
   splatMode: SplatRenderMode,
   fallbackColor: number,
-  onProgress?: Progress
+  onProgress?: Progress,
+  signal?: AbortSignal
 ): Promise<LoadedAsset> {
-  const bytes = await fetchBytesWithProgress(uri, onProgress);
+  const bytes = await fetchBytesWithProgress(uri, onProgress, signal);
   if (isSplatPly(bytes)) {
     onProgress?.({ phase: hasMaterial(bytes) ? "Reading material" : "Decoding splats", fraction: null });
     await yieldToPaint();
@@ -906,9 +895,10 @@ async function loadSplat(
   uri: string,
   name: string,
   splatMode: SplatRenderMode,
-  onProgress?: Progress
+  onProgress?: Progress,
+  signal?: AbortSignal
 ): Promise<LoadedAsset> {
-  const bytes = await fetchBytesWithProgress(uri, onProgress);
+  const bytes = await fetchBytesWithProgress(uri, onProgress, signal);
   onProgress?.({ phase: "Decoding splats", fraction: null });
   await yieldToPaint();
   return buildSplatLayer(bytes, name, splatMode, onProgress);
@@ -939,9 +929,10 @@ async function loadNumpy(
   bare: boolean,
   density: number,
   smoothing: number,
-  onProgress?: Progress
+  onProgress?: Progress,
+  signal?: AbortSignal
 ): Promise<LoadedAsset> {
-  const bytes = await fetchBytesWithProgress(uri, onProgress);
+  const bytes = await fetchBytesWithProgress(uri, onProgress, signal);
   onProgress?.({ phase: "Decoding", fraction: null });
   await yieldToPaint();
   const arrays = bare ? new Map([["tracks", readNpy(bytes)]]) : await readNpz(bytes);
@@ -1000,13 +991,15 @@ function plyToObject(
   );
 }
 
-function finalize(object: THREE.Object3D): LoadedAsset {
-  const box = new THREE.Box3().setFromObject(object);
-  const bounds: Bounds = box.isEmpty()
+function finalize(object: THREE.Object3D, box = new THREE.Box3().setFromObject(object)): LoadedAsset {
+  return { object, bounds: boundsOf(box) };
+}
+
+function boundsOf(box: THREE.Box3): Bounds {
+  return box.isEmpty()
     ? { min: [-1, -1, -1], max: [1, 1, 1] }
     : {
         min: [box.min.x, box.min.y, box.min.z],
         max: [box.max.x, box.max.y, box.max.z],
       };
-  return { object, bounds };
 }

@@ -7,8 +7,10 @@ import type { SceneTimeline, TimelineEase, TimelineTrack } from "../src/shared/m
 import { DEFAULT_LIGHT, LightLayer } from "../src/webview/lightLayer";
 import { bulbValues, DEFAULT_LIGHT_STRING, lightStringFields, mergeLightString } from "../src/webview/lightString";
 import type { SceneLayer } from "../src/webview/sceneLayer";
+import { addKey, animate, blockKeys, blockOf, changeKey, changeTrack, copyKeys, deleteKey, deleteKeys, keyValue, moveKey, moveKeys, pasteKeys, retime, setDuration, setKey, sorted, stateAt, trackOf, valueAt, type Block } from "../src/webview/timeline/edit";
 import { compileTimeline, TimelinePlayer } from "../src/webview/timeline/player";
-import { eased, keyed, patterned, type Key, type Pattern } from "../src/webview/timeline/sources";
+import { parseValue } from "../src/webview/timeline/properties";
+import { curveOf, eased, keyed, patterned, type Key, type Pattern } from "../src/webview/timeline/sources";
 
 const near = (a: number, b: number, what?: string) => assert.ok(Math.abs(a - b) < 1e-6, `${what ?? ""} ${a} is not ${b}`);
 const lerp = (a: number, b: number, f: number) => a + (b - a) * f;
@@ -60,7 +62,7 @@ function scene(tracks: TimelineTrack[], more: Partial<SceneTimeline> = {}) {
   const clip = { count: 21, at: 4 };
   const stage = {
     frames: (l: SceneLayer) => (l === items.a ? clip : undefined), goTo: (_: SceneLayer, to: number) => void (clip.at = to),
-    camera: new THREE.PerspectiveCamera(), target: new THREE.Vector3(), root, center: new THREE.Vector3(), ambient: 0.6,
+    camera: new THREE.PerspectiveCamera(), target: new THREE.Vector3(), root, roll: 0, center: new THREE.Vector3(), ambient: 0.6,
   };
   stage.camera.position.set(0, 0, 5);
   const player = new TimelinePlayer();
@@ -213,4 +215,216 @@ test("a string of lights: what is wrong is ignored, what is at its default left 
   const params = { count: 10, size: 0.1, colors: ["#ff0000"], wire: null, points: [[0, 0, 0], [1, 0, 0]] as [number, number, number][] };
   assert.deepEqual(lightStringFields(mergeLightString(d, params)), params);
   assert.deepEqual(lightStringFields(d), {});
+});
+
+/** A path's place at `t`. */
+const place = (timeline: SceneTimeline, t: number) => (valueAt(timeline, 0, t) as THREE.Vector3).toArray();
+const speed = (timeline: SceneTimeline, t: number) =>
+  new THREE.Vector3(...place(timeline, t + 1e-4)).sub(new THREE.Vector3(...place(timeline, t - 1e-4))).divideScalar(2e-4);
+
+test("through: one curve over the keys, at rest at its ends only", () => {
+  const points: [number, number, number][] = [[0, 0, 0], [2, 1, 0], [4, 0, 1], [6, 3, 0]];
+  const path = (more: Partial<SceneTimeline> = {}, ends = points): SceneTimeline => ({
+    duration: 7, tracks: [{ property: "cameraPosition", keys: ends.map((value, i) => ({ t: [0, 1, 3, 7][i], value, ease: "through" })) }], ...more,
+  });
+  const open = path();
+  points.forEach((p, i) => place(open, [0, 1, 3, 7][i]).forEach((x, a) => near(x, p[a], `key ${i}`)));
+  assert.ok(speed(open, 1e-3).length() < 0.05 && speed(open, 7 - 1e-3).length() < 0.05, "at rest at the ends");
+  for (const t of [1, 3]) {
+    const before = speed(open, t - 2e-4), after = speed(open, t + 2e-4);
+    assert.ok(before.length() > 0.5 && before.distanceTo(after) < 0.01, `no stop and no corner at ${t}`);
+  }
+  // Its way back to where it began, in a loop: no stop there either. Without a loop it stops.
+  const round: [number, number, number][] = [...points.slice(0, 3), points[0]];
+  const turn = speed(path({}, round), 2e-4);
+  assert.ok(turn.length() > 0.2 && turn.distanceTo(speed(path({}, round), 7 - 2e-4)) < 0.01);
+  assert.ok(speed(path({ loop: false }, round), 2e-4).length() < 0.05);
+  // A key that goes on another way ends the curve; a jump too.
+  const mixed = path();
+  mixed.tracks[0].keys![1].ease = "linear";
+  assert.ok(speed(mixed, 1 - 1e-3).length() < 0.05);
+  assert.throws(() => compileTimeline({ duration: 1, tracks: [{ property: "ambient", keys: [{ t: 0, value: 1, ease: "through" }] }] }), /go `through`/);
+});
+
+test("editing: keys come, change, move past each other and go, and the timeline before is as it was", () => {
+  const before = sorted({ duration: 10, tracks: [
+    { property: "intensity", items: ["a"], keys: [{ t: 8, value: 4 }, { t: 0, value: 0, ease: "linear" }] },
+    { property: "intensity", items: ["b"], keys: [{ t: 1, value: 1 }], pattern: { kind: "pulse" } },
+  ] });
+  const copy = JSON.stringify(before);
+  const { timeline: two, ref } = addKey(before, 0, 2);
+  assert.deepEqual([ref, two.tracks[0].keys![1]], [{ track: 0, key: 1 }, { t: 2, value: 1, ease: "linear" }], "on the line it splits");
+  assert.equal(addKey(two, 0, 2.001).timeline, two, "there is one");
+  assert.equal(addKey(two, 0, 2, 3).timeline.tracks[0].keys![1].value, 3, "and it takes the value");
+  assert.equal(changeKey(two, ref, { ease: "hold" }).tracks[0].keys![1].ease, "hold");
+
+  const past = moveKey(two, ref, 9.004);
+  assert.deepEqual([past.ref.key, past.timeline.tracks[0].keys!.map((k) => k.t)], [2, [0, 8, 9]]);
+  assert.equal(moveKey(two, ref, 99).timeline.tracks[0].keys![2].t, 10, "not out of it");
+  assert.deepEqual([moveKey(two, ref, 8).ref.key, moveKey(two, { track: 0, key: 2 }, 2).ref.key], [1, 2], "a jump, from its side");
+
+  for (const duration of [8.333, 8.337]) {
+    const odd = { ...two, duration };
+    assert.equal(moveKey(odd, ref, 99).timeline.tracks[0].keys![2].t, duration, "at the very end, not a rounding beside it");
+  }
+
+  assert.equal(deleteKey(before, { track: 1, key: 0 }).tracks[1].keys, undefined, "the pattern stays");
+  const none = deleteKey(deleteKey(before, { track: 0, key: 0 }), { track: 0, key: 0 });
+  assert.deepEqual(none.tracks.map((t) => t.items), [["b"]]);
+  assert.equal(JSON.stringify(before), copy);
+});
+
+test("editing: several keys move, stretch, go and are pasted together", () => {
+  const at = (...times: number[]) => times.map((t) => ({ t, value: t }));
+  const before = sorted({ duration: 10, tracks: [
+    { property: "intensity", items: ["a"], keys: at(0, 2, 4) },
+    { property: "ambient", keys: [{ t: 1, value: 1, ease: "hold" }, { t: 6, value: 6 }], pattern: { kind: "blink" } },
+  ] });
+  const copy = JSON.stringify(before), times = (t: SceneTimeline) => t.tracks.map((x) => x.keys?.map((k) => k.t));
+  const some = [{ track: 0, key: 1 }, { track: 1, key: 0 }];
+  const moved = moveKeys(before, some, 3.5);
+  assert.deepEqual([times(moved.timeline), moved.refs], [[[0, 4, 5.5], [4.5, 6]], [{ track: 0, key: 2 }, { track: 1, key: 0 }]], "past another");
+  assert.deepEqual(times(moveKeys(before, some, -5).timeline), [[0, 1, 4], [0, 6]], "as far as the first can go");
+  assert.deepEqual(times(moveKeys(before, some, 50).timeline), [[0, 4, 10], [6, 9]], "and the last");
+  assert.deepEqual(times(retime(before, [{ track: 0, key: 0 }, { track: 0, key: 1 }, { track: 0, key: 2 }], (t) => 1 + t / 2).timeline)[0], [1, 2, 3]);
+
+  const gone = deleteKeys(before, [{ track: 0, key: 0 }, { track: 1, key: 0 }, { track: 0, key: 2 }, { track: 0, key: 1 }]);
+  assert.deepEqual([gone.tracks.length, times(gone)], [1, [[6]]]);
+
+  const copied = copyKeys(before, some);
+  assert.deepEqual(copied.map((t) => [t.property, "pattern" in t, t.keys!.map((k) => k.t)]), [["intensity", false, [1]], ["ambient", false, [0]]]);
+  const pasted = pasteKeys(before, copied, 3);
+  assert.deepEqual([times(pasted.timeline), pasted.refs], [[[0, 2, 4], [1, 3, 6]], [{ track: 0, key: 2 }, { track: 1, key: 1 }]], "in place of what is there");
+  assert.deepEqual([pasted.timeline.tracks[0].keys![2].value, pasted.timeline.tracks[1].keys![1].ease], [2, "hold"]);
+  assert.deepEqual(times(pasteKeys(before, copied, 9.5).timeline), [[0, 2, 4], [1, 6, 9.5]], "not after the end");
+  assert.deepEqual(times(pasteKeys(gone, copied, 0).timeline), [[0, 6], [1]], "a track that is gone comes back");
+  const shared = changeTrack(before, copied[0].items ? before.tracks.findIndex((t) => t.property === "intensity") : 0, { items: ["another", ...(copied[0].items ?? [])] });
+  assert.equal(pasteKeys(shared, copied, 3).timeline.tracks.length, before.tracks.length, "on its track, which has another item more by now");
+  assert.equal(JSON.stringify(before), copy);
+});
+
+test("an own curve begins as the ease it replaces", () => {
+  for (const ease of ["linear", "smooth", "in", "out"] as const) {
+    for (const x of [0.1, 0.3, 0.5, 0.8]) assert.ok(Math.abs(eased(curveOf(ease), x) - eased(ease, x)) < 0.01, `${ease} at ${x}`);
+  }
+});
+
+test("editing: animating a property, on the track that says what it is or a new one", () => {
+  const empty: SceneTimeline = { duration: 4, tracks: [] };
+  const { timeline, ref } = animate(empty, "color", "lamp", 1, "#ff0000");
+  assert.deepEqual([ref, timeline.tracks], [{ track: 0, key: 0 }, [{ property: "color", items: ["lamp"], keys: [{ t: 1, value: "#ff0000" }] }]]);
+  assert.equal(animate(timeline, "color", "lamp", 3, "#00ff00").timeline.tracks[0].keys![1].value, "#ff0000", "what it is there");
+  const camera = animate(timeline, "cameraOrbit", null, 0, 0).timeline;
+  assert.deepEqual([camera.tracks[1].items, trackOf(camera, "cameraOrbit", null), trackOf(camera, "color", "x")], [undefined, 1, -1]);
+  const pulsing: SceneTimeline = { duration: 4, tracks: [{ property: "intensity", items: ["lamp"], pattern: { kind: "pulse" } }] };
+  assert.deepEqual(animate(pulsing, "intensity", "lamp", 2, 1.5).timeline.tracks[0].keys, [{ t: 2, value: 1.5 }], "a pattern's first key");
+  assert.doesNotThrow(() => compileTimeline(camera));
+});
+
+test("editing: every kind of value reads back as it was; another length keeps or stretches the times", () => {
+  for (const [type, value] of [["number", 1.5], ["switch", false], ["vector", [1, -2, 0.5]], ["rotation", [30, -45, 60]], ["color", "#12ab9f"]] as const) {
+    assert.deepEqual(keyValue(parseValue(type, value)), value);
+  }
+  const timeline: SceneTimeline = { duration: 4, tracks: [{ property: "ambient", keys: [{ t: 1, value: 0 }, { t: 4, value: 1 }], pattern: { kind: "blink" } }] };
+  assert.deepEqual(setDuration(timeline, 2, false).tracks, timeline.tracks);
+  const half = setDuration(timeline, 2, true).tracks[0];
+  assert.deepEqual([half.keys!.map((k) => k.t), half.pattern!.period], [[0.5, 2], 1]);
+});
+
+test("an edited timeline goes on from where the old one was, unless it is wrong", () => {
+  const player = new TimelinePlayer();
+  const timeline: SceneTimeline = { duration: 4, tracks: [{ property: "ambient", keys: [{ t: 1, value: 0 }] }] };
+  player.set(timeline);
+  player.seek(3);
+  player.play(true);
+  player.replace(setDuration(timeline, 6, false));
+  assert.deepEqual([player.time, player.playing, player.timeline!.duration], [3, true, 6]);
+  player.replace(setDuration(timeline, 2, false));
+  assert.equal(player.time, 2);
+  player.replace(setDuration(timeline, 6, false));
+  assert.equal(player.time, 3, "back, once it is long enough again");
+  player.replace(setDuration(timeline, 2, false));
+  assert.throws(() => player.replace({ duration: 0, tracks: [] }));
+  assert.equal(player.timeline!.duration, 2);
+});
+
+test("a setting's place in the timeline: its value and whether a key is there; what is animated takes new values", () => {
+  const timeline: SceneTimeline = {
+    duration: 10,
+    tracks: [
+      { property: "position", items: ["a"], keys: [{ t: 8, value: [4, 0, 0], ease: "linear" }, { t: 0, value: [0, 0, 0], ease: "linear" }] },
+      { property: "rotation", items: ["a"], keys: [{ t: 2, value: [0, 200, 0] }] },
+      { property: "color", items: ["l"], keys: [{ t: 0, value: "red" }] },
+      { property: "intensity", items: ["l"], pattern: { kind: "pulse" } },
+    ],
+  };
+  assert.deepEqual(stateAt(timeline, "position", "a", 4), { value: [2, 0, 0], here: false });
+  assert.deepEqual(stateAt(timeline, "rotation", "a", 2), { value: [0, 200, 0], here: true }, "as the key says it");
+  assert.deepEqual(stateAt(timeline, "color", "l", 0), { value: "#ff0000", here: true });
+  assert.deepEqual(stateAt(timeline, "intensity", "l", 1), { here: false }, "a pattern alone");
+  assert.equal(stateAt(timeline, "scale", "a", 1), undefined);
+
+  const copy = JSON.stringify(timeline);
+  const moved = setKey(sorted(timeline), "position", "a", 4, [9, 0, 0]).timeline;
+  const { tracks } = setKey(moved, "rotation", "a", 4, [0, 0, 5]).timeline;
+  assert.deepEqual(tracks[0].keys!.map((k) => [k.t, k.value]), [[0, [0, 0, 0]], [4, [9, 0, 0]], [8, [4, 0, 0]]]);
+  assert.deepEqual(tracks[1].keys!.map((k) => k.t), [2, 4]);
+  assert.equal(setKey(timeline, "scale", "a", 4, [2, 2, 2]).timeline.tracks.length, 5);
+  assert.equal(JSON.stringify(timeline), copy);
+});
+
+test("an animation as a block: over and over, backwards; other keys are none", () => {
+  const twice = { start: 1, length: 3.3333, times: 3, from: 0, to: 1 };
+  const track = (block: Block) => ({ property: "progress" as const, items: ["a"], keys: blockKeys(block) });
+  const timeline: SceneTimeline = { duration: 20, tracks: [track(twice)] };
+  assert.equal(timeline.tracks[0].keys!.length, 6);
+  const read = blockOf(timeline.tracks[0])!;
+  near(read.length, 3.3333, "its length");
+  assert.deepEqual({ ...read, length: 0 }, { ...twice, length: 0 });
+  assert.equal(blockOf(track({ ...twice, from: 1, to: 0 }))!.to, 0);
+  compileTimeline(timeline);
+
+  // The gallery's snowfall: twice through 20 s.
+  const snow = [{ t: 0, value: 0, ease: "linear" as const }, { t: 10, value: 1 }, { t: 10, value: 0, ease: "linear" as const }, { t: 20, value: 1 }];
+  assert.deepEqual(blockOf({ property: "progress", items: ["s"], keys: snow }), { start: 0, length: 10, times: 2, from: 0, to: 1 });
+  const not = (keys: SceneTimeline["tracks"][0]["keys"]) => assert.equal(blockOf({ property: "progress", items: ["s"], keys }), null);
+  not(snow.slice(0, 3));
+  not([snow[0], { t: 7, value: 1 }, { ...snow[2], t: 7 }, snow[3]]);
+  not([{ t: 0, value: 0 }, { t: 10, value: 1 }]);
+  assert.equal(blockOf({ property: "intensity", items: ["s"], keys: snow }), null);
+});
+
+test("a track's pattern and items; one with nothing left goes", () => {
+  const timeline: SceneTimeline = { duration: 5, tracks: [{ property: "intensity", items: ["a", "b"], keys: [{ t: 0, value: 1 }] }] };
+  const blinking = changeTrack(timeline, 0, { pattern: { kind: "blink" } });
+  assert.deepEqual(blinking.tracks[0].pattern, { kind: "blink" });
+  assert.equal("pattern" in changeTrack(blinking, 0, { pattern: undefined }).tracks[0], false);
+  const alone = deleteKey(blinking, { track: 0, key: 0 });
+  assert.equal(changeTrack(alone, 0, { pattern: undefined }).tracks.length, 0);
+  assert.deepEqual(changeTrack(timeline, 0, { items: ["b"] }).tracks[0].items, ["b"]);
+  assert.equal(changeTrack(timeline, 0, { items: [] }).tracks.length, 0);
+});
+
+test("a key put past either end is the one there", () => {
+  const timeline: SceneTimeline = { duration: 10, tracks: [{ property: "ambient", keys: [{ t: 0, value: 0 }, { t: 10, value: 1 }] }] };
+  assert.deepEqual([addKey(timeline, 0, -0.1).ref.key, addKey(timeline, 0, 10.1).ref.key], [0, 1]);
+  assert.equal(addKey(timeline, 0, -0.1, 5).timeline.tracks[0].keys!.length, 2);
+});
+
+test("keys before the start or after the end do not push the others; the shortest block is one still", () => {
+  const timeline: SceneTimeline = { duration: 10, tracks: [{ property: "ambient", keys: [{ t: -2, value: 0 }, { t: 3, value: 1 }] }] };
+  const refs = [{ track: 0, key: 0 }, { track: 0, key: 1 }];
+  assert.equal(moveKeys(timeline, refs, -0.1).timeline.tracks[0].keys![1].t, 3);
+  for (let i = 0; i < 100; i++) {
+    const keys = blockKeys({ start: i / 10, length: 0.01, times: 10, from: 0, to: 1 });
+    assert.ok(blockOf({ property: "progress", items: ["a"], keys }), `from ${i / 10}`);
+  }
+});
+
+test("two orbits round different places are two tracks: a key is pasted on its own", () => {
+  const orbit = (x: number) => ({ property: "orbit" as const, items: ["a"], center: [x, 0, 0] as [number, number, number], keys: [{ t: 0, value: 0 }, { t: 10, value: 90 * x }] });
+  const both = { duration: 10, tracks: [orbit(1), orbit(2)] };
+  const { timeline, refs } = pasteKeys(both, copyKeys(both, [{ track: 1, key: 1 }]), 4);
+  assert.deepEqual(refs, [{ track: 1, key: 1 }]);
+  assert.deepEqual(timeline.tracks.map((t) => t.keys!.length), [2, 3]);
 });

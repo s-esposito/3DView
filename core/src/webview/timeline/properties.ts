@@ -23,6 +23,8 @@ export interface Stage {
   camera: THREE.Camera;
   target: THREE.Vector3;
   root: THREE.Object3D;
+  /** The view's tilt about the way it looks, in radians. */
+  roll: number;
   /** The middle of the scene, in its own frame. */
   center: THREE.Vector3;
   ambient: number;
@@ -36,6 +38,8 @@ interface Entry<T extends ValueType, On> {
   /** Whether it is a property of this item. */
   has?(item: SceneLayer, stage: Stage): boolean;
   read(on: On, stage: Stage): ValueTypes[T];
+  /** What a pattern without keys scales, where `apply` changes what `read` gives for good. */
+  full?: ValueTypes[T];
   /** Note what `apply` changes; what it returns puts that back. Properties that share one are kept once. */
   keep?(on: On): () => void;
   /** Show `value`. */
@@ -55,6 +59,11 @@ const glows = (l: SceneLayer) => isLight(l) || !!stringOf(l);
 const lamp = (l: SceneLayer) => (l instanceof LightLayer ? l : stringOf(l)!) as { settings: { intensity: number } };
 const patch = <S extends object>(on: { settings: S }, part: Partial<S>) => void (on.settings = { ...on.settings, ...part });
 const placed = (l: SceneLayer) => l.kind !== "environment"; // an environment has no place, and is in use, not visible
+
+const look = ({ camera, target, roll }: Stage) => {
+  camera.lookAt(target);
+  camera.rotateZ(roll);
+};
 
 const UP = new THREE.Vector3(0, 1, 0);
 const _turn = new THREE.Quaternion();
@@ -156,7 +165,7 @@ export const PROPERTIES = {
   // Not taken back after the draw: where an item is in its animation is playback, not how it was set.
   progress: item<"number">({
     type: "number", has: (l, stage) => (stage.frames(l)?.count ?? 0) > 1,
-    read: (l, stage) => stage.frames(l)!.at / (stage.frames(l)!.count - 1),
+    read: (l, stage) => stage.frames(l)!.at / (stage.frames(l)!.count - 1), full: 1,
     apply: (l, v, stage) => stage.goTo(l, THREE.MathUtils.clamp(v, 0, 1) * (stage.frames(l)!.count - 1)),
   }),
   visible: item<"switch">({
@@ -180,7 +189,7 @@ export const PROPERTIES = {
     read: (s) => s.root.worldToLocal(s.camera.position.clone()),
     apply: (s, v) => {
       s.camera.position.copy(s.root.localToWorld(v.clone()));
-      s.camera.lookAt(s.target);
+      look(s);
     },
   }),
   cameraTarget: scene<"vector">({
@@ -188,7 +197,7 @@ export const PROPERTIES = {
     read: (s) => s.root.worldToLocal(s.target.clone()),
     apply: (s, v) => {
       s.target.copy(s.root.localToWorld(v.clone()));
-      s.camera.lookAt(s.target);
+      look(s);
     },
   }),
   cameraOrbit: scene<"number">({

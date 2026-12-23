@@ -413,12 +413,12 @@ export interface ViewerSnapshot {
   /** The simulation; null while no item takes part in it. */
   physics: { running: boolean } | null;
   /** The scene's timeline (setTimeline), where it is, in seconds, and whether it plays; null without one (API 12). */
-  timeline?: (SceneTimeline & { time: number; playing: boolean }) | null;
+  timeline?: (SceneTimeline & { time: number; playing: boolean; view?: TimelineView }) | null;
 }
 
 /** The embedding API's version, in `ready`: raised whenever a message, event or field is added
  *  (additions only; an embedder feature-detects with it). */
-export const API_VERSION = 12;
+export const API_VERSION = 13;
 
 /** Remove an item from the scene, or one still loading (it never appears); answered by `removed`. */
 export interface RemoveItemMsg {
@@ -820,10 +820,11 @@ export type TimelineProperty =
   | "visible" | "position" | "rotation" | "scale" | "orbit" | "intensity" | "color" | "reveal" | "shift" | "progress"
   | "ambient" | "cameraPosition" | "cameraTarget" | "cameraOrbit";
 
-export const TIMELINE_EASES = ["linear", "smooth", "in", "out", "hold"] as const;
+export const TIMELINE_EASES = ["linear", "smooth", "in", "out", "hold", "through"] as const;
 
 /** How a value goes from a key to the next one: at one speed, gently at both ends, gently at the start or at the
- *  end only; "hold" stays, then jumps at the next key; four numbers are CSS's `cubic-bezier`. */
+ *  end only; "hold" stays, then jumps at the next key; four numbers are CSS's `cubic-bezier`. "through" (API 13;
+ *  for [x, y, z] but a rotation): the keys that have it are on one curve, run without a stop at each. */
 export type TimelineEase = (typeof TIMELINE_EASES)[number] | [number, number, number, number];
 
 export interface TimelineKey {
@@ -883,7 +884,10 @@ export interface TimelineMsg {
   type: "timeline";
   action?: "play" | "pause";
   time?: number;
+  /** See with the camera the timeline moves, or go freely from there (API 13). Playing goes back to the camera. */
+  view?: TimelineView;
 }
+export type TimelineView = "camera" | "free";
 
 /** What `physics` can do to one item (`id`): put it back at rest, drop it, or break it. */
 export const PHYSICS_ITEM_ACTIONS = ["reset", "drop", "shatter", "explode", "volley", "crumble"] as const;

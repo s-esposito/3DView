@@ -297,6 +297,8 @@ export class LightShadows {
       }
       if (mesh.morphTargetInfluences) this.note(mesh.id, ...mesh.morphTargetInfluences);
       let box = mesh.userData.extent as THREE.Box3 | undefined; // splat ellipsoids bring their own
+      // Its whole clip's (GltfClips): its geometry's is of the bind pose, wherever its bones have it.
+      if (skinned.isSkinnedMesh) box ??= skinned.boundingBox ?? undefined;
       if (!box) {
         if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
         box = mesh.geometry.boundingBox!;
@@ -368,11 +370,13 @@ export class LightShadows {
    * up to date (needsUpdate cleared).
    */
   private drawMaps(renderer: WebGPURenderer): void {
-    const target = renderer.getRenderTarget();
+    const target = renderer.getRenderTarget(), scissor = renderer.getScissorTest();
     renderer.setRenderTarget(this.primerTarget);
+    renderer.setScissorTest(false); // a pane's: on WebGL2 it would cut the clearing of a point light's map
     // A camera of its own each time: three updates a map once per camera and browser frame, which
     // would leave a capture taken right after an edit with the shadows from before it.
     renderer.render(this.scene, this.primerCamera.clone());
+    renderer.setScissorTest(scissor);
     renderer.setRenderTarget(target);
   }
 }

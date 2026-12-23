@@ -6,6 +6,7 @@ const path = require("node:path");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const results = [];
+const TIMELINE = { duration: 4, tracks: [{ property: "rotation", keys: [{ t: 0, value: [0, 0, 0], ease: [0.2, 0, 0.4, 1.3] }, { t: 4, value: [0, 90, 0] }] }] };
 let V;
 
 async function until(what, test, ms = 20000) {
@@ -192,6 +193,16 @@ async function first(dir) {
     await vscode.workspace.getConfiguration("workbench").update("colorTheme", "Default Light Modern", vscode.ConfigurationTarget.Global);
     await until("light", async () => (await state(V.shared)).config.theme === "light");
   });
+  await check("a timeline is part of the scene kept, and of its scene file", async () => {
+    const v = V.shared;
+    const { id } = (await state(v)).items.find((i) => i.type === "mesh");
+    v.post({ type: "setTimeline", timeline: { ...TIMELINE, tracks: [{ ...TIMELINE.tracks[0], items: [id] }] } });
+    v.post({ type: "timeline", time: 1.5 });
+    await synced(v, (s) => s.some((m) => m.type === "setTimeline") && s.some((m) => m.type === "timeline" && m.time === 1.5));
+    const { manifest } = await ask(v, "exportManifest");
+    const file = JSON.parse(v.sceneFile(Buffer.from(JSON.stringify(manifest)), dir));
+    equal(file.sources.find((m) => m.type === "setTimeline").timeline.tracks[0].keys, TIMELINE.tracks[0].keys);
+  });
   await vscode.commands.executeCommand("vscode.openWith", uri("mesh.ply"), "3dview.file", { preview: false });
   await loaded(await viewerOf("mesh.ply"), 1);
   await check("an item removed stays removed when its file changes", async () => {
@@ -222,6 +233,12 @@ async function after(dir) {
     equal(s.items.map((i) => i.type).sort(), ["environment", "mesh", "reconstruction"]);
     equal(Math.round(s.items.find((i) => i.type === "mesh").matrix[3]), 5);
     equal(s.camera.position.map(Math.round), JSON.parse(fs.readFileSync(path.join(dir, "camera.txt"), "utf8")));
+  });
+  await check("with its timeline, where it was, for the same item", async () => {
+    const s = await state(V.shared);
+    const { time, playing, tracks } = s.timeline;
+    equal([time, playing, tracks[0].keys], [1.5, false, TIMELINE.tracks[0].keys]);
+    equal(tracks[0].items, [s.items.find((i) => i.type === "mesh").id]);
   });
   await check("so are the file tabs", async () => {
     equal(tabs().filter((t) => t.input instanceof vscode.TabInputCustom).length >= 1, true);

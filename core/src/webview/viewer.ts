@@ -11,7 +11,7 @@ import type {
   CameraView, Bounds, ModelData, AddKind, ViewerConfig, ViewerEvent, ItemType, PhysicsMode, ViewerSnapshot,
   PanelName, ShowName, SplitMode, AppearanceParams, LightParams, MaterialParams, ToneMappingMode, PlaybackMode, SavedLight,
   EnvironmentParams, AddEnvironmentMsg, ConfigureMsg, SetItemPanesMsg, PhysicsParams, SceneManifest, ColmapModelRef,
-  AddPrimitiveMsg, AddLightStringMsg, LightStringParams, TimelineVideoOptions, PrimitiveShape, SceneTimeline,
+  AddPrimitiveMsg, AddLightStringMsg, LightStringParams, TimelineVideoOptions, PrimitiveShape, SceneTimeline, TimelineProperty, TimelineView,
   SetTransformMsg, SetItemVisibleMsg, BodyParams,
 } from "../shared/messages";
 import { API_VERSION, PRIMITIVE_SHAPES, isEnvironmentPreset } from "../shared/messages";
@@ -53,7 +53,10 @@ import { ALL_PANES, gridOf, layout, paneAt, paneNumbers, paneSet, slices, splitL
 import { PaneEnvironments, SKY_BLUR } from "./paneEnvironments";
 import { fetchBytesWithProgress, type ProgressUpdate } from "./loadingTracker";
 import { MAX_LIGHTS, SceneLighting, threeToneMapping } from "./lighting";
+import { animate, deleteKey, keyAt, keyValue, setKey, sorted, stateAt, tick, trackOf, type KeyValue } from "./timeline/edit";
+import { STEPS, TimelinePaths, type Way } from "./timeline/paths";
 import { TimelinePlayer } from "./timeline/player";
+import { entryOf, parseValue, PROPERTY_NAMES, type Stage } from "./timeline/properties";
 import { DEFAULT_LIGHT_STRING, LightString, lightStringFields, mergeLightString, type LightStringSettings } from "./lightString";
 import { DEFAULT_LIGHT, LightLayer, aimed, lightFields, mergeLight, registerLightNodes, type LightSettings } from "./lightLayer";
 import { HistoryStack } from "./history";
@@ -214,6 +217,8 @@ export interface ShownAppearance extends Partial<Appearance> {
 
 /** The longest frustum the panel offers, as a share of the item's extent. */
 const FRUSTUM_REACH = 0.16;
+/** Why a load was stopped: its item was sent again, maybe with the same files (expectItem). */
+export const SENT_AGAIN = "sent again";
 
 const FRUSTUM_FIELDS = ["frustumScale", "frustumLineWidth", "frustumColor"] as const;
 const TRACK_FIELDS = ["trackTrail", "trackOpacity", "trackDensity", "trackLineWidth", "trackSmoothing"] as const;
@@ -283,7 +288,7 @@ export interface ViewerState {
   /** Playback draws between frames what can be (a glTF's animation, a GNM Head's). */
   interpolate: boolean;
   /** The scene's timeline; null without one. */
-  timeline: { duration: number; time: number; playing: boolean } | null;
+  timeline: { spec: SceneTimeline; time: number; playing: boolean; view: TimelineView | undefined } | null;
   splitMode: SplitMode;
   /** Where the lines between the slices lie (split.ts splitLines). */
   splitAt: number[];
@@ -427,6 +432,8 @@ export class Viewer {
   private readonly scratchHi = new THREE.Vector3();
   private readonly scratchCenter = new THREE.Vector3();
   private bounds: Bounds = { min: [-1, -1, -1], max: [1, 1, 1] };
+  /** The item to select again once it is back: it was, when its place was taken (expectItem). */
+  private reselect: string | null = null;
   /** The host's starting viewpoint (see SetViewMsg), in the scene's own frame;
    *  null fits the camera to the scene's bounds instead. */
   private homeView: { position: Vec3; target: Vec3; once: boolean } | null = null;
@@ -496,15 +503,15 @@ export class Viewer {
   /** setPhysicsMode calls by item id: one awaiting a big voxelization drops out if a later call
    *  came meanwhile. */
   private readonly modeCalls = new Map<string, number>();
-  /** Items on their way (expectItem), and those of them removed meanwhile (landed), by id. */
-  private readonly pending = new Set<string>();
-  private readonly cancelled = new Set<string>();
-  /** Items whose content is not all there yet, and what waits for it (whenLoaded), by id. */
-  private readonly loading = new Set<string>();
+  /** Items whose content is not all there yet, with what stops their load (expectItem), and what waits
+   *  for it (whenLoaded), by id. */
+  private readonly loading = new Map<string, AbortController>();
   private readonly afterLoad = new Map<string, (() => void)[]>();
   /** Play was asked for while items were loading: ask again once they are in, as a World with
    *  nothing moving in it yet puts itself to sleep. */
   private playAfterLoad = false;
+  /** Loading items that take the place of an item that was all there (its file read again). */
+  private readonly inPlace = new Set<string>();
   /** COLMAP models fetched from http(s), by item or frame id (rememberModel). */
   private readonly models = new Map<string, ColmapModelRef>();
   /** Deferred setPlaying intents for temporal items that arrived while still loading (e.g. manifests). */
@@ -540,8 +547,19 @@ export class Viewer {
   private linkTimelines: boolean = CONFIG_DEFAULTS.linkTimelines;
   private interpolate: boolean = CONFIG_DEFAULTS.interpolate;
   private readonly timeline = new TimelinePlayer();
-  /** The scene's timeline is at another time. */
-  onTimeline?: (time: number) => void;
+  /** The scene's timeline is at another time, or is another. */
+  onTimeline?: (time: number, playing: boolean) => void;
+  /** The item being moved by hand where the timeline has a say in its place (`hold`). */
+  private held: { layer: SceneLayer; own: Place; drawn: Place } | null = null;
+  /** The view's own camera as it was when it was freed from the timeline's; null while it is not (freeView). */
+  private away: ViewPose | null = null;
+  /** The pointer went down on the view, which is free from here once it turns: a click leaves it as it was. */
+  private taking: ViewPose | null = null;
+  /** The pointer has the view: OrbitControls is between its start and its end. */
+  private turning = false;
+  /** The timeline is being edited: its ways are drawn, by what they were last drawn for. */
+  private paths: TimelinePaths | null = null;
+  private pathsOf: unknown[] = [];
   private splitMode: SplitMode = CONFIG_DEFAULTS.splitMode;
   private splitAt: number[] = [];
   private lastStep = 0;
@@ -551,6 +569,12 @@ export class Viewer {
   // On-demand rendering: render only when the camera is moving (damping) or
   // something requested a redraw, instead of re-rasterizing the cloud every frame.
   private needsRender = true;
+  /** The timeline has shown another frame of a sequence, whose images are read once it stands still. */
+  private staleTextures = false;
+  /** How much of the view something covers from the bottom, in pixels (coverBottom). */
+  private covered = 0;
+  /** What makes an orthographic view's sideways pan follow the pointer (fitAspect). */
+  private orthoPanX = 1;
   // The camera-path video being rendered, if any; while set, the live render loop
   // stands down (the canvas is the video's frame buffer, and shows its frames).
   private videoRender?: { cancelled: boolean; split: number; wide: boolean; sliced: boolean; at: number[]; timed?: THREE.Camera };
@@ -585,6 +609,11 @@ export class Viewer {
     this.orthoCamera = new THREE.OrthographicCamera(-initAspect, initAspect, 1, -1, 0.01, 1e6);
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enableDamping = true;
+    // It pans by the canvas' size, and the view may be a part of it (fitAspect). `panSpeed` sets that right, but
+    // for an orthographic view's width, which is measured by the canvas' width.
+    const controls = this.controls as unknown as { _pan(x: number, y: number): void };
+    const pan = controls._pan;
+    controls._pan = (x, y) => pan.call(controls, this.projection === "orthographic" ? x * this.orthoPanX : x, y);
     // Hybrid Blender navigation: MMB = orbit, Shift+MMB = pan, Ctrl+MMB = zoom,
     // while LMB = orbit and RMB = pan remain active for trackpads and web embeds.
     this.controls.mouseButtons = {
@@ -619,7 +648,14 @@ export class Viewer {
     canvas.addEventListener("auxclick", (e) => {
       if (e.button === 1) e.preventDefault();
     });
+    this.controls.addEventListener("start", () => {
+      this.turning = true;
+      this.startTurn();
+    });
     this.controls.addEventListener("end", () => {
+      this.turning = false;
+      this.viewTurned();
+      if (this.taking) this.returnToCamera();
       if (this.altSnappedDuringOrbit) {
         this.altSnappedDuringOrbit = false;
         this.snapToNearestCardinal();
@@ -668,35 +704,36 @@ export class Viewer {
     for (const type of ["pointerdown", "pointermove"] as const) {
       canvas.addEventListener(type, (e) => this.aimGizmo(e), true);
     }
+    // Around the gizmo's own: a drag starts from where the item is by then.
+    canvas.addEventListener("pointerdown", (e) => {
+      if (e.button === 0 && this.gizmo.object && this.gizmo.enabled) this.hold(this.byId.get(this.selectedId ?? ""));
+    }, true);
+    canvas.addEventListener("pointerdown", () => {
+      if (!this.held || this.placingLight) return;
+      if (this.gizmo.dragging) this.pauseForKey();
+      else this.dropHeld();
+    });
+    canvas.addEventListener("pointercancel", () => this.gizmo.pointerUp(null)); // it knows of none itself
     this.gizmo.addEventListener("change", () => this.requestRender());
     this.gizmo.addEventListener("mouseDown", () => {
       this.gizmoPressed = true;
     });
-    this.gizmo.addEventListener("mouseUp", () => {
-      setTimeout(() => (this.gizmoPressed = false), 0); // after this pointerup's click handler
-    });
     this.gizmo.addEventListener("dragging-changed", (e) => {
       this.controls.enabled = !e.value; // the gizmo's drag is not an orbit
+      if (!e.value) setTimeout(() => (this.gizmoPressed = false), 0); // after this pointerup's click handler
       const object = this.gizmo.object;
       if (e.value && object) {
         this.scaleBefore.copy(object.scale);
         this.dragBefore = readTransform(object);
-      } else if (this.selectedId) {
+      } else if (this.held) {
+        this.letGo();
+      } else if (this.selectedId && this.dragBefore) {
         const id = this.selectedId;
         const before = this.dragBefore;
         this.dragBefore = null;
         this.placed(id, !this.scaleBefore.equals(object?.scale ?? this.scaleBefore));
         const layer = this.byId.get(id);
-        if (before && layer) {
-          const after = readTransform(layer.object);
-          if (!sameTransform(before, after)) {
-            this.history.push({
-              label: `Transform ${layer.label}`,
-              undo: () => this.applyTransformSnapshot(id, before),
-              redo: () => this.applyTransformSnapshot(id, after),
-            });
-          }
-        }
+        if (layer) this.recordPlace(layer, before, "Transform");
       }
     });
     this.scene.add(this.gizmo.getHelper());
@@ -724,9 +761,12 @@ export class Viewer {
       locate: (x, y) => this.locate(x, y),
       boundsDiagonal: () => diagonalOf(this.bounds),
       onEnterPov: () => {
+        this.takeView();
+        if (this.timelineView === "camera") return false; // it keeps the view
         if (this.projection === "orthographic") {
           this.setProjection("perspective");
         }
+        return true;
       },
       onSelect: (cam) => this.onSelect?.(cam),
       requestRender: this.requestRender,
@@ -734,6 +774,7 @@ export class Viewer {
       ignoreClick: () => this.gizmoPressed || this.walk.active,
     });
     this.physics.onChange = () => this.physicsChanged();
+    this.physics.asDrawn = (read) => this.asDrawn(read);
     this.physics.shows = (run, pane) => {
       const layer = this.layers.find((l) => this.runOf(l) === run);
       return !layer || this.inPane(layer, pane);
@@ -818,7 +859,7 @@ export class Viewer {
       playbackFps: this.playbackFps,
       playbackMode: this.playbackMode,
       linkTimelines: this.linkTimelines,
-      timeline: this.timeline.timeline && { duration: this.timeline.timeline.duration, time: this.timeline.time, playing: this.timeline.playing },
+      timeline: this.timeline.timeline && { spec: this.timeline.timeline, time: this.timeline.time, playing: this.timeline.playing, view: this.timelineView },
       interpolate: this.interpolate,
       splitMode: this.splitMode,
       splitAt: [...this.splitAt],
@@ -886,17 +927,29 @@ export class Viewer {
     };
   }
 
-  addReconstruction(id: string, label: string, data: ModelData, source?: string): void {
-    if (!this.landed(id)) return; // removed while it was fetched
+  addReconstruction(id: string, label: string, data: ModelData, source?: string, signal = this.expectItem(id)): void {
+    if (signal.aborted) return; // removed while it was fetched
     this.attach(this.buildReconstruction(id, id, label, data, source));
     this.loaded(id);
   }
 
   /** An item is on its way and not yet in the scene (main.ts: a COLMAP model being fetched, a
-   *  group's members; addTemporal: its frames decoding). removeItem can cancel it meanwhile. */
-  expectItem(id: string): void {
-    this.pending.add(id);
-    this.loading.add(id);
+   *  group's members; addTemporal: its frames decoding). removeItem stops it meanwhile: the signal, which
+   *  goes to its downloads, and after which it must not enter the scene, nor anything be said about it.
+   *  An item of that id makes way, and the view stays: silently if it was itself still loading (sent
+   *  again: this one is meant). */
+  expectItem(id: string): AbortSignal {
+    const again = this.loading.has(id);
+    if (again || this.byId.has(id)) {
+      const panes = this.panes.get(id), inPlace = !again || this.inPlace.has(id);
+      if (this.selectedId === id) this.reselect = id;
+      this.removeItem(id, again, true);
+      if (panes !== undefined) this.panes.set(id, panes);
+      if (inPlace) this.inPlace.add(id);
+    }
+    const load = new AbortController();
+    this.loading.set(id, load);
+    return load.signal;
   }
 
   /** Hold ``run`` until item ``id`` is loaded, if it is on its way; false when there is nothing to
@@ -914,13 +967,20 @@ export class Viewer {
     else this.models.delete(ref.id);
   }
 
-  /** ``id`` is no longer loading: what waited for it runs if it ``arrived``, else is dropped. */
-  private settleLoad(id: string, arrived: boolean): void {
+  /** ``id`` is no longer loading: what waited for it runs if it ``arrived``, else is dropped.
+   *  ``again``: its load starts over. */
+  private settleLoad(id: string, arrived: boolean, again = false): void {
     this.loading.delete(id);
+    this.inPlace.delete(id);
     this.pendingPlaying.delete(id);
     const waiting = this.afterLoad.get(id) ?? [];
     this.afterLoad.delete(id);
     if (arrived) waiting.forEach((run) => run());
+    if (arrived && this.reselect === id) {
+      this.reselect = null;
+      if (this.selectedId === null) this.selectItem(id);
+    }
+    if (again) return;
     if (this.playAfterLoad && this.loading.size === 0) this.playPhysics(true);
     if (this.loading.size === 0 && this.unplaced.size > 0) {
       const shapes = [...this.unplaced].map((s) => this.byId.get(s)).filter((l) => l instanceof AssetLayer);
@@ -930,19 +990,14 @@ export class Viewer {
     }
   }
 
-  /** The item ``id`` arrived, or failed: no longer on its way. False when it was removed meanwhile
-   *  (then it must not enter the scene, and nothing more is said about it). */
-  private landed(id: string): boolean {
-    this.pending.delete(id);
-    return !this.cancelled.delete(id);
-  }
-
-  /** ``id`` could not be loaded: the host hears itemFailed (unless it was removed meanwhile), the
-   *  person sees ``message``. */
-  fail(id: string, message: string): void {
+  /** ``id`` could not be loaded: the host hears itemFailed, the person sees ``message``;
+   *  neither if it was removed meanwhile (``signal``). */
+  fail(id: string, message: string, signal?: AbortSignal): void {
+    if (signal?.aborted) return;
     this.settleLoad(id, false);
+    this.onProgress?.(id, "", null); // before the message, which it would hide
     if (!this.byId.has(id)) this.panes.delete(id);
-    if (this.landed(id)) this.onEvent?.({ type: "itemFailed", id, message });
+    this.onEvent?.({ type: "itemFailed", id, message });
     this.onError?.(message);
   }
 
@@ -975,20 +1030,21 @@ export class Viewer {
   }
 
   addAsset(id: string, label: string, uri: string, name: string): void {
-    this.loading.add(id);
-    const layer = new AssetLayer(id, label, uri, cloudColor(this.colorTurn++));
+    const signal = this.expectItem(id);
+    const layer = new AssetLayer(id, label, fileOf({ uri, name }), cloudColor(this.colorTurn++));
     this.layers.push(layer);
     this.byId.set(id, layer);
     this.root.add(layer.object);
     this.onEvent?.({ type: "itemAdded", id, label });
     this.onProgress?.(id, label, { phase: "Loading", fraction: null });
     layer
-      .load(uri, name, this.assetOptions(id), (u) => this.onProgress?.(id, label, u))
+      .load(uri, name, this.assetOptions(id), (u) => signal.aborted || this.onProgress?.(id, label, u), signal)
       .then(() => {
+        if (signal.aborted) return layer.dispose(); // removed while it decoded
         layer.setVisible(layer.visible); // as wanted: a host or the eye may have hidden it meanwhile
-        if (layer.physics && this.byId.get(id) === layer) {
+        if (layer.physics) {
           layer.physics.setEnabled(layer.visible); // hidden while loading: nothing hits it
-          this.physics.add(layer.physics); // not if it was removed while loading
+          this.physics.add(layer.physics);
           if (this.pendingClickMode) {
             const m = this.pendingClickMode;
             this.pendingClickMode = undefined;
@@ -1009,11 +1065,11 @@ export class Viewer {
         // The scene state may have changed while this was loading; a no-op otherwise.
         this.syncLayerState(layer, id);
         this.syncSplats(); // this asset may be the scene's first splat
-        this.refreshScene(this.contentCount() === 1); // fit only if it's the first item
+        this.refreshScene(this.contentCount() === 1 && !this.inPlace.has(id)); // fit only if it's the first item
         this.loaded(id);
       })
       .catch((err: Error) => {
-        if (this.byId.get(id) !== layer) return; // removed while loading: nothing failed
+        if (signal.aborted) return; // removed while loading: nothing failed
         this.onEvent?.({ type: "itemFailed", id, message: err.message });
         this.removeItem(id);
         this.onError?.(err.message);
@@ -1022,7 +1078,7 @@ export class Viewer {
       // (a dropped / demo file) afterward so it isn't pinned for the session. A
       // no-op on non-blob host URLs (VS Code / PyCharm).
       .finally(() => {
-        this.onProgress?.(id, label, null);
+        if (!signal.aborted) this.onProgress?.(id, label, null);
         URL.revokeObjectURL(uri);
       });
   }
@@ -1047,7 +1103,9 @@ export class Viewer {
 
   /** The next number after `n` that makes an id of `prefix` not in the scene (a replay may have taken it). */
   private freeNumber(prefix: string, n: number): number {
-    do n += 1; while (this.byId.has(`${prefix}-${n}`));
+    const tracks = this.timeline.timeline?.tracks ?? []; // one gone may still have its own, which would move the new one
+    const taken = (id: string) => this.byId.has(id) || tracks.some((t) => t.items?.includes(id));
+    do n += 1; while (taken(`${prefix}-${n}`));
     return n;
   }
 
@@ -1085,6 +1143,7 @@ export class Viewer {
         this.onChange?.();
       };
       this.history.push({
+        of: itemEdits(id),
         key: refresh ? undefined : `string:${id}`, label: `Edit ${layer!.label}`,
         undo: () => redraw(before), redo: () => redraw(after),
       });
@@ -1147,17 +1206,19 @@ export class Viewer {
    * frame rather than fifty concurrent Spark decodes, and a frame that fails is
    * skipped instead of taking the sequence down with it.
    */
-  async addTemporal(id: string, label: string, frames: TemporalFrame[]): Promise<void> {
-    if (frames.length === 0) {
-      this.fail(id, `${label}: no frame could be loaded.`); // every member failed to fetch
-      return;
-    }
+  async addTemporal(
+    id: string, label: string, frames: TemporalFrame[], signal = this.expectItem(id),
+    /** What went wrong with the frames that could not be: told once the rest are in. */
+    problems: string[] = []
+  ): Promise<void> {
+    const none = () => this.fail(id, [`${label}: no frame could be loaded.`, ...problems.slice(0, 1)].join(" "), signal);
+    if (frames.length === 0) return none(); // every member failed to fetch
     const first = frames[0];
-    const source = first.kind === "reconstruction" ? first.source : first.uri;
+    const source = first.kind === "reconstruction" ? first.source : fileOf(first);
     // Attaching frame 1 fits the view if the scene was empty — on that one frame.
     // Re-fit once the rest have landed, so the first thing opened is framed by all
     // of its content and not by a prefix of it.
-    const fitWhenLoaded = this.contentCount() === 0;
+    const fitWhenLoaded = this.contentCount() === 0 && !this.inPlace.has(id);
     // ONE color for the whole sequence: its frames are timesteps of one capture, so
     // uncolored ones must not change color as the item is scrubbed or played.
     const color = cloudColor(this.colorTurn++);
@@ -1165,12 +1226,11 @@ export class Viewer {
     // A 3DGS sequence whose frames share a layout is taken in as ONE layer that
     // swaps between them, which is the only way the splat renderer shows a new
     // frame without first re-sorting it (see AssetLayer.showFrame).
-    this.expectItem(id);
     this.onProgress?.(id, label, { phase: `Frame 1/${frames.length}`, fraction: 0 });
     try {
-      const clouds = await this.decodeSplatFrames(id, label, frames);
+      const clouds = await this.decodeSplatFrames(id, label, frames, signal);
+      if (signal.aborted) return;
       if (clouds) {
-        if (!this.landed(id)) return; // removed while it decoded
         this.attachSplatSequence(id, label, source, frames, clouds, color);
         this.loaded(id);
         return;
@@ -1179,57 +1239,58 @@ export class Viewer {
       const layer = new TemporalLayer(id, label, first.kind, source);
       for (const [at, frame] of frames.entries()) {
         const progress = (u: ProgressUpdate) =>
-          this.onProgress?.(id, label, {
+          signal.aborted || this.onProgress?.(id, label, {
             phase: `Frame ${at + 1}/${frames.length} — ${u.phase}`,
             fraction: (at + (u.fraction ?? 0.5)) / frames.length,
             detail: u.detail,
           });
         let built: SceneLayer;
         try {
-          built = await this.buildFrame(id, frame, progress, color);
+          built = await this.buildFrame(id, frame, progress, color, signal);
         } catch (err) {
-          this.onError?.(`${frame.label}: ${err instanceof Error ? err.message : String(err)}`);
+          if (signal.aborted) break;
+          problems.push(`${frame.label}: ${err instanceof Error ? err.message : String(err)}`);
           continue;
         }
-        if (layer.frameCount > 0 && !this.byId.has(id)) {
-          built.dispose(); // removed from the Scene list while this frame was loading
-          return;
+        if (signal.aborted) {
+          built.dispose(); // removed while this frame was loading
+          break;
         }
         layer.addFrame(built);
         if (layer.frameCount === 1) {
-          if (!this.landed(id)) {
-            layer.dispose(); // removed while its first frame loaded
-            return;
-          }
           // Show the sequence as soon as it has content, so fit-to-view lands on
           // something real and the remaining frames have somewhere to appear.
           this.attach(layer);
         }
       }
-      if (layer.frameCount === 0) {
-        this.fail(id, `${label}: no frame could be loaded.`);
-        return;
-      }
+      if (signal.aborted) return; // what it had is disposed of (removeItem)
+      if (layer.frameCount === 0) return none();
       layer.frames.forEach((f) => this.syncLayerState(f, id));
       this.syncSplats(); // the sequence may hold the scene's first splat
       this.refreshScene(fitWhenLoaded);
       this.loaded(id);
     } finally {
-      this.onProgress?.(id, label, null);
+      // Read, or not wanted any more.
+      if (signal.reason !== SENT_AGAIN) for (const f of frames) if (f.kind === "asset") URL.revokeObjectURL(f.uri);
+      if (!signal.aborted) {
+        this.onProgress?.(id, label, null);
+        const more = problems.length > 1 ? ` (and ${problems.length - 1} more of its frames)` : "";
+        if (this.byId.has(id) && problems.length > 0) this.onError?.(problems[0] + more);
+      }
     }
   }
 
   /**
-   * Decode every frame of a would-be 3DGS sequence, and take ownership of their
-   * bytes; undefined when this isn't one, leaving the files untouched for the
-   * caller to load a frame at a time. Attempted only when every frame is a
+   * Decode every frame of a would-be 3DGS sequence; undefined when this isn't one,
+   * for the caller to load a frame at a time. Attempted only when every frame is a
    * splat-shaped file, so the give-up cases — a `.ply` that turns out to be a mesh,
    * a decode failure — cost at most the one download that revealed it.
    */
   private async decodeSplatFrames(
     id: string,
     label: string,
-    frames: TemporalFrame[]
+    frames: TemporalFrame[],
+    signal: AbortSignal
   ): Promise<SplatCloud[] | undefined> {
     const splatFile = (name: string) => ASSET_KIND_EXTS.splat.includes(extOf(name));
     // flatMap, not filter: it narrows the frames to the asset shape as it goes.
@@ -1242,20 +1303,17 @@ export class Viewer {
       try {
         clouds.push(
           await loadSplatCloud(asset.uri, asset.name, (u) =>
-            this.onProgress?.(id, label, {
+            signal.aborted || this.onProgress?.(id, label, {
               phase: `Frame ${at + 1}/${assets.length} — ${u.phase}`,
               fraction: (at + (u.fraction ?? 0.5)) / assets.length,
               detail: u.detail,
-            })
+            }), signal
           )
         );
       } catch {
-        return undefined; // not 3DGS after all, or unreadable — fall back
+        return undefined; // stopped, not 3DGS after all, or unreadable — fall back
       }
     }
-    // The bytes are ours now: free a dropped / demo blob so it isn't pinned for the
-    // session, as every other loading path does once it has fetched.
-    assets.forEach((asset) => URL.revokeObjectURL(asset.uri));
     return clouds;
   }
 
@@ -1276,8 +1334,9 @@ export class Viewer {
     // One layer holding every frame, or one layer per frame — the same timeline
     // either way; only who owns the frames differs.
     const swappable = clouds.every((cloud) => sameSplatLayout(cloud, clouds[0]));
+    const made = frames.map((f) => ({ id: f.id, label: f.label, source: f.kind === "asset" ? fileOf(f) : f.source }));
     const build = (held: SplatCloud[], at: number) => {
-      const layer = new AssetLayer(frames[at].id, frames[at].label, source ?? label, fallbackColor);
+      const layer = new AssetLayer(frames[at].id, frames[at].label, made[at].source ?? label, fallbackColor);
       layer.adoptSplatFrames(held, this.assetOptions(id));
       this.syncLayerState(layer, id);
       return layer;
@@ -1287,7 +1346,8 @@ export class Viewer {
       label,
       "asset",
       source,
-      swappable ? build(clouds, 0) : undefined
+      swappable ? build(clouds, 0) : undefined,
+      made
     );
     if (!swappable) {
       clouds.forEach((cloud, at) => temporal.addFrame(build([cloud], at)));
@@ -1301,19 +1361,14 @@ export class Viewer {
     item: string,
     frame: TemporalFrame,
     onProgress: (update: ProgressUpdate) => void,
-    fallbackColor: number
+    fallbackColor: number,
+    signal: AbortSignal
   ): Promise<SceneLayer> {
     if (frame.kind === "reconstruction") {
       return this.buildReconstruction(item, frame.id, frame.label, frame.data, frame.source);
     }
-    const layer = new AssetLayer(frame.id, frame.label, frame.uri, fallbackColor);
-    try {
-      await layer.load(frame.uri, frame.name, this.assetOptions(item), onProgress);
-    } finally {
-      // Fetched exactly once above; free a blob: URL (a dropped / demo file) so it
-      // isn't pinned for the session. A no-op on non-blob host URLs.
-      URL.revokeObjectURL(frame.uri);
-    }
+    const layer = new AssetLayer(frame.id, frame.label, fileOf(frame), fallbackColor);
+    await layer.load(frame.uri, frame.name, this.assetOptions(item), onProgress, signal); // addTemporal frees its URL
     return layer;
   }
 
@@ -1358,14 +1413,299 @@ export class Viewer {
 
   /** Give the scene a timeline, or (null) none; throws on one that is wrong. */
   setTimeline(timeline: SceneTimeline | null): void {
-    const driven = this.layers.filter((l) => this.timeline.drives(l.id));
-    this.timeline.set(timeline);
-    for (const l of driven) timelineOf(l)?.setFrame(timelineOf(l)!.frame); // back on a frame
-    this.requestRender();
+    this.putTimeline(timeline, false);
+    this.history.drop("timeline");
     this.onChange?.();
   }
 
+  /** `edit`: another version of the one it has, whose clock goes on. */
+  private putTimeline(timeline: SceneTimeline | null, edit: boolean): void {
+    this.dropHeld();
+    const driven = this.layers.filter((l) => this.timeline.drives(l.id));
+    if (edit && timeline && this.timeline.timeline) this.timeline.replace(timeline);
+    else this.timeline.set(timeline);
+    for (const l of driven) if (!this.timeline.drives(l.id)) timelineOf(l)?.setFrame(timelineOf(l)!.frame); // back on a frame
+    if (!edit || !this.timeline.camera) this.away = this.taking = null; // the view stays where it is
+    if (this.timeline.camera && !this.away) this.interaction.exitPov(); // the lens and the up are not a POV's any more
+    if (this.turning) this.startTurn();
+    this.requestRender();
+    this.tellTimeline();
+  }
+
+  private tellTimeline(): void {
+    this.onTimeline?.(this.timeline.time, this.timeline.playing);
+  }
+
+  get sceneTimeline(): SceneTimeline | null {
+    return this.timeline.timeline;
+  }
+
+  /** How the timeline has a setting of an item (null: of the scene) now: its value, if it has keys, and whether one
+   *  is here; undefined when it does not animate it. */
+  animated(id: string | null, property: TimelineProperty): ReturnType<typeof stateAt> {
+    const { timeline, time } = this.timeline;
+    return timeline ? stateAt(timeline, property, id, time) : undefined;
+  }
+
+  /** A person changed settings of an item (null: of the scene): those that have keys take the values at the
+   *  playhead, which stops. False when none has: they are the item's own to change. As one keyed `editTimeline`,
+   *  so a slider can stream it. */
+  writeKeys(id: string | null, values: Partial<Record<TimelineProperty, KeyValue>>): boolean {
+    const names = (Object.keys(values) as TimelineProperty[]).filter((p) => this.hasKeys(id, p));
+    if (names.length === 0) return false;
+    this.editTimeline(this.withKeys(id, values, this.timeline.timeline!), `Change ${names.join(" and ")}`, { key: `timeline:${id}:${names}` });
+    return true;
+  }
+
+  /** `timeline` with these values at the playhead, which stops, for what has keys. */
+  private withKeys(id: string | null, values: Partial<Record<TimelineProperty, KeyValue>>, timeline: SceneTimeline): SceneTimeline {
+    const t = this.pauseForKey();
+    return Object.entries(values).reduce((to, [name, value]) => {
+      const property = name as TimelineProperty;
+      if (!this.hasKeys(id, property)) return to;
+      const taken = property === "scale" ? ((value as Vec3).map((v) => Math.max(MIN_SCALE, v)) as Vec3) : value;
+      return setKey(to, property, id, t, taken).timeline;
+    }, sorted(timeline));
+  }
+
+  /** Whether the timeline has keys for a setting of an item (null: of the scene). */
+  hasKeys(id: string | null, property: TimelineProperty): boolean {
+    return this.animated(id, property)?.value !== undefined;
+  }
+
+  /** A key at the playhead for a setting, with the value it has; the one that is there goes. */
+  toggleKey(id: string | null, property: TimelineProperty): void {
+    const value = this.animatable(id).find((p) => p.property === property)?.value;
+    if (value === undefined || !this.timeline.timeline) return;
+    const t = this.pauseForKey(), timeline = sorted(this.timeline.timeline);
+    const track = trackOf(timeline, property, id), key = track < 0 ? -1 : keyAt(timeline.tracks[track], t);
+    if (key >= 0) this.editTimeline(deleteKey(timeline, { track, key }), "Delete a key");
+    else this.editTimeline(animate(timeline, property, id, t, value).timeline, "Add a key");
+  }
+
+  /** Stop the timeline for a key, at a time one can have: the time. */
+  pauseForKey(): number {
+    const t = tick(this.timeline.time, this.timeline.timeline!);
+    if (!this.timeline.playing && t === this.timeline.time) return t;
+    if (this.timeline.playing) this.refreshTextures();
+    this.timeline.play(false);
+    this.goToTime(t);
+    return t;
+  }
+
+  /** A person's edit of the timeline (null: it is gone), to undo. `key`: of those of one key in a row, one step,
+   *  and the panel is not rebuilt (a field is being typed in). `before`: what undo gives back, after previews. */
+  editTimeline(timeline: SceneTimeline | null, label: string, { key, before = this.timeline.timeline }: {
+    key?: string; before?: SceneTimeline | null;
+  } = {}): void {
+    this.putTimeline(timeline, true);
+    const redo = (to: SceneTimeline | null) => this.putTimeline(to, true);
+    this.history.push({ label, key, of: "timeline", undo: () => redo(before), redo: () => redo(timeline) });
+    if (!key) this.onChange?.();
+  }
+
+  /** Show an edit under way (a key being dragged): `editTimeline` follows, or the one before again. */
+  previewTimeline(timeline: SceneTimeline): void {
+    this.putTimeline(timeline, true);
+  }
+
+  /** What the timeline can animate of an item (null: of the scene), with the values it was set to. */
+  animatable(id: string | null): Array<{ property: TimelineProperty; value: KeyValue }> {
+    const stage = this.stage(this.activeCamera), layer = id === null ? undefined : this.byId.get(id);
+    return PROPERTY_NAMES.flatMap((property) => {
+      const entry = entryOf(property);
+      const on = entry.of === "scene" ? (id === null ? stage : undefined) : layer && entry.has!(layer, stage) ? layer : undefined;
+      return on ? [{ property, value: keyValue(entry.read(on, stage)) }] : [];
+    });
+  }
+
+  /** Whether the view goes with the timeline's camera; undefined when it has none. */
+  get timelineView(): TimelineView | undefined {
+    return !this.timeline.camera ? undefined : this.away && !this.taking ? "free" : "camera";
+  }
+
+  /** Go on from what the timeline's camera sees with the view's own: a person turns it, or a page asks. */
+  freeView(): void {
+    if (this.timelineView !== "camera") return;
+    if (this.taking) this.taking = null;
+    else this.leaveCamera(this.drawnView());
+    this.onChange?.();
+  }
+
+  /** The pointer has the view, which the timeline's camera had. */
+  private startTurn(): void {
+    if (this.taking || this.timelineView !== "camera" || this.ui.timeline !== true) return; // of each finger
+    this.taking = this.drawnView();
+    this.leaveCamera(this.taking);
+  }
+
+  private leaveCamera(to: ViewPose): void {
+    this.away = this.pose();
+    this.putView(to);
+  }
+
+  /** Tell, once, that a person has turned the view away from the timeline's camera. */
+  private viewTurned(): void {
+    if (!this.taking) return;
+    const { position, target, zoom } = this.taking, now = this.pose(), least = 1e-6 * position.distanceTo(target);
+    if (now.position.distanceTo(position) <= least && now.target.distanceTo(target) <= least && now.zoom === zoom) return;
+    this.freeView();
+  }
+
+  /** See with the timeline's camera again. */
+  backToCamera(): void {
+    if (this.timeline.camera) this.walk.cancel(); // a page may ask
+    if (!this.away) return;
+    this.interaction.exitPov(); // its up and lens were that camera's
+    this.returnToCamera();
+    if (this.turning) this.startTurn(); // still held: it is free again once it turns
+    this.refreshTextures();
+    this.onChange?.();
+  }
+
+  private returnToCamera(): void {
+    const { roll = this.rollDeg, projection = this.projection } = this.away!;
+    this.putView(this.away!); // what an orbit of the camera, alone, goes round from
+    this.away = this.taking = null;
+    this.rollDeg = roll;
+    this.setProjection(projection);
+  }
+
+  /** A person is about to change the view. Where there is no bar to go back with, the timeline keeps it. */
+  private takeView(): void {
+    if (this.ui.timeline === true) this.freeView();
+  }
+
+  private pose(): ViewPose {
+    const { zoom, top } = this.orthoCamera;
+    return { position: this.activeCamera.position.clone(), target: this.controls.target.clone(), zoom, top };
+  }
+
+  private takePose(pose: ViewPose): void {
+    this.activeCamera.position.copy(pose.position);
+    this.controls.target.copy(pose.target);
+    this.orthoCamera.zoom = pose.zoom;
+    this.orthoCamera.top = pose.top;
+    this.orthoCamera.bottom = -pose.top;
+    resizeOrthoCamera(this.orthoCamera, this.camera.aspect);
+  }
+
+  private putView(pose: ViewPose): void {
+    this.snapControls(() => this.takePose(pose));
+    this.requestRender();
+  }
+
+  /** What the view shows now: the camera's place and what it looks at, in the world. */
+  private drawnView(): ViewPose {
+    if (this.away) return this.pose();
+    const camera = this.activeCamera.clone(), stage = this.stage(camera);
+    return this.timeline.trace(null, [this.timeline.time], (id) => this.byId.get(id), stage,
+      () => ({ ...this.pose(), position: camera.position.clone(), target: stage.target.clone() }))[0];
+  }
+
+  /** Keys at the playhead for the timeline's camera, which then sees what the view shows now. */
+  keyView(): void {
+    if (!this.timeline.timeline) return;
+    const t = this.pauseForKey();
+    const { position, target } = this.drawnView();
+    // An orbit of the camera goes over its keys: they are what it turns.
+    const turned = this.timeline.cameraTurn;
+    const camera = this.activeCamera.clone();
+    camera.position.copy(position);
+    if (turned) entryOf("cameraOrbit").apply({ ...this.stage(camera), camera, target }, -turned, this.stage(camera));
+    const inScene = (v: THREE.Vector3) => keyValue(this.root.worldToLocal(v.clone()));
+    const timeline = setKey(sorted(this.timeline.timeline), "cameraPosition", null, t, inScene(camera.position)).timeline;
+    this.editTimeline(setKey(timeline, "cameraTarget", null, t, inScene(target)).timeline, "Key the view");
+    if (this.away) { // what no key says stays as the view has it
+      const { zoom, top } = this.pose();
+      Object.assign(this.away, { zoom, top, roll: undefined, projection: undefined });
+    }
+    this.backToCamera();
+  }
+
+  /** While the timeline is edited, draw the ways it has the camera (seen from outside) and the selected item go. */
+  showTimelinePaths(on: boolean): void {
+    if (on === !!this.paths) return;
+    this.pathsOf = [];
+    if (on) this.scene.add((this.paths = new TimelinePaths()).group);
+    else {
+      this.paths!.dispose();
+      this.paths!.group.removeFromParent();
+      this.paths = null;
+    }
+    this.requestRender();
+  }
+
+  /** Draw the ways again if anything they are of has changed. */
+  private updatePaths(): void {
+    const { timeline: spec, time } = this.timeline, { paths } = this;
+    if (!paths) return;
+    const size = 0.06 * diagonalOf(this.bounds);
+    // Not from where the camera is itself.
+    const away = this.timelineView === "free" && this.outOfCamera(2 * size);
+    const item = this.held ? undefined : this.byId.get(this.selectedId ?? "");
+    const its = item?.visible && this.timeline.places(item.id) ? item : undefined;
+    const now = [spec, away, this.bounds, this.root.rotation.x, this.themeName, its, ...(its?.object.matrix.elements ?? []), away && time, away && this.camera.fov, away && this.camera.aspect];
+    if (now.length === this.pathsOf.length && now.every((x, i) => x === this.pathsOf[i])) return;
+    this.pathsOf = now;
+    if (!spec) return paths.clear();
+    this.root.updateMatrixWorld(true);
+    const find = (id: string) => this.byId.get(id);
+    const even = Array.from({ length: STEPS + 1 }, (_, i) => (spec.duration * i) / STEPS);
+    const way = (id: string | null, stage: Stage, properties: TimelineProperty[], place: () => THREE.Vector3): Way | null => {
+      const keys = properties.flatMap((p) => spec.tracks[trackOf(spec, p, id)]?.keys ?? []).map((k) => k.t).filter((t) => t <= spec.duration);
+      const points = this.timeline.trace(id, even, find, stage, place);
+      return points.some((p) => p.distanceTo(points[0]) > 1e-6) ? { points, keys: this.timeline.trace(id, keys, find, stage, place) } : null;
+    };
+    let seen: THREE.PerspectiveCamera | THREE.OrthographicCamera | null = null, own: Way | null = null, moves: Way | null = null;
+    if (away) {
+      seen = this.timelineCamera();
+      const camera = seen, stage = this.stage(camera);
+      own = way(null, stage, ["cameraPosition"], () => camera.position.clone());
+      const pose = this.timeline.trace(null, [time], find, stage, () => [camera.position.clone(), camera.quaternion.clone()] as const)[0];
+      seen.position.copy(pose[0]);
+      seen.quaternion.copy(pose[1]);
+    }
+    if (its) {
+      moves = way(its.id, this.stage(this.activeCamera), ["position"], () => {
+        its.object.updateWorldMatrix(false, false);
+        return its.object.getWorldPosition(new THREE.Vector3());
+      });
+      its.object.updateMatrixWorld(true);
+    }
+    paths.show(own, moves, seen, size, themeColor("--vscode-focusBorder", 0x0e639c));
+  }
+
+  /** The camera the timeline moves, where it is without it; of the whole view. */
+  private timelineCamera(): THREE.PerspectiveCamera | THREE.OrthographicCamera {
+    const camera = this.away ? this.interaction.withOwnLens(() => this.activeCamera.clone()) : this.activeCamera.clone();
+    if (this.away) {
+      const { position, target, zoom, top } = this.away;
+      camera.position.copy(position);
+      camera.up.set(0, 1, 0);
+      camera.lookAt(target);
+      camera.rotateZ(THREE.MathUtils.degToRad(this.away.roll ?? this.rollDeg));
+      if (camera instanceof THREE.OrthographicCamera) {
+        Object.assign(camera, { zoom, top, bottom: -top });
+        resizeOrthoCamera(camera, this.camera.aspect);
+      }
+    }
+    camera.clearViewOffset();
+    return camera;
+  }
+
+  /** Whether the freed view is this far from where the timeline's camera is. */
+  private outOfCamera(least: number): boolean {
+    const camera = this.timelineCamera();
+    const at = this.timeline.trace(null, [this.timeline.time], (id) => this.byId.get(id), this.stage(camera), () => camera.position.clone())[0];
+    return at.distanceTo(this.activeCamera.position) > least;
+  }
+
   playTimeline(on: boolean): void {
+    if (on) {
+      this.dropHeld();
+      this.backToCamera();
+    }
     this.timeline.play(on);
     if (!on) this.refreshTextures(); // of the frames it stopped on
     this.requestRender();
@@ -1373,20 +1713,31 @@ export class Viewer {
   }
 
   seekTimeline(time: number): void {
+    this.dropHeld();
+    this.goToTime(time);
+  }
+
+  private goToTime(time: number): void {
     this.timeline.seek(time);
     this.requestRender();
-    this.onTimeline?.(this.timeline.time);
+    this.tellTimeline();
   }
 
   /** Lay the timeline over the scene for a draw with `camera`; what it returns takes it back. */
   private showTimeline(camera: THREE.Camera): () => void {
     if (!this.timeline.timeline) return () => {};
-    const { lighting, scene, controls, root } = this;
     // A fly-through has a camera path of its own.
-    const itsCamera = camera === this.activeCamera || camera === this.videoRender?.timed;
-    return this.timeline.show((id) => this.byId.get(id), {
-      camera, target: controls.target.clone(), root,
-      center: root.worldToLocal(this.sceneSphere().center.clone()),
+    const itsCamera = (camera === this.activeCamera && !this.away) || camera === this.videoRender?.timed;
+    return this.timeline.show((id) => this.byId.get(id), this.stage(camera), itsCamera);
+  }
+
+  /** The scene as the timeline's properties read and change it, drawn with `camera`. */
+  private stage(camera: THREE.Camera): Stage {
+    const { lighting, scene, controls, root } = this, own = camera === this.activeCamera ? null : this.away;
+    return {
+      // Not where the freed view has gone: that is not the timeline's.
+      camera, target: (own?.target ?? controls.target).clone(), root,
+      roll: THREE.MathUtils.degToRad(own?.roll ?? this.rollDeg), center: root.worldToLocal(this.sceneSphere().center.clone()),
       get ambient() {
         return lighting.ambient;
       },
@@ -1402,9 +1753,12 @@ export class Viewer {
         const own = timelineOf(l)!;
         const to = this.interpolate ? position : Math.round(position);
         if (own instanceof AssetLayer) own.goTo(to);
-        else this.showFrame(own, Math.round(to), false);
+        else {
+          this.staleTextures ||= own.frame !== Math.round(to);
+          this.showFrame(own, Math.round(to), false);
+        }
       },
-    }, itsCamera);
+    };
   }
 
   /** What `read` gives with every item, and the view's camera, where the timeline draws them: for the pointer. */
@@ -1420,12 +1774,93 @@ export class Viewer {
     }
   }
 
+  /** An item is about to be moved by hand (the gizmo, the L key): where the timeline has a say in its place, it
+   *  takes the one it is drawn at, and follows the hand from there. */
+  private hold(layer: SceneLayer | undefined): void {
+    if (this.held || !layer || !this.timeline.places(layer.id)) return;
+    const { object } = layer, own = placeOf(object), drawn = this.asDrawn(() => placeOf(object));
+    if (layer instanceof LightLayer) layer.home = object.getWorldPosition(new THREE.Vector3()); // its reach goes by it
+    putPlace(object, drawn);
+    this.timeline.held = layer.id;
+    this.held = { layer, own, drawn };
+  }
+
+  /** The hand lets go: what it changed goes to the keys at the playhead, or, of what has none, to the item. */
+  private letGo(): void {
+    const { layer, own, drawn } = this.held!, { id, object } = layer, to = placeOf(object);
+    this.dropHeld();
+    if (this.byId.get(id) !== layer) return; // removed meanwhile
+    // An orbit turns what the keys (or the item) say: the change is made before that turn.
+    const at = this.animated(id, "position")?.value as Vec3 | undefined, angles = this.animated(id, "rotation")?.value;
+    const position = at ? new THREE.Vector3(...at) : own.position;
+    const rotation = angles ? (parseValue("rotation", angles) as THREE.Quaternion) : own.quaternion;
+    const unturn = rotation.clone().multiply(drawn.quaternion.clone().invert());
+    const values: Partial<ItemTransform> = {};
+    if (!to.position.equals(drawn.position)) {
+      values.position = keyValue(to.position.clone().sub(drawn.position).applyQuaternion(unturn).add(position)) as Vec3;
+    }
+    if (!to.quaternion.equals(drawn.quaternion)) values.rotation = keyValue(unturn.multiply(to.quaternion)) as Vec3;
+    if (!to.scale.equals(drawn.scale)) values.scale = keyValue(to.scale) as Vec3;
+    if (Object.keys(values).length === 0) return;
+    this.changePlace(id, values);
+    this.onChange?.();
+  }
+
+  /** The held item is where it was set to be again, and any drag of it over. */
+  private dropHeld(): void {
+    if (!this.held) return;
+    const { layer, own } = this.held;
+    this.held = this.timeline.held = null;
+    putPlace(layer.object, own);
+    if (layer instanceof LightLayer) layer.home = undefined;
+    this.dragBefore = null;
+    this.gizmo.dragging = false;
+    if (this.placingLight === layer) this.stopPlacing();
+    this.requestRender();
+  }
+
+  /** Read or change an item's own place, also while it is held somewhere else. */
+  private atOwn<T>(id: string | undefined, use: () => T): T {
+    const { held } = this;
+    if (!held || held.layer.id !== id) return use();
+    const { object } = held.layer, hand = placeOf(object);
+    putPlace(object, held.own);
+    try {
+      return use();
+    } finally {
+      held.own = placeOf(object);
+      putPlace(object, hand);
+    }
+  }
+
+  /** A person placed an item: its keys at the playhead, where it has them, and else its own place; one step to undo. */
+  changePlace(id: string, values: Partial<ItemTransform>): void {
+    const layer = this.byId.get(id), entries = Object.entries(values);
+    if (!layer) return;
+    const own = Object.fromEntries(entries.filter(([p]) => !this.hasKeys(id, p as TimelineProperty)));
+    if (Object.keys(own).length === 0) return void this.writeKeys(id, values);
+    const spec = this.timeline.timeline!, before = readTransform(layer.object);
+    // An orbit without a center goes round the scene's middle, which this moves: it keeps the one it has.
+    const center = this.sceneCenter();
+    const tracks = spec.tracks.map((t) => (t.property === "orbit" && t.items?.includes(id) && !t.center ? { ...t, center } : t));
+    const timeline = this.withKeys(id, values, { ...spec, tracks });
+    const put = (to: SceneTimeline, at: ItemTransform) => {
+      this.putTimeline(to, true);
+      this.applyTransformSnapshot(id, at);
+    };
+    this.setItemTransform(id, own, false);
+    const after = readTransform(layer.object);
+    this.putTimeline(timeline, true);
+    this.history.push({ label: `Transform ${layer.label}`, of: "timeline", undo: () => put(spec, before), redo: () => put(timeline, after) });
+  }
+
   /** Play another of a glTF's animations (setClip); its timeline stays where it is. */
   setClip(id: string, clip: number): void {
     const layer = this.byId.get(id);
     if (!(layer instanceof AssetLayer) || !layer.clipNames) return;
     layer.setClip(clip);
-    this.requestRender();
+    this.recomputeBounds();
+    this.rebuildHelpers(); // requests a render
     this.onChange?.();
   }
 
@@ -1443,7 +1878,7 @@ export class Viewer {
     const lead = longest(this.sequences().filter((l) => l !== joining));
     if (!this.linkTimelines || !lead) return;
     this.setItemFrame(lead.id, lead.frame);
-    this.setItemPlaying(lead.id, this.playingLayers.size > 0);
+    this.setItemPlaying(lead.id, this.sequences().some((l) => this.playingLayers.has(l)));
   }
 
   /**
@@ -1485,7 +1920,7 @@ export class Viewer {
     const held = this.loads.get(`animation:${id}`);
     if (held) held.playing = playing;
     const layer = timelineOf(this.byId.get(id));
-    if (!layer) return;
+    if (!layer || (playing && this.timeline.drives(id))) return;
     for (const l of this.linkedWith(layer)) {
       if (playing && l.frameCount > 1) this.playingLayers.add(l);
       else if (this.playingLayers.delete(l)) l.setFrame(l.frame); // back on a frame, if drawn between
@@ -2098,6 +2533,7 @@ export class Viewer {
     this.physics.refresh();
     if (record) {
       this.history.push({
+        of: itemEdits(id),
         label: `Panes of ${layer.label}`,
         undo: () => this.setItemPanes(id, paneNumbers(before), false),
         redo: () => this.setItemPanes(id, paneNumbers(panes), false),
@@ -2108,8 +2544,10 @@ export class Viewer {
   }
 
   /** The panes an item about to be added starts in. */
-  startInPanes(id: string, numbers: readonly number[]): void {
-    if (!this.byId.has(id)) this.panes.set(id, paneSet(numbers));
+  startInPanes(id: string, numbers?: readonly number[]): void {
+    const again = this.loading.has(id);
+    if (numbers && (again || !this.byId.has(id))) this.panes.set(id, paneSet(numbers));
+    else if (again) this.panes.delete(id);
   }
 
   private panesOf(id: string): PaneSet {
@@ -2143,6 +2581,7 @@ export class Viewer {
     this.attachGizmo();
     if (record && prev !== visible) {
       this.history.push({
+        of: itemEdits(id),
         label: `${visible ? "Show" : "Hide"} ${layer.label}`,
         undo: () => this.setItemVisible(id, prev, false),
         redo: () => this.setItemVisible(id, visible, false),
@@ -2168,7 +2607,11 @@ export class Viewer {
     if (!layer) {
       return;
     }
-    const before = record ? readTransform(layer.object) : null;
+    this.atOwn(id, () => this.changeTransform(layer, patch, record));
+  }
+
+  private changeTransform(layer: SceneLayer, patch: Partial<ItemTransform>, record: boolean): void {
+    const { id } = layer, before = record ? readTransform(layer.object) : null;
     if (patch.position) {
       layer.object.position.fromArray(patch.position);
     }
@@ -2178,26 +2621,28 @@ export class Viewer {
     }
     const rescaled = patch.scale !== undefined && !this.scaleLockedFor(layer);
     if (rescaled) {
-      layer.object.scale.fromArray(patch.scale!.map((v) => Math.max(1e-3, v)));
+      layer.object.scale.fromArray(patch.scale!.map((v) => Math.max(MIN_SCALE, v)));
     }
     this.placed(id, rescaled, false); // no onChange: the field being typed in keeps its focus
     if (layer instanceof LightLayer || (layer instanceof AssetLayer && layer.primitive)) {
       this.onLightsChange?.(); // persist typed coordinates to hosts without rebuilding Inspector
     }
-    if (before) {
-      const after = readTransform(layer.object);
-      if (!sameTransform(before, after)) {
-        this.history.push({
-          key: `xform:${id}`,
-          label: `Transform ${layer.label}`,
-          undo: () => this.applyTransformSnapshot(id, before),
-          redo: () => this.applyTransformSnapshot(id, after),
-        });
-      }
-    }
+    if (before) this.recordPlace(layer, before, "Transform", `xform:${id}`);
+  }
+
+  /** Put an item's move, from `before` to where it is now, on the undo stack. */
+  private recordPlace({ id, label, object }: SceneLayer, before: ItemTransform, what: string, key?: string): void {
+    const after = readTransform(object);
+    if (sameTransform(before, after)) return;
+    this.history.push({
+      of: itemEdits(id), key, label: `${what} ${label}`,
+      undo: () => this.applyTransformSnapshot(id, before),
+      redo: () => this.applyTransformSnapshot(id, after),
+    });
   }
 
   private applyTransformSnapshot(id: string, xform: ItemTransform): void {
+    this.dropHeld(); // undone in the middle of a drag
     const layer = this.byId.get(id);
     if (!layer) return;
     const scaleBefore = layer.object.scale.clone();
@@ -2205,7 +2650,7 @@ export class Viewer {
     const [x, y, z] = xform.rotation.map(THREE.MathUtils.degToRad);
     layer.object.rotation.set(x, y, z);
     if (!this.scaleLockedFor(layer)) {
-      layer.object.scale.fromArray(xform.scale.map((v) => Math.max(1e-3, v)));
+      layer.object.scale.fromArray(xform.scale.map((v) => Math.max(MIN_SCALE, v)));
     }
     this.placed(id, !layer.object.scale.equals(scaleBefore), true);
     if (layer instanceof LightLayer || (layer instanceof AssetLayer && layer.primitive)) {
@@ -2220,13 +2665,15 @@ export class Viewer {
    * the target already has costs nothing, so a host may resend it every pass.
    */
   setItemMatrix(id: string, rowMajor: number[], node?: string): void {
+    this.atOwn(id, () => this.changeMatrix(id, rowMajor, node));
+  }
+
+  private changeMatrix(id: string, rowMajor: number[], node?: string): void {
     const layer = this.byId.get(id);
     const target = node ? layer?.object.getObjectByName(node) : layer?.object;
-    const key = rowMajor.join();
-    if (!layer || !target || layer.kind === "environment" || rowMajor.length !== 16 || target.userData.hostMatrix === key) {
-      return;
-    }
-    target.userData.hostMatrix = key;
+    if (!layer || !target || layer.kind === "environment" || rowMajor.length !== 16) return;
+    const key = rowMajor.join(), had = target.userData.hostMatrix as { key: string; place: Place } | undefined;
+    if (had?.key === key && samePlace(had.place, target)) return; // there already, and not moved by hand since
     const scaleBefore = target.scale.clone();
     const m = new THREE.Matrix4();
     m.set(...(rowMajor as Parameters<THREE.Matrix4["set"]>));
@@ -2234,6 +2681,7 @@ export class Viewer {
     if (target === layer.object && this.scaleLockedFor(layer)) {
       target.scale.set(1, 1, 1); // a breakable object's scale stays 1 while its physics is on
     }
+    target.userData.hostMatrix = { key, place: placeOf(target) };
     target.updateMatrix(); // bounds below read `matrix`, not the render-time one
     if (target === layer.object) {
       this.placed(id, !target.scale.equals(scaleBefore), false); // its physics: reset, or a new shape
@@ -2243,6 +2691,11 @@ export class Viewer {
     this.rebuildHelpers();
     this.refreshTextures();
     this.requestRender();
+  }
+
+  /** The middle of the scene, in its own frame: what an orbit goes round if it is told nothing else. */
+  sceneCenter(): Vec3 {
+    return keyValue(this.stage(this.activeCamera).center) as Vec3;
   }
 
   /** Put a scene item back at the origin, unrotated. */
@@ -2258,6 +2711,7 @@ export class Viewer {
     if (sameTransform(before, after)) return;
     this.applyTransformSnapshot(id, after);
     this.history.push({
+      of: itemEdits(id),
       label: `Reset ${layer.label}`,
       undo: () => this.applyTransformSnapshot(id, before),
       redo: () => this.applyTransformSnapshot(id, after),
@@ -2275,6 +2729,7 @@ export class Viewer {
     layer.label = label;
     if (record) {
       this.history.push({
+        of: itemEdits(id),
         label: `Rename ${prev}`,
         undo: () => this.renameItem(id, prev, false),
         redo: () => this.renameItem(id, label, false),
@@ -2301,17 +2756,24 @@ export class Viewer {
     return true;
   }
 
-  removeItem(id: string): void {
+  /** A person takes an item away. With the last one goes the home view, which was for what is gone now. */
+  discardItem(id: string): void {
+    this.removeItem(id);
+    if (this.contentCount() === 0 && this.loading.size === 0) this.homeView = null;
+  }
+
+  /** `again`: it was loading, and its load starts over, of which the host does not hear. `back`: another of
+   *  its id takes its place, and its edits can still be undone. */
+  removeItem(id: string, again = false, back = false): void {
+    if (!back) this.history.drop(itemEdits(id)); // a later item of that id is another
     this.onProgress?.(id, "", null);
-    const layer = this.byId.get(id);
-    this.settleLoad(id, false);
+    const layer = this.byId.get(id), load = this.loading.get(id);
+    load?.abort(again ? SENT_AGAIN : undefined);
     this.models.delete(id);
     if (!layer) {
+      this.settleLoad(id, false, again);
       this.panes.delete(id);
-      if (this.pending.delete(id)) {
-        this.cancelled.add(id); // still on its way: it will not enter the scene
-        this.onEvent?.({ type: "removed", id });
-      }
+      if (load && !again) this.onEvent?.({ type: "removed", id }); // still on its way
       return;
     }
     this.interaction.handleRemoved(id);
@@ -2320,8 +2782,10 @@ export class Viewer {
       layer.frames.forEach((f) => this.interaction.handleRemoved(f.id));
     }
     this.playingLayers.delete(layer as Timeline);
-    this.loads.delete(`animation:${id}`);
-    this.loads.delete(`textures:${id}`);
+    for (const key of [`animation:${id}`, `textures:${id}`]) {
+      this.loads.get(key)?.stop?.abort();
+      this.loads.delete(key);
+    }
     if (this.selectedId === id) {
       this.selectedId = null;
       this.gizmo.detach();
@@ -2346,9 +2810,10 @@ export class Viewer {
     this.measuredFrustums.delete(id);
     this.syncSplats(); // that may have been the scene's last splat
     this.recomputeBounds();
+    this.settleLoad(id, false, again); // what waits to be placed goes by the scene without it
     this.rebuildHelpers();
     this.onChange?.();
-    if (!isQuiet(layer)) this.onEvent?.({ type: "removed", id });
+    if (!isQuiet(layer) && !again) this.onEvent?.({ type: "removed", id });
   }
 
   setGlobal(toggle: GlobalToggle, on: boolean): void {
@@ -2438,6 +2903,7 @@ export class Viewer {
     this.requestRender();
     if (record) {
       this.history.push({
+        of: itemEdits(id),
         key: `look:${id}:${fields.join()}`,
         label: `Appearance ${layer.label}`,
         undo: () => this.setAppearance(id, writeAppearance(before, fields), false),
@@ -2539,6 +3005,7 @@ export class Viewer {
    *  `animate` on top of OrbitControls' orientation, so orbit/pan/zoom are unaffected. */
   setRoll(deg: number): void {
     this.rollDeg = deg;
+    delete this.away?.roll; // the timeline's camera takes it too
     this.requestRender();
   }
 
@@ -2647,7 +3114,7 @@ export class Viewer {
       this.panes.delete(id);
     }
     this.takePanes(layer, panes);
-    this.loading.add(id);
+    this.expectItem(id);
     this.attach(layer);
     void this.loadEnvironment(layer);
     if (select && this.allowed.select) this.selectItem(id);
@@ -2666,6 +3133,7 @@ export class Viewer {
     const keep = (was: EnvironmentSettings) => {
       if (!record) return;
       this.history.push({
+        of: itemEdits(id),
         key: newSource ? undefined : `environment:${id}`,
         label: `Edit ${layer.label}`,
         undo: () => this.setEnvironment(id, was, false),
@@ -2705,7 +3173,7 @@ export class Viewer {
     layer.setVisible(panes !== 0);
     this.takePanes(layer, taken);
     this.applyEnvironment();
-    if (record) this.history.push({ label, undo, redo: this.keepEnvironments() });
+    if (record) this.history.push({ of: itemEdits(layer.id), label, undo, redo: this.keepEnvironments() });
     this.onChange?.();
   }
 
@@ -2738,8 +3206,9 @@ export class Viewer {
    *  back. `done`: once it is there. */
   private async loadEnvironment(layer: EnvironmentLayer, done?: () => void): Promise<void> {
     const { id, settings } = layer;
-    const load = ++layer.loads;
-    const current = () => load === layer.loads;
+    layer.load.abort(); // of what it was loading before
+    const { signal } = (layer.load = new AbortController());
+    const current = () => !signal.aborted;
     const take = (baked: BakedEnvironment | null) => {
       const old = layer.baked;
       layer.baked = baked;
@@ -2759,13 +3228,14 @@ export class Viewer {
     const progress = (u: ProgressUpdate) => current() && this.onProgress?.(id, layer.label, u);
     progress({ phase: "Downloading", fraction: null });
     try {
-      const bytes = await fetchBytesWithProgress(settings.source, progress);
+      const bytes = await fetchBytesWithProgress(settings.source, progress, signal);
       await this.rendererUp;
       if (!current()) return;
       progress({ phase: "Filtering IBL", fraction: null });
       take(bakeEnvironment(this.renderer!, { bytes, name: settings.name ?? settings.source }));
     } catch (err) {
       if (!current()) return;
+      this.onProgress?.(id, "", null); // before the message, which it would hide
       const message = `Environment "${environmentName(settings)}": ${err instanceof Error ? err.message : String(err)}`;
       if (layer.loaded) {
         layer.set({ ...layer.loaded, rotation: layer.settings.rotation });
@@ -2946,6 +3416,7 @@ export class Viewer {
     if (before && (Object.keys(before) as (keyof LightSettings)[]).some((k) => before[k] !== layer.settings[k])) {
       const after = { ...layer.settings };
       this.history.push({
+        of: itemEdits(id),
         key: kindChanged || before.castShadow !== after.castShadow ? undefined : `light:${id}`,
         label: `Edit ${layer.label}`,
         undo: () => this.setLight(id, { ...before, color: hexColor(before.color) }, false),
@@ -2976,6 +3447,7 @@ export class Viewer {
       if (record && Object.entries(after).some(([k, v]) => before[k as keyof PrimitiveMaterial] !== v)) {
         const full = (m: PrimitiveMaterial) => ({ ...m, color: hexColor(m.color) });
         this.history.push({
+          of: itemEdits(id),
           key: toggled ? undefined : `mat:${id}`,
           label: `Material ${layer!.label}`,
           undo: () => this.setMaterial(id, full(before), false),
@@ -3008,6 +3480,7 @@ export class Viewer {
     const after = read();
     if (record && (Object.keys(after) as (keyof MaterialParams)[]).some((k) => before[k] !== after[k])) {
       this.history.push({
+        of: itemEdits(id),
         key: discrete ? undefined : `mat:${id}`,
         label: `Material ${layer!.label}`,
         undo: () => this.setMaterial(id, before, false),
@@ -3048,6 +3521,7 @@ export class Viewer {
   private recordFigure(id: string, what: string, before: FigureState, key?: string): void {
     const after = this.figureOf(id)!.state;
     this.history.push({
+      of: itemEdits(id),
       key,
       label: `${what} ${this.byId.get(id)!.label}`,
       undo: () => this.setFigure(id, fullFigure(before), false, true),
@@ -3061,8 +3535,8 @@ export class Viewer {
   private async loadAnimation(id: string, url: string | null, name: string | undefined, record: boolean): Promise<void> {
     const held: Held = {};
     const named = name ?? (url && urlName(url)) ?? null;
-    const current = await this.figureFile(id, `animation:${id}`, held, named ?? "Animation", record, async (figure) => {
-      const clip = url === null ? undefined : new FigureAnimation(await readNpz(await fetchBytesWithProgress(url)), figure.model);
+    const current = await this.figureFile(id, `animation:${id}`, held, named ?? "Animation", record, async (figure, signal) => {
+      const clip = url === null ? undefined : new FigureAnimation(await readNpz(await fetchBytesWithProgress(url, undefined, signal)), figure.model);
       return (layer) => {
         figure.setAnimation(clip, url, named);
         if (!clip) this.playingLayers.delete(layer);
@@ -3082,8 +3556,8 @@ export class Viewer {
     const given = textures && Object.entries(textures).filter(([tile, url]) => typeof url === "string" && UDIM_TILES.includes(Number(tile)));
     const tiles = given?.length ? Object.fromEntries(given) : null; // none is no textures
     const named = tiles && Object.fromEntries(Object.keys(tiles).map((tile) => [tile, names?.[tile] ?? urlName(tiles[tile])]));
-    await this.figureFile(id, `textures:${id}`, {}, "Textures", record, async () => {
-      const atlas = tiles ? await buildAtlas(tiles) : undefined;
+    await this.figureFile(id, `textures:${id}`, {}, "Textures", record, async (_, signal) => {
+      const atlas = tiles ? await buildAtlas(tiles, signal) : undefined;
       return (layer) => {
         layer.figure?.setTextures(tiles, named);
         layer.setAtlas(atlas);
@@ -3098,14 +3572,16 @@ export class Viewer {
    */
   private async figureFile(
     id: string, key: string, token: Held, what: string, record: boolean,
-    read: (figure: GnmFigure) => Promise<(layer: AssetLayer) => void>
+    read: (figure: GnmFigure, signal: AbortSignal) => Promise<(layer: AssetLayer) => void>
   ): Promise<boolean> {
+    this.loads.get(key)?.stop?.abort();
+    const { signal } = (token.stop = new AbortController());
     this.loads.set(key, token);
     const figure = this.figureOf(id);
     let apply: ((layer: AssetLayer) => void) | undefined;
     let error: unknown;
     try {
-      if (figure) apply = await read(figure);
+      if (figure) apply = await read(figure, signal);
     } catch (e) {
       error = e;
     }
@@ -3119,10 +3595,9 @@ export class Viewer {
       if (record) this.recordFigure(id, what, before);
       this.recomputeBounds(); // an animation's first frame; not again as it plays
       this.rebuildHelpers(); // requests a render
-    } else {
-      this.onError?.(`${what}: ${error instanceof Error ? error.message : String(error)}`);
     }
     this.onChange?.();
+    if (!apply) this.onError?.(`${what}: ${error instanceof Error ? error.message : String(error)}`); // last: a change hides it
     return true;
   }
 
@@ -3149,31 +3624,31 @@ export class Viewer {
    *  camera, pulled back along the pointer's ray (so it stays under it) by a fifth of the
    *  scene's size. */
   setPlacingLight(on: boolean): void {
+    if (on && this.gizmo.dragging) return;
     const was = this.placingLight;
     const lights = this.lightLayers();
     const selected = lights.find((l) => l.id === this.selectedId);
     const next = on ? (selected ?? lights[0] ?? null) : null;
     if (next && !was) {
-      this.placeLightBefore = readTransform(next.object);
+      this.hold(next);
+      if (this.held) this.pauseForKey();
+      else this.placeLightBefore = readTransform(next.object);
     }
     this.placingLight = next;
-    if (this.placingLight) this.placeLight();
+    this.gizmo.enabled = !next; // it is under the pointer
+    if (next) this.placeLight();
+    else if (was && this.held) this.letGo();
     else if (was) {
       this.placed(was.id, false); // said once, when placed: not on every move
       const before = this.placeLightBefore;
       this.placeLightBefore = null;
-      if (before) {
-        const after = readTransform(was.object);
-        if (!sameTransform(before, after)) {
-          const id = was.id;
-          this.history.push({
-            label: `Move ${was.label}`,
-            undo: () => this.applyTransformSnapshot(id, before),
-            redo: () => this.applyTransformSnapshot(id, after),
-          });
-        }
-      }
+      if (before) this.recordPlace(was, before, "Move");
     }
+  }
+
+  private stopPlacing(): void {
+    this.placingLight = null;
+    this.gizmo.enabled = true;
   }
 
   private placeLight(): void {
@@ -3223,6 +3698,11 @@ export class Viewer {
 
   /** The state an embedding host reads (messages.ts ViewerSnapshot, the `getState` reply). */
   snapshot(): ViewerSnapshot {
+    return this.atOwn(this.held?.layer.id, () => this.readSnapshot());
+  }
+
+  private readSnapshot(): ViewerSnapshot {
+    const view = this.timelineView;
     this.root.updateMatrixWorld(true);
     const toScene = this.root.matrixWorld.clone().invert(); // undo the Upright turn
     const environment = this.environmentInUse()?.settings;
@@ -3307,7 +3787,7 @@ export class Viewer {
         interaction: { ...this.allowed },
       },
       physics: this.physics.runs.length > 0 ? { running: this.physics.running } : null,
-      timeline: this.timeline.timeline && { ...this.timeline.timeline, time: this.timeline.time, playing: this.timeline.playing },
+      timeline: this.timeline.timeline && { ...this.timeline.timeline, time: this.timeline.time, playing: this.timeline.playing, ...(view && { view }) },
     };
   }
 
@@ -3320,7 +3800,9 @@ export class Viewer {
     this.onRequestAdd?.(kind);
   }
 
-  resetView(): void {
+  /** `person`: a person did it, not the page, which leaves the view with the timeline's camera. */
+  resetView(person = true): void {
+    if (person) this.takeView();
     if (this.homeView?.once) this.homeView = null;
     this.fitCamera();
   }
@@ -3355,13 +3837,23 @@ export class Viewer {
 
   /** Switch between Perspective and Orthographic projection without jumping the framing (Numpad 5). */
   setProjection(mode: ProjectionMode): void {
+    delete this.away?.projection; // the timeline's camera takes it too
     if (mode === this.projection) return;
-    if (mode === "orthographic") {
-      syncOrthoFromPerspective(this.orthoCamera, this.camera, this.controls.target, diagonalOf(this.bounds));
-    } else {
-      syncPerspectiveFromOrtho(this.camera, this.orthoCamera, this.controls.target);
-    }
-    this.projection = mode;
+    const swap = (pose: ViewPose) => {
+      this.projection = mode === "orthographic" ? "perspective" : "orthographic";
+      this.takePose(pose);
+      if (mode === "orthographic") {
+        syncOrthoFromPerspective(this.orthoCamera, this.camera, this.controls.target, diagonalOf(this.bounds));
+      } else {
+        syncPerspectiveFromOrtho(this.camera, this.orthoCamera, this.controls.target);
+      }
+      this.projection = mode;
+      return this.pose();
+    };
+    // The view's own pose too, while it is free; what the view shows last, as that stays.
+    const seen = this.pose(), { away } = this;
+    if (away) this.away = { ...this.interaction.withOwnLens(() => swap(away)), roll: away.roll };
+    swap(seen);
     this.controls.object = this.activeCamera;
     this.gizmo.camera = this.activeCamera;
     this.controls.update();
@@ -3382,13 +3874,18 @@ export class Viewer {
     apply?.();
     this.controls.update(); // orient camera cleanly at the new pose
     this.controls.enableDamping = prev;
+    // As it is drawn: the press that moved it goes on to the gizmo, which takes its ray from there.
+    this.activeCamera.rotateZ(THREE.MathUtils.degToRad(this.rollDeg));
+    this.activeCamera.updateMatrixWorld();
   }
 
   /** Jump to one of Blender's 6 cardinal views (Numpad 1/3/7 and Ctrl+1/3/7). */
-  setStandardView(view: StandardView): void {
+  setStandardView(view: StandardView, person = true): void {
+    if (person) this.takeView();
     const cam = this.activeCamera;
     const dir = standardViewDirection(view);
     const wasRolled = this.rollDeg !== 0;
+    this.keepShot();
     this.rollDeg = 0;
     this.snapControls(() => {
       const dist = Math.max(cam.position.distanceTo(this.controls.target), 1e-4);
@@ -3410,6 +3907,7 @@ export class Viewer {
 
   /** Flip 180° to the opposite side of the pivot (Numpad 9). */
   flipView(): void {
+    this.takeView();
     const cam = this.activeCamera;
     this.snapControls(() => {
       const offset = cam.position.clone().sub(this.controls.target);
@@ -3421,6 +3919,7 @@ export class Viewer {
 
   /** Step-orbit by 15° increments around the pivot (Numpad 4/6/2/8). */
   stepOrbit(yawSteps: number, pitchSteps: number): void {
+    this.takeView();
     const cam = this.activeCamera;
     this.snapControls(() => {
       const offset = cam.position.clone().sub(this.controls.target);
@@ -3441,6 +3940,7 @@ export class Viewer {
 
   /** Discrete zoom in (+1) or out (-1) (Numpad + / -). */
   stepZoom(dir: 1 | -1): void {
+    this.takeView();
     this.snapControls(() => {
       if (this.projection === "orthographic") {
         const factor = dir > 0 ? ZOOM_STEP_FACTOR : 1 / ZOOM_STEP_FACTOR;
@@ -3462,9 +3962,10 @@ export class Viewer {
   }
 
   /** Frame an item, preserving the viewing direction; falls back to framing the entire scene. */
-  frameItem(id: string | null): void {
+  frameItem(id: string | null, person = true): void {
+    if (person) this.takeView();
     const layer = id ? this.byId.get(id) : undefined;
-    const local = layer ? itemBounds(layer) : undefined;
+    const local = layer ? this.asDrawn(() => itemBounds(layer)) : undefined;
     if (!local) {
       this.fitCamera();
       return;
@@ -3493,13 +3994,21 @@ export class Viewer {
     this.requestRender();
   }
 
+  /** The free view is about to lose its tilt: the timeline's camera keeps it. */
+  private keepShot(): void {
+    if (this.away) this.away.roll ??= this.rollDeg;
+  }
+
   /** Enter Blender-style first-person Walk / Fly mode (Shift+~). */
   enterWalkMode(): void {
     if (this.walk.active || this.videoRender) return;
+    this.takeView();
     const prevProjection = this.projection;
     if (this.projection === "orthographic") {
       this.setProjection("perspective");
+      if (this.away) this.away.projection = prevProjection;
     }
+    this.keepShot();
     const saved = {
       position: this.camera.position.clone(),
       target: this.controls.target.clone(),
@@ -3516,11 +4025,14 @@ export class Viewer {
 
   /** Make `position` looking at `target` (scene frame) the home view, and go there. */
   setHomeView(position: Vec3, target: Vec3, once = false): void {
+    this.walk.cancel(); // or its end would undo this
     this.homeView = { position, target, once };
-    this.fitCamera();
+    this.fitCamera(true);
   }
 
   exitPov(): void {
+    // With the timeline's camera it is in none, and the view is not the person's.
+    if (this.timelineView === "camera") return this.interaction.exitPov();
     this.fitCamera();
   }
 
@@ -3531,7 +4043,7 @@ export class Viewer {
 
   // --- Scene maintenance ----------------------------------------------------
   private attach(layer: SceneLayer): void {
-    const first = this.counts(layer) && this.contentCount() === 0;
+    const first = this.counts(layer) && this.contentCount() === 0 && !this.inPlace.has(layer.id);
     this.layers.push(layer);
     this.byId.set(layer.id, layer);
     this.root.add(layer.object);
@@ -3571,7 +4083,7 @@ export class Viewer {
     this.recomputeBounds();
     this.rebuildHelpers(); // requests a render
     if (fit) {
-      this.fitCamera();
+      this.fitCamera(true);
     }
     this.refreshTextures();
     this.onChange?.();
@@ -3648,10 +4160,11 @@ export class Viewer {
   private applyOrientation(): void {
     // COLMAP is +y down / +z forward; "upright" flips 180° about x to read y-up.
     this.root.rotation.set(this.orientation === "upright" ? Math.PI : 0, 0, 0);
-    this.fitCamera();
+    this.fitCamera(true);
   }
 
-  private fitCamera(): void {
+  /** `own`: the view's own pose too, while a person has the view elsewhere. */
+  private fitCamera(own = false): void {
     this.interaction.exitPov(); // its up and lens were that camera's
     this.root.updateMatrixWorld(true);
     const world = transformBounds(this.bounds, this.root.matrixWorld);
@@ -3678,6 +4191,7 @@ export class Viewer {
         syncOrthoFromPerspective(this.orthoCamera, this.camera, this.controls.target, diag);
       }
     });
+    if (own && this.away) Object.assign(this.away, this.pose());
     this.requestRender();
   }
 
@@ -3699,13 +4213,24 @@ export class Viewer {
         meta.set(l.id, {
           id: l.id,
           source: l.source,
-          frames: l.frames.map((f) => ({ id: f.id, label: f.label, source: f.source, model: this.models.get(f.id) })),
+          frames: l.members.map((f) => ({ id: f.id, label: f.label, source: f.source, model: this.models.get(f.id) })),
         });
       } else {
         meta.set(l.id, { id: l.id, source: l.source, model: this.models.get(l.id) });
       }
     }
-    return buildSceneManifest(this.snapshot(), meta);
+    // Saved, it opens with the timeline's camera, going from where it did.
+    const save = () => buildSceneManifest(this.snapshot(), meta);
+    if (!this.away) return save();
+    const seen = this.pose(), { rollDeg } = this;
+    this.takePose(this.away);
+    this.rollDeg = this.away.roll ?? rollDeg;
+    try {
+      return this.interaction.withOwnLens(save);
+    } finally {
+      this.takePose(seen);
+      this.rollDeg = rollDeg;
+    }
   }
 
   /**
@@ -3761,9 +4286,11 @@ export class Viewer {
       this.scene.background = null;
       renderer.setClearColor(0x000000, 0);
     }
-    const points = this.adaptPoints(scale, this.viewRects(w, h)[0].height);
+    const points = this.adaptPoints(scale, this.viewRects(w, h)[0].height), { covered } = this;
     points.fit(this.camera.fov);
+    this.coverBottom(0);
     this.draw(this.activeCamera);
+    this.coverBottom(covered);
     points.restore();
     const png = renderer.domElement.toDataURL("image/png");
     this.scene.background = prevBackground;
@@ -3878,7 +4405,7 @@ export class Viewer {
     }
     const size = { width: even(width), height: even(height), wide: width >= height };
     const { time, playing } = this.timeline;
-    const camera = this.activeCamera.clone();
+    const camera = this.timelineCamera();
     const inWindow = this.viewRects()[0].height;
     const now = performance.now();
     let points: ReturnType<Viewer["adaptPoints"]> | undefined;
@@ -3891,7 +4418,7 @@ export class Viewer {
           else resizeOrthoCamera(camera, view.width / view.height);
           camera.updateProjectionMatrix();
           points = this.adaptPoints(view.height / inWindow, view.height);
-          points.fit(this.camera.fov);
+          points.fit(camera instanceof THREE.PerspectiveCamera ? camera.fov : this.camera.fov);
         }
         this.timeline.seek(i / fps);
         // What plays by itself goes on at its own pace, by the video's clock.
@@ -4001,6 +4528,10 @@ export class Viewer {
 
   /** Render `camera`'s view, in each pane of a split, as the timeline has it. */
   private draw(camera: THREE.Camera, live = false): void {
+    if (this.paths) {
+      if (live) this.updatePaths();
+      this.paths.group.visible = live;
+    }
     const back = this.showTimeline(camera);
     for (const l of this.layers) if (l instanceof AssetLayer) l.lightString?.update();
     try {
@@ -4059,6 +4590,7 @@ export class Viewer {
       }
       // Never in a capture.
       this.gizmo.getHelper().visible = live && this.gizmo.object !== undefined && !!selected && this.inPane(selected, pane);
+      if (this.paths) this.paths.item.visible = !!selected && this.inPane(selected, pane);
       const here = lights.filter((l) => this.inPane(l, pane));
       this.bullets.show(live ? this.physics.shots.filter((shot) => shot.pane === pane) : []);
       this.lighting.update(lights, center, live && this.lightMarkers, (l) => here.includes(l));
@@ -4129,16 +4661,27 @@ export class Viewer {
     this.requestRender();
   }
 
-  /** Give the cameras the shape of a pane: of the whole view, without a split. */
+  /** The view is covered to this height from the bottom (the timeline's editor): it is centred and fitted
+   *  above, and drawn on under what covers it. Not in a capture or a video. */
+  coverBottom(height: number): void {
+    if (height === this.covered) return;
+    this.covered = height;
+    this.fitAspect();
+  }
+
+  /** Give the cameras the shape of a pane: of the whole view, without a split; of what is not covered of it. */
   private fitAspect(): void {
     const [pane] = this.viewRects();
+    // With panes on top of each other, one camera cannot make way in the lower ones alone.
+    const height = pane.height - (pane.height >= window.innerHeight ? this.covered : 0);
     // Both go by the whole canvas' height.
-    const share = window.innerHeight / pane.height;
+    const share = window.innerHeight / height;
     this.controls.panSpeed = share;
+    this.orthoPanX = window.innerWidth / pane.width / share;
     this.gizmo.size = GIZMO_SIZE * share;
-    this.camera.aspect = pane.width / pane.height;
-    this.camera.updateProjectionMatrix();
+    this.camera.aspect = pane.width / height;
     resizeOrthoCamera(this.orthoCamera, this.camera.aspect);
+    for (const camera of [this.camera, this.orthoCamera]) camera.setViewOffset(pane.width, height, 0, 0, pane.width, pane.height);
     this.requestRender();
   }
 
@@ -4180,6 +4723,7 @@ export class Viewer {
 
   /** Have the gizmo take the pointer in the pane it is in, and stay with that one through a drag. */
   private aimGizmo(e: PointerEvent): void {
+    if (this.gizmo.object) this.asDrawn(() => {}); // it takes its ray from the camera's matrix, which stays the timeline's
     if (this.gizmo.dragging) return;
     this.gizmo.viewport = null;
     if (this.split === 1) return;
@@ -4283,8 +4827,7 @@ export class Viewer {
     this.advancePhysics();
     if (this.timeline.tick(dtSec)) {
       this.needsRender = true;
-      this.onTimeline?.(this.timeline.time);
-      if (!this.timeline.playing) this.onChange?.(); // at its end
+      this.tellTimeline(); // its end too, without the panel being built anew: something may be typed or dragged there
     }
     let moving: boolean;
     if (this.walk.active) {
@@ -4293,6 +4836,7 @@ export class Viewer {
       // OrbitControls.update() returns true while the camera is still moving
       // (incl. damping glide); render then, or whenever a redraw was requested.
       moving = this.controls.update();
+      if (moving) this.viewTurned();
       // Roll is a pure tilt about the view axis, layered on top of the orientation
       // OrbitControls just wrote. Re-applied every frame (update() re-derives the
       // un-rolled orientation from target + up each call, so this never accumulates),
@@ -4306,6 +4850,10 @@ export class Viewer {
       this.needsRender = false;
       this.fpsFrames++;
       this.onDrawn?.();
+      if (this.staleTextures && !this.timeline.playing) {
+        this.staleTextures = false;
+        this.refreshTextures();
+      }
     }
     if (now - this.fpsSince >= 500) {
       this.onFps?.(this.fpsFrames ? Math.round((1000 * this.fpsFrames) / (now - this.fpsSince)) : null);
@@ -4327,6 +4875,7 @@ type Timeline = TemporalLayer | AssetLayer;
 /** What waits for a head's file (Viewer.loads): its identity is the request; an animation's also holds
  *  the frame and playback asked for meanwhile. */
 interface Held {
+  stop?: AbortController;
   frame?: number;
   playing?: boolean;
 }
@@ -4361,6 +4910,34 @@ function readTransform(object: THREE.Object3D): ItemTransform {
     rotation: [x, y, z].map(THREE.MathUtils.radToDeg) as Vec3,
     scale: object.scale.toArray() as Vec3,
   };
+}
+
+/** The least an item is scaled to: at 0 it has no shape to come back from. */
+const MIN_SCALE = 1e-3;
+
+/** A camera's place and what it looks at, in the world, and how much an orthographic one sees (its half height, `top`,
+ *  over `zoom`). */
+interface ViewPose {
+  position: THREE.Vector3; target: THREE.Vector3; zoom: number; top: number;
+  /** Of `away`: what a standard view or a walk, which have none of their own, took off the free view. */
+  roll?: number; projection?: ProjectionMode;
+}
+/** What an asset is said to come from, and is saved as: of a dropped or picked file only its name says it. */
+const fileOf = ({ uri, name }: { uri: string; name: string }): string => (uri.startsWith("blob:") ? name : uri);
+/** What the undo entries of an item are dropped by. */
+const itemEdits = (id: string): string => `item:${id}`;
+
+/** Where an object is, exactly. */
+interface Place { position: THREE.Vector3; quaternion: THREE.Quaternion; scale: THREE.Vector3 }
+const samePlace = (a: Place, b: Place): boolean =>
+  a.position.equals(b.position) && a.quaternion.equals(b.quaternion) && a.scale.equals(b.scale);
+const placeOf = ({ position, quaternion, scale }: THREE.Object3D): Place =>
+  ({ position: position.clone(), quaternion: quaternion.clone(), scale: scale.clone() });
+function putPlace(object: THREE.Object3D, { position, quaternion, scale }: Place): void {
+  object.position.copy(position);
+  object.quaternion.copy(quaternion);
+  object.scale.copy(scale);
+  object.updateMatrix();
 }
 
 function sameVec3(a: Vec3, b: Vec3): boolean {

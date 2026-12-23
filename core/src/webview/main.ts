@@ -13,13 +13,13 @@ import { API_VERSION, MAX_PANES } from "../shared/messages";
 import { VIDEO_DEFAULTS } from "../shared/configDefaults";
 import type { EncodedVideo } from "./videoEncoder";
 import { getHostBridge } from "../shared/hostBridge";
-import { Viewer, GlobalToggle } from "./viewer";
+import { Viewer, GlobalToggle, SENT_AGAIN } from "./viewer";
 import type { TemporalFrame } from "./viewer";
 import { compareNatural, sharedFolderName } from "../shared/naming";
 import { ControlPanel } from "./ui/controlPanel";
 import { InfoPopup, dismissViewPieMenu, showClickMark, showColmapChooser, askTemporalGrouping, showShortcuts, showViewPieMenu } from "./ui/overlays";
 import { ensureStyles } from "./ui/styles";
-import { iconButton, isTouchOnly } from "./ui/components";
+import { iconButton, isTouchOnly, isTyping } from "./ui/components";
 import { loadColmapFromUrls } from "./colmapLoader";
 import { installDropZone } from "./dropZone";
 import { LoadingTracker, type ProgressCallback } from "./loadingTracker";
@@ -30,6 +30,11 @@ const host = getHostBridge();
 const status = document.getElementById("status")!;
 /** Whether the overlay shows an error: an empty scene keeps it rather than its hint. */
 let errorShown = false;
+/** Until when a change of the scene leaves it up, so that it can be read (a moment of performance.now). */
+let errorUntil = 0;
+const ERROR_MS = 4000;
+/** An error to show again: the progress of what was loading beside it takes it off the screen. */
+let missedError: string | undefined;
 /** Whether the empty scene's hint was closed: it does not come back. */
 let hintClosed = false;
 /** Concurrent loading tracker: keeps the progress bar up until every in-flight load finishes. */
@@ -102,8 +107,8 @@ viewer.onError = (message) => showError(message);
 viewer.onProgress = (id, label, update) => {
   if (update) {
     loading.update(id, update, label);
-  } else {
-    loading.done(id);
+  } else if (!loading.done(id)) {
+    return; // nothing to take away, and an error may be up
   }
   updateStatus();
 };
@@ -111,7 +116,10 @@ viewer.onProgress = (id, label, update) => {
 // Playback moves a temporal item's playhead; the panel updates that one slider in
 // place (a re-render would rebuild it several times a second, losing any drag).
 viewer.onFrame = (id, frame, frameCount) => panel.setPlayhead(id, frame, frameCount);
-viewer.onTimeline = (time) => panel.setTimelineTime(time);
+viewer.onTimeline = (time, playing) => {
+  panel.setTimelineTime(time, playing);
+  if (!playing) syncSceneToHost(); // where it stands is of the scene
+};
 viewer.onPhysics = (id, status) => panel.setPhysicsStatus(id, status);
 viewer.onFps = (fps) => panel.setFps(fps);
 
@@ -177,9 +185,7 @@ const TOGGLE_KEYS: Record<string, GlobalToggle> = {
 };
 window.addEventListener("keydown", (e) => {
   if (
-    e.target instanceof HTMLInputElement ||
-    e.target instanceof HTMLTextAreaElement ||
-    e.target instanceof HTMLSelectElement ||
+    isTyping(e.target) ||
     !viewer.settings.ui.keyboard ||
     viewer.isWalking ||
     document.getElementById("viewer-modal")
@@ -206,6 +212,10 @@ window.addEventListener("keydown", (e) => {
     e.preventDefault();
     if (key === "y" || e.shiftKey) viewer.redo();
     else viewer.undo();
+    return;
+  }
+  if (panel.timelineKey(e)) {
+    e.preventDefault();
     return;
   }
   switch (e.code) {
@@ -426,6 +436,7 @@ function showStatus(message: string, busy = false, fraction: number | null = nul
       const close = iconButton("✕", "Close", () => {
         if (!errorShown) hintClosed = true;
         errorShown = false;
+        missedError = undefined;
         updateStatus(); // after an error, an empty scene's hint
       });
       close.setAttribute("aria-label", "Close this message");
@@ -465,8 +476,15 @@ function showStatus(message: string, busy = false, fraction: number | null = nul
 
 function showError(message: string) {
   loading.done("host");
-  showStatus(`Error: ${message}`);
+  const text = `Error: ${message}`;
+  putError(text);
+  missedError = loading.summary() ? text : undefined;
+}
+
+function putError(text: string) {
+  showStatus(text);
   errorShown = true;
+  errorUntil = performance.now() + ERROR_MS;
 }
 
 /** Keep the progress bar visible whenever any load is in flight; otherwise hide once the scene
@@ -477,8 +495,13 @@ function updateStatus() {
     showStatus(active.text, true, active.fraction);
     return;
   }
+  if (missedError) {
+    putError(missedError);
+    missedError = undefined;
+    return;
+  }
   const empty = viewer.getState().items.every((item) => item.kind === "environment");
-  if (empty && errorShown) {
+  if (errorShown && (empty || performance.now() < errorUntil)) {
     return;
   }
   if (empty && !hintClosed && viewer.settings.interaction.edit) {
@@ -524,7 +547,8 @@ function waitsForItem(msg: HostToWebview): boolean {
 // the same host-shaped messages from dropped files). Both converge here.
 function handleHostMessage(msg: HostToWebview) {
   if (waitsForItem(msg)) return;
-  if ("panes" in msg && msg.panes && msg.type !== "setItemPanes") viewer.startInPanes(msg.id, msg.panes);
+  if ("panes" in msg && msg.type !== "setItemPanes") viewer.startInPanes(msg.id, msg.panes);
+  else if (msg.type === "addAsset" || msg.type === "addGroup" || msg.type === "loadColmap") viewer.startInPanes(msg.id);
   switch (msg.type) {
     case "loading":
       loading.start("host", "", msg.message, null);
@@ -691,6 +715,8 @@ function handleHostMessage(msg: HostToWebview) {
     case "timeline":
       if (msg.time !== undefined) viewer.seekTimeline(msg.time);
       if (msg.action) viewer.playTimeline(msg.action === "play");
+      if (msg.view === "free") viewer.freeView();
+      else if (msg.view === "camera") viewer.backToCamera();
       break;
     case "setPhysicsMode":
       physicsSettled = Promise.all([viewer.setPhysicsMode(msg.id, msg.mode), physicsSettled])
@@ -723,11 +749,11 @@ function handleHostMessage(msg: HostToWebview) {
       host.postMessage({ type: "manifest", requestId: msg.requestId, manifest: viewer.manifest() });
       break;
     case "setStandardView":
-      viewer.setStandardView(msg.view);
+      viewer.setStandardView(msg.view, false);
       break;
     case "resetView":
-      if (msg.id) viewer.frameItem(msg.id);
-      else viewer.resetView();
+      if (msg.id) viewer.frameItem(msg.id, false);
+      else viewer.resetView(false);
       break;
     case "setPhysics": {
       const { type: _type, id, ...params } = msg;
@@ -810,21 +836,22 @@ async function addItems(
     updateStatus(); // drop a host's "loading" message: nothing is coming
     return;
   }
-  viewer.expectItem(groupId); // removable while its members are fetched
-  const frames: TemporalFrame[] = [];
+  const signal = viewer.expectItem(groupId); // removable while its members are fetched
+  const frames: TemporalFrame[] = [], problems: string[] = [];
   for (const m of ordered) {
-    const frame = await toFrame(m);
+    const frame = await toFrame(m, signal, problems);
+    if (signal.aborted) return signal.reason === SENT_AGAIN ? undefined : ordered.forEach(release);
     if (frame) {
       frames.push(frame);
     }
   }
-  await viewer.addTemporal(groupId, label, frames);
+  await viewer.addTemporal(groupId, label, frames, signal, problems);
 }
 
 /** One group member as a frame the Viewer can build, fetching the model first for
  *  the URL-served kind. Undefined when that fetch failed — the sequence goes on
  *  without it, as it does for a frame the Viewer itself can't build. */
-async function toFrame(m: AddItem): Promise<TemporalFrame | undefined> {
+async function toFrame(m: AddItem, signal: AbortSignal, problems: string[]): Promise<TemporalFrame | undefined> {
   const { id, label } = m;
   if (m.type === "addAsset") {
     return { kind: "asset", id, label, uri: m.asset.uri, name: m.asset.name };
@@ -842,11 +869,11 @@ async function toFrame(m: AddItem): Promise<TemporalFrame | undefined> {
       data: await loadColmapData(m, (u) => {
         loading.update(id, u, label);
         updateStatus();
-      }),
+      }, signal),
       source: m.source,
     };
   } catch (err) {
-    showError(err instanceof Error ? err.message : String(err));
+    problems.push(`${label}: ${err instanceof Error ? err.message : String(err)}`);
     return undefined;
   } finally {
     loading.done(id);
@@ -878,29 +905,29 @@ function nextGroupId(): string {
  * frustum textures load lazily and re-fetch after eviction (and the map is shared
  * across a chooser's models).
  */
-function loadColmapData(m: ColmapModelRef, onProgress?: ProgressCallback) {
+function loadColmapData(m: ColmapModelRef, onProgress: ProgressCallback, signal: AbortSignal) {
   viewer.rememberModel(m);
-  return loadColmapFromUrls(m.urls, m.format, m.imageBaseUrl, m.imageUrls, onProgress).finally(() =>
+  return loadColmapFromUrls(m.urls, m.format, m.imageBaseUrl, m.imageUrls, onProgress, signal).finally(() =>
     revokeColmapTrio(m.urls)
   );
 }
 
 /** Fetch + parse a URL-served COLMAP model and add it to the scene. */
 function loadColmapModel(m: ColmapModelRef) {
+  const signal = viewer.expectItem(m.id); // removable while it is fetched
   loading.start(m.id, m.label, "Loading", null);
   updateStatus();
-  viewer.expectItem(m.id); // removable while it is fetched
   loadColmapData(m, (u) => {
     loading.update(m.id, u, m.label);
     updateStatus();
-  })
+  }, signal)
     .then(
-      (data) => viewer.addReconstruction(m.id, m.label, data, m.source),
-      (err) => viewer.fail(m.id, err instanceof Error ? err.message : String(err))
+      (data) => viewer.addReconstruction(m.id, m.label, data, m.source, signal),
+      (err) => viewer.fail(m.id, err instanceof Error ? err.message : String(err), signal)
     )
     .finally(() => {
-      loading.done(m.id);
-      updateStatus();
+      if (signal.aborted) return; // removed: one of the same name may be loading by now
+      if (loading.done(m.id)) updateStatus(); // else it failed, and says why
     });
 }
 

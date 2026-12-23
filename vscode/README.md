@@ -30,6 +30,7 @@ Try it without installing anything at the **[live web demo](https://s-esposito.g
 - **Drag & drop** works from your OS file manager or from VS Code's Explorer (**hold Shift** while dropping from Explorer so VS Code routes the drop to the viewer).
 - **Open Asset Folder** opens every asset directly inside a directory in one go — ideal for 4D sequences and Remote-SSH windows.
 - **Split view** (**V**): up to four panes under one camera. The numbers beside each item in the Scene list say which panes show it. **A slice**: the panes are parts of one full-window view, with lines you can drag.
+- **Timeline** (experimental): its button on the rail begins one; unfold the bar to add, drag and ease keys for items, lights and the camera. It is saved in `scene.json`.
 - **Capture** saves transparent **1× / 2× / 4× PNGs**, **Camera fly-through** and **Timeline** videos (MP4 / WebM), and replayable **`scene.json`** manifests.
 
 ## Controls & Shortcuts
@@ -46,6 +47,7 @@ Press **`?`** in the viewer for the live shortcut sheet.
 | View pie menu / Walk & Fly mode (WASD + Q/E) | **`** / **Shift+`** |
 | Fly to camera POV / Exit POV or cancel render | click frustum / **Esc** |
 | Move / Rotate / Scale selected item (gizmo) | **G** / **R** / **S** |
+| Timeline: play / pause · step · next / previous key · add a key | **Space** · **←** / **→** · **↑** / **↓** · **K** |
 | Undo / Redo scene edits | **Ctrl+Z** / **Ctrl+Shift+Z** |
 | Move point light (or aim sun light) to pointer | hold **L** |
 | Cycle Gaussians (Splats → Ellipsoids → Points) | **E** |

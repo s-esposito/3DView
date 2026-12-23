@@ -56,6 +56,10 @@ const touchOnly = () => matchMedia("(hover: none) and (pointer: coarse)").matche
 export function installHostBridge() {
   const send = (msg: HostToWebview) => window.postMessage(msg, "*");
   const examples = createExamplesController(send);
+  // These are itemAdded only once they are read: an example opened before that takes them away too.
+  window.addEventListener("message", ({ data }: MessageEvent<HostToWebview | undefined>) => {
+    if (data?.type === "loadColmap" || data?.type === "addGroup") examples.onItemAdded(data.id);
+  });
 
   (globalThis as { __viewerHost?: HostBridge }).__viewerHost = {
     // The "+" menu offers "COLMAP (zip)": a phone browser can't pick a folder.

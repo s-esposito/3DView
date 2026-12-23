@@ -47,6 +47,7 @@ const API: Record<string, string> = {
   addPrimitive: "addPrimitive",
   startInPanes: "setItemPanes", // `panes` on the add messages
   removeItem: "removeItem",
+  discardItem: "removeItem", // and the home view with the last one: a page sets its own again with setView
   renameItem: "setItemLabel",
   setItemVisible: "setItemVisible",
   setSplit: "configure.split",
@@ -101,6 +102,14 @@ const API: Record<string, string> = {
   manifest: "exportManifest",
   saveManifest: "exportManifest",
   setTimeline: "setTimeline",
+  editTimeline: "setTimeline",
+  writeKeys: "setTimeline",
+  toggleKey: "setTimeline",
+  keyView: "setTimeline",
+  freeView: "timeline",
+  backToCamera: "timeline",
+  changePlace: "setTimeline",
+  previewTimeline: "setTimeline",
   addLightString: "addLightString",
   setLightString: "setLightString",
   playTimeline: "timeline",
@@ -121,7 +130,7 @@ const PANEL_ONLY: Record<string, string> = {
 /** Plumbing between the modules: nothing a person does. */
 const INTERNAL = new Set([
   "getState", "settings", "isRenderingVideo", "isWalking", "projectionMode", "pointerScreen", "rendererUp",
-  "expectItem", "whenLoaded", "rememberModel", "fail", "figureKind", "savedLights", "savedEnvironment", "savedSplit", "savedPrimitives",
+  "animatable", "animated", "hasKeys", "pauseForKey", "sceneCenter", "sceneTimeline", "coverBottom", "showTimelinePaths", "expectItem", "whenLoaded", "rememberModel", "fail", "figureKind", "savedLights", "savedEnvironment", "savedSplit", "savedPrimitives",
 ]);
 
 const used = new Set(

@@ -1,8 +1,11 @@
 // Unified loading progress tracker & byte formatting (webview/loadingTracker.ts).
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { downloadProgress, formatBytes, LoadingTracker, readStreamBytes } from "../src/webview/loadingTracker";
+import { downloadProgress, fetchBytesWithProgress, formatBytes, LoadingTracker, readStreamBytes } from "../src/webview/loadingTracker";
+import { loadColmapFromUrls } from "../src/webview/colmapLoader";
 
 test("formatBytes formats bytes, KB, and MB cleanly with or without a known total", () => {
   assert.equal(formatBytes(512, 0), "512 B");
@@ -101,4 +104,46 @@ test("readStreamBytes handles exact, overestimated, underestimated, and missing 
   // Unknown total (0).
   const unknown = await readStreamBytes(streamOf([a, b]), 0);
   assert.deepEqual([...unknown], expected);
+});
+
+test("fetchBytesWithProgress: its signal stops the download, not only the wait for it", async () => {
+  let closed!: () => void;
+  const dropped = new Promise<void>((done) => (closed = done));
+  const server = createServer((_, res) => {
+    res.writeHead(200, { "Content-Length": 1000 });
+    res.write(new Uint8Array(10)); // and never the rest
+    res.on("close", closed);
+  });
+  await new Promise<void>((up) => server.listen(0, "127.0.0.1", up));
+  const stop = new AbortController();
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+  const load = fetchBytesWithProgress(url, ({ fraction }) => fraction && stop.abort(), stop.signal);
+  await assert.rejects(load, { name: "AbortError" });
+  await dropped; // the server saw it go
+  server.close();
+});
+
+test("loadColmapFromUrls: a file that fails stops the others, and nothing more is reported", async () => {
+  let closed!: () => void;
+  const dropped = new Promise<void>((done) => (closed = done));
+  let failNow!: () => void;
+  const server = createServer((req, res) => {
+    if (req.url === "/cameras") {
+      failNow = () => res.writeHead(404).end();
+      return;
+    }
+    res.writeHead(200, { "Content-Length": 1000 });
+    res.write(new Uint8Array(10)); // and never the rest
+    if (req.url === "/points3d") res.on("close", closed);
+  });
+  await new Promise<void>((up) => server.listen(0, "127.0.0.1", up));
+  const url = (name: string) => `http://127.0.0.1:${(server.address() as AddressInfo).port}/${name}`;
+  let reports = 0;
+  const load = loadColmapFromUrls({ cameras: url("cameras"), images: url("images"), points3d: url("points3d") }, "bin", undefined, undefined,
+    () => ++reports === 1 && setTimeout(() => failNow(), 50));
+  await assert.rejects(load, /404/);
+  const then = reports;
+  await dropped;
+  assert.equal(reports, then);
+  server.close();
 });

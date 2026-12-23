@@ -26,6 +26,12 @@ export function withKey<T extends HTMLElement>(el: T, key: string): T {
   return el;
 }
 
+const TRANSPORT_SVG = `viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"`;
+export const ICON_PLAY = `<svg ${TRANSPORT_SVG}><path d="M8 5v14l11-7z"/></svg>`;
+/** A timeline's key: filled where there is one (class `on`). */
+export const ICON_KEY = `<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><path d="M7 1.4L12.6 7 7 12.6 1.4 7z" stroke="currentColor" stroke-width="1.4"/></svg>`;
+export const ICON_PAUSE = `<svg ${TRANSPORT_SVG}><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>`;
+
 const ICON_INFO = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.2v3.6"/><circle cx="8" cy="4.8" r=".65" fill="currentColor" stroke="none"/></svg>`;
 
 let tooltipEl: HTMLDivElement | null = null;
@@ -221,6 +227,16 @@ export function checkbox(
   return wrap;
 }
 
+/** Whether keys pressed here are typed, or choose in a list: the shortcuts' they are not. A slider or a checkbox that was
+ *  just used takes none of them away. */
+export function isTyping(target: EventTarget | null): boolean {
+  if (target instanceof HTMLInputElement) return !["range", "checkbox", "color", "file"].includes(target.type);
+  return target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement;
+}
+
+/** A row that can be told to show another value, without reporting it. */
+export type Showing<T> = HTMLElement & { show(value: T): void };
+
 /** A slider's readout and editing: ``format`` writes the readout (default: the number, a
  *  whole-number step as an integer); ``parse`` reads a typed one back into slider units
  *  (default: its leading number, so "9.8 m/s²" reads 9.8); ``reset`` is the value a
@@ -246,7 +262,7 @@ export function slider(
   value: number,
   onInput: (v: number) => void,
   { format, parse = parseFloat, reset, disabled = false, info }: SliderOptions = {}
-): HTMLElement {
+): Showing<number> {
   const fmt = format ?? (Number.isInteger(step) ? (v: number) => String(Math.round(v)) : fmtNum);
   const wrap = document.createElement("div");
   wrap.className = disabled ? "viewer-slider disabled" : "viewer-slider";
@@ -287,7 +303,7 @@ export function slider(
     const edit = document.createElement("input");
     edit.type = "text";
     edit.className = "viewer-slider-edit";
-    edit.value = val.textContent ?? "";
+    const had = (edit.value = val.textContent ?? "");
     edit.setAttribute("aria-label", label);
     let done = false;
     const finish = (take: boolean) => {
@@ -295,9 +311,10 @@ export function slider(
         return;
       }
       done = true;
+      document.removeEventListener("pointerdown", outside, true);
       const v = parse(edit.value);
       edit.replaceWith(val);
-      if (take && Number.isFinite(v)) {
+      if (take && edit.value !== had && Number.isFinite(v)) {
         set(v);
       }
     };
@@ -308,6 +325,9 @@ export function slider(
       }
     });
     edit.addEventListener("blur", () => finish(true));
+    // Before what is pressed does its own: the timeline's ruler would take the value to another time.
+    const outside = (e: Event) => e.target !== edit && finish(true);
+    document.addEventListener("pointerdown", outside, true);
     val.replaceWith(edit);
     edit.focus();
     edit.select();
@@ -316,7 +336,12 @@ export function slider(
     caption.addEventListener("dblclick", () => set(reset));
   }
   wrap.append(caption, input, val);
-  return wrap;
+  return Object.assign(wrap, {
+    show(v: number) {
+      input.value = String(v);
+      val.textContent = fmt(v);
+    },
+  });
 }
 
 /**
@@ -328,7 +353,7 @@ export function colorRow(
   label: string,
   value: number,
   onInput: (value: number) => void
-): HTMLElement {
+): Showing<number> {
   const wrap = document.createElement("label");
   wrap.className = "viewer-colorrow";
   const caption = document.createElement("span");
@@ -340,11 +365,11 @@ export function colorRow(
   input.setAttribute("aria-label", label);
   input.addEventListener("input", () => onInput(hexToNum(input.value)));
   wrap.append(caption, input);
-  return wrap;
+  return Object.assign(wrap, { show: (v: number) => void (input.value = hexColor(v)) });
 }
 
 /** "#rrggbb" → 0xRRGGBB. */
-function hexToNum(s: string): number {
+export function hexToNum(s: string): number {
   return parseInt(s.replace(/^#/, ""), 16) || 0;
 }
 
@@ -471,6 +496,7 @@ export function menuButton(
     const opening = menu.style.display === "none";
     menu.style.display = opening ? "block" : "none";
     if (opening) {
+      menu.scrollIntoView({ block: "nearest" }); // one that is in a list goes on under its end
       document.addEventListener("pointerdown", outside, true);
     } else {
       close();
@@ -491,7 +517,7 @@ export function vectorRow(
   values: [number, number, number],
   step: number,
   onInput: (values: [number, number, number]) => void
-): HTMLElement {
+): Showing<[number, number, number]> {
   const row = document.createElement("div");
   row.className = "viewer-xform-row";
   const caption = document.createElement("span");
@@ -499,7 +525,8 @@ export function vectorRow(
   caption.textContent = label;
   row.append(caption);
 
-  const current: [number, number, number] = [...values];
+  const current: [number, number, number] = [...values], inputs: HTMLInputElement[] = [];
+  let typing = -1; // "0" on the way to "0.6" stays, whatever is made of it
   (["X", "Y", "Z"] as const).forEach((axis, i) => {
     const input = document.createElement("input");
     input.type = "number";
@@ -509,15 +536,56 @@ export function vectorRow(
     input.title = `${label} ${axis}`;
     input.setAttribute("aria-label", `${label} ${axis}`);
     input.addEventListener("input", () => {
-      const v = Number(input.value);
+      const v = input.valueAsNumber;
       if (!Number.isFinite(v)) {
-        return; // mid-edit ("-", "1e") — wait for a complete number
+        return; // mid-edit ("", "-", "1e") — wait for a complete number
       }
       current[i] = v;
+      typing = i;
       onInput([...current]);
+      typing = -1;
     });
+    inputs.push(input);
     row.append(withStepper(input));
   });
+  return Object.assign(row, {
+    show(to: [number, number, number]) {
+      to.forEach((v, i) => {
+        if (v === current[i]) return; // what is being typed stays as it is ("1.")
+        current[i] = v;
+        if (i !== typing) inputs[i].value = fmtField(v);
+      });
+    },
+  });
+}
+
+/** A label and one number to type or step, with its `unit`; reports complete numbers, held in its range.
+ *  `onInput` may give back another that it took instead. */
+export function numberRow(
+  label: string, value: number, onInput: (value: number) => number | void,
+  { step, min = -Infinity, max = Infinity, unit }: { step: number; min?: number; max?: number; unit?: string }
+): HTMLElement {
+  const row = document.createElement("label");
+  row.className = "viewer-number";
+  const held = (v: number) => Math.min(max, Math.max(min, v));
+  const caption = document.createElement("span");
+  caption.textContent = unit ? `${label} (${unit})` : label;
+  const input = document.createElement("input");
+  input.type = "number";
+  input.className = "viewer-xform-num";
+  input.step = String(step);
+  if (Number.isFinite(min)) input.min = String(min);
+  if (Number.isFinite(max)) input.max = String(max);
+  let taken = value;
+  input.value = fmtField(value);
+  input.title = label;
+  input.addEventListener("input", () => {
+    if (!Number.isFinite(input.valueAsNumber)) return;
+    const to = held(input.valueAsNumber);
+    taken = onInput(to) ?? to;
+  });
+  input.addEventListener("change", () => (input.value = fmtField(taken))); // once typed, or left empty
+  row.append(caption, withStepper(input));
   return row;
 }
 
@@ -556,6 +624,7 @@ function withStepper(input: HTMLInputElement): HTMLElement {
       step(STEP_DELAY_MS);
     });
     for (const type of ["pointerup", "pointerleave", "pointercancel"]) arrow.addEventListener(type, stop);
+    arrow.addEventListener("pointerup", () => input.blur()); // the shortcuts' keyboard again (undo)
     arrows.append(arrow);
   }
   field.append(input, arrows);

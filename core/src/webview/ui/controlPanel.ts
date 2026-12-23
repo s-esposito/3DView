@@ -6,7 +6,7 @@
 // the Viewer: they read `getState()` to render and call Viewer setters on interaction; the
 // Viewer owns all state.
 import type { Viewer, ViewerState, SceneItem, ShownAppearance, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
-import type { AppearanceParams, EnvironmentParams, EnvironmentPreset, BodyParams, LightKind, LightParams, LightStringParams, MaterialParams, PanelName, PlaybackMode, SplitMode, ToneMappingMode } from "../../shared/messages";
+import type { AppearanceParams, EnvironmentParams, EnvironmentPreset, BodyParams, LightKind, LightParams, LightStringParams, MaterialParams, PanelName, PlaybackMode, SplitMode, TimelineProperty, ToneMappingMode } from "../../shared/messages";
 import { ENVIRONMENT_PRESETS, HEAD_EXPRESSIONS, isEnvironmentPreset, MAX_PANES, PRIMITIVE_SHAPES } from "../../shared/messages";
 import { NEUTRAL, fullFigure, type FigureState } from "../gnm/params";
 import { BODY_POSES, TORSO_CONTROLS, controlValue, limbControls, withControl, type PoseControl } from "../gnm/pose";
@@ -33,6 +33,9 @@ import {
   checkbox,
   slider,
   colorRow,
+  ICON_KEY,
+  ICON_PAUSE,
+  ICON_PLAY,
   button,
   filePicker,
   choiceRow,
@@ -42,9 +45,12 @@ import {
   infoTip,
   hideTooltip,
   isTouchOnly,
+  hexToNum,
   withKey,
+  type Showing,
 } from "./components";
 import { showShortcuts } from "./overlays";
+import { TimelineEditor } from "./timelineEditor";
 
 // Inline (themeable, currentColor) eye glyphs for the per-item show/hide toggle.
 const EYE_OPEN = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>`;
@@ -81,10 +87,6 @@ const TYPE_ICONS: Record<ItemType, string> = {
   head: `<svg ${TYPE_SVG}><path d="M8 20v-3.5C5.5 15 5 12.5 5 10a7 7 0 0 1 14 0c0 1 .6 1.7 1.5 3L19 14v2.5c0 .8-.7 1.5-1.5 1.5H16v2"/></svg>`,
 };
 
-// Play / pause, for a temporal item's timeline and the playback bar.
-const ICON_PLAY = `<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>`;
-const ICON_PAUSE = `<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>`;
-
 const ICON_TIMELINE = `<svg ${RAIL_SVG}><path d="M3 9h5M3 15h9M16 9h5M16 15h5"/><path d="M12 7v13"/><path d="M9.8 3.5h4.4L12 7z" fill="currentColor"/></svg>`;
 const ICON_SIMULATION = `<svg ${RAIL_SVG}><circle cx="12" cy="10.5" r="7"/><path d="M10.3 7.8v5.4l4.4-2.7z" fill="currentColor"/><path d="M4 21h16"/></svg>`;
 
@@ -100,7 +102,7 @@ const PANELS: Array<{ id: PanelName; label: string; icon: string; shown: (s: Vie
 ];
 /** The bars at the bottom, in order, with their buttons under the rail's panels; `shown`: there is something to play. */
 const BARS: Array<{ id: "timeline" | "simulation"; label: string; icon: string; shown: (s: ViewerState) => boolean }> = [
-  { id: "timeline", label: "Timeline bar", icon: ICON_TIMELINE, shown: (s) => !!s.timeline },
+  { id: "timeline", label: "Timeline bar", icon: ICON_TIMELINE, shown: (s) => !!s.timeline || s.interaction.edit },
   { id: "simulation", label: "Simulation bar", icon: ICON_SIMULATION, shown: (s) => s.physics !== null && s.interaction.physics },
 ];
 /** The playback bar's speeds (sim seconds per real second), in the order its button cycles. */
@@ -177,7 +179,12 @@ export class ControlPanel {
   /** How to move each temporal item's playhead, by item id — repopulated on every
    *  render, so playback updates the live slider instead of rebuilding the panel. */
   private readonly playheads = new Map<string, (frame: number, frameCount?: number) => void>();
-  private moveTimeline?: (time: number) => void;
+  private moveTimeline?: (time: number, playing: boolean) => void;
+  /** Has the rows of what the timeline can animate show it as it is now. */
+  private keyed: (() => void)[] = [];
+  private writing = false;
+  /** The timeline's bar unfolded. */
+  private readonly editor: TimelineEditor;
   /** "Render video" settings, kept across panel re-renders; `item` is unset until
    *  picked, which means the first reconstruction with cameras. */
   private readonly video = { item: "", ...VIDEO_DEFAULTS, overrideFov: false, fov: 60 };
@@ -186,7 +193,13 @@ export class ControlPanel {
   constructor(
     private readonly viewer: Viewer,
     private readonly options: { archives?: boolean } = {}
-  ) {}
+  ) {
+    this.editor = new TimelineEditor(viewer, () => this.render());
+    window.addEventListener("resize", () => {
+      this.editor.resized();
+      this.makeWay();
+    });
+  }
 
   /** Open ``panel`` (null: none, the rail alone), as the configuration asks (Viewer.onOpenPanel);
    *  the render that follows shows it. */
@@ -197,6 +210,7 @@ export class ControlPanel {
   /** Render (or re-render) the UI from current Viewer state. */
   render(): void {
     hideTooltip();
+    this.editor.dropDrag();
     // This rebuilds the UI wholesale — on every rename, remove and load — so a scrolled
     // body would jump back to the top. Carry its offset across.
     const shown = document.querySelector<HTMLElement>("#viewer-ui .viewer-panel");
@@ -209,6 +223,7 @@ export class ControlPanel {
     this.physicsLines.clear(); // the lines built below re-register
     this.playheads.clear();
     this.moveTimeline = undefined;
+    this.keyed = [];
     const s = this.viewer.getState();
     if (s.split > 1) {
       const sliced = s.splitMode === "slices";
@@ -248,19 +263,29 @@ export class ControlPanel {
         s.ui.themeSwitcher ? this.buildThemeSwitcher(s) : null));
     }
     document.body.appendChild(ui);
-    const body = ui.querySelector<HTMLElement>(".viewer-body");
-    if (body && this.open) {
-      body.scrollTop = this.scrollTops.get(this.open) ?? 0;
-      body.addEventListener("scroll", hideTooltip, { passive: true });
-    }
     const bars = document.createElement("div");
     bars.id = "viewer-bars";
     bars.className = "viewer-bars";
     for (const { id, shown } of BARS) {
       if (s.ui[id] !== true || !shown(s)) continue;
-      bars.append(id === "timeline" ? this.buildSceneTimeline(s.timeline!) : this.buildTransport(s.physics!, s.clickMode));
+      if (id === "simulation") bars.append(this.buildTransport(s.physics!, s.clickMode));
+      else if (s.timeline) bars.append(this.buildSceneTimeline(s));
     }
     if (bars.childElementCount > 0) document.body.appendChild(bars);
+    // Once the bars are there: they make the panel lower.
+    const body = ui.querySelector<HTMLElement>(".viewer-body");
+    if (body && this.open) {
+      body.scrollTop = this.scrollTops.get(this.open) ?? 0;
+      body.addEventListener("scroll", hideTooltip, { passive: true });
+    }
+    this.makeWay();
+  }
+
+  /** The unfolded timeline covers the bottom of the view, over its whole width. */
+  private makeWay(): void {
+    const editor = document.querySelector(".viewer-editor");
+    this.viewer.showTimelinePaths(!!editor);
+    this.viewer.coverBottom(editor ? Math.round(window.innerHeight - editor.getBoundingClientRect().top) : 0);
   }
 
   private buildPanel(id: PanelName, s: ViewerState): HTMLElement {
@@ -311,8 +336,9 @@ export class ControlPanel {
       rail.append(line);
     }
     for (const b of bars) {
-      const on = s.ui[b.id] === true;
+      const on = s.ui[b.id] === true && (b.id !== "timeline" || !!s.timeline);
       button(b, on, () => {
+        if (b.id === "timeline" && s.interaction.edit) this.editor.toggled(s.timeline?.spec ?? null, on); // none yet: it begins one
         // Shoot and Blast are the bar's: without it, nothing would say that a click breaks things.
         if (on && b.id === "simulation") this.viewer.setClickMode("select");
         this.viewer.configure({ ui: { [b.id]: on ? "hidden" : true } });
@@ -486,10 +512,11 @@ export class ControlPanel {
     );
     lighting.append(skyboxCb);
 
-    const ambientSlider = slider("Ambient", 0, 2, 0.05, s.ambient, (v) => this.viewer.setAmbient(v), {
-      reset: DEFAULT_AMBIENT,
-      info: "Environment IBL strength for reflections and fill light across meshes and material splats.",
-    });
+    const ambientSlider = this.keyable(null, "ambient", s.ambient, (v) => this.viewer.setAmbient(v), (now, change) =>
+      slider("Ambient", 0, 2, 0.05, now, change, {
+        reset: DEFAULT_AMBIENT,
+        info: "Environment IBL strength for reflections and fill light across meshes and material splats.",
+      }));
     const tmCopy: Record<ToneMappingMode, { label: string; title: string }> = {
       none: { label: "None", title: "No tone mapping — linear radiance clips directly at 1.0" },
       aces: { label: "ACES", title: "ACES filmic tone mapping — rolls off bright HDR highlights smoothly" },
@@ -1063,7 +1090,7 @@ export class ControlPanel {
         actions.className = "viewer-scene-actions";
         actions.append(
           iconButton("✎", "Rename", () => this.startRename(label, item)),
-          iconButton("✕", "Remove", () => this.viewer.removeItem(item.id))
+          iconButton("✕", "Remove", () => this.viewer.discardItem(item.id))
         );
         row.append(actions);
       }
@@ -1217,14 +1244,19 @@ export class ControlPanel {
     const set = (params: LightStringParams, refresh = false) => this.viewer.setLightString(id, params, true, refresh);
     const d = DEFAULT_LIGHT_STRING;
     return section("Lights", [
-      buttons(...STRING_COLORS.map(([name, colors]) => button(name, colors.length > 1 ? "Bulbs of several colors, in turn" : `All bulbs ${name.toLowerCase()} white`, () => set({ colors: [...colors] }, true), true))),
-      ...(l.colors.length === 1 ? [colorRow("Color", l.colors[0], (c) => set({ colors: [hexColor(c)] }))] : []),
-      slider("Brightness", 0, 4, 0.05, l.intensity, (intensity) => set({ intensity }), { reset: d.intensity }),
+      buttons(...STRING_COLORS.map(([name, colors]) => button(name, colors.length > 1 ? "Bulbs of several colors, in turn" : `All bulbs ${name.toLowerCase()} white`, () => {
+        if (colors.length === 1 && this.viewer.writeKeys(id, { color: colors[0] })) this.render();
+        else set({ colors: [...colors] }, true);
+      }, true))),
+      ...(l.colors.length === 1 || this.viewer.animated(id, "color")
+        ? [this.keyable(id, "color", l.colors[0], (c) => set({ colors: [hexColor(c)] }), (now, change) => colorRow("Color", now, change))] : []),
+      this.keyable(id, "intensity", l.intensity, (intensity) => set({ intensity }), (now, change) =>
+        slider("Brightness", 0, 4, 0.05, now, change, { reset: d.intensity })),
       slider("Bulbs", 1, 1000, 1, l.count, (count) => set({ count }), { reset: d.count }),
       slider("Glow", 0, 20, 0.5, l.glow, (glow) => set({ glow }), { reset: d.glow }),
-      slider("Lit", 0, 1, 0.01, l.reveal, (reveal) => set({ reveal }), {
+      this.keyable(id, "reveal", l.reveal, (reveal) => set({ reveal }), (now, change) => slider("Lit", 0, 1, 0.01, now, change, {
         reset: d.reveal, info: "The share of the bulbs that is lit, from the first one.",
-      }),
+      })),
       checkbox("Wire", l.wire !== null, (on) => set({ wire: on ? hexColor(d.wire!) : null }),
         "The bulbs light nothing themselves: add a light where they should."),
     ]);
@@ -1401,12 +1433,13 @@ export class ControlPanel {
       choiceRow(kindOpts, light.kind, (kind) => set({ kind })),
       "Point shines in all directions from its position; Sun casts parallel rays along its rotation arrow; Spot shines a cone along it."
     );
-    const color = colorRow("Color", light.color, (c) => set({ color: hexColor(c) }));
+    const color = this.keyable(id, "color", light.color, (c) => set({ color: hexColor(c) }), (now, change) => colorRow("Color", now, change));
     color.title = "Light color tint";
-    const intensity = slider("Intensity", 0, 10, 0.1, light.intensity, (v) => set({ intensity: v }), {
-      reset: DEFAULT_LIGHT.intensity,
-      info: "Irradiance delivered at the scene center (calibrated to match meshes, ellipsoids, and material splats).",
-    });
+    const intensity = this.keyable(id, "intensity", light.intensity, (v) => set({ intensity: v }), (now, change) =>
+      slider("Intensity", 0, 10, 0.1, now, change, {
+        reset: DEFAULT_LIGHT.intensity,
+        info: "Irradiance delivered at the scene center (calibrated to match meshes, ellipsoids, and material splats).",
+      }));
     const rows: HTMLElement[] = [kindRow, color, intensity];
     if (light.kind === "spot") {
       rows.push(
@@ -1476,23 +1509,91 @@ export class ControlPanel {
   }
 
   /** The bar of the scene's own timeline (Viewer.setTimeline), bottom centre as the simulation's. */
-  private buildSceneTimeline({ duration, time, playing }: NonNullable<ViewerState["timeline"]>): HTMLElement {
+  private buildSceneTimeline(s: ViewerState): HTMLElement {
+    const { spec: { duration }, time, playing } = s.timeline!;
+    if (this.editor.open && s.interaction.edit) {
+      this.moveTimeline = (at, playing) => this.editor.move(at, playing);
+      return this.editor.build(s);
+    }
     const bar = playbackBar({
       playing, min: 0, max: duration, step: 0.01, value: time,
       text: (v) => `${v.toFixed(1)} / ${duration.toFixed(1)} s`,
       onPlay: (on) => this.viewer.playTimeline(on),
       onScrub: (v) => this.viewer.seekTimeline(v),
     });
-    this.moveTimeline = (at) => bar.move(at);
+    this.moveTimeline = (at, playing) => bar.move(at, undefined, playing);
     bar.element.classList.add("viewer-transport");
     bar.element.setAttribute("role", "toolbar");
     bar.element.setAttribute("aria-label", "Scene timeline");
+    bar.element.append(...this.editor.viewButton(s));
+    if (s.interaction.edit) bar.element.append(this.editor.foldButton());
     return bar.element;
   }
 
-  /** Move the scene timeline's playhead (the Viewer's onTimeline, while it plays). */
-  setTimelineTime(time: number): void {
-    this.moveTimeline?.(time);
+  /** The scene timeline is at another time, or another (the Viewer's onTimeline): its playhead, and the settings it
+   *  animates. */
+  setTimelineTime(time: number, playing: boolean): void {
+    this.moveTimeline?.(time, playing);
+    if (!this.writing) for (const show of this.keyed) show();
+  }
+
+  /** The keys of the scene's timeline, while its bar is there: whether `e` was one. */
+  timelineKey(e: KeyboardEvent): boolean {
+    const { timeline } = this.viewer.getState();
+    if (!timeline || !this.moveTimeline) return false;
+    if (this.editor.onKey(e)) return true;
+    if (e.ctrlKey || e.metaKey || e.altKey) return false;
+    // Space presses the button or checkbox that Tab went to, not one that was clicked; the arrows move a slider, but the playhead's.
+    const on = e.target instanceof HTMLElement && e.target.matches("button:not(.viewer-tl-key),input[type=checkbox]") ? e.target : null;
+    const slides = e.target instanceof HTMLElement && e.target.matches("input[type=range]") && !e.target.closest(".viewer-transport");
+    if (slides && e.key.startsWith("Arrow")) return false;
+    if (e.key === " " && !on?.matches(":focus-visible")) {
+      on?.blur();
+      if (!e.repeat) this.viewer.playTimeline(!timeline.playing);
+    } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      const to = timeline.time + (e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 0.01 : 0.1);
+      this.viewer.seekTimeline(Math.max(0, Math.min(timeline.spec.duration, to)));
+    } else if (!this.editor.shown) return false;
+    else if (e.key === "ArrowUp" || e.key === "ArrowDown") this.editor.toKey(e.key === "ArrowUp" ? 1 : -1);
+    else if (e.key.toLowerCase() === "k") this.editor.keyHere();
+    else return false;
+    return true;
+  }
+
+  /**
+   * The row of a setting the timeline can animate, of an item (null: of the scene), `own` being what it was set to.
+   * While the scene has a timeline: a diamond that sets or deletes its key at the playhead, and the value it is animated
+   * to. Changed, it writes its key where it has any, and is `set` where not.
+   */
+  private keyable<T extends number | [number, number, number]>(
+    id: string | null, property: TimelineProperty, own: T, set: (value: T) => void,
+    build: (value: T, onInput: (value: T) => void) => Showing<T>
+  ): HTMLElement {
+    const color = property === "color"; // a number to the panel, "#rrggbb" to a key
+    const row = build(own, (value) => {
+      this.writing = true; // the playhead stops first, which is no reason to show the value from before
+      const written = this.viewer.writeKeys(id, { [property]: color ? hexColor(value as number) : value });
+      this.writing = false;
+      if (!written) return set(value);
+      this.editor.refresh();
+      for (const show of this.keyed) show();
+    });
+    if (!this.viewer.sceneTimeline) return row;
+    const diamond = iconButton("", "", () => this.viewer.toggleKey(id, property));
+    diamond.innerHTML = ICON_KEY;
+    const show = () => {
+      const now = this.viewer.animated(id, property);
+      diamond.className = `viewer-key${now ? (now.here ? " animated on" : " animated") : ""}`;
+      diamond.title = now?.here ? "Delete the key at the playhead" : now ? "Add a key at the playhead" : "Animate: a first key at the playhead";
+      diamond.setAttribute("aria-label", `${diamond.title}: ${property}`);
+      if (now?.value !== undefined) row.show((color ? hexToNum(now.value as string) : now.value) as T);
+    };
+    show();
+    this.keyed.push(show);
+    const wrap = document.createElement("div");
+    wrap.className = "viewer-keyable";
+    wrap.append(diamond, row);
+    return wrap;
   }
 
   /**
@@ -1510,29 +1611,18 @@ export class ControlPanel {
     reset.textContent = "Reset placement";
     reset.title = isLight ? "Move this light back to the origin" : "Back to the origin, unrotated, its own size";
     reset.addEventListener("click", () => {
-      this.viewer.resetItemTransform(item.id);
+      const keyed = (["position", "rotation", "scale"] as const).some((p) => this.viewer.hasKeys(item.id, p));
+      if (keyed) this.viewer.changePlace(item.id, { position: [0, 0, 0], rotation: [0, 0, 0], ...(!scaleLocked && { scale: [1, 1, 1] }) });
+      else this.viewer.resetItemTransform(item.id);
       this.render(); // a click, not a keystroke — re-reading the fields is safe here
     });
 
-    wrap.append(
-      vectorRow("Position", item.transform.position, positionStep, (v) =>
-        this.viewer.setItemTransform(item.id, { position: v })
-      )
-    );
-    if (!rotateLocked) {
-      wrap.append(
-        vectorRow("Rotation°", item.transform.rotation, 1, (v) =>
-          this.viewer.setItemTransform(item.id, { rotation: v })
-        )
-      );
-    }
-    if (!isLight) {
-      wrap.append(
-        lockable(vectorRow("Scale", item.transform.scale, 0.1, (v) =>
-          this.viewer.setItemTransform(item.id, { scale: v })
-        ), scaleLocked)
-      );
-    }
+    const row = (property: "position" | "rotation" | "scale", label: string, step: number) =>
+      this.keyable(item.id, property, item.transform[property], (v) => this.viewer.setItemTransform(item.id, { [property]: v }),
+        (now, change) => vectorRow(label, now, step, change));
+    wrap.append(row("position", "Position", positionStep));
+    if (!rotateLocked) wrap.append(row("rotation", "Rotation°", 1));
+    if (!isLight) wrap.append(lockable(row("scale", "Scale", 0.1), scaleLocked));
     wrap.append(reset);
     return wrap;
   }
@@ -1857,7 +1947,7 @@ function itemDescription(item: SceneItem): string {
 function playbackBar({ playing, min, max, step, value, text, onPlay, onScrub }: {
   playing: boolean; min: number; max: number; step: number; value: number;
   text: (value: number) => string; onPlay: (on: boolean) => void; onScrub: (value: number) => void;
-}): { element: HTMLElement; move: (value: number, max?: number) => void } {
+}): { element: HTMLElement; move: (value: number, max?: number, playing?: boolean) => void } {
   const element = document.createElement("div");
   element.className = "viewer-timeline";
   const play = document.createElement("button");
@@ -1898,7 +1988,11 @@ function playbackBar({ playing, min, max, step, value, text, onPlay, onScrub }: 
   element.append(play, range, at);
   return {
     element,
-    move: (to, end) => {
+    move: (to, end, plays = playing) => {
+      if (plays !== playing) {
+        playing = plays;
+        paintPlay();
+      }
       if (end !== undefined) range.max = String(end);
       range.value = String(to);
       paint(to);

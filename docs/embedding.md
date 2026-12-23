@@ -179,6 +179,7 @@ holds messages until then for you.
 | 10 | 2.13 | GNM bodies: item type `"body"`, [`setBody`](#setbody), `items[].body` |
 | 11 | 2.14 | [`setView`](#setview): `once`; [`syncScene`](#ide-host-messages), for a host that keeps the scene |
 | 12 | 2.15 | experimental: a [timeline](#the-scenes-timeline) for the scene ([`setTimeline`](#settimeline), [`timeline`](#timeline), [`renderTimeline`](#rendertimeline), `state.timeline`); strings of lights: item type `"lightString"`, [`addLightString`](#addlightstring), [`setLightString`](#setlightstring), `items[].lightString`; [configuration](#configuration): `ui.timeline`, `ui.simulation` |
+| 13 | 2.16 | experimental: the [timeline](#settimeline)'s ease `"through"`; its bar unfolds into an editor where `interaction.edit` allows; `timeline`'s `view` |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -257,7 +258,7 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | Member | Does |
 |--------|------|
 | `add(item) → Promise<id>` | adds an item; resolves once it is drawn. Rejects if it fails to load, or is removed first |
-| `removeItem(id)` | removes an item |
+| `removeItem(id)` | removes an item; one still loading stops downloading |
 | `configure(config)` | changes the configuration; the fields given merge in |
 | `setView(position, target, once?)` | moves the camera; also the home view, unless `once` (API 11) |
 | `setStandardView(view)` | looks along an axis: `"front"`, `"top"`, ... (API 3) |
@@ -283,7 +284,7 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `setPhysics(id, params)` | an item's `strength`, `shatterSpeed`, `shape` ([`setPhysics`](#setphysics), API 3) |
 | `physics(action, options?)` | `"play"` \| `"pause"` \| `"restoreAll"`; with `{ id, height? }` (API 3), one item's: `"reset"`, `"drop"`, `"shatter"`, ... ([`physics`](#physics)); `{ clickMode }` |
 | `setTimeline(timeline \| null)` | give the scene a timeline, or none ([`setTimeline`](#settimeline), API 12) |
-| `timeline(action?, time?)` | `"play"` or `"pause"` it, go to a time in it ([`timeline`](#timeline), API 12) |
+| `timeline(action?, time?, view?)` | `"play"` or `"pause"` it, go to a time in it, free the view from its camera or go back to it ([`timeline`](#timeline), API 12; `view`: API 13) |
 | `getState() → Promise<ViewerSnapshot>` | the viewer's state |
 | `capture(options?) → Promise<dataURL>` | a PNG of the view; `{ scale?, transparent? }` |
 | `renderVideo(id, options?, onProgress?) → Promise<{ data, extension }>` | a video through a reconstruction's cameras ([`renderVideo`](#rendervideo)); `onProgress(frame, frames)` (API 3) |
@@ -341,7 +342,7 @@ its range is brought to the nearest end of it.
 | `ui.help` | boolean | `true` | the "?" shortcuts overlay |
 | `ui.keyboard` | boolean | `true` | keyboard shortcuts; off, keys do nothing in the viewer |
 | `ui.paneLabels` | boolean | `true` | the number in each pane of a split view (API 3); where the `split` or `display` panel is offered, with a button that closes the pane (2.7) |
-| `ui.timeline` | boolean \| `"hidden"` | `true` | the bar at the bottom of the view that plays and scrubs the scene's [timeline](#the-scenes-timeline), while it has one, with a button on the rail that shows and hides it. `"hidden"`: until that button is pressed; `false`: neither bar nor button (API 12, experimental) |
+| `ui.timeline` | boolean \| `"hidden"` | `true` | the bar at the bottom of the view that plays and scrubs the scene's [timeline](#the-scenes-timeline), while it has one, with a button on the rail that shows and hides it. With `interaction.edit` it unfolds into an editor, and the button is there without a timeline too, to begin one. `"hidden"`: until that button is pressed; `false`: neither bar nor button (API 12, experimental) |
 | `ui.simulation` | boolean \| `"hidden"` | `true` | the simulation's playback bar, in the same way, while an item is in the [physics](#physics) and `interaction.physics` is on (API 12) |
 | `interaction.select` | boolean | `true` | a click selects an item (in the view or the Scene list) and opens its Inspector |
 | `interaction.edit` | boolean | `true` | the scene can be changed: gizmo, placement fields, rename, remove, "+" add menu, file drops |
@@ -841,6 +842,7 @@ API 12, experimental: the format may still change in a 2.x release. One timeline
 lights, fades and switches items, plays their animations, and moves the camera. It changes what is **drawn**, not
 the items themselves: `getState`, undo and a saved scene have them as they were set, and `setTimeline` with
 `null` leaves the scene as it was. (Only `progress` really moves an item in its own animation.)
+So does the physics: things collide with an item where it was set, not where the timeline draws it.
 
 #### `setTimeline`
 
@@ -886,6 +888,9 @@ A track has `keys`, a `pattern`, or both.
 - `ease` (default `"smooth"`): how it goes from this key to the next. `"linear"`: at one speed; `"smooth"`:
   gently at both ends; `"in"`: gently at the start; `"out"`: gently at the end; `"hold"`: it stays, and jumps at
   the next key; `[x1, y1, x2, y2]`: CSS's `cubic-bezier`.
+- `ease` `"through"` (API 13; for values `[x, y, z]` other than `rotation`): the way goes in one curve through the
+  keys that have it, without a stop or a corner at each, as a camera flight wants. It starts and ends at rest, unless
+  it covers a looping timeline from its start to its end and comes back to its first value: then it just goes on.
 - For a jump in the middle of a movement, give two keys the same `t`. `visible` always jumps.
 
 A **pattern** scales a number over and over: the keys' value, or without keys, the value the item has.
@@ -900,9 +905,18 @@ A **pattern** scales a number over and over: the keys' value, or without keys, t
 
 Of two tracks with keys on the same property of an item, the later one counts; patterns multiply.
 
-A person plays, pauses and scrubs it in the bar at the bottom of the view (`configure`'s
-`ui.timeline`; the `presentation` preset has none), which its button on the rail shows and hides. The viewer has
-no editor for it yet.
+A person plays, pauses and scrubs it in the bar at the bottom of the view (`configure`'s `ui.timeline`; the
+`presentation` preset has none), which its button on the rail shows and hides. Where they may edit
+(`interaction.edit`, API 13), the bar unfolds into an editor of its tracks and keys, and in a scene without a
+timeline the button begins one. `getState` and the scene manifest have the timeline as they left it.
+
+In the editor, keys are dragged one or several at a time (Shift-click, or a box around them) and stop at other keys and the
+playhead; copied and pasted; and eased by one of the names above or a curve drawn by its two handles. The **?** list has its keys.
+
+There, changing a setting that has keys, in the panel or with the gizmo, writes its key at the playhead instead of changing the
+item; and turning the view while the timeline moves the camera goes on freely from there, until **Back to camera** or play
+(`timeline`'s `view`).
+Your own messages (`setTransform`, `setLight`…) always change the item itself, which shows once nothing animates it.
 
 #### `timeline`
 
@@ -912,6 +926,11 @@ no editor for it yet.
 
 Play or pause the scene's timeline (`action`: `"play"` or `"pause"`), go to a `time` in it, in seconds, or both.
 Without a timeline nothing happens.
+
+`view` (API 13), for a timeline that moves the camera: `"free"` lets the view go its own way from where the camera is, as a
+person does by turning it (while the bar is shown, to go back with), and `"camera"` goes back, as playing does. A video is
+always the camera's. Your own `setView`, `setStandardView` and `resetView` do not free it: while the timeline has the
+camera, they show only once the view is `"free"`.
 
 ### Physics
 
@@ -1126,7 +1145,8 @@ The reply to `getState`.
 - `camera`: in the [scene's frame](#the-scenes-frame), as `setView` takes it.
 - `physics`: `{ "running": boolean }`, or `null` while no item is in the physics.
 - `timeline`: the scene's, as [`setTimeline`](#settimeline) takes it, with the `time` it is at and whether it is
-  `playing`; `null` without one (API 12).
+  `playing`; `null` without one (API 12). While it moves the camera, `view` says whether that has the view (`"camera"`) or it
+  is `"free"` (API 13).
 
 While an item takes part, `items[].physics` also has its `shape` and, for a breakable object, its
 `strength` and `shatterSpeed`, as [`setPhysics`](#setphysics) takes them (API 3).

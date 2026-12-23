@@ -38,24 +38,32 @@ export async function loadColmapFromUrls(
   format: "bin" | "txt",
   imageBaseUrl?: string,
   imageUrls?: Record<string, string>,
-  onProgress?: ProgressCallback
+  onProgress?: ProgressCallback,
+  signal?: AbortSignal
 ): Promise<ModelData> {
   const tracked = [
     { loaded: 0, total: 0, known: false },
     { loaded: 0, total: 0, known: false },
     { loaded: 0, total: 0, known: false },
   ];
+  // One file that fails stops the others, and what they would still report.
+  const stop = new AbortController();
+  if (signal?.aborted) stop.abort();
+  signal?.addEventListener("abort", () => stop.abort(), { once: true });
   const emitDownload = () => {
-    if (!onProgress) return;
+    if (!onProgress || stop.signal.aborted) return;
     const loaded = tracked.reduce((s, t) => s + t.loaded, 0);
     const total = tracked.every((t) => t.known) ? tracked.reduce((s, t) => s + t.total, 0) : 0;
     onProgress(downloadProgress(loaded, total));
   };
   const [cam, img, pts] = await Promise.all([
-    fetchTracked(urls.cameras, tracked[0], emitDownload),
-    fetchTracked(urls.images, tracked[1], emitDownload),
-    fetchTracked(urls.points3d, tracked[2], emitDownload),
-  ]);
+    fetchTracked(urls.cameras, tracked[0], emitDownload, stop.signal),
+    fetchTracked(urls.images, tracked[1], emitDownload, stop.signal),
+    fetchTracked(urls.points3d, tracked[2], emitDownload, stop.signal),
+  ]).catch((err) => {
+    stop.abort();
+    throw err;
+  });
   onProgress?.({ phase: "Parsing COLMAP", fraction: null });
   await yieldToPaint();
   if (format !== "bin" && format !== "txt") {
@@ -110,9 +118,10 @@ export async function loadColmapFromUrls(
 async function fetchTracked(
   url: string,
   slot: { loaded: number; total: number; known: boolean },
-  emit: () => void
+  emit: () => void,
+  signal?: AbortSignal
 ): Promise<Uint8Array<ArrayBuffer>> {
-  const res = await fetch(url);
+  const res = await fetch(url, { signal });
   if (!res.ok) {
     throw new Error(`Failed to fetch ${url} (${res.status})`);
   }
