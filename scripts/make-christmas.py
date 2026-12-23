@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The Christmas example, made of our own shapes only: `python3.12 scripts/make-christmas.py <folder>`
-writes tree.glb (a fir, its baubles, gifts, the snow it stands in), snow.glb (snowfall, an animation that
-loops) and scene.json (them, a gift that falls, three strings of lights, four lights and a 20 s timeline). Needs numpy.
+writes tree-2.16.glb (a fir, its baubles, gifts, the snow it stands in), snow.glb (snowfall, an animation that
+loops), sky.hdr (the night around it) and scene.json (them, a gift that falls, three strings of lights, four lights and a 20 s timeline). Needs numpy.
 
 The timeline is the gallery's show of what a timeline can do: keep one of each kind of track, ease and pattern in it.
 
@@ -17,6 +17,7 @@ rng = np.random.default_rng(24)
 HEIGHT, RADIUS = 2.1, 0.82  # the fir's, without its star
 BASE = 0.32  # its lowest branches
 TAU = 2 * np.pi
+AMBIENT = 0.9, 1.4  # how much the night sky lights the scene, before the lights are on and with them
 
 
 # --- Shapes: (positions, normals), three rows a triangle ---------------------------------------------
@@ -178,7 +179,7 @@ def bumps(x, z):
         + 0.05 * np.exp(-(r / 0.35) ** 2)
 
 
-def ground(radius=6.5):
+def ground(radius=11):
     def f(u, v):
         r, a = radius * np.clip(v, 0, 1) ** 1.6, u * TAU
         x, z = r * np.cos(a), r * np.sin(a)
@@ -190,19 +191,43 @@ def ground(radius=6.5):
 
 
 def forest():
-    """Firs far off, as silhouettes."""
+    """Firs far off, as silhouettes: a trunk in the snow, and boughs that hang down to it."""
+    rng = np.random.default_rng(3)
+    cone = lambda rim, top: faceted(np.stack([rim, np.repeat(top[None], len(rim), 0), np.roll(rim, -1, 0)], 1))
     parts = []
     for k in range(34):
         a, r = k / 34 * TAU + rng.normal(0, 0.05), rng.uniform(5.0, 6.3)
-        h = rng.uniform(1.3, 3.0)
-        for t in range(5):
-            y0, w = h * (0.10 + 0.17 * t), h * 0.24 * (1 - 0.17 * t)
-            c = np.array([r * np.cos(a), y0, r * np.sin(a)])
-            q = np.arange(9) / 9 * TAU
-            rim = c + np.stack([w * np.cos(q), np.zeros(9), w * np.sin(q)], 1)
-            top = np.repeat((c + [0, h * 0.30, 0])[None], 9, 0)
-            parts.append(faceted(np.stack([rim, top, np.roll(rim, -1, 0)], 1)))
+        h, wide, tiers = rng.uniform(1.4, 3.1), rng.uniform(0.19, 0.25), rng.integers(8, 11)
+        x, z = r * np.cos(a), r * np.sin(a)
+        foot = np.array([x, bumps(x, z) - 0.05 * h, z])  # its lowest boughs under the snow
+        q = np.arange(6) / 6 * TAU
+        parts.append(cone(foot + np.stack([0.028 * h * np.cos(q), np.zeros(6), 0.028 * h * np.sin(q)], 1), foot + [0, 0.8 * h, 0]))
+        for t in range(tiers):
+            f = t / tiers
+            n = 18
+            q = np.arange(n) / n * TAU + rng.uniform(0, 1)
+            tip = np.arange(n) % 2 == 0  # a bough's, or the gap to the next one
+            w = h * wide * (1 - f) ** 0.85 * np.where(tip, rng.uniform(0.85, 1.12, n), rng.uniform(0.55, 0.7, n))
+            y = h * (0.045 + 0.9 * f) + np.where(tip, -h * 0.035 * rng.uniform(0.6, 1.5, n), h * 0.02)
+            parts.append(cone(foot + np.stack([w * np.cos(q), y, w * np.sin(q)], 1), foot + [0, min(h, h * (0.045 + 0.9 * f + 0.23)), 0]))
     return join(parts)
+
+
+def far_forest(radius, count, seed):
+    """Firs behind those, flat: from the clearing nobody sees their side."""
+    rng = np.random.default_rng(seed)
+    tris = []
+    for k in range(count):
+        a, r = (k + rng.uniform(-0.35, 0.35)) / count * TAU, radius + rng.uniform(-0.4, 0.4)
+        x, z = r * np.cos(a), r * np.sin(a)
+        h, wide, tiers = rng.uniform(1.5, 3.2), rng.uniform(0.17, 0.24), rng.integers(8, 12)
+        across, foot = np.array([-np.sin(a), 0, np.cos(a)]), np.array([x, bumps(x, z) - 0.05 * h, z])
+        for t in range(tiers):
+            f = t / tiers
+            left, right = h * wide * (1 - f) ** 0.85 * rng.uniform(0.8, 1.15, 2)
+            low = foot + [0, h * 0.95 * f, 0]
+            tris.append([low - across * left - [0, h * 0.03, 0], low + across * right - [0, h * 0.03, 0], foot + [0, h * min(1, 0.95 * f + 0.25), 0]])
+    return faceted(np.array(tris))
 
 
 def star_body(center, r):
@@ -283,6 +308,8 @@ def tree_glb(path, tips, needles, colors, wood):
     g.mesh("ribbons", ribbon, g.material("ribbon", (1.0, 0.66, 0.24), 0.3, 0.8, both=True))
     g.mesh("snow", ground(), g.material("snow", (0.62, 0.70, 0.84), 0.95, both=True))
     g.mesh("forest", forest(), g.material("forest", (0.006, 0.012, 0.026), unlit=True, both=True))
+    for row, (radius, count, color) in enumerate([(7.9, 46, (0.015, 0.031, 0.058)), (9.8, 60, (0.027, 0.054, 0.092))]):  # paler the farther
+        g.mesh(f"far forest {row + 1}", far_forest(radius, count, row), g.material(f"far forest {row + 1}", color, unlit=True, both=True))
     g.save(path)
 
 
@@ -363,7 +390,7 @@ def scene():
         track("color", ["glow"], keys((7, "#ff9a4a"), (8.5, "#ff4a4a"), (10, "#4a8cff"), (11.5, "#48e08a"), (13.5, "#ffb060"))),
         track("intensity", ["fire"], keys((3, 0), (8, 0.06), (12.5, 0.06), (14.5, 0.2), (17, 0.2), (out[1], 0)), pattern=dict(kind="flicker", period=1.5, depth=0.2)),
         track("progress", ["snowfall"], keys((0, 0, "linear"), (10, 1), (10, 0, "linear"), (20, 1))),
-        track("ambient", None, keys((2, 0.05), (8, 0.09), (out[0], 0.09), (out[1], 0.05))),
+        track("ambient", None, keys((2, AMBIENT[0]), (8, AMBIENT[1]), (out[0], AMBIENT[1]), (out[1], AMBIENT[0]))),
         # A gift falls into the snow, and bounces: its three parts on the same tracks.
         track("visible", gift, keys((0, False), (9.6, True), (out[1], False))),
         track("position", gift, keys((9.6, spot(2.6), "in"), (10.4, spot(0), "out"), (10.65, spot(0.22), "in"), (10.9, spot(0), "out"),
@@ -379,10 +406,11 @@ def scene():
         return [dict(type="addPrimitive", id=id, label=label, shape="box", color=color, **more),
                 dict(type="setTransform", id=id, matrix=[size[0], 0, 0, x, 0, size[1], 0, y, 0, 0, size[2], z, 0, 0, 0, 1])]
     return dict(version=2, sources=[
-        dict(type="configure", theme="dark", background="#0a1230", show=dict(grid=False, axes=False, box=False, shaded=True, lightMarkers=False),
-             upright=True, ambient=0.07, toneMapping="aces", interpolate=True, camera=dict(fov=40)),
+        dict(type="configure", theme="dark", background="#0a1230", show=dict(grid=False, axes=False, box=False, shaded=True, lightMarkers=False, skybox=True),
+             upright=True, ambient=AMBIENT[0], toneMapping="aces", interpolate=True, camera=dict(fov=40)),
         dict(type="setView", position=[0, -1.35, -4.5], target=[0, -1.12, 0]),
-        dict(type="addAsset", id="tree", label="Fir", asset=dict(uri="tree.glb", name="tree.glb")),
+        dict(type="addEnvironment", id="sky", label="Night sky", source="sky.hdr"),
+        dict(type="addAsset", id="tree", label="Fir", asset=dict(uri="tree-2.16.glb", name="tree-2.16.glb")),
         dict(type="addAsset", id="snowfall", label="Snowfall", asset=dict(uri="snow.glb", name="snow.glb")),
         *part("gift", "Gift", (0.26, 0.26, 0.26), "#2446a8", roughness=0.45),
         *part("ribbon-1", "Gift ribbon", (0.266, 0.266, 0.04), "#ffc25a", roughness=0.3, metalness=0.8),
@@ -402,11 +430,61 @@ def scene():
     ])
 
 
+def sky(width=2048):
+    """The night: a glow along the horizon, which the far firs stand out against, an aurora and stars. Linear light,
+    an equirectangular picture with up at its top."""
+    rng = np.random.default_rng(7)  # of its own: the others' shapes stay as they are
+    height = width // 2
+    up = (0.5 - (np.arange(height) + 0.5) / height)[:, None] * np.pi  # over the horizon
+    a = ((np.arange(width) + 0.5) / width * TAU)[None]
+    high = np.clip(up, 0, None)
+    rgb = lambda r, g, b: np.array([r, g, b])
+    out = rgb(0.005, 0.008, 0.016) + np.exp(-high / 0.4)[..., None] * rgb(0.008, 0.019, 0.042)
+    side = 0.75 + 0.25 * np.cos(a - 1.0)  # stronger where the sun went down
+    out = out + (np.exp(-high / 0.13) * side)[..., None] * rgb(0.035, 0.085, 0.13) + (np.exp(-high / 0.06) * side**3)[..., None] * rgb(0.10, 0.055, 0.07)
+    for foot, tall, k, much in ((0.20, 0.45, 2, 0.17), (0.36, 0.50, 3, 0.12)):  # curtains: a sharp foot, fading upward
+        y = up - foot - 0.09 * np.sin(k * a + k) - 0.03 * np.sin(5 * a + 2 * k)
+        fold = 0.55 + 0.25 * np.sin(23 * a + 3 * np.sin(4 * a)) + 0.2 * np.sin(61 * a + 2 * np.sin(7 * a))
+        curtain = np.where(y > 0, np.exp(-np.clip(y, 0, None) / tall * 3), np.exp(np.clip(y, None, 0) / 0.02)) * fold * (0.5 + 0.5 * np.sin(k * a + 1.3 * k)) ** 1.5
+        rise = np.clip(y / tall, 0, 1)[..., None]
+        out = out + much * curtain[..., None] * ((1 - rise) * rgb(0.25, 1.0, 0.6) + rise * rgb(0.45, 0.35, 1.0))
+    n = 1400
+    lat = np.arcsin(rng.uniform(0.12, 1, n))
+    row, col = ((0.5 - lat / np.pi) * height).astype(int), rng.integers(0, width, n)
+    out = np.broadcast_to(out, (height, width, 3)).copy()
+    out[row, col] += (0.12 * rng.pareto(1.8, n).clip(0, 8))[:, None] * rgb(0.85, 0.92, 1.0)
+    return out * np.exp(np.clip(up, None, 0) / 0.6)[..., None]  # on under the horizon, which the snow does not reach
+
+
+def hdr(path, rgb):
+    """A Radiance picture (RGBE, run-length encoded)."""
+    e = np.ceil(np.log2(np.maximum(rgb.max(-1), 1e-9)) + 1e-9)
+    rgbe = np.concatenate([(rgb * 2.0 ** (8 - e)[..., None]).clip(0, 255), (e + 128)[..., None]], -1).astype(np.uint8)
+    height, width = rgb.shape[:2]
+    out = bytearray(f"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y {height} +X {width}\n".encode())
+    for line in rgbe:
+        out += bytes((2, 2, width >> 8, width & 255))
+        for channel in line.T:
+            runs = np.split(channel, np.flatnonzero(np.diff(channel)) + 1)
+            loose = bytearray()
+            for run in runs + [None]:
+                if run is not None and len(run) < 4:
+                    loose += run.tobytes()
+                    continue
+                for i in range(0, len(loose), 128):
+                    out += bytes((len(loose[i:i + 128]),)) + loose[i:i + 128]
+                loose = bytearray()
+                for i in range(0, 0 if run is None else len(run), 127):
+                    out += bytes((128 + len(run[i:i + 127]), int(run[0])))
+    path.write_bytes(out)
+
+
 if __name__ == "__main__":
     folder = Path(sys.argv[1])
     folder.mkdir(parents=True, exist_ok=True)
     needles, colors, wood, tips = fir()
     print(f"{len(needles[0]) // 3} needles")
-    tree_glb(folder / "tree.glb", tips, needles, colors, wood)
+    tree_glb(folder / "tree-2.16.glb", tips, needles, colors, wood)
     snow_glb(folder / "snow.glb")
+    hdr(folder / "sky.hdr", sky())
     (folder / "scene.json").write_text(json.dumps(scene(), indent=1))
