@@ -132,9 +132,11 @@ Press **`?`** anywhere in the viewer (or click **`?`** in the footer) for the li
 
 ## Development
 
+Contributions are welcome: [CONTRIBUTING.md](CONTRIBUTING.md) says how, and [AGENTS.md](AGENTS.md) is for coding agents. Work starts from the `dev` branch and needs Node 22 or newer.
+
 ```bash
-git clone git@github.com:s-esposito/3DView.git && cd 3DView && npm install
-npm run lint && npm run check && npm run build && npm test
+git clone -b dev https://github.com/s-esposito/3DView.git && cd 3DView && npm ci
+npm run build && npm run lint && npm test
 ```
 
 - **VS Code extension:** open the repo in VS Code and press **F5** to debug, `npm run watch` to rebuild on save, or `./vscode_build.sh` to package `vscode/*.vsix`.

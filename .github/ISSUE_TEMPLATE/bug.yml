@@ -1,0 +1,38 @@
+name: Bug report
+description: Something does not work or looks wrong
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: A screenshot or a short video helps.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include a link to a file that shows it, if you can share one.
+    validations:
+      required: true
+  - type: dropdown
+    id: host
+    attributes:
+      label: Where
+      options: [Web app, VS Code, PyCharm / JetBrains, Embedded in a page]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version and backend
+      description: Both are in the viewer's footer.
+      placeholder: v2.16.0, WebGPU
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Browser, system and GPU
+      placeholder: Chrome 143, Ubuntu 24.04, RTX 4070

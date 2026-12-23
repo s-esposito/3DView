@@ -7,6 +7,10 @@ module responsibilities, invariants, build/commands, or conventions, update this
 file in the same change.** Roadmap/status lives in [TODO.md](TODO.md); user-facing
 docs live in [README.md](README.md) and [docs/](docs/) (embedding, GNM).
 
+Outside contributors and their agents start at [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md), which also
+say which parts of this file are the maintainer's alone. CI (`.github/workflows/ci.yml`) runs build, lint and tests on
+every pull request and on pushes to `dev`.
+
 ## Working Principles
 
 1. **Think before coding.** State assumptions. Surface tradeoffs. If unclear, ask — don't guess.
@@ -27,7 +31,7 @@ docs live in [README.md](README.md) and [docs/](docs/) (embedding, GNM).
 
 ## Environment / commands
 
-- **Node/npm are not on the system PATH** — they live in a conda env
+- (The maintainer's machine only.) **Node/npm are not on the system PATH** — they live in a conda env
   (`~/.conda/envs/groundsam3d/bin`). `.vscode/tasks.json` and
   `.vscode/settings.json` prepend it via `${env:HOME}` so VS Code tasks and
   integrated terminals work. In a raw shell, prepend it yourself.
