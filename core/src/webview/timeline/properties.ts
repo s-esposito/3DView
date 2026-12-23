@@ -23,6 +23,8 @@ export interface Stage {
   camera: THREE.Camera;
   target: THREE.Vector3;
   root: THREE.Object3D;
+  /** The view's tilt about the way it looks, in radians. */
+  roll: number;
   /** The middle of the scene, in its own frame. */
   center: THREE.Vector3;
   ambient: number;
@@ -57,6 +59,11 @@ const glows = (l: SceneLayer) => isLight(l) || !!stringOf(l);
 const lamp = (l: SceneLayer) => (l instanceof LightLayer ? l : stringOf(l)!) as { settings: { intensity: number } };
 const patch = <S extends object>(on: { settings: S }, part: Partial<S>) => void (on.settings = { ...on.settings, ...part });
 const placed = (l: SceneLayer) => l.kind !== "environment"; // an environment has no place, and is in use, not visible
+
+const look = ({ camera, target, roll }: Stage) => {
+  camera.lookAt(target);
+  camera.rotateZ(roll);
+};
 
 const UP = new THREE.Vector3(0, 1, 0);
 const _turn = new THREE.Quaternion();
@@ -182,7 +189,7 @@ export const PROPERTIES = {
     read: (s) => s.root.worldToLocal(s.camera.position.clone()),
     apply: (s, v) => {
       s.camera.position.copy(s.root.localToWorld(v.clone()));
-      s.camera.lookAt(s.target);
+      look(s);
     },
   }),
   cameraTarget: scene<"vector">({
@@ -190,7 +197,7 @@ export const PROPERTIES = {
     read: (s) => s.root.worldToLocal(s.target.clone()),
     apply: (s, v) => {
       s.target.copy(s.root.localToWorld(v.clone()));
-      s.camera.lookAt(s.target);
+      look(s);
     },
   }),
   cameraOrbit: scene<"number">({

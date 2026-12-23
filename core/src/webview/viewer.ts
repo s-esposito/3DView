@@ -781,6 +781,7 @@ export class Viewer {
       ignoreClick: () => this.gizmoPressed || this.walk.active,
     });
     this.physics.onChange = () => this.physicsChanged();
+    this.physics.asDrawn = (read) => this.asDrawn(read);
     this.physics.shows = (run, pane) => {
       const layer = this.layers.find((l) => this.runOf(l) === run);
       return !layer || this.inPane(layer, pane);
@@ -1333,8 +1334,9 @@ export class Viewer {
     // One layer holding every frame, or one layer per frame — the same timeline
     // either way; only who owns the frames differs.
     const swappable = clouds.every((cloud) => sameSplatLayout(cloud, clouds[0]));
+    const made = frames.map((f) => ({ id: f.id, label: f.label, source: f.kind === "asset" ? f.uri : f.source }));
     const build = (held: SplatCloud[], at: number) => {
-      const layer = new AssetLayer(frames[at].id, frames[at].label, source ?? label, fallbackColor);
+      const layer = new AssetLayer(frames[at].id, frames[at].label, made[at].source ?? label, fallbackColor);
       layer.adoptSplatFrames(held, this.assetOptions(id));
       this.syncLayerState(layer, id);
       return layer;
@@ -1344,7 +1346,8 @@ export class Viewer {
       label,
       "asset",
       source,
-      swappable ? build(clouds, 0) : undefined
+      swappable ? build(clouds, 0) : undefined,
+      made
     );
     if (!swappable) {
       clouds.forEach((cloud, at) => temporal.addFrame(build([cloud], at)));
@@ -1738,7 +1741,7 @@ export class Viewer {
     return {
       // Not where the freed view has gone: that is not the timeline's.
       camera, target: (this.away && camera !== this.activeCamera ? this.away.target : controls.target).clone(), root,
-      center: root.worldToLocal(this.sceneSphere().center.clone()),
+      roll: THREE.MathUtils.degToRad(this.rollDeg), center: root.worldToLocal(this.sceneSphere().center.clone()),
       get ambient() {
         return lighting.ambient;
       },
@@ -1878,7 +1881,7 @@ export class Viewer {
     const lead = longest(this.sequences().filter((l) => l !== joining));
     if (!this.linkTimelines || !lead) return;
     this.setItemFrame(lead.id, lead.frame);
-    this.setItemPlaying(lead.id, this.playingLayers.size > 0);
+    this.setItemPlaying(lead.id, this.sequences().some((l) => this.playingLayers.has(l)));
   }
 
   /**
@@ -1920,7 +1923,7 @@ export class Viewer {
     const held = this.loads.get(`animation:${id}`);
     if (held) held.playing = playing;
     const layer = timelineOf(this.byId.get(id));
-    if (!layer) return;
+    if (!layer || (playing && this.timeline.drives(id))) return;
     for (const l of this.linkedWith(layer)) {
       if (playing && l.frameCount > 1) this.playingLayers.add(l);
       else if (this.playingLayers.delete(l)) l.setFrame(l.frame); // back on a frame, if drawn between
@@ -4192,7 +4195,7 @@ export class Viewer {
         meta.set(l.id, {
           id: l.id,
           source: l.source,
-          frames: l.frames.map((f) => ({ id: f.id, label: f.label, source: f.source, model: this.models.get(f.id) })),
+          frames: l.members.map((f) => ({ id: f.id, label: f.label, source: f.source, model: this.models.get(f.id) })),
         });
       } else {
         meta.set(l.id, { id: l.id, source: l.source, model: this.models.get(l.id) });

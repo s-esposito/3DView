@@ -72,6 +72,8 @@ export class PhysicsRuntime {
 
   /** Whether a run takes part in a pane's World (its item is shown there); the Viewer's to say. */
   shows: (run: PhysicsRun, pane: number) => boolean = () => true;
+  /** What `read` gives with the items where they are drawn, which the timeline may have moved; the Viewer's. */
+  asDrawn: <T>(read: () => T) => T = (read) => read();
   /** Whether some object is not in every pane's World as it is in the first's: the nodes then need
    *  placing for each pane. */
   apart = false;
@@ -570,7 +572,7 @@ export class PhysicsRun {
    *  at (a few pieces thrown far must not drag it away). */
   middleWorld(atRest = false): THREE.Vector3 {
     const middle = new THREE.Vector3(...(atRest ? this.restMiddle : this.median())).applyMatrix4(this.unscale());
-    return this.group.localToWorld(middle);
+    return this.toWorld(middle);
   }
 
   /** Read the bodies' transforms, in every pane's World. */
@@ -705,15 +707,27 @@ export class PhysicsRun {
   /** A point of the World's frame in world space. */
   private fromWorldFrame(p: V3): THREE.Vector3 {
     const inGroup = new THREE.Vector3(...p).sub(this.at).applyQuaternion(this.unturn);
-    return this.group.localToWorld(inGroup.applyMatrix4(this.unscale()));
+    return this.toWorld(inGroup.applyMatrix4(this.unscale()));
+  }
+
+  /** The group's place in world space, as it is drawn. */
+  private drawnMatrix(): THREE.Matrix4 {
+    const read = () => {
+      this.group.updateWorldMatrix(true, false);
+      return this.group.matrixWorld.clone();
+    };
+    return this.runtime ? this.runtime.asDrawn(read) : read();
+  }
+
+  private toWorld(p: THREE.Vector3): THREE.Vector3 {
+    return p.applyMatrix4(this.drawnMatrix());
   }
 
   /** A world-space ray as an origin and a unit direction in the World's frame (the group's
    *  frame, then the pose). */
   private toWorldFrame(ray: THREE.Ray): [V3, V3] {
-    this.group.updateWorldMatrix(true, false);
     // The group's frame carries the item's scale S; the World's is in metres: S · group⁻¹.
-    const inverse = this.group.matrixWorld.clone().invert();
+    const inverse = this.drawnMatrix().invert();
     const scale = this.group.parent!.scale;
     const origin = ray.origin.clone().applyMatrix4(inverse).multiply(scale).applyQuaternion(this.turn).add(this.at);
     const dir = ray.direction.clone().transformDirection(inverse).multiply(scale).normalize().applyQuaternion(this.turn);

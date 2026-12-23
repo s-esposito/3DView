@@ -185,3 +185,9 @@ test("dispose frees every frame, not just the drawn one", () => {
   );
   assert.equal(layer.frameCount, 0);
 });
+
+test("a sequence that is one layer still names every frame's file: what a saved scene is made of", () => {
+  const files = ["a", "b", "c"].map((n) => ({ id: `s/${n}`, label: n, source: `https://x.org/${n}.splat` }));
+  const held = Object.assign(new FakeFrame("s/a", "a"), { frameCount: 3, showFrame: () => {} });
+  assert.deepEqual(new TemporalLayer("s", "s", "asset", files[0].source, held, files).members, files);
+});

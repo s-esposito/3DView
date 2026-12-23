@@ -62,7 +62,7 @@ function scene(tracks: TimelineTrack[], more: Partial<SceneTimeline> = {}) {
   const clip = { count: 21, at: 4 };
   const stage = {
     frames: (l: SceneLayer) => (l === items.a ? clip : undefined), goTo: (_: SceneLayer, to: number) => void (clip.at = to),
-    camera: new THREE.PerspectiveCamera(), target: new THREE.Vector3(), root, center: new THREE.Vector3(), ambient: 0.6,
+    camera: new THREE.PerspectiveCamera(), target: new THREE.Vector3(), root, roll: 0, center: new THREE.Vector3(), ambient: 0.6,
   };
   stage.camera.position.set(0, 0, 5);
   const player = new TimelinePlayer();

@@ -17,6 +17,9 @@ import { compareNatural } from "../shared/naming";
 import { unionBounds, disposeObject } from "./builders";
 import type { AssetOptions, FrameSource, SceneLayer } from "./sceneLayer";
 
+/** A frame, and the file it is from. */
+export type FrameRef = Pick<SceneLayer, "id" | "label" | "source">;
+
 export class TemporalLayer implements SceneLayer {
   readonly object = new THREE.Group();
   /** Every frame, in the order the timeline scrubs through them. */
@@ -41,12 +44,19 @@ export class TemporalLayer implements SceneLayer {
      * Everything else here — bounds, state fan-out, disposal — treats it as the
      * sequence's single frame, so both shapes share one timeline.
      */
-    private readonly sequence?: FrameSource
+    private readonly sequence?: FrameSource,
+    /** What the frames of `sequence` were made of, in its order. */
+    private readonly made: readonly FrameRef[] = []
   ) {
     if (sequence) {
       this.frames.push(sequence);
       this.object.add(sequence.object);
     }
+  }
+
+  /** Every frame by itself, as it was asked for: what a saved scene names. */
+  get members(): readonly FrameRef[] {
+    return this.sequence ? this.made : this.frames;
   }
 
   get frameCount(): number {
