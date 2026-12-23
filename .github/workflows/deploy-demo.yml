@@ -54,6 +54,7 @@ jobs:
         run: |
           mkdir -p _site/dist
           cp demo/index.html _site/
+          cp demo/social.jpg _site/   # the picture of a shared link (og:image)
           # Installable web app: manifest, service worker (must sit at the root to
           # control the whole site) and the home-screen icons.
           cp demo/manifest.webmanifest demo/sw.js _site/

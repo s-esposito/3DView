@@ -20,6 +20,9 @@ IntelliJ-based IDEs. For what the viewer does and its controls, see the
 
 ## Build & install
 
+To only use it, take the zip from the [latest release](https://github.com/s-esposito/3DView/releases/latest) and skip to
+**Install Plugin from Disk…** below. To build it:
+
 Needs **Node + npm** (builds the bundle), **JDK 21**, and a **Gradle 8.10+**
 launcher — the `gradlew` wrapper if present, otherwise a system Gradle (or open
 this folder in the IDE and let it generate the wrapper).

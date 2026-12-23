@@ -7,6 +7,17 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>3DView — 3D viewer for Gaussian splats, COLMAP and meshes</title>
     <meta name="description" content="Interactive 3D viewer for Gaussian splats, COLMAP reconstructions, meshes and point clouds. Open your files in the browser: nothing is uploaded. Also for VS Code, PyCharm and embedding in any web page." />
+    <!-- The card a shared link shows. The picture's URL must be absolute. -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="3DView" />
+    <meta property="og:url" content="https://s-esposito.github.io/3DView/" />
+    <meta property="og:title" content="3DView — 3D viewer for Gaussian splats, COLMAP and meshes" />
+    <meta property="og:description" content="Open splats, reconstructions, meshes and point clouds in your browser, light and animate them, and export pictures and video. Nothing is uploaded." />
+    <meta property="og:image" content="https://s-esposito.github.io/3DView/social.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="A 3D scene in 3DView: a fir with glowing colored lights and gifts, in a snowy forest under northern lights" />
+    <meta name="twitter:card" content="summary_large_image" />
     <!-- Installable web app: the manifest + sw.js (registered in src/main.ts) are
          what "Add to Home Screen" / "Install app" need; the apple-* tags are iOS's. -->
     <link rel="manifest" href="manifest.webmanifest" />
