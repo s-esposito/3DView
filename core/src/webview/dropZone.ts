@@ -37,10 +37,11 @@ interface DroppedFile {
 }
 
 // Webview-generated ids for dropped content. The host doesn't assign these (the
-// drop never reaches it), but they only need to be unique within the scene: blob:
-// content needs no new localResourceRoots, so it never forces a panel recreate.
+// drop never reaches it). Stamped with the page's start: a scene saved in another session
+// may be dropped here, and an id of its items given again would take that item's place.
+const session = Date.now().toString(36);
 let counter = 0;
-const nextId = (kind: string) => `dnd-${kind}-${++counter}`;
+const nextId = (kind: string) => `dnd-${kind}-${session}-${++counter}`;
 
 /**
  * Install the viewer's drag-and-drop target on `window`. Shows a full-window

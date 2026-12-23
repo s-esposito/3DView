@@ -233,6 +233,9 @@ body:has(.viewer-editor) .viewer-panes span{bottom:calc(var(--viewer-bars) + 6px
 .viewer-tl-side>*{flex:none;margin:0}
 .viewer-tl-side .viewer-xform-row{grid-template-columns:repeat(3,1fr)}
 .viewer-tl-side .viewer-xform-label{display:none}
+/* The side cuts off what is wider than it: its menu has its width. */
+.viewer-tl-side .viewer-menuwrap{position:static}
+.viewer-tl-side .viewer-menu{left:12px;right:12px;top:auto}
 .viewer-tl-title{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .viewer-tl-curve{position:relative;height:116px;margin:0 6px;touch-action:none}
 .viewer-tl-curve svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}

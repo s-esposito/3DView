@@ -30,7 +30,7 @@ export function mapManifestUris(m: HostToWebview, map: (uri: string) => string):
       return m.environment && !isEnvironmentPreset(m.environment) ? { ...m, environment: map(m.environment) } : m;
     case "addEnvironment":
     case "setEnvironment":
-      return m.source && !isEnvironmentPreset(m.source) ? { ...m, source: map(m.source), name: m.name ?? basename(m.source) } : m;
+      return m.source && !isEnvironmentPreset(m.source) ? { ...m, source: map(m.source), name: m.name ?? basename(m.source.split("?")[0]) } : m;
     case "setHead":
     case "setBody":
       return {

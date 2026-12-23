@@ -496,6 +496,7 @@ export function menuButton(
     const opening = menu.style.display === "none";
     menu.style.display = opening ? "block" : "none";
     if (opening) {
+      menu.scrollIntoView({ block: "nearest" }); // one that is in a list goes on under its end
       document.addEventListener("pointerdown", outside, true);
     } else {
       close();

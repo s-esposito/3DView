@@ -1089,7 +1089,7 @@ export class ControlPanel {
         actions.className = "viewer-scene-actions";
         actions.append(
           iconButton("✎", "Rename", () => this.startRename(label, item)),
-          iconButton("✕", "Remove", () => this.viewer.removeItem(item.id))
+          iconButton("✕", "Remove", () => this.viewer.discardItem(item.id))
         );
         row.append(actions);
       }

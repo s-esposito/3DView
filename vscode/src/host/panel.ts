@@ -2,7 +2,7 @@ import * as vscode from "vscode";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { mapManifestUris } from "@3dview/core";
-import type { AddItem, AddKind, HostToWebview, ModelData, WebviewToHost } from "@3dview/core";
+import type { AddEnvironmentMsg, AddItem, AddKind, HostToWebview, ModelData, WebviewToHost } from "@3dview/core";
 import { buildModelData } from "./modelData";
 import { addsIn, colmapDirs, filesIn, localize, relativize, restorable, urlsIn, type AddMessage } from "./scene";
 
@@ -303,6 +303,11 @@ export class ViewerPanel {
         this.about.set(m.id, about);
         this.failed.delete(m.id);
         for (const url of urlsIn(m)) this.reads.set(url, (this.reads.get(url) ?? 0) + 1);
+        if (m.type === "addEnvironment" && inScene.has(m.id)) { // added again it would take every pane
+          const { source, name } = this.addressed(m) as AddEnvironmentMsg;
+          this.post({ type: "setEnvironment", id: m.id, source, name });
+          continue;
+        }
         const messages: HostToWebview[] = [];
         for (const x of about) {
           const ready = await this.prepare(x);
@@ -310,10 +315,9 @@ export class ViewerPanel {
           if (ready) messages.push(ready);
         }
         if (messages.length === 0) continue;
-        // It takes the place of the one there, and the view stays; an environment's place it cannot take, and
-        // the only content, back after it could not be read, would have the view fitted to it.
-        if (m.type === "addEnvironment") this.post({ type: "removeItem", id: m.id });
-        else if (view && addsIn(scene).every((x) => x.type === "addEnvironment")) this.post({ ...view, once: true } as HostToWebview);
+        // It takes the place of the one there, and the view stays; the only content, back after it could not
+        // be read, would have the view fitted to it.
+        if (m.type !== "addEnvironment" && view && addsIn(scene).every((x) => x.type === "addEnvironment")) this.post({ ...view, once: true } as HostToWebview);
         messages.forEach((x) => this.post(x));
       }
     });

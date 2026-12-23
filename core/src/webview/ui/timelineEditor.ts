@@ -741,7 +741,7 @@ export class TimelineEditor {
       if (!moved && taken) still?.();
       if (!this.dragged) return;
       this.dragged = null;
-      if (taken) {
+      if (taken && JSON.stringify(this.timeline) !== JSON.stringify(before)) { // else back where it was: no edit
         this.refocus = true;
         this.edit(this.timeline, label, { before });
         return;
@@ -1102,7 +1102,7 @@ export class TimelineEditor {
 
   /** How long an item's own animation lasts, in seconds. */
   private natural(id: string): number {
-    return ((this.items.find((i) => i.id === id)?.frameCount ?? 1) - 1) / this.fps;
+    return Math.max(0, (this.items.find((i) => i.id === id)?.frameCount ?? 1) - 1) / this.fps;
   }
 
   private patternSide(track: number): HTMLElement[] {

@@ -102,12 +102,16 @@ export class TimelinePlayer {
   private shown = false;
   /** An item being moved by hand: it is where the hand has it. */
   held: string | null = null;
+  /** The time an edit cut short: a longer timeline has it again ("1" is typed on the way to "15"), if it has not moved. */
+  private cut: { from: number; to: number } | null = null;
 
   /** An edited timeline in place of the one it has: where it is, and playing if it did. */
   replace(timeline: SceneTimeline): void {
     this.tracks = compileTimeline(timeline);
     this.spec = timeline;
-    this.time = Math.min(this.time, timeline.duration);
+    const time = this.cut?.to === this.time ? this.cut.from : this.time;
+    this.time = Math.min(time, timeline.duration);
+    this.cut = time > this.time ? { from: time, to: this.time } : null;
   }
 
   get timeline(): SceneTimeline | null {
@@ -119,6 +123,7 @@ export class TimelinePlayer {
     this.tracks = timeline ? compileTimeline(timeline) : [];
     this.spec = timeline ?? null;
     this.time = 0;
+    this.cut = null;
     this.playing = false;
   }
 

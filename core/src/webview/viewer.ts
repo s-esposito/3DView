@@ -434,6 +434,8 @@ export class Viewer {
   private bounds: Bounds = { min: [-1, -1, -1], max: [1, 1, 1] };
   /** The host's starting viewpoint (see SetViewMsg), in the scene's own frame;
    *  null fits the camera to the scene's bounds instead. */
+  /** The item to select again once it is back: it was, when its place was taken (expectItem). */
+  private reselect: string | null = null;
   private homeView: { position: Vec3; target: Vec3; once: boolean } | null = null;
 
   // Scene-wide display state.
@@ -735,6 +737,7 @@ export class Viewer {
           const after = readTransform(layer.object);
           if (!sameTransform(before, after)) {
             this.history.push({
+              of: itemEdits(id),
               label: `Transform ${layer.label}`,
               undo: () => this.applyTransformSnapshot(id, before),
               redo: () => this.applyTransformSnapshot(id, after),
@@ -949,7 +952,8 @@ export class Viewer {
     const again = this.loading.has(id);
     if (again || this.byId.has(id)) {
       const panes = this.panes.get(id), inPlace = !again || this.inPlace.has(id);
-      this.removeItem(id, again);
+      if (this.selectedId === id) this.reselect = id;
+      this.removeItem(id, again, true);
       if (panes !== undefined) this.panes.set(id, panes);
       if (inPlace) this.inPlace.add(id);
     }
@@ -982,6 +986,10 @@ export class Viewer {
     const waiting = this.afterLoad.get(id) ?? [];
     this.afterLoad.delete(id);
     if (arrived) waiting.forEach((run) => run());
+    if (arrived && this.reselect === id) {
+      this.reselect = null;
+      if (this.selectedId === null) this.selectItem(id);
+    }
     if (again) return;
     if (this.playAfterLoad && this.loading.size === 0) this.playPhysics(true);
     if (this.loading.size === 0 && this.unplaced.size > 0) {
@@ -1105,7 +1113,9 @@ export class Viewer {
 
   /** The next number after `n` that makes an id of `prefix` not in the scene (a replay may have taken it). */
   private freeNumber(prefix: string, n: number): number {
-    do n += 1; while (this.byId.has(`${prefix}-${n}`));
+    const tracks = this.timeline.timeline?.tracks ?? []; // one gone may still have its own, which would move the new one
+    const taken = (id: string) => this.byId.has(id) || tracks.some((t) => t.items?.includes(id));
+    do n += 1; while (taken(`${prefix}-${n}`));
     return n;
   }
 
@@ -1143,6 +1153,7 @@ export class Viewer {
         this.onChange?.();
       };
       this.history.push({
+        of: itemEdits(id),
         key: refresh ? undefined : `string:${id}`, label: `Edit ${layer!.label}`,
         undo: () => redraw(before), redo: () => redraw(after),
       });
@@ -1570,8 +1581,11 @@ export class Viewer {
   }
 
   private returnToCamera(): void {
+    const { roll = this.rollDeg, projection = this.projection } = this.away!;
     this.putView(this.away!); // what an orbit of the camera, alone, goes round from
     this.away = this.taking = null;
+    this.rollDeg = roll;
+    this.setProjection(projection);
   }
 
   /** A person is about to change the view. Where there is no bar to go back with, the timeline keeps it. */
@@ -1621,7 +1635,7 @@ export class Viewer {
     this.editTimeline(setKey(timeline, "cameraTarget", null, t, inScene(target)).timeline, "Key the view");
     if (this.away) { // what no key says stays as the view has it
       const { zoom, top } = this.pose();
-      Object.assign(this.away, { zoom, top });
+      Object.assign(this.away, { zoom, top, roll: undefined, projection: undefined });
     }
     this.backToCamera();
   }
@@ -1688,7 +1702,7 @@ export class Viewer {
       camera.position.copy(position);
       camera.up.set(0, 1, 0);
       camera.lookAt(target);
-      camera.rotateZ(THREE.MathUtils.degToRad(this.rollDeg));
+      camera.rotateZ(THREE.MathUtils.degToRad(this.away.roll ?? this.rollDeg));
       if (camera instanceof THREE.OrthographicCamera) {
         Object.assign(camera, { zoom, top, bottom: -top });
         resizeOrthoCamera(camera, this.camera.aspect);
@@ -1737,11 +1751,11 @@ export class Viewer {
 
   /** The scene as the timeline's properties read and change it, drawn with `camera`. */
   private stage(camera: THREE.Camera): Stage {
-    const { lighting, scene, controls, root } = this;
+    const { lighting, scene, controls, root } = this, own = camera === this.activeCamera ? null : this.away;
     return {
       // Not where the freed view has gone: that is not the timeline's.
-      camera, target: (this.away && camera !== this.activeCamera ? this.away.target : controls.target).clone(), root,
-      roll: THREE.MathUtils.degToRad(this.rollDeg), center: root.worldToLocal(this.sceneSphere().center.clone()),
+      camera, target: (own?.target ?? controls.target).clone(), root,
+      roll: THREE.MathUtils.degToRad(own?.roll ?? this.rollDeg), center: root.worldToLocal(this.sceneSphere().center.clone()),
       get ambient() {
         return lighting.ambient;
       },
@@ -2537,6 +2551,7 @@ export class Viewer {
     this.physics.refresh();
     if (record) {
       this.history.push({
+        of: itemEdits(id),
         label: `Panes of ${layer.label}`,
         undo: () => this.setItemPanes(id, paneNumbers(before), false),
         redo: () => this.setItemPanes(id, paneNumbers(panes), false),
@@ -2584,6 +2599,7 @@ export class Viewer {
     this.attachGizmo();
     if (record && prev !== visible) {
       this.history.push({
+        of: itemEdits(id),
         label: `${visible ? "Show" : "Hide"} ${layer.label}`,
         undo: () => this.setItemVisible(id, prev, false),
         redo: () => this.setItemVisible(id, visible, false),
@@ -2633,6 +2649,7 @@ export class Viewer {
       const after = readTransform(layer.object);
       if (!sameTransform(before, after)) {
         this.history.push({
+          of: itemEdits(id),
           key: `xform:${id}`,
           label: `Transform ${layer.label}`,
           undo: () => this.applyTransformSnapshot(id, before),
@@ -2712,6 +2729,7 @@ export class Viewer {
     if (sameTransform(before, after)) return;
     this.applyTransformSnapshot(id, after);
     this.history.push({
+      of: itemEdits(id),
       label: `Reset ${layer.label}`,
       undo: () => this.applyTransformSnapshot(id, before),
       redo: () => this.applyTransformSnapshot(id, after),
@@ -2729,6 +2747,7 @@ export class Viewer {
     layer.label = label;
     if (record) {
       this.history.push({
+        of: itemEdits(id),
         label: `Rename ${prev}`,
         undo: () => this.renameItem(id, prev, false),
         redo: () => this.renameItem(id, label, false),
@@ -2755,8 +2774,16 @@ export class Viewer {
     return true;
   }
 
-  /** `again`: it was loading, and its load starts over, of which the host does not hear. */
-  removeItem(id: string, again = false): void {
+  /** A person takes an item away. With the last one goes the home view, which was for what is gone now. */
+  discardItem(id: string): void {
+    this.removeItem(id);
+    if (this.contentCount() === 0) this.homeView = null;
+  }
+
+  /** `again`: it was loading, and its load starts over, of which the host does not hear. `back`: another of
+   *  its id takes its place, and its edits can still be undone. */
+  removeItem(id: string, again = false, back = false): void {
+    if (!back) this.history.drop(itemEdits(id)); // a later item of that id is another
     this.onProgress?.(id, "", null);
     const layer = this.byId.get(id), load = this.loading.get(id);
     load?.abort(again ? SENT_AGAIN : undefined);
@@ -2894,6 +2921,7 @@ export class Viewer {
     this.requestRender();
     if (record) {
       this.history.push({
+        of: itemEdits(id),
         key: `look:${id}:${fields.join()}`,
         label: `Appearance ${layer.label}`,
         undo: () => this.setAppearance(id, writeAppearance(before, fields), false),
@@ -2995,6 +3023,7 @@ export class Viewer {
    *  `animate` on top of OrbitControls' orientation, so orbit/pan/zoom are unaffected. */
   setRoll(deg: number): void {
     this.rollDeg = deg;
+    delete this.away?.roll; // the timeline's camera takes it too
     this.requestRender();
   }
 
@@ -3122,6 +3151,7 @@ export class Viewer {
     const keep = (was: EnvironmentSettings) => {
       if (!record) return;
       this.history.push({
+        of: itemEdits(id),
         key: newSource ? undefined : `environment:${id}`,
         label: `Edit ${layer.label}`,
         undo: () => this.setEnvironment(id, was, false),
@@ -3161,7 +3191,7 @@ export class Viewer {
     layer.setVisible(panes !== 0);
     this.takePanes(layer, taken);
     this.applyEnvironment();
-    if (record) this.history.push({ label, undo, redo: this.keepEnvironments() });
+    if (record) this.history.push({ of: itemEdits(layer.id), label, undo, redo: this.keepEnvironments() });
     this.onChange?.();
   }
 
@@ -3404,6 +3434,7 @@ export class Viewer {
     if (before && (Object.keys(before) as (keyof LightSettings)[]).some((k) => before[k] !== layer.settings[k])) {
       const after = { ...layer.settings };
       this.history.push({
+        of: itemEdits(id),
         key: kindChanged || before.castShadow !== after.castShadow ? undefined : `light:${id}`,
         label: `Edit ${layer.label}`,
         undo: () => this.setLight(id, { ...before, color: hexColor(before.color) }, false),
@@ -3434,6 +3465,7 @@ export class Viewer {
       if (record && Object.entries(after).some(([k, v]) => before[k as keyof PrimitiveMaterial] !== v)) {
         const full = (m: PrimitiveMaterial) => ({ ...m, color: hexColor(m.color) });
         this.history.push({
+          of: itemEdits(id),
           key: toggled ? undefined : `mat:${id}`,
           label: `Material ${layer!.label}`,
           undo: () => this.setMaterial(id, full(before), false),
@@ -3466,6 +3498,7 @@ export class Viewer {
     const after = read();
     if (record && (Object.keys(after) as (keyof MaterialParams)[]).some((k) => before[k] !== after[k])) {
       this.history.push({
+        of: itemEdits(id),
         key: discrete ? undefined : `mat:${id}`,
         label: `Material ${layer!.label}`,
         undo: () => this.setMaterial(id, before, false),
@@ -3506,6 +3539,7 @@ export class Viewer {
   private recordFigure(id: string, what: string, before: FigureState, key?: string): void {
     const after = this.figureOf(id)!.state;
     this.history.push({
+      of: itemEdits(id),
       key,
       label: `${what} ${this.byId.get(id)!.label}`,
       undo: () => this.setFigure(id, fullFigure(before), false, true),
@@ -3631,6 +3665,7 @@ export class Viewer {
         if (!sameTransform(before, after)) {
           const id = was.id;
           this.history.push({
+            of: itemEdits(id),
             label: `Move ${was.label}`,
             undo: () => this.applyTransformSnapshot(id, before),
             redo: () => this.applyTransformSnapshot(id, after),
@@ -3845,7 +3880,7 @@ export class Viewer {
     };
     // The view's own pose too, while it is free; what the view shows last, as that stays.
     const seen = this.pose(), { away } = this;
-    if (away) this.away = this.interaction.withOwnLens(() => swap(away));
+    if (away) this.away = { ...this.interaction.withOwnLens(() => swap(away)), roll: away.roll };
     swap(seen);
     this.controls.object = this.activeCamera;
     this.gizmo.camera = this.activeCamera;
@@ -3878,6 +3913,7 @@ export class Viewer {
     const cam = this.activeCamera;
     const dir = standardViewDirection(view);
     const wasRolled = this.rollDeg !== 0;
+    this.keepShot();
     this.rollDeg = 0;
     this.snapControls(() => {
       const dist = Math.max(cam.position.distanceTo(this.controls.target), 1e-4);
@@ -3986,6 +4022,11 @@ export class Viewer {
     this.requestRender();
   }
 
+  /** The free view is about to lose its tilt: the timeline's camera keeps it. */
+  private keepShot(): void {
+    if (this.away) this.away.roll ??= this.rollDeg;
+  }
+
   /** Enter Blender-style first-person Walk / Fly mode (Shift+~). */
   enterWalkMode(): void {
     if (this.walk.active || this.videoRender) return;
@@ -3993,7 +4034,9 @@ export class Viewer {
     const prevProjection = this.projection;
     if (this.projection === "orthographic") {
       this.setProjection("perspective");
+      if (this.away) this.away.projection = prevProjection;
     }
+    this.keepShot();
     const saved = {
       position: this.camera.position.clone(),
       target: this.controls.target.clone(),
@@ -4010,6 +4053,7 @@ export class Viewer {
 
   /** Make `position` looking at `target` (scene frame) the home view, and go there. */
   setHomeView(position: Vec3, target: Vec3, once = false): void {
+    this.walk.cancel(); // or its end would undo this
     this.homeView = { position, target, once };
     this.fitCamera(true);
   }
@@ -4176,7 +4220,7 @@ export class Viewer {
         syncOrthoFromPerspective(this.orthoCamera, this.camera, this.controls.target, diag);
       }
     });
-    if (own && this.away) this.away = this.pose();
+    if (own && this.away) Object.assign(this.away, this.pose());
     this.requestRender();
   }
 
@@ -4207,12 +4251,14 @@ export class Viewer {
     // Saved, it opens with the timeline's camera, going from where it did.
     const save = () => buildSceneManifest(this.snapshot(), meta);
     if (!this.away) return save();
-    const seen = this.pose();
+    const seen = this.pose(), { rollDeg } = this;
     this.takePose(this.away);
+    this.rollDeg = this.away.roll ?? rollDeg;
     try {
       return this.interaction.withOwnLens(save);
     } finally {
       this.takePose(seen);
+      this.rollDeg = rollDeg;
     }
   }
 
@@ -4900,7 +4946,13 @@ const MIN_SCALE = 1e-3;
 
 /** A camera's place and what it looks at, in the world, and how much an orthographic one sees (its half height, `top`,
  *  over `zoom`). */
-interface ViewPose { position: THREE.Vector3; target: THREE.Vector3; zoom: number; top: number }
+interface ViewPose {
+  position: THREE.Vector3; target: THREE.Vector3; zoom: number; top: number;
+  /** Of `away`: what a standard view or a walk, which have none of their own, took off the free view. */
+  roll?: number; projection?: ProjectionMode;
+}
+/** What the undo entries of an item are dropped by. */
+const itemEdits = (id: string): string => `item:${id}`;
 
 /** Where an object is, exactly. */
 interface Place { position: THREE.Vector3; quaternion: THREE.Quaternion; scale: THREE.Vector3 }

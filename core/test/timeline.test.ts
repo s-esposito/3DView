@@ -298,6 +298,8 @@ test("editing: several keys move, stretch, go and are pasted together", () => {
   assert.deepEqual([pasted.timeline.tracks[0].keys![2].value, pasted.timeline.tracks[1].keys![1].ease], [2, "hold"]);
   assert.deepEqual(times(pasteKeys(before, copied, 9.5).timeline), [[0, 2, 4], [1, 6, 9.5]], "not after the end");
   assert.deepEqual(times(pasteKeys(gone, copied, 0).timeline), [[0, 6], [1]], "a track that is gone comes back");
+  const shared = changeTrack(before, copied[0].items ? before.tracks.findIndex((t) => t.property === "intensity") : 0, { items: ["another", ...(copied[0].items ?? [])] });
+  assert.equal(pasteKeys(shared, copied, 3).timeline.tracks.length, before.tracks.length, "on its track, which has another item more by now");
   assert.equal(JSON.stringify(before), copy);
 });
 
@@ -339,6 +341,9 @@ test("an edited timeline goes on from where the old one was, unless it is wrong"
   assert.deepEqual([player.time, player.playing, player.timeline!.duration], [3, true, 6]);
   player.replace(setDuration(timeline, 2, false));
   assert.equal(player.time, 2);
+  player.replace(setDuration(timeline, 6, false));
+  assert.equal(player.time, 3, "back, once it is long enough again");
+  player.replace(setDuration(timeline, 2, false));
   assert.throws(() => player.replace({ duration: 0, tracks: [] }));
   assert.equal(player.timeline!.duration, 2);
 });

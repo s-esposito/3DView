@@ -798,11 +798,14 @@ routinely carries `dense/fused.ply` and friends.
   What ends such a drag without its release (blur, removal, another timeline) goes through `dropHeld`; what reads or changes the
   item's own place meanwhile through `atOwn`.
   A view that the timeline's camera has goes free when a person turns it: `Viewer.away` is then the view's own pose from before.
-  A new way for a person to move the view calls `takeView` first (a page's messages do not: `person` false); what saves or films the view uses that own pose, not the free one. A `ViewPose` has an orthographic view's `zoom` and height too. The own pose
+  A new way for a person to move the view calls `takeView` first (a page's messages do not: `person` false); what saves or films the view uses that own pose, not the free one. A `ViewPose` has an orthographic view's `zoom` and height too. What a standard view or a walk takes off the free view (roll, projection) stays with the own pose (`keepShot`). The own pose
   goes with the lens the view has outside a POV (`withOwnLens`), and the timeline's camera never has a POV's (`exitPov` when it gets the view). A new way to refit the whole scene (U, the first item) sets both (`fitCamera(true)`).
   Unfolded, the editor covers the bottom of the view: `Viewer.coverBottom` has the camera fit and centre what is above
   it (`fitAspect`'s view offset); captures and videos are of the whole view, so a new one must leave it out too.
   A timeline that a page or another example sets (`setTimeline`) drops the edits of the one before from undo.
+- **Undo goes by item id**: an entry about an item has `of: itemEdits(id)`, and removing the item drops them (another example's `sun`
+  is another item); one that takes its place (`expectItem`) keeps them, and the selection. A new id is one that neither the scene
+  nor a timeline's track has (`freeNumber`). A person removing the last item (`discardItem`) also drops the home view.
 - **Removing an item stops its downloads.** `Viewer.expectItem` gives each load an `AbortSignal` (`loading`, by id),
   which `removeItem` aborts: pass it to whatever fetches (`fetchBytesWithProgress`, `loadColmapFromUrls`,
   `AssetLayer.load`), and after any `await` check it before touching the scene or the progress bar, as an item of the same
