@@ -365,6 +365,8 @@ export class Viewer {
   onLightsChange?: () => void;
   /** Fired after a frame was drawn: anything that shows has a frame of its own. */
   onDrawn?: () => void;
+  /** Called once: the first picture is on the screen (till then the canvas is black), or there will be none. */
+  onShown?: () => void;
   /** Fired when async content (e.g. an asset) fails to load. */
   onError?: (message: string) => void;
   /** Fired with structured loading progress (`update` null clears task `id`). */
@@ -797,6 +799,7 @@ export class Viewer {
     this.rendererUp = this.initRenderer(canvas).catch((err: unknown) => {
       console.error("3DView: no renderer", err);
       this.onError?.(`Can't start the renderer: ${err instanceof Error ? err.message : String(err)}`);
+      this.onShown?.();
     });
   }
 
@@ -4970,6 +4973,14 @@ export class Viewer {
     }
   }
 
+  private async tellShown(shown: () => void): Promise<void> {
+    this.onShown = undefined;
+    // WebGPU draws after `draw` returned, and compiles the first frame's shaders before.
+    const { device } = this.renderer!.backend as { device?: { queue: { onSubmittedWorkDone(): Promise<unknown> } } };
+    await device?.queue.onSubmittedWorkDone().catch(() => undefined);
+    requestAnimationFrame(shown);
+  }
+
   private animate = (): void => {
     requestAnimationFrame(this.animate);
     if (this.videoRender) {
@@ -5006,6 +5017,7 @@ export class Viewer {
       this.needsRender = false;
       this.fpsFrames++;
       this.onDrawn?.();
+      if (this.onShown) void this.tellShown(this.onShown);
       if (this.staleTextures && !this.timeline.playing) {
         this.staleTextures = false;
         this.refreshTextures();

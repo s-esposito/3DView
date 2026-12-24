@@ -932,6 +932,8 @@ routinely carries `dense/fused.ply` and friends.
   physics is on (its welds are calibrated to its size).
 - **The status message** (empty-scene hint, loading, errors) is styled by `.viewer-status` in `styles.ts`, as a
   panel; a host's page only places its `#status`. Hint and errors have a ✕; a closed hint does not come back.
+- **The canvas is black until its first picture**: `showStarting` covers it (`Viewer.onShown` takes it off, also when no renderer
+  starts), and each host's page has a `#viewer-starting` line for the time before the script is there.
 - **No text is cut off with no way to read it.** Wrap it where there is room; what an ellipsis cuts is given whole by
   the shared tooltip (`showCutText`, for the whole page: hover, keyboard focus, tap), so no code is needed per element.
 - **Every button says what it does on hover** (`title`; `button()` and the "+" menu's entries require it).

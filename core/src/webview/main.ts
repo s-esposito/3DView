@@ -17,7 +17,7 @@ import { Viewer, GlobalToggle, SENT_AGAIN } from "./viewer";
 import type { TemporalFrame } from "./viewer";
 import { compareNatural, sharedFolderName } from "../shared/naming";
 import { ControlPanel } from "./ui/controlPanel";
-import { InfoPopup, dismissViewPieMenu, showClickMark, showColmapChooser, askTemporalGrouping, showShortcuts, showViewPieMenu } from "./ui/overlays";
+import { InfoPopup, dismissViewPieMenu, showClickMark, showColmapChooser, askTemporalGrouping, showShortcuts, showStarting, showViewPieMenu } from "./ui/overlays";
 import { ensureStyles } from "./ui/styles";
 import { iconButton, isTouchOnly, isTyping, showCutText } from "./ui/components";
 import { loadColmapFromUrls } from "./colmapLoader";
@@ -46,6 +46,7 @@ const viewer = new Viewer();
 const panel = new ControlPanel(viewer, { archives: host.opensArchives });
 viewer.onOpenPanel = (name) => panel.openPanel(name);
 viewer.onClickMark = showClickMark;
+viewer.onShown = showStarting(host.config?.background);
 // The host's configuration (messages.ts ViewerConfig), before anything is drawn.
 if (host.config) {
   viewer.configure(host.config);

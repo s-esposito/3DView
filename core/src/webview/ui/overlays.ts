@@ -459,6 +459,24 @@ export function askTemporalGrouping(
   });
 }
 
+/** Cover the view while the graphics start, in its own background; returns what takes the cover away. The host's page
+ *  may have one already (`#viewer-starting`), there before this script was. */
+export function showStarting(background?: string | null): () => void {
+  document.getElementById("viewer-starting")?.remove();
+  const el = document.createElement("div");
+  el.className = "viewer-starting";
+  el.setAttribute("role", "status");
+  if (background) el.style.background = background;
+  const spinner = document.createElement("span");
+  spinner.className = "viewer-spinner";
+  el.append(spinner, "Starting 3D graphics…");
+  document.body.append(el);
+  return () => {
+    el.classList.add("done");
+    el.addEventListener("transitionend", () => el.remove());
+  };
+}
+
 /** Show for a moment what a click in the view did. */
 export function showClickMark(mark: ClickMark): void {
   const el = document.createElement("div");

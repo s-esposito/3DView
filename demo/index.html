@@ -44,7 +44,7 @@
         touch-action: manipulation;
         -webkit-text-size-adjust: 100%; /* no text inflation in landscape (iOS) */
         text-size-adjust: 100%;
-        background: #000;
+        background: #1b1b1d;
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
           "Helvetica Neue", Arial, sans-serif;
       }
@@ -82,6 +82,8 @@
   </head>
   <body>
     <div id="status" style="display: none"></div>
+    <!-- Till the viewer's own cover takes its place: the script takes a moment to arrive. -->
+    <div id="viewer-starting" style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;font-size:13px;color:#8a8a8a">Loading 3DView…</div>
 
     <!-- The demo host bridge installs window.__viewerHost and then injects the
          viewer bundle (dist/webview.js) — see src/main.ts for why the bundle is
