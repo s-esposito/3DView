@@ -4,6 +4,8 @@ An interactive **WebGPU / WebGL2** 3D viewer right inside VS Code for **COLMAP r
 
 Try it without installing anything at the **[live web demo](https://s-esposito.github.io/3DView/)**.
 
+Like it? **[Star 3DView on GitHub](https://github.com/s-esposito/3DView)**. Something broken or missing? **[Open an issue](https://github.com/s-esposito/3DView/issues)**.
+
 ## Supported Formats
 
 | Type | Formats | Highlights |
