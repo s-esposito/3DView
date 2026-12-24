@@ -29,6 +29,7 @@ Click any scene below to open it live in the browser (no install required):
   </tr>
   <tr>
     <td width="50%" align="center" valign="top"><a href="https://s-esposito.github.io/3DView/?example=body"><img src="docs/teasers/body.jpg" alt="Living Bronze (GNM Body)"></a><br><a href="https://s-esposito.github.io/3DView/?example=body">Living Bronze (GNM Body)</a> — Google's parametric GNM Body (<code>.npz</code>) as a bronze statue come alive: an eight-second loop of face, hands and body in step with moving lights and camera, its soft shadow on the wall; repose, reshape or recast it in the Inspector (Pose, Expression, Identity, Material)</td>
+    <td width="50%" align="center" valign="top"><a href="https://s-esposito.github.io/3DView/?example=street"><img src="docs/teasers/street.jpg" alt="Voxel Street"></a><br><a href="https://s-esposito.github.io/3DView/?example=street">Voxel Street</a> — Voxel grids (<code>.npz</code>, 320,000 cells): a city block in its colors on the left and by semantic class on the right; drag the line. See through the walls of the house, watch the traffic on the timeline, and knock over the crates (physics)</td>
   </tr>
 </table>
 
