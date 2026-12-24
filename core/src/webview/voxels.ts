@@ -32,7 +32,7 @@ export interface VoxelGrid {
   origin: V3;
 }
 
-/** Faces drawn at most: 550 MB on the GPU, and as many in the page while it is built. */
+/** Faces drawn at most: 600 MB on the GPU, and as many in the page while it is built. */
 const MAX_FACES = 4_000_000;
 
 const NAMES = ["voxels", "occupancy", "semantics", "coords", "indices"];

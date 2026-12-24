@@ -124,6 +124,15 @@ function readScene({ inputs, root, view, background }) {
 const isIn = (file, folder) => file === folder || !/^\.\.([/\\]|$)/.test(path.relative(folder, file)) && !path.isAbsolute(path.relative(folder, file));
 const toUrl = (relative) => relative.split(path.sep).map(encodeURIComponent).join("/");
 
+/** A URL's path as a file's; one with a bare % is taken as it is. */
+const decode = (url) => {
+  try {
+    return decodeURIComponent(url);
+  } catch {
+    return url;
+  }
+};
+
 /** Serve the viewer at /, and under /files/ the scene (as `sources` have it) and its folder; and take what was rendered
  *  at /result. `missing` collects the files asked for that are not there. */
 async function serve({ sources, root, base }, missing) {
@@ -143,7 +152,7 @@ async function serve({ sources, root, base }, missing) {
     }
     if (url === "/page.html") return send("text/html; charset=utf-8", PAGE);
     if (url === scene) return send("application/json", JSON.stringify({ version: 2, sources }));
-    let folder = VIEWER, name = decodeURIComponent(url);
+    let folder = VIEWER, name = decode(url);
     if (name.startsWith("/files/")) [folder, name] = [root, name.slice("/files".length)];
     const file = path.join(folder, name);
     if (!isIn(file, folder) || !fs.statSync(file, { throwIfNoEntry: false })?.isFile()) {
@@ -161,10 +170,10 @@ async function serve({ sources, root, base }, missing) {
 const PAGE = `<!doctype html><style>html,body,iframe{margin:0;width:100%;height:100%;border:0;display:block;overflow:hidden}</style>
 <script>
 const events = [], waiting = new Map();
-let asked = 0, progress = "", error = "";
+let asked = 0, error = "";
 addEventListener("message", ({ data }) => {
-  if (data.type === "videoProgress") progress = data.frame + " of " + data.frames;
-  else if (waiting.has(data.requestId)) waiting.get(data.requestId)(data);
+  if (data.type === "videoProgress") return;
+  if (waiting.has(data.requestId)) waiting.get(data.requestId)(data);
   else events.push(data);
 });
 const viewer = () => document.querySelector("iframe").contentWindow;
@@ -274,11 +283,14 @@ async function loaded(run, ids, requests) {
 async function toStart(call, state, sources, { video, time }) {
   if (time !== undefined && !state.timeline) throw new Problem("--time: the scene has no timeline");
   if (state.timeline) await call("say", { type: "timeline", action: "pause", time: time ?? sources.findLast((m) => m.type === "timeline" && m.time !== undefined)?.time ?? 0 });
-  if (state.physics?.running) await call("say", { type: "physics", action: "pause" });
-  for (const { id, playing } of state.items.filter((item) => item.playing)) {
+  if (state.physics?.running) {
+    await call("say", { type: "physics", action: "restoreAll" });
+    await call("say", { type: "physics", action: "pause" });
+  }
+  for (const { id } of state.items.filter((item) => item.playing)) {
     await call("say", { type: "setPlaying", id, playing: false });
     await call("say", { type: "setFrame", id, frame: sources.findLast((m) => m.type === "setFrame" && m.id === id)?.frame ?? 0 });
-    if (video && playing) await call("say", { type: "setPlaying", id, playing: true });
+    if (video) await call("say", { type: "setPlaying", id, playing: true });
   }
 }
 

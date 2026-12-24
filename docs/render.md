@@ -62,6 +62,7 @@ Some builds of Chromium cannot write `.mp4`: the video is then a `.webm`, and th
 | `--timeout <s>` | `300` | give up after this long |
 
 The path of what was written is printed. If an item cannot be loaded, the command says which and why, writes nothing and
-exits with `1`. A camera's image or a texture that is not there is named, and the rest is drawn. The physics stands still.
+exits with `1`. A camera's image or a texture that is not there is named, and the rest is drawn. The physics stands still, all of it where
+it starts.
 
 Chrome is looked for where it is usually installed; `CHROME_BIN` names another one.
