@@ -165,8 +165,9 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          a picture beside other assets is no item: `assetsAmong` (messages.ts), for every host
     video.ts             Video: which frame is shown is a function of the time asked for alone (Mediabunny + WebCodecs).
                          FrameReader (pure, node-tested) decodes a few frames ahead and keeps the first ones, so a loop is back
-                         without a wait. A frame may come later than its draw: what needs the exact one (captures, videos) awaits
-                         `Viewer.framesReady`; a new way to take a picture of the scene must too. It shows the frame NEAREST to the
+                         without a wait; one that is behind draws the late frames too, and starts again only at a nearer key frame,
+                         or a long file never catches up. A frame may come later than its draw: what needs the exact one (captures, videos) awaits
+                         `Viewer.framesReady` (playback stands still meanwhile); a new way to take a picture of the scene must too. It shows the frame NEAREST to the
                          time, as an animation with a pose per frame rounds to; it is drawn between its item's frames whatever
                          `interpolate` says (`keepsTime`). VS Code decodes H.264 and VP8, not VP9 / AV1 / HEVC
     gltfClips.ts         GltfClips: a glTF's animations (skinned, morph, node) through three's

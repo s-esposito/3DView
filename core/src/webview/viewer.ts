@@ -4713,10 +4713,19 @@ export class Viewer {
     };
   }
 
-  /** Resolves once every video item shows its frame for now, where the timeline has it: a decoder gives it later. */
+  /** How many wait for `framesReady`. */
+  private awaited = 0;
+
+  /** Resolves once every video item shows its frame for now, where the timeline has it: a decoder gives it later. What
+   *  plays stands still meanwhile, or that frame would be another one by then. */
   async framesReady(camera: THREE.Camera = this.activeCamera): Promise<void> {
     this.showTimeline(camera)(); // asks for them; where an item is in its animation is not taken back
-    await Promise.all(this.layers.map((l) => (l instanceof AssetLayer ? l.ready() : undefined)));
+    this.awaited++;
+    try {
+      await Promise.all(this.layers.map((l) => (l instanceof AssetLayer ? l.ready() : undefined)));
+    } finally {
+      this.awaited--;
+    }
   }
 
   /** Render `camera`'s view, in each pane of a split, as the timeline has it. */
@@ -4736,6 +4745,7 @@ export class Viewer {
 
   private drawPanes(camera: THREE.Camera, live: boolean): void {
     const renderer = this.renderer!;
+    camera.updateMatrixWorld(); // the timeline or a video's path has moved it; what faces it reads where it is
     const count = this.paneCount;
     const panes = [...Array(count).keys()];
     const apart = this.physics.apart;
@@ -5030,9 +5040,9 @@ export class Viewer {
     const dtSec = this.lastAnimTime ? Math.min((now - this.lastAnimTime) / 1000, 0.1) : 0;
     this.lastAnimTime = now;
 
-    this.advancePlayback();
+    if (this.awaited === 0) this.advancePlayback();
     this.advancePhysics();
-    if (this.timeline.tick(dtSec)) {
+    if (this.awaited === 0 && this.timeline.tick(dtSec)) {
       this.needsRender = true;
       this.tellTimeline(); // its end too, without the panel being built anew: something may be typed or dragged there
     }

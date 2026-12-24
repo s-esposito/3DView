@@ -556,7 +556,7 @@ export class AssetLayer implements FrameSource {
     this.clips = clips;
     this.video = video;
     this.isPicture = isPicture ?? false;
-    if (video) video.onDraw = () => this.redrawn(object as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>);
+    if (video) video.onDraw = () => this.onRedraw?.();
     this.opts = { ...opts };
     this.currentBounds = bounds;
     this.attachCurrent(object);
@@ -676,11 +676,6 @@ export class AssetLayer implements FrameSource {
 
   /** Told when it shows something else by itself: a video's frame, once decoded. */
   onRedraw?: () => void;
-
-  private redrawn(mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>): void {
-    if (mesh.material.map) mesh.material.map.needsUpdate = true;
-    this.onRedraw?.();
-  }
 
   dispose(): void {
     this.disposeCurrent();
@@ -865,8 +860,8 @@ function loadAsset(
     case "mp4":
     case "webm":
       return loadFlat(uri, onProgress, signal, async (bytes) => {
-        const video = await Video.open(bytes, name), { width, height } = video.canvas;
-        return { mesh: pictureMesh(new THREE.CanvasTexture(video.canvas), width / height, false), video };
+        const video = await Video.open(bytes, name);
+        return { mesh: pictureMesh(video.texture, video.width / video.height, false), video };
       });
     default:
       return Promise.reject(new Error(`Unsupported asset format: .${ext}`));

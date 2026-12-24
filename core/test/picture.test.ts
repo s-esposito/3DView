@@ -19,8 +19,8 @@ function reader(count: number, keep = 0) {
     starts.push(from);
     for (let k = Math.min(count - 1, Math.floor(from * RATE + 1e-6)); k < count; k++) yield frame(k);
   }
-  const opening = keep ? { frames: Array.from({ length: keep }, (_, k) => frame(k)), end: keep / RATE } : undefined;
-  return { drawn, starts, open, frames: new FrameReader(read, (f) => drawn.push(Math.round(f.timestamp * RATE)), opening) };
+  const opening = keep ? { frames: Array.from({ length: keep }, (_, k) => frame(k)), end: keep < count ? keep / RATE : Infinity } : undefined;
+  return { drawn, starts, open, frames: new FrameReader(read, (f) => drawn.push(Math.round(f.timestamp * RATE)), undefined, opening) };
 }
 /** Within frame `k`. */
 const at = (k: number) => (k + 0.5) / RATE;
@@ -62,12 +62,86 @@ test("a loop is back at its start at once, and decodes on from where the kept fr
 });
 
 test("a video no longer than its kept frames", async () => {
-  const { frames, drawn } = reader(3, 3);
+  const { frames, drawn, starts } = reader(3, 3);
   for (const k of [0, 2, 1, 0]) {
     frames.show(at(k));
     await frames.ready();
     assert.equal(drawn.at(-1), k);
   }
+  assert.deepEqual(starts, [], "all of it is kept");
+});
+
+/** A reader of a long video whose decoder takes `cost` ticks a frame, from the key frame before the time asked for;
+ *  the time then moves by `step` frames a tick, from `start`. The frames drawn on the way. */
+async function play(start: number, step: number, cost: number, ticks: number, gop: number) {
+  const drawn: number[] = [];
+  let due = 0;
+  const waits: (() => void)[] = [];
+  const work = () => new Promise<void>((done) => waits.push(done));
+  async function* read(from: number) {
+    const first = Math.floor(from * RATE + 1e-6);
+    for (let k = Math.floor(first / gop) * gop; k < 3000; k++) {
+      for (let c = 0; c < cost; c++) await work();
+      if (k >= first) yield { timestamp: k / RATE, close() {} };
+    }
+  }
+  const frames = new FrameReader(read, (f) => drawn.push(Math.round(f.timestamp * RATE)), async (t) => (Math.floor((t * RATE) / gop + 1e-6) * gop) / RATE);
+  for (let i = 0; i < ticks; i++) {
+    frames.show(at(start + due));
+    due += step;
+    waits.splice(0).forEach((done) => done());
+    await new Promise((done) => setImmediate(done));
+  }
+  frames.close();
+  waits.splice(0).forEach((done) => done());
+  return drawn;
+}
+
+test("a decoder that is behind catches up from where it is, or skips to a key frame, and never freezes", async () => {
+  const seek = await play(600, 0.25, 1, 2000, 3000); // one key frame, 600 frames to go through first
+  assert.ok(seek.length > 100, `${seek.length} drawn after a long seek`);
+  const slow = await play(0, 0.5, 3, 1200, 30); // it decodes at two thirds of the speed
+  assert.ok(slow.length > 100, `${slow.length} drawn by a slow decoder`);
+  assert.ok(slow.at(-1)! > 500, `at ${slow.at(-1)} of 600`);
+});
+
+test("played backwards it goes on showing frames", async () => {
+  const back = await play(900, -0.1, 1, 3000, 60);
+  assert.ok(back.length > 20, `${back.length} drawn`);
+  assert.ok(back.at(-1)! < 700, `at ${back.at(-1)} of 600`);
+});
+
+test("a decoder's error is told, and the next frame asked for starts it afresh", async () => {
+  let fail = true;
+  const drawn: number[] = [];
+  async function* read(from: number) {
+    for (let k = Math.floor(from * RATE + 1e-6); k < 100; k++) {
+      if (fail && k === 20) throw new Error("lost");
+      yield { timestamp: k / RATE, close() {} };
+    }
+  }
+  const frames = new FrameReader(read, (f) => drawn.push(Math.round(f.timestamp * RATE)));
+  frames.show(at(30));
+  await frames.ready(); // starts past the frame that fails
+  frames.show(at(19));
+  await assert.rejects(frames.ready(), /lost/);
+  fail = false;
+  frames.show(at(50));
+  await frames.ready();
+  assert.equal(drawn.at(-1), 50);
+});
+
+test("closed while it decodes, a reader fails nothing that waits for it", async () => {
+  let stop = () => {};
+  async function* read(): AsyncGenerator<Frame> {
+    await new Promise<void>((_, no) => (stop = () => no(new Error("disposed"))));
+  }
+  const frames = new FrameReader(read, () => {});
+  frames.show(1);
+  const waiting = frames.ready();
+  frames.close();
+  stop();
+  await waiting;
 });
 
 test("pictures beside other assets are not items of their own", () => {

@@ -98,13 +98,16 @@ export function extOf(name: string): string {
   return name.split(".").pop()?.toLowerCase() ?? "";
 }
 
+/** Whether a file is a video, by its name. */
+export const isVideo = (name: string): boolean => ["mp4", "webm"].includes(extOf(name));
+
 /** Those of `files` to open as items, when they were found in a folder or dropped together. A picture beside
  *  other assets is a texture, a preview or a capture's photo, not an item; nor is a video in a folder of them. */
 export function assetsAmong<T>(files: readonly T[], nameOf: (file: T) => string, inFolder: (file: T) => boolean): T[] {
   const assets = files.filter((f) => ASSET_EXTS.includes(extOf(nameOf(f))));
   const flat = (f: T) => ASSET_KIND_EXTS.picture.includes(extOf(nameOf(f)));
   if (assets.every(flat)) return assets;
-  return assets.filter((f) => !flat(f) || (["mp4", "webm"].includes(extOf(nameOf(f))) && !inFolder(f)));
+  return assets.filter((f) => !flat(f) || (isVideo(nameOf(f)) && !inFolder(f)));
 }
 
 /** Human-readable name of an asset family, for picker titles and messages. */

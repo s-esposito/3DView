@@ -9,7 +9,7 @@ import type {
   GroupingChoice,
   RenderVideoMsg,
 } from "../shared/messages";
-import { API_VERSION, MAX_PANES } from "../shared/messages";
+import { API_VERSION, isVideo, MAX_PANES } from "../shared/messages";
 import { VIDEO_DEFAULTS } from "../shared/configDefaults";
 import type { EncodedVideo } from "./videoEncoder";
 import { getHostBridge } from "../shared/hostBridge";
@@ -846,7 +846,9 @@ async function addItems(
   // Loads finish out of order and pickers return their own order; the timeline
   // reads labels the way a person does.
   const ordered = [...members].sort((a, b) => compareNatural(a.label, b.label));
-  const answer = grouping ?? (await askTemporalGrouping(ordered.length, label));
+  // A video has frames of its own: it is not one of a sequence's.
+  const video = (m: AddItem) => m.type === "addAsset" && isVideo(m.asset.name);
+  const answer = ordered.some(video) ? "separate" : grouping ?? (await askTemporalGrouping(ordered.length, label));
   if (answer === "separate") {
     ordered.forEach(handleHostMessage);
     return;

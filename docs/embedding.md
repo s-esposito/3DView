@@ -201,7 +201,7 @@ playing, seeking and looping; with as many frames, an animated head changes its 
 
 Which videos play is up to the browser. H.264 in an `.mp4` plays in nearly every one, and in VS Code, which plays neither
 VP9 nor AV1 nor H.265. One that cannot be played fails with [`itemFailed`](#itemfailed), which names its format. The whole file is
-read into memory.
+read into memory. Videos of an [`addGroup`](#addgroup) are items of their own, never frames of a sequence.
 
 ### Before `ready`
 

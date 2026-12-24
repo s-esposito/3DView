@@ -6,7 +6,7 @@ import type {
   ColmapModelPaths,
   AddKind,
 } from "@3dview/core";
-import { basename, extOf, groupColmapModels, isImagePath, assetsAmong, ASSET_EXTS, ASSET_KIND_EXTS } from "@3dview/core";
+import { basename, groupColmapModels, isImagePath, assetsAmong, ASSET_EXTS, ASSET_KIND_EXTS } from "@3dview/core";
 import { readZip } from "./archive";
 import type { PickedFile } from "./archive";
 import { createExamplesController } from "./examples";
@@ -188,7 +188,7 @@ function sendAssetFolder(list: PickedFile[]): void {
  *  webview offers to load as a single temporal item. */
 function sendAssets(files: FileList | File[]): void {
   // An unfiltered (phone) pick can hold anything; keep the files the viewer reads.
-  const assets = Array.from(files).filter((f) => ASSET_EXTS.includes(extOf(f.name)));
+  const assets = assetsAmong(Array.from(files), (f) => f.name, () => false);
   if (assets.length === 0) {
     throw new Error(`Not an asset file — expected ${ASSET_EXTS.map((e) => `.${e}`).join(" / ")}.`);
   }
