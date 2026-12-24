@@ -135,7 +135,9 @@ class JcefViewerPanel(parent: Disposable) {
           </style>
         </head>
         <body>
-          <div id="status">Loading</div>
+          <div id="status" style="display: none"></div>
+          <!-- Till the viewer's own cover takes its place: the script takes a moment to arrive. -->
+          <div id="viewer-starting" style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;font-size:13px;color:#8a8a8a">Loading 3DView…</div>
           <script>${bridge.adapterScript()}</script>
           <script src="webview.js"></script>
         </body>

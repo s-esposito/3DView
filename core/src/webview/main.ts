@@ -17,7 +17,7 @@ import { Viewer, GlobalToggle, SENT_AGAIN } from "./viewer";
 import type { TemporalFrame } from "./viewer";
 import { compareNatural, sharedFolderName } from "../shared/naming";
 import { ControlPanel } from "./ui/controlPanel";
-import { InfoPopup, dismissViewPieMenu, showClickMark, showColmapChooser, askTemporalGrouping, showShortcuts, showViewPieMenu } from "./ui/overlays";
+import { InfoPopup, dismissViewPieMenu, showClickMark, showColmapChooser, askTemporalGrouping, showShortcuts, showStarting, showViewPieMenu } from "./ui/overlays";
 import { ensureStyles } from "./ui/styles";
 import { iconButton, isTouchOnly, isTyping, showCutText } from "./ui/components";
 import { loadColmapFromUrls } from "./colmapLoader";
@@ -46,6 +46,7 @@ const viewer = new Viewer();
 const panel = new ControlPanel(viewer, { archives: host.opensArchives });
 viewer.onOpenPanel = (name) => panel.openPanel(name);
 viewer.onClickMark = showClickMark;
+viewer.onShown = showStarting(host.config?.background);
 // The host's configuration (messages.ts ViewerConfig), before anything is drawn.
 if (host.config) {
   viewer.configure(host.config);
@@ -538,9 +539,11 @@ function waitsForItem(msg: HostToWebview): boolean {
   const sets = LAST_COUNTS[msg.type];
   if (sets) lastSent[sets] = msg;
   if (!ITEM_MESSAGES.has(msg.type) || !("id" in msg) || !msg.id) return false;
-  return viewer.whenLoaded(msg.id, CONTENT_MESSAGES.has(msg.type), () => {
+  const waits = viewer.whenLoaded(msg.id, CONTENT_MESSAGES.has(msg.type), () => {
     if (!sets || lastSent[sets] === msg) handleHostMessage(msg);
   });
+  if (waits && msg.type === "setPhysicsMode" && msg.mode !== "off") viewer.willJoin(msg.id);
+  return waits;
 }
 
 // Handle a content message, whether it arrives from the embedding host (the
@@ -778,7 +781,7 @@ function handleHostMessage(msg: HostToWebview) {
     }
     case "physics":
       if (msg.action === "restoreAll") viewer.resetPhysics();
-      else if (msg.action === "play" || msg.action === "pause") viewer.playPhysics(msg.action === "play");
+      else if (msg.action === "play" || msg.action === "pause") viewer.playPhysics(msg.action === "play", false);
       else if (msg.action && msg.id) {
         const { action, id, height } = msg;
         void physicsSettled.then(() => {

@@ -69,7 +69,8 @@ export function decodeTracks(arrays: Map<string, NpyArray>): TrackSet {
     .sort(([a], [b]) => a.localeCompare(b));
   if (candidates.length === 0) {
     throw new Error(
-      "No 3D tracks in this file — expected an array shaped (steps, tracks, 3)" +
+      "No 3D tracks or voxel grid in this file — expected an array shaped (steps, tracks, 3), " +
+        "`voxels` (X, Y, Z) or `coords` (N, 3)" +
         (arrays.size > 0 ? `; found ${[...arrays.keys()].join(", ")}` : "")
     );
   }
@@ -434,5 +435,5 @@ function writeColor(colors: Float32Array, vertex: number, color: THREE.Color): v
 }
 
 function isFloat(array: NpyArray): boolean {
-  return array.dtype === "f4" || array.dtype === "f8";
+  return /^f/.test(array.dtype);
 }

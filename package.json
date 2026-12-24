@@ -1,6 +1,6 @@
 {
   "name": "3dview-monorepo",
-  "version": "2.17.0",
+  "version": "2.18.0",
   "description": "Interactive 3D viewer for Gaussian splats, COLMAP reconstructions, meshes and point clouds: a web app, an embeddable iframe / JS SDK, a VS Code extension and a PyCharm plugin over one shared core.",
   "license": "MIT",
   "private": true,
@@ -19,6 +19,7 @@
     "lint": "npm run lint -w @3dview/core && npm run lint -w 3dview && npm run lint -w 3dview-demo",
     "check": "npm run check -w @3dview/core",
     "test": "npm run test -w @3dview/core && npm run test -w 3dview",
+    "test:render": "node --test scripts/render.test.mjs",
     "clean": "npm run clean --workspaces --if-present"
   },
   "engines": {

@@ -31,7 +31,7 @@ You need **Node 22 or newer**.
 ## Check it
 
 ```bash
-npm run build && npm run lint && npm test
+npm run build && npm run lint && npm test && npm run test:render
 ```
 
 CI runs the same on every pull request. If you changed what the viewer draws, also look at it in a browser and put a before / after picture in the pull request.

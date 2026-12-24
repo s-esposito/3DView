@@ -45,7 +45,7 @@ Each entry picks asset files, filtered to that family:
 | Mesh | `.glb` / `.gltf` (recommended), `.obj`, `.ply` |
 | Point cloud | `.ply` without faces |
 | 3DGS splat | `.ply`, `.splat`, `.spz`, `.ksplat` |
-| 3D point tracks | `.npz`, `.npy` |
+| 3D point tracks, voxel grids | `.npz`, `.npy` |
 
 The filter only chooses what the dialog shows: what an asset *is* comes from the file
 itself, so a `.ply` loads correctly as a mesh, a point cloud or a splat whichever

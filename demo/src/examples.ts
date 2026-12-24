@@ -30,6 +30,13 @@ export const DEMO_EXAMPLES: readonly DemoExample[] = [
     manifest: `${BUCKET}/bust/scene.json`,
   },
   {
+    id: "street",
+    title: "Voxel Street",
+    tag: "Voxel grids · Colors | classes · Physics",
+    size: "1 MB",
+    manifest: `${BUCKET}/street/scene.json`,
+  },
+  {
     id: "garden",
     title: "Garden (COLMAP)",
     tag: "185 cameras · SfM",

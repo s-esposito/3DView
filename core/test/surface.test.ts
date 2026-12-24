@@ -8,7 +8,7 @@ import { FILE_SURFACE, applySurface, mergeSurface, readFileMaterial, shownSurfac
 
 test("fields merge in, clamped; null is the file's own; what is not valid is ignored", () => {
   const s = mergeSurface(FILE_SURFACE, { color: "red", roughness: 2, metalness: -1, textures: false });
-  assert.deepEqual(s, { color: 0xff0000, roughness: 1, metalness: 0, textures: false });
+  assert.deepEqual(s, { color: 0xff0000, roughness: 1, metalness: 0, opacity: 1, textures: false });
   assert.deepEqual(mergeSurface(s, { color: "no colour", roughness: Number.NaN, wrap: 0.4 }), s);
   assert.deepEqual(mergeSurface(s, { color: null, roughness: null }), { ...s, color: null, roughness: null });
   for (const css of ["black", "white"]) assert.notEqual(mergeSurface(FILE_SURFACE, { color: css }).color, null, css);
@@ -84,18 +84,30 @@ test("a factor of its own stays without textures; a slider compiles nothing", ()
 
 test("the panel shows what is drawn: the file's own values too, and no textures switch without any", () => {
   const { lit, unlit, file } = textured();
-  assert.deepEqual(shownSurface([lit], [file], FILE_SURFACE), { color: 0x808080, roughness: 1, metalness: 1, textures: true });
+  assert.deepEqual(shownSurface([lit], [file], FILE_SURFACE), { color: 0x808080, roughness: 1, metalness: 1, opacity: 1, textures: true });
   const bare = { ...FILE_SURFACE, textures: false };
   applySurface(lit, unlit, file, bare);
-  assert.deepEqual(shownSurface([lit], [file], bare), { color: 0x808080, roughness: 1, metalness: 0, textures: false });
+  assert.deepEqual(shownSurface([lit], [file], bare), { color: 0x808080, roughness: 1, metalness: 0, opacity: 1, textures: false });
   const plain = new THREE.MeshBasicMaterial({ color: 0x112233 });
-  assert.deepEqual(shownSurface([plain], [readFileMaterial(plain)], FILE_SURFACE), { color: 0x112233, roughness: null, metalness: null, textures: null });
+  assert.deepEqual(shownSurface([plain], [readFileMaterial(plain)], FILE_SURFACE), { color: 0x112233, roughness: null, metalness: null, opacity: 1, textures: null });
 });
 
 test("an unlit glTF's material takes the colour and the texture switch alone", () => {
   const map = new THREE.Texture();
   const lit = new THREE.MeshBasicMaterial({ map });
   const unlit = lit.clone();
-  applySurface(lit, unlit, readFileMaterial(lit), { color: 0x00ff00, roughness: 0.1, metalness: 1, textures: false });
+  applySurface(lit, unlit, readFileMaterial(lit), { color: 0x00ff00, roughness: 0.1, metalness: 1, opacity: 1, textures: false });
   assert.deepEqual([lit.color.getHex(), lit.map, "roughness" in lit, unlit.map], [0x00ff00, null, false, null]);
+});
+
+test("opacity is a share of the file's own, on both twins; below 1 no depth is written, and all of it comes back", () => {
+  const lit = new THREE.MeshStandardMaterial(), glass = new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.4 });
+  for (const [m, own] of [[lit, 1], [glass, 0.4]] as const) {
+    const twin = new THREE.MeshBasicMaterial({ transparent: m.transparent, opacity: own }), file = readFileMaterial(m);
+    applySurface(m, twin, file, mergeSurface(FILE_SURFACE, { opacity: 0.5 }));
+    for (const x of [m, twin]) assert.deepEqual([x.opacity, x.transparent, x.depthWrite], [own / 2, true, false]);
+    applySurface(m, twin, file, mergeSurface(mergeSurface(FILE_SURFACE, { opacity: 0.5 }), { opacity: null }));
+    for (const x of [m, twin]) assert.deepEqual([x.opacity, x.transparent, x.depthWrite], [own, m === glass, true]);
+  }
+  assert.deepEqual(surfaceFields(mergeSurface(FILE_SURFACE, { opacity: 0.5 })), { opacity: 0.5 });
 });

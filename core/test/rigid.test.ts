@@ -7,7 +7,8 @@ import * as THREE from "three";
 import { loadBox3d } from "../src/webview/physics/box3d";
 import { DEFAULTS, Sim, World, type PhysicsScene } from "../src/webview/physics/sim";
 import { PhysicsRun, PhysicsRuntime } from "../src/webview/physics/run";
-import { collisionShape, voxelizeTriangles, type Shape } from "../src/webview/physics/voxelize";
+import { cellShape, collisionShape, voxelizeTriangles, type Shape } from "../src/webview/physics/voxelize";
+import { voxelGeometry, type VoxelGrid } from "../src/webview/voxels";
 import { geometryShape, mountRigid, toWorldFrame } from "../src/webview/physics/rigidObject";
 import { presetScene } from "../src/webview/physics/voxelScene";
 
@@ -231,4 +232,39 @@ test("a new scene unit mid-calibration: the object joins the new World, not the 
   assert.ok(sim && sim.world === world && !world.disposed, "joined a destroyed World");
   assert.ok(!run.calibrating && /^whole/.test(run.status), run.status);
   runtime.dispose();
+});
+
+test("a voxel grid collides as its own cells, where they are drawn", () => {
+  // A slab two cells high with one cell on it, off the origin, its cells no cubes.
+  const cells: number[] = [];
+  for (let x = 0; x < 100; x++) for (let y = 0; y < 90; y++) for (let z = 0; z < 2; z++) cells.push(x - 5, y, z);
+  cells.push(10, 10, 2);
+  const grid: VoxelGrid = { cells: Int32Array.from(cells), size: [0.25, 0.5, 0.1], origin: [3, -2, 1] };
+  const drawn = voxelGeometry(grid);
+  const scale = new THREE.Vector3(2, 1, 3);
+  for (const body of ["static", "dynamic"] as const) {
+    const { boxes } = geometryShape({ grid }, body, scale);
+    assert.equal(boxes.length, 2);
+    drawn.computeBoundingBox();
+    const { min, max } = drawn.boundingBox!; // the World's frame: y and z turned
+    const lo = [min.x * 2, -max.y, -max.z * 3], hi = [max.x * 2, -min.y, -min.z * 3];
+    for (let a = 0; a < 3; a++) {
+      assert.ok(Math.abs(Math.min(...boxes.map((b) => b[a] - b[a + 3])) - lo[a]) < 1e-4);
+      assert.ok(Math.abs(Math.max(...boxes.map((b) => b[a] + b[a + 3])) - hi[a]) < 1e-4);
+    }
+  }
+});
+
+test("a hollow voxel grid is filled as a dynamic body, and one too large or fine falls back", () => {
+  const shell: number[] = [];
+  for (let x = 0; x < 5; x++) for (let y = 0; y < 5; y++) for (let z = 0; z < 5; z++) {
+    if ([x, y, z].some((v) => v === 0 || v === 4)) shell.push(x, y, z);
+  }
+  const shape = (fill: boolean, maxBoxes = 100) => cellShape(shell, [0, 0, 0], [1, 1, 1], { fill, maxBoxes });
+  assert.deepEqual(shape(true)!.boxes, [[2.5, 2.5, 2.5, 2.5, 2.5, 2.5]]);
+  assert.ok(shape(false)!.boxes.length > 1);
+  assert.equal(shape(false, 2), undefined);
+  const sparse: VoxelGrid = { cells: Int32Array.from([0, 0, 0, 900, 900, 900]), size: [1, 1, 1], origin: [0, 0, 0] };
+  assert.equal(geometryShape({ grid: sparse }, "static").boxes.length, 2, "by the coarser shape");
+  assert.equal(cellShape([0, 0, 0, 90000, 90000, 90000], [0, 0, 0], [1, 1, 1], { fill: false, maxBoxes: 100 }), undefined);
 });

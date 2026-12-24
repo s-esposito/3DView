@@ -125,12 +125,54 @@ Formats:
 | Point cloud | `.ply` | a `.ply` with points only |
 | 3D Gaussian splats | `.ply` `.splat` `.spz` `.ksplat` | a `.ply` with a 3DGS header |
 | Point tracks | `.npz` `.npy` | 3D tracks over time |
+| Voxel grid | `.npz` `.npy` | the occupied cells of a grid, as cubes: [its arrays](#voxel-grids) (API 15) |
 | Breakable physics object | `.npz` | holding `physics_scene` + `physics_splats` (the README's Features) |
 | GNM Head | `.npz` | [GNM](https://github.com/google/GNM)'s `gnm_head.npz`: a parametric head, shaped and posed with [`setHead`](#sethead) (API 8) |
 | GNM Body | `.npz` | GNM's `gnm_body.npz`: a whole parametric body, face and hands included, with [`setBody`](#setbody) (API 10) |
 | COLMAP model | a folder with `cameras`, `images`, `points3D` (`.bin` or `.txt`) | photos from a separate folder |
 
 A `.ply` is told apart by what it holds, not by its name.
+
+### Voxel grids
+
+A NumPy file that says which cells of a grid are occupied (API 15), in either form:
+
+```python
+np.save("grid.npy", grid)                # (X, Y, Z): bool, probabilities (over 0.5), or a class per cell (0 is empty)
+np.save("grid.npy", np.argwhere(grid))   # (N, 3): the occupied cells
+np.savez("grid.npz", coords=cells, colors=colors, voxel_size=0.05, origin=[-1, -1, 0])
+```
+
+In an `.npz` the arrays go by name (a file's only array may have any):
+
+| Array | Shape | What it is |
+|-------|-------|------------|
+| `voxels` | `(X, Y, Z)` | a dense grid, as above. By this name it may be of any size; under no known name, as in a `.npy`, Z has to be over 4, or it could be point tracks or an image |
+| `coords` | `(N, 3)` | or a sparse one: the integer cell of each voxel. With four columns: x, y, z, class; or, where the first is all 0, a batch index and x, y, z (so save one batch, not several) |
+| `colors` | `(X, Y, Z, 3)` or `(N, 3)` | optional: 0-255 as integers, 0-1 as floats; a fourth value (alpha) is not read. Without it: a colour per class, the same one in every file, or where there is one class only, one for the item |
+| `labels` | `(N,)` | optional: the class of each of the `coords` |
+| `voxel_size` | a number, or 3 | optional: the edge of a cell. `1` |
+| `origin` | `(3,)` | optional: the corner of cell (0, 0, 0). `[0, 0, 0]` |
+| `empty` | a number | optional: the class of an empty cell, in a grid of classes, dense or sparse. `0`. With another value, 0 is a class like the others |
+
+`occupancy` and `semantics` are read as `voxels`, `indices` as `coords`; so files of TRELLIS, SurroundOcc and
+Occ3D-nuScenes open as they are. Occ3D's free class, 17, is known by the masks (`mask_lidar`, `mask_camera`) beside its
+`semantics`: a grid saved without them needs `empty=17`.
+
+The arrays' x, y, z are the item's own, and a scene's y points down. A grid whose z is up, as most are, lies on its side
+until it is stood up:
+
+```json
+{ "type": "addAsset", "id": "grid", "asset": { "uri": "grid.npz", "name": "grid.npz" } }
+{ "type": "setTransform", "id": "grid", "matrix": [1, 0, 0, 0,  0, 0, -1, 0,  0, 1, 0, 0,  0, 0, 0, 1] }
+```
+
+Only the outer faces are drawn, 4 million at most: a grid with more is refused, with a message that says so. Without
+`show.shaded` a cube's sides are shades of its colour, the top the lightest. A voxel grid takes
+[`setMaterial`](#setmaterial) (`color` tints its colours, `opacity` is the whole grid's) and
+[`setPhysicsMode`](#setphysicsmode) as a mesh does, and several files added as [one group](#addgroup) can be a sequence.
+In the physics it collides as its own cells, exactly where they are drawn (a grid that takes too many boxes, over 10,000
+as `static` or 1,500 as `dynamic`, by a coarser shape). A grid is one body: what should move by itself is an item of its own.
 
 ### Before `ready`
 
@@ -181,6 +223,7 @@ holds messages until then for you.
 | 12 | 2.15 | experimental: a [timeline](#the-scenes-timeline) for the scene ([`setTimeline`](#settimeline), [`timeline`](#timeline), [`renderTimeline`](#rendertimeline), `state.timeline`); strings of lights: item type `"lightString"`, [`addLightString`](#addlightstring), [`setLightString`](#setlightstring), `items[].lightString`; [configuration](#configuration): `ui.timeline`, `ui.simulation` |
 | 13 | 2.16 | experimental: the [timeline](#settimeline)'s ease `"through"`; its bar unfolds into an editor where `interaction.edit` allows; `timeline`'s `view` |
 | 14 | 2.17 | texts: item type `"text"`, [`addText`](#addtext), [`setText`](#settext), `items[].text` |
+| 15 | 2.18 | [voxel grids](#voxel-grids): item type `"voxels"`; [`setMaterial`](#setmaterial)'s `opacity` |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -525,7 +568,7 @@ scene: at the origin, one unit). A plane faces up and is seen from both sides. `
 ```
 
 `shape` is fixed; `label` is optional. Its material fields are those of [`setMaterial`](#setmaterial),
-which changes them: `color`, `roughness`, `metalness`, and `shadowOnly`, which makes it a shadow catcher,
+which changes them: `color`, `roughness`, `metalness`, `opacity`, and `shadowOnly`, which makes it a shadow catcher,
 drawing nothing but the shadows cast onto it (at `shadowStrength`) while it still hides what is behind it,
 as a floor would: the way to ground a capture with no floor of its own. Lit like any mesh: with
 `"show": { "shaded": true }`, and shadows from a light with `castShadow`. A primitive takes part in the
@@ -668,6 +711,7 @@ ones of a material PLY, so there they can only lower them. They show in the `spl
 | `color` | `"#cccccc"`; a mesh: `null` | any CSS colour, of a primitive (API 7) or a mesh (API 9) |
 | `roughness` | `0.5`; others: `null` | `0` (mirror) to `1` (matte), of a primitive (API 7), a mesh or a lit splat (API 9). `null`: the file's own; `1` on a relit 3DGS item |
 | `metalness` | `0`; others: `null` | `0` to `1`, of a primitive (API 7), a mesh or a lit splat (API 9). `null`: the file's own; `0` on a relit 3DGS item |
+| `opacity` | `1` | how opaque a primitive or a mesh is, `0` to `1`, times its file's own opacity. Below 1 what is behind it shows, splats too; it casts no shadow, and is drawn over splats that are in front of it. API 15 |
 | `textures` | `true` | draw a mesh with its textures; `false` takes all of them off, bumps and glow included (and cut-outs: a leaf becomes its card), leaving the bare shape. API 9 |
 | `shadowOnly` | `false` | a primitive as a shadow catcher: only the shadows on it are drawn (it still hides what is behind it); its colour, roughness and metalness wait meanwhile. API 7 |
 | `shadowStrength` | `0.5` | how dark a shadow catcher's shadows are: their opacity, `0` to `1`. API 7 |
@@ -996,7 +1040,7 @@ person can turn it off in the Physics panel.
 { "type": "physics", "action": "play" }
 ```
 
-`"play"` runs the simulation, `"pause"` stops it, `"restoreAll"` puts every object back where it
+`"play"` runs the simulation (once the items still loading that are to join it are in), `"pause"` stops it, `"restoreAll"` puts every object back where it
 started. Optional `clickMode` activates a click tool once a physics object is ready: `"select"` picks
 the item clicked, `"shoot"` fires a bullet that punches a hole through a breakable object (and shoves a
 solid one), `"blast"` sets off an explosion that blows it apart.
@@ -1173,7 +1217,7 @@ By a click in a [split view](#setitempanes), it also has the `pane` clicked, fro
 
 The reply to `getState`.
 - `items[].type`: `reconstruction`, `sequence`, `mesh`, `splats`, `points`, `tracks`, `physics` (a breakable
-  object), `light`, `environment`, `head` (a GNM head, API 8), `body` (a GNM body, API 10), `lightString` (API 12) or `text` (API 14).
+  object), `light`, `environment`, `head` (a GNM head, API 8), `body` (a GNM body, API 10), `lightString` (API 12), `text` (API 14) or `voxels` (API 15).
 - `items[].head`: a GNM head's [`setHead`](#sethead) fields that differ from the neutral head (API 8).
 - `items[].body`: a GNM body's [`setBody`](#setbody) fields, likewise (API 10).
 - `items[].lightString`: a string of lights' [`addLightString`](#addlightstring) fields that are not at their default (API 12).
@@ -1193,9 +1237,9 @@ While an item takes part, `items[].physics` also has its `shape` and, for a brea
 `strength` and `shatterSpeed`, as [`setPhysics`](#setphysics) takes them (API 3).
 
 `items[]` also carries `light: { color, intensity, kind?, castShadow?, angle?, penumbra?, shadowSoftness? }` (a field at its default left out) on `"light"` items and `material: { wrap, relight?, roughness?, metalness? }`
-on lit and relit splat items (API 2; the last two, where set, API 9), `primitive: { shape }` and `material: { color, roughness?, metalness?,
+on lit and relit splat items (API 2; the last two, where set, API 9), `primitive: { shape }` and `material: { color, roughness?, metalness?, opacity?,
 shadowOnly?, shadowStrength? }` (a field at its default left out) on primitives (API 7), `material: { color?, roughness?,
-metalness?, textures? }` on meshes, heads and bodies (what `setMaterial` changed, absent when nothing; API 9), and `environment: { source, name?, rotation }` on `"environment"` items, whose
+metalness?, opacity?, textures? }` on meshes, heads and bodies (what `setMaterial` changed, absent when nothing; API 9), and `environment: { source, name?, rotation }` on `"environment"` items, whose
 `visible` says which one is in use (API 3). `config` includes `show.studio`, `ambient` and `toneMapping`.
 
 #### `captured`

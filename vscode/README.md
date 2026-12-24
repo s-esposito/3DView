@@ -1,6 +1,6 @@
 # 3DView (VS Code Extension)
 
-An interactive **WebGPU / WebGL2** 3D viewer right inside VS Code for **COLMAP reconstructions**, **3D/4D Gaussian splats**, **meshes**, **point clouds**, **3D point tracks**, and **breakable 3DGS physics** — all composable in one scene.
+An interactive **WebGPU / WebGL2** 3D viewer right inside VS Code for **COLMAP reconstructions**, **3D/4D Gaussian splats**, **meshes**, **point clouds**, **3D point tracks**, **voxel grids**, and **breakable 3DGS physics** — all composable in one scene.
 
 Try it without installing anything at the **[live web demo](https://s-esposito.github.io/3DView/)**.
 
@@ -17,6 +17,7 @@ Like it? **[Star 3DView on GitHub](https://github.com/s-esposito/3DView)**. Some
 | **GNM Body** | `.npz` | GNM v4's parametric body, with the same controls ([guide](https://github.com/s-esposito/3DView/blob/main/docs/gnm.md)). |
 | **Point Clouds** | `.ply` | Auto-detected; uncolored clouds get distinct per-item palette colors. |
 | **3D Point Tracks** | `.npz`, `.npy` | Colored trajectories with trail length, opacity, density, pixel width, and smoothing sliders. |
+| **Voxel Grids** | `.npz`, `.npy` | Occupancy and semantic grids as cubes, dense or as a list of cells ([arrays](https://github.com/s-esposito/3DView/blob/main/docs/embedding.md#voxel-grids)). |
 | **Temporal (4D) Sequences** | Multi-file / folder | Scrub or play back per-frame captures with shared FPS and **Loop / Bounce** modes. |
 | **Physics (Experimental)** | Any item + breakable `.npz` | Static/Dynamic rigid bodies and breakable 3DGS chunks via Box3D WASM (**Shoot** a hole in them, **Blast** them apart). |
 | **Environment / HDRI** | `.hdr`, `.exr` | Scene items (**+** → *Environment*, or drag-and-drop): procedural presets (*Room*, *Studio*, *Day*, *Sunset*) or custom HDRI maps, with rotation and **Show skybox**. |

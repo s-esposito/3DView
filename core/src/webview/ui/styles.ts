@@ -414,6 +414,8 @@ body:has(.viewer-transport,.viewer-editor) #status{translate:0 calc(-1*var(--vie
 .viewer-status-row{display:flex;align-items:center;gap:9px;min-width:0}
 .viewer-status-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
 .viewer-status .viewer-iconbtn{pointer-events:auto;flex:none;margin-right:-6px}
+.viewer-starting{position:fixed;inset:0;z-index:2;display:flex;align-items:center;justify-content:center;gap:10px;pointer-events:none;font:13px var(--vscode-font-family,sans-serif);color:#8a8a8a;background:var(--vscode-editor-background,#1e1e1e);transition:opacity .2s ease}
+.viewer-starting.done{opacity:0}
 .viewer-spinner{flex:none;width:14px;height:14px;border-radius:50%;border:2px solid color-mix(in srgb,currentColor 25%,transparent);border-top-color:currentColor;animation:viewer-spin .8s linear infinite}
 .viewer-progress{position:relative;height:4px;border-radius:99em;overflow:hidden;background:color-mix(in srgb,currentColor 18%,transparent)}
 .viewer-progress-fill{display:block;height:100%;width:0%;border-radius:99em;background:var(--vscode-progressBar-background,var(--vscode-focusBorder,#3794ff));transition:width 80ms linear}

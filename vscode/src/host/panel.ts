@@ -415,7 +415,9 @@ export class ViewerPanel {
   </style>
 </head>
 <body>
-  <div id="status">Loading</div>
+  <div id="status" style="display: none"></div>
+  <!-- Till the viewer's own cover takes its place: the script takes a moment to arrive. -->
+  <div id="viewer-starting" style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;font-size:13px;color:#8a8a8a">Loading 3DView…</div>
   <!-- VS Code host adapter: expose the neutral bridge the host-agnostic bundle
        expects (window.__viewerHost), wrapping VS Code's acquireVsCodeApi(). This
        is the ONLY place acquireVsCodeApi is named; the bundle never references it. -->

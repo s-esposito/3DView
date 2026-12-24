@@ -10,13 +10,12 @@
 //   node scripts/capture-diff.mjs diff   [--ref scripts/baseline] [--dist demo] [--only a,b] [--max-diff 0] [--out /tmp/actual]
 //   node scripts/capture-diff.mjs verify-embed          the embedding API, in the browser
 //   node scripts/capture-diff.mjs verify-material       its last part alone, the Material section
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
+import { SOFTWARE_GL, launchChrome } from "./chrome.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const VIEWPORT = { width: 512, height: 512 };
@@ -318,6 +317,7 @@ function buildFixtures() {
     ["/fixtures/env.hdr", { body: environmentHdr(), type: "application/octet-stream" }],
     ["/fixtures/plain.ply", { body: makeSplatPly({ material: false }), type: "application/octet-stream" }],
     // A few faces of GNM's head model (core/test/fixtures/gnm): enough to load one, too small to look at.
+    ...["labelled.npy", "trellis.npz"].map((name) => [`/fixtures/${name}`, { body: fs.readFileSync(path.join(ROOT, "core/test/fixtures/voxels", name)), type: "application/octet-stream" }]),
     ["/fixtures/gnm_tiny.npz", { body: fs.readFileSync(path.join(ROOT, "core/test/fixtures/gnm/gnm_tiny.npz")), type: "application/octet-stream" }],
     ["/fixtures/gnm_body_tiny.npz", { body: fs.readFileSync(path.join(ROOT, "core/test/fixtures/gnm/gnm_body_tiny.npz")), type: "application/octet-stream" }],
     ...Object.entries(makeHeadTiles()).map(([tile, body]) => [`/fixtures/head_${tile}.png`, { body, type: "image/png" }]),
@@ -465,6 +465,37 @@ function buildScenes(baseUrl) {
         { type: "setTransform", id: "lights", matrix: [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1] },
         { type: "setTimeline", timeline: { duration: 4, tracks: [{ property: "intensity", items: ["lights"], pattern: { kind: "pulse", spread: 3, depth: 0.9 } }] } },
         { type: "timeline", time: 1.3 },
+      ],
+    },
+    // Voxel grids, unlit: one with a class per voxel, and the same cells without, turned.
+    voxels: {
+      waitIds: ["classes", "plain"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG, show: { ...BASE_CONFIG.show, shaded: false } },
+        { type: "setView", position: [3, -7, -9], target: [3, 1.5, 2.5] },
+        { type: "addAsset", id: "classes", label: "labelled.npy", asset: { uri: `${baseUrl}/fixtures/labelled.npy`, name: "labelled.npy" } },
+        { type: "addAsset", id: "plain", label: "trellis.npz", asset: { uri: `${baseUrl}/fixtures/trellis.npz`, name: "trellis.npz" } },
+        { type: "setTransform", id: "plain", matrix: [0,0,1,5, 0,1,0,0, -1,0,0,4, 0,0,0,1] },
+      ],
+    },
+    // See-through: a box around a splat, a loaded mesh in front of a primitive, a voxel grid.
+    "see-through": {
+      waitIds: ["splat-1", "around", "file", "behind", "grid"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG },
+        { type: "setView", position: [0.4, -1.6, -5.2], target: [0, 0, 0] },
+        { type: "addAsset", id: "splat-1", label: "plain.ply", asset: { uri: `${baseUrl}/fixtures/plain.ply`, name: "plain.ply" } },
+        { type: "setTransform", id: "splat-1", matrix: [0.5,0,0,-1.4, 0,0.5,0,0, 0,0,0.5,0, 0,0,0,1] },
+        { type: "addPrimitive", id: "around", shape: "box", color: "#3c6fc6", opacity: 0.35 },
+        { type: "setTransform", id: "around", matrix: [1.3,0,0,-1.4, 0,1.3,0,0, 0,0,1.3,0, 0,0,0,1] },
+        { type: "addPrimitive", id: "behind", shape: "cone", color: "#d4af37" },
+        { type: "setTransform", id: "behind", matrix: [1,0,0,0.3, 0,1,0,0, 0,0,1,1.4, 0,0,0,1] },
+        { type: "addAsset", id: "file", label: "sphere", asset: { uri: `${baseUrl}/fixtures/lambert-sphere.gltf`, name: "lambert-sphere.gltf" } },
+        { type: "setTransform", id: "file", matrix: [0.6,0,0,0.2, 0,0.6,0,0, 0,0,0.6,0, 0,0,0,1] },
+        { type: "setMaterial", id: "file", opacity: 0.5 },
+        { type: "addAsset", id: "grid", label: "labelled.npy", asset: { uri: `${baseUrl}/fixtures/labelled.npy`, name: "labelled.npy" } },
+        { type: "setTransform", id: "grid", matrix: [0.3,0,0,1.1, 0,0.3,0,-0.5, 0,0,0.3,-0.5, 0,0,0,1] },
+        { type: "setMaterial", id: "grid", opacity: 0.6 },
       ],
     },
     // Texts: on an item (which is turned), in the scene, behind something, and one per pane.
@@ -1073,7 +1104,7 @@ const api3 = async (base, gpu, at) => {
   };
   const lookOf = (state) => Object.fromEntries(Object.keys(want).map((k) => [k, state.config[k]]));
   const viewer = await ThreeDView.mount(box, { src, config: look });
-  expect("apiVersion", viewer.apiVersion, 14);
+  expect("apiVersion", viewer.apiVersion, 15);
   expect("config at startup", lookOf(await viewer.getState()), want);
 
   at("load");
@@ -1681,120 +1712,6 @@ function startServer(distDir) {
   });
 }
 
-// --- Minimal CDP client -----------------------------------------------------
-
-function findChrome() {
-  const candidates = [
-    process.env.CHROME_BIN,
-    "/usr/bin/google-chrome",
-    "/usr/bin/google-chrome-stable",
-    "/usr/bin/chromium",
-    "/usr/bin/chromium-browser",
-  ].filter(Boolean);
-  for (const bin of candidates) {
-    if (fs.existsSync(bin)) return bin;
-  }
-  throw new Error("No Chrome/Chromium binary found (set CHROME_BIN)");
-}
-
-async function launchChrome(gpu) {
-  const bin = findChrome();
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "3dview-cdp-"));
-  const args = [
-    "--headless=new",
-    "--no-sandbox",
-    "--disable-dev-shm-usage",
-    `--user-data-dir=${userDataDir}`,
-    `--window-size=${VIEWPORT.width},${VIEWPORT.height}`,
-    "--remote-debugging-port=0",
-    "--no-first-run",
-    "--no-default-browser-check",
-    ...(gpu === "webgpu"
-      ? ["--enable-unsafe-webgpu"]
-      : ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]),
-    "about:blank",
-  ];
-  const proc = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"] });
-  const wsUrl = await new Promise((resolve, reject) => {
-    let stderr = "";
-    const timer = setTimeout(() => reject(new Error(`Chrome failed to start:\n${stderr}`)), 15000);
-    proc.stderr.on("data", (chunk) => {
-      stderr += chunk.toString();
-      const m = /DevTools listening on (ws:\/\/[^\s]+)/.exec(stderr);
-      if (m) {
-        clearTimeout(timer);
-        resolve(m[1]);
-      }
-    });
-    proc.once("exit", (code) => {
-      clearTimeout(timer);
-      reject(new Error(`Chrome exited early (${code}):\n${stderr}`));
-    });
-  });
-  const port = new URL(wsUrl).port;
-  const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-  const page = targets.find((t) => t.type === "page");
-  if (!page?.webSocketDebuggerUrl) throw new Error("No page target from Chrome");
-
-  const ws = new WebSocket(page.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    ws.addEventListener("open", resolve, { once: true });
-    ws.addEventListener("error", reject, { once: true });
-  });
-
-  let nextId = 0;
-  const inflight = new Map();
-  const consoleErrors = [];
-  ws.addEventListener("message", (ev) => {
-    const msg = JSON.parse(ev.data);
-    if (msg.id) {
-      const p = inflight.get(msg.id);
-      if (!p) return;
-      inflight.delete(msg.id);
-      if (msg.error) p.reject(new Error(`CDP ${msg.error.message}`));
-      else p.resolve(msg.result);
-    } else if (msg.method === "Runtime.exceptionThrown") {
-      const d = msg.params.exceptionDetails;
-      consoleErrors.push(d.exception?.description || d.text || "uncaught exception");
-    } else if (msg.method === "Runtime.consoleAPICalled") {
-      const text = (msg.params.args || []).map((a) => a.value ?? a.description ?? "").join(" ");
-      if (msg.params.type === "error") consoleErrors.push(text);
-      else if (process.env.DEBUG_CONSOLE) console.log(`  [console.${msg.params.type}] ${text}`);
-    }
-  });
-
-  const send = (method, params = {}) =>
-    new Promise((resolve, reject) => {
-      const id = ++nextId;
-      inflight.set(id, { resolve, reject });
-      ws.send(JSON.stringify({ id, method, params }));
-    });
-
-  await send("Page.enable");
-  await send("Runtime.enable");
-  await send("Log.enable");
-  ws.addEventListener("message", (ev) => {
-    const msg = JSON.parse(ev.data);
-    if (msg.method === "Log.entryAdded" && (msg.params.entry.level === "error" || process.env.DEBUG_CONSOLE)) {
-      console.log(`  [log.${msg.params.entry.level}] ${msg.params.entry.text}`);
-    }
-  });
-
-  const close = async () => {
-    try { ws.close(); } catch {}
-    if (proc.exitCode === null) {
-      const exited = new Promise((resolve) => proc.once("exit", resolve));
-      try { proc.kill("SIGTERM"); } catch {}
-      await Promise.race([exited, new Promise((r) => setTimeout(r, 2000))]);
-      if (proc.exitCode === null) {
-        try { proc.kill("SIGKILL"); } catch {}
-      }
-    }
-    try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}
-  };
-  return { send, consoleErrors, close };
-}
-
 // --- Pure-Node RGBA PNG decoder (for exact pixel diff) ----------------------
 
 function paeth(a, b, c) {
@@ -1923,7 +1840,14 @@ function parseArgs(argv) {
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   const { server, baseUrl } = await startServer(opts.dist);
-  const chrome = await launchChrome(opts.gpu);
+  const chrome = await launchChrome({
+    ...VIEWPORT,
+    noSandbox: true,
+    args: opts.gpu === "webgpu" ? ["--enable-unsafe-webgpu"] : SOFTWARE_GL,
+  });
+  chrome.on("Log.entryAdded", ({ entry }) => {
+    if (entry.level === "error" || process.env.DEBUG_CONSOLE) console.log(`  [log.${entry.level}] ${entry.text}`);
+  });
   try {
     await chrome.send("Page.navigate", { url: `${baseUrl}/harness.html` });
     await new Promise((r) => setTimeout(r, 300));

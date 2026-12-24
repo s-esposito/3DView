@@ -10,12 +10,14 @@ import * as THREE from "three";
 import { MeshBasicNodeMaterial, ShadowNodeMaterial } from "three/webgpu";
 import type { MaterialParams, PrimitiveShape } from "../shared/messages";
 import { hexColor } from "./config";
+import { SEE_THROUGH_ORDER, fade } from "./surface";
 
 /** A primitive's material, as its Inspector section and `setMaterial` change it. */
 export interface PrimitiveMaterial {
   color: number;
   roughness: number;
   metalness: number;
+  opacity: number;
   shadowOnly: boolean;
   /** The shadow's opacity while shadows-only. */
   shadowStrength: number;
@@ -25,6 +27,7 @@ export const DEFAULT_PRIMITIVE_MATERIAL: PrimitiveMaterial = {
   color: 0xcccccc,
   roughness: 0.5,
   metalness: 0,
+  opacity: 1,
   shadowOnly: false,
   shadowStrength: 0.5,
 };
@@ -45,6 +48,7 @@ export function mergePrimitiveMaterial(base: PrimitiveMaterial, params: Material
       : params.color !== undefined ? new THREE.Color().setHex(base.color).set(params.color).getHex() : base.color,
     roughness: params.roughness === null ? d.roughness : unit(params.roughness, base.roughness),
     metalness: params.metalness === null ? d.metalness : unit(params.metalness, base.metalness),
+    opacity: params.opacity === null ? d.opacity : unit(params.opacity, base.opacity),
     shadowOnly: typeof params.shadowOnly === "boolean" ? params.shadowOnly : base.shadowOnly,
     shadowStrength: unit(params.shadowStrength, base.shadowStrength),
   };
@@ -57,6 +61,7 @@ export function primitiveFields(m: PrimitiveMaterial): MaterialParams & { color:
     color: hexColor(m.color),
     ...(m.roughness !== d.roughness && { roughness: m.roughness }),
     ...(m.metalness !== d.metalness && { metalness: m.metalness }),
+    ...(m.opacity !== d.opacity && { opacity: m.opacity }),
     ...(m.shadowOnly && { shadowOnly: true }),
     ...(m.shadowStrength !== d.shadowStrength && { shadowStrength: m.shadowStrength }),
   };
@@ -81,6 +86,8 @@ export function primitiveGeometry(shape: PrimitiveShape): THREE.BufferGeometry {
   }
 }
 
+const SOLID = { opacity: 1, transparent: false, depthWrite: true };
+
 /** One primitive: a mesh whose material follows its settings and the scene's Shaded / Wireframe. */
 export class Primitive {
   readonly mesh: THREE.Mesh;
@@ -99,7 +106,6 @@ export class Primitive {
     const side = shape === "plane" ? THREE.DoubleSide : THREE.FrontSide;
     for (const m of [this.lit, this.unlit, this.holdout]) m.side = side;
     this.mesh = new THREE.Mesh(geometry, this.unlit);
-    this.mesh.renderOrder = -2; // before the catcher, as the holdout
     this.catcher = new THREE.Mesh(geometry, new ShadowNodeMaterial({ color: 0x000000, transparent: true, side }));
     this.catcher.receiveShadow = true;
     // Before the splats, which write no depth: drawn after them, it would shade those in front of it.
@@ -112,7 +118,10 @@ export class Primitive {
 
   set(settings: PrimitiveMaterial): void {
     this.settings = settings;
-    for (const m of [this.lit, this.unlit]) m.color.setHex(settings.color);
+    for (const m of [this.lit, this.unlit]) {
+      m.color.setHex(settings.color);
+      fade(m, settings.opacity, SOLID);
+    }
     this.lit.roughness = settings.roughness;
     this.lit.metalness = settings.metalness;
     (this.catcher.material as THREE.Material).opacity = settings.shadowStrength;
@@ -126,6 +135,8 @@ export class Primitive {
     this.wireframe = wireframe;
     this.lit.wireframe = this.unlit.wireframe = wireframe;
     const only = this.settings.shadowOnly;
+    // Before the catcher, as the holdout.
+    this.mesh.renderOrder = this.settings.opacity < 1 && !only ? SEE_THROUGH_ORDER : -2;
     this.mesh.material = only ? this.holdout : shaded ? this.lit : this.unlit;
     // shadows.ts sets it for lit meshes only: the holdout, the one it last set, would go on casting.
     if (only) this.mesh.castShadow = false;

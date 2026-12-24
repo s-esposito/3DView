@@ -365,6 +365,8 @@ export class Viewer {
   onLightsChange?: () => void;
   /** Fired after a frame was drawn: anything that shows has a frame of its own. */
   onDrawn?: () => void;
+  /** Called once: the first picture is on the screen (till then the canvas is black), or there will be none. */
+  onShown?: () => void;
   /** Fired when async content (e.g. an asset) fails to load. */
   onError?: (message: string) => void;
   /** Fired with structured loading progress (`update` null clears task `id`). */
@@ -515,6 +517,8 @@ export class Viewer {
   /** Play was asked for while items were loading: ask again once they are in, as a World with
    *  nothing moving in it yet puts itself to sleep. */
   private playAfterLoad = false;
+  /** Items to be bodies of the physics once loaded, by id: a scene's `play` waits for them (playPhysics). */
+  private readonly joining = new Set<string>();
   /** Loading items that take the place of an item that was all there (its file read again). */
   private readonly inPlace = new Set<string>();
   /** COLMAP models fetched from http(s), by item or frame id (rememberModel). */
@@ -795,6 +799,7 @@ export class Viewer {
     this.rendererUp = this.initRenderer(canvas).catch((err: unknown) => {
       console.error("3DView: no renderer", err);
       this.onError?.(`Can't start the renderer: ${err instanceof Error ? err.message : String(err)}`);
+      this.onShown?.();
     });
   }
 
@@ -855,7 +860,7 @@ export class Viewer {
       hasCameras: recon.some((l) => l.cameraCount > 0),
       hasAssets: this.layers.some((l) => l.kind === "asset"),
       hasMeshes: this.assetLayers().some(
-        (l) => l.type === "mesh" || l.figure || (l.isSplat && this.splatMode === "ellipsoids")
+        (l) => l.type === "mesh" || l.type === "voxels" || l.figure || (l.isSplat && this.splatMode === "ellipsoids")
       ),
       hasSplat: this.assetLayers().some((l) => l.isSplat),
       hasLights: this.lightLayers().length > 0,
@@ -967,6 +972,20 @@ export class Viewer {
     return true;
   }
 
+  /** A held message makes ``id`` a body, once it is loaded. */
+  willJoin(id: string): void {
+    this.joining.add(id);
+  }
+
+  /** ``id`` is in the physics, or will not be: the last one starts a `play` that waited. They join in the scene's
+   *  order, not in that of their downloads: what happens depends on it, and is to be the same in every pane. */
+  private joined(id: string): void {
+    if (!this.joining.delete(id) || this.joining.size > 0 || !this.playAfterLoad) return;
+    const order = this.layers.map((l) => this.runOf(l));
+    this.physics.runs.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+    this.playPhysics(true);
+  }
+
   /** Keep how a model was asked for, so a manifest can ask again; a blob: URL means nothing later. */
   rememberModel(ref: ColmapModelRef): void {
     if (Object.values(ref.urls).every((url) => /^https?:/i.test(url))) this.models.set(ref.id, ref);
@@ -982,12 +1001,13 @@ export class Viewer {
     const waiting = this.afterLoad.get(id) ?? [];
     this.afterLoad.delete(id);
     if (arrived) waiting.forEach((run) => run());
+    else this.joined(id);
     if (arrived && this.reselect === id) {
       this.reselect = null;
       if (this.selectedId === null) this.selectItem(id);
     }
     if (again) return;
-    if (this.playAfterLoad && this.loading.size === 0) this.playPhysics(true);
+    if (this.playAfterLoad && this.loading.size === 0) this.playPhysics(true, false);
     if (this.loading.size === 0 && this.unplaced.size > 0) {
       const waiting = [...this.unplaced].map((s) => this.byId.get(s)), shapes = waiting.filter((l) => l instanceof AssetLayer);
       shapes.forEach((l) => this.placePrimitive(l)); // still out of the bounds they are placed against
@@ -2165,9 +2185,12 @@ export class Viewer {
     this.requestRender();
   }
 
-  /** Start or stop the simulation's clock (every object's). */
-  playPhysics(on: boolean): void {
-    this.playAfterLoad = on && this.loading.size > 0;
+  /** Start or stop the simulation's clock (every object's). A scene's or a page's start (``person`` false) waits
+   *  for the items still to join, or what is there would fall before its ground comes. */
+  playPhysics(on: boolean, person = true): void {
+    const waits = on && !person && this.joining.size > 0;
+    this.playAfterLoad = on && (this.loading.size > 0 || waits);
+    if (waits) return;
     if (on) void this.physics.play();
     else this.physics.pause();
   }
@@ -2289,7 +2312,7 @@ export class Viewer {
     const shape = run?.shapeShown ?? false;
     if (l instanceof AssetLayer && l.physics) return { mode: run ? "dynamic" : "off", modes: ["off", "dynamic"], shape };
     if (l instanceof ReconstructionLayer) return { mode: this.rigidMode(l.id), modes: ["off", "static"], shape };
-    if (l instanceof AssetLayer && (l.type === "mesh" || l.type === "points" || l.type === "splats") &&
+    if (l instanceof AssetLayer && ["mesh", "voxels", "points", "splats"].includes(l.type) &&
         (l.frameCount === 0 || l.clipNames)) { // not a splat sequence; a glTF's animations collide in their bind pose
       return { mode: this.rigidMode(l.id), modes: ["off", "static", "dynamic"], shape };
     }
@@ -2320,11 +2343,19 @@ export class Viewer {
   /**
    * Take an item into the physics or out of it. A breakable object goes in or out as it is (off:
    * back to rest, out of the World; on: it calibrates again). Any other item gets a body from its
-   * own geometry (rigidObject.ts: voxelized, merged into boxes at the defaults for its mode);
+   * own geometry (rigidObject.ts: voxelized, or a voxel grid's own cells, merged into boxes at the defaults for its mode);
    * dynamic, its content hangs on the body; off, the body goes and the content is back where it
    * was. Turning one on prepares the World, so it joins at once.
    */
   async setPhysicsMode(id: string, mode: PhysicsMode, notify = true): Promise<void> {
+    try {
+      await this.changePhysicsMode(id, mode, notify);
+    } finally {
+      this.joined(id);
+    }
+  }
+
+  private async changePhysicsMode(id: string, mode: PhysicsMode, notify: boolean): Promise<void> {
     const layer = this.byId.get(id);
     if (!layer) {
       return;
@@ -2381,7 +2412,7 @@ export class Viewer {
       }
     }
     this.physicsDropped();
-    if (mode !== "off") {
+    if (mode !== "off" && !(this.playAfterLoad && this.joining.size > 0)) {
       void this.physics.prepared(); // it joins the World at once
     }
     this.attachGizmo(); // a breakable object's scale locks while its physics is on
@@ -4942,6 +4973,14 @@ export class Viewer {
     }
   }
 
+  private async tellShown(shown: () => void): Promise<void> {
+    this.onShown = undefined;
+    // WebGPU draws after `draw` returned, and compiles the first frame's shaders before.
+    const { device } = this.renderer!.backend as { device?: { queue: { onSubmittedWorkDone(): Promise<unknown> } } };
+    await device?.queue.onSubmittedWorkDone().catch(() => undefined);
+    requestAnimationFrame(shown);
+  }
+
   private animate = (): void => {
     requestAnimationFrame(this.animate);
     if (this.videoRender) {
@@ -4978,6 +5017,7 @@ export class Viewer {
       this.needsRender = false;
       this.fpsFrames++;
       this.onDrawn?.();
+      if (this.onShown) void this.tellShown(this.onShown);
       if (this.staleTextures && !this.timeline.playing) {
         this.staleTextures = false;
         this.refreshTextures();

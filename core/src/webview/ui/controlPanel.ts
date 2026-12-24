@@ -80,6 +80,7 @@ const TYPE_ICONS: Record<ItemType, string> = {
   splats: `<svg ${TYPE_SVG}><ellipse cx="9" cy="10" rx="5.5" ry="3" transform="rotate(-25 9 10)"/><ellipse cx="15.5" cy="15.5" rx="4" ry="2.5" transform="rotate(20 15.5 15.5)"/></svg>`,
   points: `<svg ${TYPE_SVG}><circle cx="6" cy="8" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="17" cy="10" r="1"/><circle cx="8" cy="15" r="1"/><circle cx="14" cy="17" r="1"/><circle cx="19" cy="18" r="1"/></svg>`,
   tracks: `<svg ${TYPE_SVG}><path d="M4 18c4-10 8 2 15-10"/><circle cx="19.5" cy="7.5" r="1.5"/></svg>`,
+  voxels: `<svg ${TYPE_SVG}><path d="M4 11h8v9H4zM12 11h8v9h-8zM8 4h8v7H8z"/></svg>`,
   physics: `<svg ${TYPE_SVG}><circle cx="12" cy="8" r="4"/><path d="M4 20h16M9 14.5l-1 2.5M15 14.5l1 2.5M12 15v2.5"/></svg>`,
   light: `<svg ${TYPE_SVG}><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/></svg>`,
   environment: `<svg ${TYPE_SVG}><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg>`,
@@ -146,6 +147,14 @@ function buttons(...children: HTMLElement[]): HTMLElement {
   row.className = "viewer-scale-row";
   row.append(...children);
   return row;
+}
+
+/** How opaque a mesh or a primitive is. */
+function opacitySlider(value: number, set: (params: MaterialParams) => void): HTMLElement {
+  return slider("Opacity", 0, 1, 0.01, value, (opacity) => set({ opacity }), {
+    reset: 1,
+    info: "Below 1 you see what is behind it, splats too. It then casts no shadow.",
+  });
 }
 
 /** Roughness and metalness; `reset`: what a double-click restores, where that is not the file's own. */
@@ -998,7 +1007,7 @@ export class ControlPanel {
       { label: "Mesh", title: "A mesh from a file", onClick: () => this.viewer.requestAdd("mesh") },
       { label: "Point cloud", title: "A point cloud from a .ply file", onClick: () => this.viewer.requestAdd("cloud") },
       { label: "3DGS", title: "3D Gaussian splats from a file", onClick: () => this.viewer.requestAdd("splat") },
-      { label: "Tracks", title: "3D point tracks, or another NumPy asset", onClick: () => this.viewer.requestAdd("tracks") },
+      { label: "Tracks", title: "3D point tracks, a voxel grid, or another NumPy asset", onClick: () => this.viewer.requestAdd("tracks") },
       // Every asset in a folder, as one temporal item — a per-frame capture, and the
       // way in where a host's file dialog can't select several files at once.
       { label: "Asset folder", title: "Every asset in a folder, such as the frames of a sequence", onClick: () => this.viewer.requestAdd("assetFolder") },
@@ -1207,6 +1216,7 @@ export class ControlPanel {
         : m.textures ? "Scales the file's own texture, where it has one." : undefined;
       rows.push(...finishSliders(m.roughness!, m.metalness!, set, info, splat && { roughness: 1, metalness: splat.native ? 1 : 0 }));
     }
+    if (m.opacity !== null) rows.push(opacitySlider(m.opacity, set));
     if (m.textures !== null) {
       rows.push(checkbox("Use textures", m.textures, (textures) => set({ textures }),
         "Off: the bare shape, without any of the file's textures (colour, relief, glow)."));
@@ -1218,7 +1228,7 @@ export class ControlPanel {
       }));
     }
     rows.push(button("Reset material", "Back to the material in its file", () => set({
-      color: null, roughness: null, metalness: null, textures: true, ...(splat && { wrap: 0 }),
+      color: null, roughness: null, metalness: null, opacity: 1, textures: true, ...(splat && { wrap: 0 }),
     }), true));
     if (!shaded && finish) rows.push(hint(splat ? UNSHADED_HINT : "Roughness and metalness show with Shaded on (Display, Lighting)."));
     return section("Material", rows);
@@ -1245,6 +1255,7 @@ export class ControlPanel {
         colorRow("Color", m.color, (c) => set({ color: hexColor(c) })),
         this.materialPresets(id),
         ...finishSliders(m.roughness, m.metalness, set, undefined, DEFAULT_PRIMITIVE_MATERIAL),
+        opacitySlider(m.opacity, set),
       );
     }
     if (!shaded) rows.push(hint(UNSHADED_HINT));
@@ -1943,6 +1954,7 @@ const ITEM_TYPE_LABELS: Record<ItemType, string> = {
   splats: "3D Gaussian splats",
   points: "Point cloud",
   tracks: "Point tracks",
+  voxels: "Voxel grid",
   physics: "Breakable object (physics)",
   light: "Point light",
   environment: "Environment map",

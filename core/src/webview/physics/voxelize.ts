@@ -205,16 +205,44 @@ export function collisionShape(
     if (fill) fillInside(g);
     const merged = mergeGrid(g);
     if (merged.length > maxBoxes) continue;
-    let mass = 0;
-    const centre: V3 = [0, 0, 0];
-    const boxes = merged.map(([lo, hi]) => {
-      const c = lo.map((l, a) => g.origin[a] + ((l + hi[a]) / 2) * size) as V3;
-      const half = lo.map((l, a) => ((hi[a] - l) / 2) * size) as V3;
-      const m = half[0] * half[1] * half[2];
-      mass += m;
-      for (let a = 0; a < 3; a++) centre[a] += m * c[a];
-      return [...c, ...half] as Box;
-    });
-    return { boxes, centre: centre.map((c) => c / mass) as V3, voxel: size };
+    return shapeOf(merged.map(([lo, hi]) => [
+      ...lo.map((l, a) => g.origin[a] + ((l + hi[a]) / 2) * size), ...lo.map((l, a) => ((hi[a] - l) / 2) * size),
+    ] as Box), size);
   }
+}
+
+function shapeOf(boxes: Box[], voxel: number): Shape {
+  let mass = 0;
+  const centre: V3 = [0, 0, 0];
+  for (const box of boxes) {
+    const m = box[3] * box[4] * box[5];
+    mass += m;
+    for (let a = 0; a < 3; a++) centre[a] += m * box[a];
+  }
+  return { boxes, centre: centre.map((c) => c / mass) as V3, voxel };
+}
+
+/** Cells of a grid laid out in memory at most: beyond, few cells lie far apart. */
+const MAX_CELLS = 2 ** 25;
+
+/** The collision shape of a voxel grid (``cells``: x y z each): its own cells, not a sampling of them, each at
+ *  ``at + step * cell`` (a step may be negative). None where that takes over ``maxBoxes``, or a grid too large to lay out. */
+export function cellShape(cells: ArrayLike<number>, at: V3, step: V3, { fill, maxBoxes }: { fill: boolean; maxBoxes: number }): Shape | undefined {
+  const lo: V3 = [Infinity, Infinity, Infinity], hi: V3 = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < cells.length; i++) {
+    lo[i % 3] = Math.min(lo[i % 3], cells[i]);
+    hi[i % 3] = Math.max(hi[i % 3], cells[i]);
+  }
+  const size = hi.map((h, a) => h - lo[a] + 3) as V3; // a free layer all round: fillInside floods from it
+  if (!(size[0] * size[1] * size[2] <= MAX_CELLS)) return undefined;
+  const g: Grid = { origin: [0, 0, 0], voxel: 1, size, occ: new Uint8Array(size[0] * size[1] * size[2]) };
+  for (let i = 0; i < cells.length; i += 3) {
+    g.occ[cells[i] - lo[0] + 1 + size[0] * (cells[i + 1] - lo[1] + 1 + size[1] * (cells[i + 2] - lo[2] + 1))] = 1;
+  }
+  if (fill) fillInside(g);
+  const merged = mergeGrid(g);
+  if (merged.length > maxBoxes) return undefined;
+  return shapeOf(merged.map(([from, to]) => [
+    ...from.map((f, a) => at[a] + step[a] * ((f + to[a]) / 2 + lo[a] - 1)), ...from.map((f, a) => (Math.abs(step[a]) * (to[a] - f)) / 2),
+  ] as Box), Math.min(...step.map(Math.abs)));
 }
