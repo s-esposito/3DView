@@ -275,6 +275,12 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          (adoptLightString). Instanced balls + additive halo sprites (no bloom) reading one
                          attribute (colour, strength), which `update` works out before each draw: `factors` is the
                          timeline's per-bulb scale. It lights nothing: MAX_LIGHTS stands, so a scene adds lights
+    textLayer.ts         TextLayer (kind and type "text"): a text label, a sprite with a canvas texture. Its label IS what it
+                         says. `holder` (under the root) has the frame of the item it belongs to (`settings.item`), copied
+                         for each pane's draw (`Viewer.poseTexts` / `followHost`: the timeline, the physics and a pane may
+                         each have the item elsewhere), never parented to the item: what walks an item would find it. The
+                         sprite's matrixWorld is set there too, so its size is a share of the view's height: the same in a
+                         capture or a video. No part of the scene's bounds; goes with its item (`removeItem`, not when `back`)
     primitives.ts        Primitive: a plane / box / sphere / cylinder / cone (addPrimitive), one unit,
                          sized by the item's scale, held by an AssetLayer (adoptPrimitive: no file, no
                          shading pairs; its own lit / unlit materials follow Shaded and Wireframe).
@@ -492,7 +498,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          sss decode), lights.test.ts (light param merge + defaults),
                          tracks.test.ts (NumPy reader + track polylines),
                          split.test.ts, naming.test.ts, uriList.test.ts, temporal.test.ts,
-                         cameraPath.test.ts, sideFiles.test.ts, shadows.test.ts, primitives.test.ts, surface.test.ts, config.test.ts, embed.test.ts,
+                         cameraPath.test.ts, sideFiles.test.ts, shadows.test.ts, primitives.test.ts, surface.test.ts, text.test.ts, config.test.ts, embed.test.ts,
                          embeddingDocs.test.ts, apiCoverage.test.ts (everything the panel and the keys
                          call on the Viewer has an API counterpart, or a reason), physics.test.ts, voxelize.test.ts,
                          rigid.test.ts, chunkedObject.test.ts, gnm.test.ts (GNM Head and its decoder vs
@@ -563,7 +569,7 @@ Node `require`. Don't leak host code into core to "make it work" — adapt at th
 tracks) under a single
 `root` group; helpers (grid/axes) and fit-to-view union over all layers. The UI
 (`webview/ui/`) talks to the scene ONLY through the Viewer API (`addReconstruction`,
-`addAsset`, `addPrimitive`, `removeItem`,
+`addAsset`, `addPrimitive`, `addText`,
 `renameItem`, `setItemVisible`, `setSplit`/`setItemPanes`, `setItemTransform`/`resetItemTransform`, `setItemMatrix`,
 `setGlobal`/`toggleGlobal`, `setAppearance`, `setFigure`, `setSplatMode`/`toggleSplatMode`, `setFov`/`setRoll`/`resetCamera`,
 `setOrientation`, `setTheme`, `resetView`, `setHomeView`, `exitPov`, `saveViewpoint`, `renderCameraPath`/`cancelVideo`, `setAdaptivePointSize`, `getState`,
@@ -914,6 +920,8 @@ routinely carries `dense/fused.ply` and friends.
   physics is on (its welds are calibrated to its size).
 - **The status message** (empty-scene hint, loading, errors) is styled by `.viewer-status` in `styles.ts`, as a
   panel; a host's page only places its `#status`. Hint and errors have a ✕; a closed hint does not come back.
+- **No text is cut off with no way to read it.** Wrap it where there is room; what an ellipsis cuts is given whole by
+  the shared tooltip (`showCutText`, for the whole page: hover, keyboard focus, tap), so no code is needed per element.
 - **Every button says what it does on hover** (`title`; `button()` and the "+" menu's entries require it).
 - **One panel at a time, scrolling in its body and nowhere else.** Every host sets
   `html,body{overflow:hidden}`, so anything a panel pushes past the viewport is
@@ -1122,7 +1130,7 @@ Step-by-step playbook for cutting a release `vX.Y.Z` from `dev` to `main`.
 1. **Pre-flight on `dev`** — ensure working tree is clean and all checks pass:
    ```bash
    npm run lint && npm run check && npm run build && npm test
-   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,spot-shadows,room-shadows,light-string,environment,environment-hdr,split,primitives,shadow-catcher,materials,splat-materials,gnm-head,gnm-head-textured,gnm-body,gltf-anim --max-diff 1
+   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,spot-shadows,room-shadows,light-string,texts,environment,environment-hdr,split,primitives,shadow-catcher,materials,splat-materials,gnm-head,gnm-head-textured,gnm-body,gltf-anim --max-diff 1
    node scripts/capture-diff.mjs verify-embed
    ```
    (`gnm-head` and `gnm-head-textured` need `GNM_HEAD=<path to GNM's gnm_head.npz>`, 53 MB, from huggingface.co/google/gnm-v3

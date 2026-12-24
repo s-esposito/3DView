@@ -467,6 +467,23 @@ function buildScenes(baseUrl) {
         { type: "timeline", time: 1.3 },
       ],
     },
+    // Texts: on an item (which is turned), in the scene, behind something, and one per pane.
+    texts: {
+      waitIds: ["splat-1", "ball", "name", "free", "behind", "left", "right"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG, split: 2 },
+        { type: "setView", position: [0, -0.8, -4], target: [0, 0, 0] },
+        { type: "addPrimitive", id: "ball", shape: "box", color: "#3c6fc6" },
+        { type: "setTransform", id: "ball", matrix: [0,-1,0,-0.5, 0.8,0,0,0, 0,0,0.8,0, 0,0,0,1] },
+        { type: "addAsset", id: "splat-1", label: "plain.ply", asset: { uri: `${baseUrl}/fixtures/plain.ply`, name: "plain.ply" } },
+        { type: "setTransform", id: "splat-1", matrix: [0.5,0,0,0.6, 0,0.5,0,0, 0,0,0.5,0, 0,0,0,1] },
+        { type: "addText", id: "name", text: "On the box", item: "ball", position: [0.6, 0, 0], color: "#ffd24a" },
+        { type: "addText", id: "free", text: "Over the splat\n(two lines)", position: [0.6, 0, 1.2], size: 26 },
+        { type: "addText", id: "behind", text: "half hidden", position: [-0.2, 0.1, 0.9], occluded: true, color: "#c02020", size: 34 },
+        { type: "addText", id: "left", text: "Pane 1", position: [0, -1.4, 0], panes: [1] },
+        { type: "addText", id: "right", text: "Pane 2", position: [0, -1.4, 0], panes: [2] },
+      ],
+    },
     // A spot light's soft shadows: the same balls and floor, under a spot aimed down at them.
     "spot-shadows": {
       waitIds: ["floor-1", "mat-1", "splat-1", "spot-1"],
@@ -1056,7 +1073,7 @@ const api3 = async (base, gpu, at) => {
   };
   const lookOf = (state) => Object.fromEntries(Object.keys(want).map((k) => [k, state.config[k]]));
   const viewer = await ThreeDView.mount(box, { src, config: look });
-  expect("apiVersion", viewer.apiVersion, 13);
+  expect("apiVersion", viewer.apiVersion, 14);
   expect("config at startup", lookOf(await viewer.getState()), want);
 
   at("load");
@@ -1445,6 +1462,31 @@ const api3 = async (base, gpu, at) => {
   expect("as it was set", await stringNow(), ["lightString", strung]);
   expect("saved", (await film.exportManifest()).sources.filter((m) => m.type === "addLightString").map(({ label, ...m }) => m), [{ type: "addLightString", id: "string", ...strung }]);
   film.removeItem("string");
+
+  // A text: on an item, wherever that is drawn; gone with it; saved.
+  film.setTimeline(null);
+  film.addPrimitive("mug", "box");
+  film.setTransform("mug", [2,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
+  const bare = await film.capture();
+  film.addText("word", "Mug", { item: "mug", size: 9999 });
+  film.setText("word", { size: 30, color: "red" });
+  const wordNow = async () => (({ type, label, text, matrix, bounds }) => [type, label, text, [3, 7, 11].map((k) => Math.round(matrix[k] * 100) / 100), bounds])((await film.getState()).items.find((i) => i.id === "word"));
+  const word = { text: "Mug", size: 30, color: "#ff0000", item: "mug" };
+  expect("a text, just above its item", await wordNow(), ["text", "Mug", word, [0, -0.55, 0], null]);
+  const named = await film.capture();
+  expect("it is in a capture", named !== bare, true);
+  film.setTimeline({ duration: 4, tracks: [{ property: "position", items: ["mug"], keys: [{ t: 0, value: [0, 0, 0], ease: "linear" }, { t: 4, value: [0, -1, 0] }] }] });
+  expect("it goes with its item", new Set([named, await shot(2), await shot(4)]).size, 3);
+  film.setTimeline(null);
+  film.setItemLabel("word", "Cup");
+  expect("its label is what it says", (await wordNow())[2].text, "Cup");
+  film.setItemVisible("mug", false);
+  const none = await film.capture();
+  film.setText("word", { text: " " });
+  expect("hidden with its item", none === await film.capture(), true);
+  expect("saved", (await film.exportManifest()).sources.filter((m) => m.type === "addText"), [{ type: "addText", id: "word", ...word, text: " ", position: [0, -0.55, 0] }]);
+  film.removeItem("mug");
+  expect("removed with it", (await film.getState()).items.some((i) => i.id === "word" || i.id === "mug"), false);
 
   // An item's own animation: the timeline has it, not its own playback.
   await film.add({ url: base + "/fixtures/animated.gltf", id: "anim" });

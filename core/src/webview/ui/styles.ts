@@ -57,6 +57,10 @@ body[data-viewer-theme="dim"]{--vscode-editor-background:#152433;--vscode-editor
 .viewer-iconbtn:hover{background:var(--vscode-toolbar-hoverBackground,rgba(255,255,255,0.12))}
 .viewer-iconbtn:active{transform:scale(.88)}
 .viewer-iconbtn svg{display:block}
+.viewer-text,.viewer-select{box-sizing:border-box;width:100%;min-width:0;font:inherit;color:var(--vscode-input-foreground,inherit);background:var(--vscode-input-background,rgba(255,255,255,0.08));border:1px solid color-mix(in srgb,var(--vscode-widget-border,#fff) 35%,transparent);border-radius:6px;padding:5px 7px}
+.viewer-text{display:block;resize:vertical}
+.viewer-select option{color:var(--vscode-dropdown-foreground,#ddd);background:var(--vscode-dropdown-background,#1e1e1e)}
+:is(.viewer-text,.viewer-select):focus-visible{outline:none;border-color:var(--vscode-focusBorder,#0e639c)}
 .viewer-rename{flex:1;min-width:0;font:inherit;color:var(--vscode-input-foreground,inherit);background:var(--vscode-input-background,rgba(255,255,255,0.08));border:1px solid var(--vscode-focusBorder,#0e639c);border-radius:5px;padding:2px 5px}
 .viewer-menuwrap{position:relative}
 /* Each panel's backdrop-filter makes it a stacking context, so the "+" menu's z-index
@@ -75,7 +79,7 @@ body[data-viewer-theme="dim"]{--vscode-editor-background:#152433;--vscode-editor
 .viewer-scene-item .label:focus-visible{outline:2px solid var(--vscode-focusBorder,#0e639c);outline-offset:1px;border-radius:3px}
 /* The Inspector: the selected item's settings, under the list. */
 .viewer-inspector{margin-top:12px;padding-top:10px;border-top:1px solid color-mix(in srgb,var(--vscode-widget-border,#ffffff) 25%,transparent)}
-.viewer-inspector-name{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.viewer-inspector-name{font-weight:600;overflow-wrap:anywhere}
 .viewer-inspector-type{color:var(--vscode-descriptionForeground,#999);font-size:11px}
 .viewer-scene-item .label{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* Row actions (move / rename / remove) appear on hover or keyboard focus, and stay
@@ -236,7 +240,7 @@ body:has(.viewer-editor) .viewer-panes span{bottom:calc(var(--viewer-bars) + 6px
 /* The side cuts off what is wider than it: its menu has its width. */
 .viewer-tl-side .viewer-menuwrap{position:static}
 .viewer-tl-side .viewer-menu{left:12px;right:12px;top:auto}
-.viewer-tl-title{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.viewer-tl-title{font-weight:600;overflow-wrap:anywhere}
 .viewer-tl-curve{position:relative;height:116px;margin:0 6px;touch-action:none}
 .viewer-tl-curve svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
 .viewer-tl-curve path{fill:none;stroke-width:1.2;vector-effect:non-scaling-stroke;stroke:var(--dim)}
@@ -272,7 +276,7 @@ body{--tl-h:min(440px,55vh)}
 /* What a click in the view did: the box and name of what it selected, or the hit and its reach. */
 .viewer-click-mark{position:fixed;z-index:2;pointer-events:none;box-sizing:border-box;border:2px solid var(--vscode-focusBorder,#0e639c);animation:viewer-mark 1.1s ease-out forwards}
 .viewer-click-mark.select{border-radius:8px}
-.viewer-click-mark span{position:absolute;left:-2px;bottom:100%;margin-bottom:4px;max-width:20em;padding:2px 7px;border-radius:5px;font:600 11px/16px var(--vscode-font-family,sans-serif);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 85%,transparent)}
+.viewer-click-mark span{position:absolute;left:-2px;bottom:100%;margin-bottom:4px;max-width:20em;padding:2px 7px;border-radius:5px;font:600 11px/16px var(--vscode-font-family,sans-serif);width:max-content;overflow-wrap:anywhere;color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 85%,transparent)}
 .viewer-click-mark.shoot,.viewer-click-mark.blast{border-radius:50%;border-color:#ff8a1f;animation:viewer-burst .45s ease-out forwards}
 .viewer-click-mark.blast{background:radial-gradient(circle,rgba(255,190,90,.55),rgba(255,120,20,.12) 70%);animation-duration:.6s}
 @keyframes viewer-mark{0%,60%{opacity:1}100%{opacity:0}}
@@ -316,7 +320,7 @@ body{--tl-h:min(440px,55vh)}
 .viewer-toggles{display:grid;grid-template-columns:1fr 1fr;gap:9px 10px}
 .viewer-toggles-stack{display:flex;flex-direction:column;gap:9px}
 .viewer-row{display:flex;align-items:center;gap:6px;min-width:0;cursor:pointer}
-.viewer-row-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.viewer-row-label{min-width:0;overflow-wrap:break-word;line-height:1.25}
 .viewer-row input[type=checkbox]{appearance:none;-webkit-appearance:none;margin:0;position:relative;flex:none;width:26px;height:15px;border-radius:8px;background:var(--vscode-input-background,rgba(255,255,255,0.14));box-shadow:var(--glass-shadow-sm);cursor:pointer;transition:background .18s ease}
 .viewer-row input[type=checkbox]::before{content:"";position:absolute;top:1px;left:1px;width:11px;height:11px;border-radius:50%;background:var(--vscode-foreground,#ddd);box-shadow:0 1px 2px color-mix(in srgb,var(--glass-rim-dark) 40%,transparent),inset 0 1px 0 color-mix(in srgb,var(--glass-rim-light) 55%,transparent);translate:0;transition:translate .2s cubic-bezier(.5,0,0,1)}
 .viewer-row input[type=checkbox]:checked{background:var(--vscode-focusBorder,#0e639c)}
@@ -337,7 +341,7 @@ body{--tl-h:min(440px,55vh)}
    .viewer-action, so labels and their controls line up down a section. */
 .viewer-slider{display:grid;grid-template-columns:var(--viewer-label-w) minmax(0,1fr) minmax(30px,max-content);align-items:center;gap:8px}
 .viewer-slider-label{display:inline-flex;align-items:center;gap:2px;min-width:0;cursor:default}
-.viewer-slider-label-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.viewer-slider-label-text{min-width:0;overflow-wrap:break-word;line-height:1.25}
 .viewer-slider-edit{width:5.5em;box-sizing:border-box;font:inherit;font-variant-numeric:tabular-nums;text-align:right;color:var(--vscode-input-foreground,inherit);background:var(--vscode-input-background,rgba(255,255,255,.08));border:1px solid var(--vscode-focusBorder,#0e639c);border-radius:4px;padding:1px 4px;outline:none}
 .viewer-slider-val{text-align:right;color:var(--vscode-descriptionForeground,#999);font-variant-numeric:tabular-nums;cursor:text}
 .viewer-slider input{width:100%;min-width:0;margin:0;accent-color:var(--vscode-focusBorder,#0e639c);cursor:pointer}
@@ -354,8 +358,8 @@ body{--tl-h:min(440px,55vh)}
 /* A secondary action (Reset view / camera): glass, not the accent fill. */
 .viewer-btn.quiet{color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-button-secondaryBackground,#3a3d41) 70%,transparent);box-shadow:var(--glass-shadow-sm);font-weight:400}
 .viewer-btn.quiet:hover{background:var(--vscode-button-secondaryHoverBackground,rgba(255,255,255,.16));box-shadow:var(--glass-shadow-sm)}
-.viewer-scale-row{display:flex;gap:6px}
-.viewer-scale-btn{flex:1;min-width:0;padding:6px 4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;border:none;color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-button-secondaryBackground,#3a3d41) 70%,transparent);box-shadow:var(--glass-shadow-sm);border-radius:8px;font:inherit;font-variant-numeric:tabular-nums;transition:background .15s ease,transform .1s ease}
+.viewer-scale-row{display:flex;flex-wrap:wrap;gap:6px}
+.viewer-scale-btn{flex:1 1 auto;min-width:0;max-width:100%;padding:6px 4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;border:none;color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-button-secondaryBackground,#3a3d41) 70%,transparent);box-shadow:var(--glass-shadow-sm);border-radius:8px;font:inherit;font-variant-numeric:tabular-nums;transition:background .15s ease,transform .1s ease}
 .viewer-scale-btn:hover{background:var(--vscode-button-secondaryHoverBackground,var(--vscode-toolbar-hoverBackground,rgba(255,255,255,0.16)))}
 .viewer-scale-btn:active{transform:scale(.96)}
 .viewer-scale-btn.selected{background:var(--vscode-button-background,#0e639c);color:var(--vscode-button-foreground,#fff)}
@@ -394,7 +398,7 @@ body{--tl-h:min(440px,55vh)}
 .viewer-modal-row input{flex:none;width:16px;height:16px;accent-color:var(--vscode-focusBorder,#0e639c);cursor:pointer}
 .viewer-modal-rowtext{display:flex;flex-direction:column;min-width:0}
 .viewer-modal-name{font-weight:600}
-.viewer-modal-sub{color:var(--vscode-descriptionForeground,#999);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.viewer-modal-sub{color:var(--vscode-descriptionForeground,#999);font-size:11px;overflow-wrap:anywhere}
 .viewer-modal-foot{padding:0 12px 12px}
 .viewer-btn:disabled{opacity:.5;cursor:default;transform:none;box-shadow:none}
 @keyframes viewer-pop{from{opacity:0;transform:scale(.96) translateY(-4px)}to{opacity:1;transform:none}}
@@ -423,7 +427,7 @@ body:has(.viewer-transport,.viewer-editor) #status{translate:0 calc(-1*var(--vie
 .viewer-pie-item{position:absolute;transform:translate(-50%,-50%);display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:99em;cursor:pointer;white-space:nowrap;font:12px var(--vscode-font-family,sans-serif);color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 86%,transparent);backdrop-filter:var(--viewer-blur);-webkit-backdrop-filter:var(--viewer-blur);border:1px solid color-mix(in srgb,var(--vscode-widget-border,#fff) 45%,transparent);box-shadow:var(--glass-shadow-sm);transition:background .1s ease,border-color .1s ease,transform .1s ease}
 .viewer-pie-item:hover{background:color-mix(in srgb,var(--vscode-focusBorder,#03d5ff) 24%,var(--vscode-editorWidget-background,#1e1e1e));border-color:var(--vscode-focusBorder,#03d5ff);transform:translate(-50%,-50%) scale(1.05)}
 .viewer-pie-key{font-size:10px;opacity:.6;font-variant-numeric:tabular-nums}
-.viewer-walk-hud{position:fixed;left:50%;bottom:calc(16px + var(--viewer-bars,0px) + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:25;padding:7px 14px;border-radius:99em;pointer-events:none;white-space:nowrap;max-width:calc(100vw - 24px);overflow:hidden;text-overflow:ellipsis;font:12px var(--vscode-font-family,sans-serif);color:var(--vscode-foreground,#e6e6e6);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 84%,transparent);backdrop-filter:var(--viewer-blur);-webkit-backdrop-filter:var(--viewer-blur);border:1px solid color-mix(in srgb,var(--vscode-focusBorder,#03d5ff) 55%,transparent);box-shadow:var(--glass-shadow-sm)}
+.viewer-walk-hud{position:fixed;left:50%;bottom:calc(16px + var(--viewer-bars,0px) + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:25;padding:7px 14px;border-radius:18px;pointer-events:none;width:max-content;box-sizing:border-box;text-align:center;max-width:calc(100vw - 24px);font:12px var(--vscode-font-family,sans-serif);color:var(--vscode-foreground,#e6e6e6);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 84%,transparent);backdrop-filter:var(--viewer-blur);-webkit-backdrop-filter:var(--viewer-blur);border:1px solid color-mix(in srgb,var(--vscode-focusBorder,#03d5ff) 55%,transparent);box-shadow:var(--glass-shadow-sm)}
 .viewer-drop.active{display:flex}
 .viewer-drop-inner{padding:28px 40px;border-radius:14px;border:2px dashed color-mix(in srgb,var(--vscode-focusBorder,#0e639c) 80%,transparent);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 78%,transparent);color:var(--vscode-foreground,#ddd);font:600 14px var(--vscode-font-family,sans-serif);text-align:center;box-shadow:0 10px 40px rgba(0,0,0,0.45)}
 @keyframes viewer-fade{from{opacity:0}to{opacity:1}}

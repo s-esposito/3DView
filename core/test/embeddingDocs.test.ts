@@ -92,6 +92,7 @@ test("the parameters of an item match the table of the message that takes them",
     ["AppearanceParams", "setAppearance", []],
     ["PhysicsParams", "setPhysics", []],
     ["LightStringParams", "addLightString", []],
+    ["TextParams", "addText", ["position"]],
   ];
   for (const [params, message, own] of tables) {
     const documented = tableKeys(section(DOC, `#### \`${message}\``)).filter((k) => !own.includes(k));

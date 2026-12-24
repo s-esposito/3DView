@@ -117,6 +117,51 @@ function showTooltip(anchor: HTMLElement, text: string, pinned = false): void {
   }
 }
 
+const wholeText = (el: HTMLElement | null) => (el instanceof HTMLInputElement ? el.value : el?.textContent)?.trim();
+
+/** The element at or around ``from`` that shows only part of its text right now: cut by an ellipsis, or a narrow field. */
+function cutText(from: EventTarget | null): HTMLElement | null {
+  for (let el = from instanceof Element ? from : null, up = 0; el && up < 4; el = el.parentElement, up++) {
+    if (!(el instanceof HTMLElement) || el.scrollWidth <= el.clientWidth) continue;
+    if (getComputedStyle(el).textOverflow === "ellipsis" || el instanceof HTMLInputElement) return el;
+  }
+  return null;
+}
+
+/** Text that is cut off can always be read: the shared tooltip has all of it on hover, on keyboard focus and
+ *  on a tap. Once for the page: it holds for any element whose style cuts its text with an ellipsis. */
+export function showCutText(): void {
+  const show = (el: HTMLElement | null) => {
+    const text = wholeText(el);
+    // Where the browser's own tooltip says it, one is enough.
+    if (el && text && !(el.closest<HTMLElement>("[title]")?.title ?? "").includes(text)) showTooltip(el, text);
+  };
+  const leave = () => {
+    if (tooltipAnchor && !tooltipPinned && !tooltipAnchor.matches(".viewer-info")) hideTooltip();
+  };
+  document.addEventListener("pointerover", (e) => {
+    if (e.pointerType === "touch") return;
+    const el = cutText(e.target);
+    if (el !== tooltipAnchor) leave();
+    if (el && el !== tooltipAnchor) show(el);
+  });
+  document.addEventListener("pointerout", (e) => {
+    if (e.pointerType !== "touch" && !tooltipAnchor?.contains(e.relatedTarget as Node | null)) leave();
+  });
+  document.addEventListener("focusin", (e) => {
+    if (e.target instanceof HTMLElement && e.target.matches(":focus-visible")) show(cutText(e.target));
+  });
+  document.addEventListener("focusout", leave);
+  document.addEventListener("pointerdown", leave, true);
+  document.addEventListener("click", (e) => {
+    if ((e as PointerEvent).pointerType !== "touch") return;
+    const el = cutText(e.target), text = wholeText(el);
+    if (!el || !text) return;
+    showTooltip(el, text); // a finger sees no title
+    tooltipTimer = window.setTimeout(hideTooltip, 3000);
+  }, true);
+}
+
 /** A subtle ⓘ icon that opens a floating glassmorphic tooltip on hover, focus, or tap. */
 export function infoTip(text: string): HTMLButtonElement {
   const btn = document.createElement("button");

@@ -347,7 +347,7 @@ export interface ViewerConfig {
 export type ConfigureMsg = { type: "configure" } & ViewerConfig;
 
 /** What a scene item holds: a COLMAP reconstruction, a sequence of frames, or one asset. */
-export type ItemType = "reconstruction" | "sequence" | "mesh" | "splats" | "points" | "tracks" | "physics" | "light" | "environment" | "head" | "body" | "lightString";
+export type ItemType = "reconstruction" | "sequence" | "mesh" | "splats" | "points" | "tracks" | "physics" | "light" | "environment" | "head" | "body" | "lightString" | "text";
 
 /** Whether an item takes part in the physics: not at all, as a static body (an environment that
  *  only stops others), or as a dynamic one that moves (a breakable object is always the last). */
@@ -382,6 +382,9 @@ export interface ItemState {
   environment?: { source: string; name?: string; rotation: number };
   /** A string of lights' parameters, those not at their default (API 12); undefined for anything else. */
   lightString?: LightStringParams;
+  /** A text's parameters, those not at their default, and what it says, which is its `label` too (API 14);
+   *  undefined for anything else. */
+  text?: TextParams;
   /** A primitive's shape (API 7); undefined for anything else. */
   primitive?: { shape: PrimitiveShape };
   /** A lit or relit splat item's material parameters (`wrap`; `relight`, and from API 9 `roughness` and
@@ -418,7 +421,7 @@ export interface ViewerSnapshot {
 
 /** The embedding API's version, in `ready`: raised whenever a message, event or field is added
  *  (additions only; an embedder feature-detects with it). */
-export const API_VERSION = 13;
+export const API_VERSION = 14;
 
 /** Remove an item from the scene, or one still loading (it never appears); answered by `removed`. */
 export interface RemoveItemMsg {
@@ -609,6 +612,32 @@ export type AddLightStringMsg = { type: "addLightString"; id: string; label?: st
 
 /** Change a string of lights: the fields given merge in. An unknown id is ignored. */
 export type SetLightStringMsg = { type: "setLightString"; id: string } & LightStringParams;
+
+/** A text in the scene (API 14): upright, facing the view, always the same size on screen; captures and videos
+ *  have it. */
+export interface TextParams {
+  /** What it says, over several lines with "\n". It is the item's label too: `setItemLabel` changes both. */
+  text?: string;
+  /** The height of its letters, in pixels of the view (default 20, 4 to 400): in a capture or a video, the same share of the picture. */
+  size?: number;
+  /** Any CSS colour (default white). An outline, dark or light, keeps it readable on anything. */
+  color?: string;
+  /** The id of an item it belongs to: it is placed in that item's own frame, follows it, shows where and while
+   *  that one does, and is removed with it. null (the default): placed in the scene. */
+  item?: string | null;
+  /** Meshes, points and lines in front of it hide it (default false: it is drawn over everything). Splats never do. */
+  occluded?: boolean;
+}
+
+/** Add a text. `position` is in the scene's frame, or with `item` in that item's; omitted, just above it. */
+export type AddTextMsg = {
+  type: "addText";
+  id: string;
+  position?: [number, number, number];
+} & TextParams & AddOptions;
+
+/** Change a text: the fields given merge in. With another `item`, its place is then in that one's frame. An unknown id is ignored. */
+export type SetTextMsg = { type: "setText"; id: string } & TextParams;
 
 /** Change a light's parameters: the fields given merge in. An unknown id is ignored. */
 export type SetLightMsg = { type: "setLight"; id: string } & LightParams;
@@ -937,6 +966,8 @@ export type HostToWebview =
   | AddPrimitiveMsg
   | AddLightStringMsg
   | SetLightStringMsg
+  | AddTextMsg
+  | SetTextMsg
   | AddEnvironmentMsg
   | SetEnvironmentMsg
   | SetMaterialMsg

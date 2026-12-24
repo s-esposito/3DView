@@ -19,7 +19,7 @@ import { compareNatural, sharedFolderName } from "../shared/naming";
 import { ControlPanel } from "./ui/controlPanel";
 import { InfoPopup, dismissViewPieMenu, showClickMark, showColmapChooser, askTemporalGrouping, showShortcuts, showViewPieMenu } from "./ui/overlays";
 import { ensureStyles } from "./ui/styles";
-import { iconButton, isTouchOnly, isTyping } from "./ui/components";
+import { iconButton, isTouchOnly, isTyping, showCutText } from "./ui/components";
 import { loadColmapFromUrls } from "./colmapLoader";
 import { installDropZone } from "./dropZone";
 import { LoadingTracker, type ProgressCallback } from "./loadingTracker";
@@ -41,6 +41,7 @@ let hintClosed = false;
 const loading = new LoadingTracker();
 
 ensureStyles();
+showCutText();
 const viewer = new Viewer();
 const panel = new ControlPanel(viewer, { archives: host.opensArchives });
 viewer.onOpenPanel = (name) => panel.openPanel(name);
@@ -514,7 +515,7 @@ function updateStatus() {
 /** Messages about one item: sent while a model or a sequence is still being fetched (as a scene
  *  manifest does), they are held until it is in the scene. */
 const ITEM_MESSAGES = new Set<HostToWebview["type"]>([
-  "setTransform", "setItemVisible", "setItemPanes", "setItemLabel", "setMaterial", "setHead", "setBody", "setClip", "setAppearance", "selectItem", "setFrame",
+  "setTransform", "setItemVisible", "setItemPanes", "setItemLabel", "setText", "setMaterial", "setHead", "setBody", "setClip", "setAppearance", "selectItem", "setFrame",
   "setPhysicsMode", "setPhysics", "physics", "resetView", "setPlaying",
 ]);
 /** Those of them that need the item's content: a listed asset may still be loading its own. */
@@ -650,6 +651,18 @@ function handleHostMessage(msg: HostToWebview) {
     case "setLightString": {
       const { type: _type, id, ...params } = msg;
       viewer.setLightString(id, params, false, true);
+      break;
+    }
+    case "addText": {
+      loading.done("host");
+      const { type: _type, panes: _panes, ...text } = msg;
+      viewer.addText(text);
+      break;
+    }
+    case "setText": {
+      const { type: _type, id, ...params } = msg;
+      viewer.setText(id, params, false);
+      panel.render();
       break;
     }
     case "setLight": {

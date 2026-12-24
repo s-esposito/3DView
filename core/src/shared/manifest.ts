@@ -228,6 +228,15 @@ export function buildSceneManifest(
       continue;
     }
 
+    if (item.text) {
+      out.push({
+        type: "addText", id: item.id, ...roundAll(item.text),
+        position: roundVec3([item.matrix[3], item.matrix[7], item.matrix[11]]),
+      });
+      if (!item.visible) out.push({ type: "setItemVisible", id: item.id, visible: false });
+      continue;
+    }
+
     if (item.type === "environment" && item.environment) {
       const { source, name, rotation } = item.environment;
       out.push({
