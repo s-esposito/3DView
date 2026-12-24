@@ -4,6 +4,7 @@ import * as THREE from "three";
 import type { TimelineProperty } from "../../shared/messages";
 import { AssetLayer } from "../assetLayer";
 import { LightLayer } from "../lightLayer";
+import { TextLayer } from "../textLayer";
 import { cssColor, isPoint } from "../config";
 import type { SceneLayer } from "../sceneLayer";
 
@@ -135,7 +136,8 @@ export const PROPERTIES = {
     read: (l) => l.object.scale.clone(), apply: (l, v) => void l.object.scale.copy(v),
   }),
   orbit: item<"number">({
-    type: "number", has: placed, keep: keepPlace, read: () => 0,
+    type: "number", keep: keepPlace, read: () => 0,
+    has: (l) => placed(l) && !(l instanceof TextLayer && l.settings.item !== null), // its centre is in the scene's frame
     apply: (l, degrees, stage, center) => orbit(l.object.position, l.object.quaternion, center ?? stage.center, degrees),
   }),
   intensity: item<"number">({

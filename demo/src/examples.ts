@@ -53,9 +53,9 @@ export const DEMO_EXAMPLES: readonly DemoExample[] = [
   {
     id: "helmet",
     title: "Damaged Helmet, Four Skies",
-    tag: "PBR mesh · 4 environments · Shadow catcher",
+    tag: "PBR mesh · 4 environments · Text labels",
     size: "5 MB",
-    manifest: `${BUCKET}/helmet/scene.json`,
+    manifest: `${BUCKET}/helmet/scene-2.17.json`,
   },
   {
     id: "body",

@@ -1137,7 +1137,7 @@ export class Viewer {
     this.textCount = id ? this.textCount + 1 : this.freeNumber("text", this.textCount);
     id ??= `text-${this.textCount}`;
     if (this.byId.has(id)) return;
-    const layer = new TextLayer(id, text ?? `Text ${this.textCount}`, mergeText(DEFAULT_TEXT, params));
+    const layer = new TextLayer(id, text === undefined ? `Text ${this.textCount}` : String(text), mergeText(DEFAULT_TEXT, params));
     if (position) layer.object.position.fromArray(position);
     else if (this.loading.size > 0) this.unplaced.add(id);
     else this.placeText(layer);
@@ -1168,7 +1168,7 @@ export class Viewer {
     if (!(layer instanceof TextLayer)) return;
     const now = () => ({ label: layer.label, settings: layer.settings, position: layer.object.position.clone() });
     const before = now();
-    layer.label = text ?? layer.label;
+    if (text !== undefined) layer.label = String(text);
     layer.settings = mergeText(layer.settings, params);
     if (keepPlace && layer.settings.item !== before.settings.item) {
       const at = layer.object.getWorldPosition(new THREE.Vector3());
@@ -1178,6 +1178,7 @@ export class Viewer {
     this.requestRender();
     if (!record) return;
     const after = now();
+    if (before.label === after.label && JSON.stringify(before.settings) === JSON.stringify(after.settings)) return;
     const apply = ({ label, settings, position }: typeof before) => {
       const l = this.byId.get(id);
       if (!(l instanceof TextLayer)) return;
@@ -1204,7 +1205,7 @@ export class Viewer {
 
   /** Ready the texts a pane shows for its draw, whose view is `height` pixels high on screen, at `scale` times that. */
   private poseTexts(camera: THREE.Camera, pane: number, height: number, scale: number): void {
-    const texts = this.layers.filter((l) => l instanceof TextLayer);
+    const texts = this.textLayers();
     if (texts.length === 0) return;
     camera.updateMatrixWorld();
     for (const text of texts) {
@@ -1216,7 +1217,8 @@ export class Viewer {
 
   /** The text at a point of the window in a pane, if any: the last drawn. */
   private textAt(x: number, y: number, pane: number): { text: TextLayer; at: THREE.Vector2 } | undefined {
-    const texts = this.layers.filter((l): l is TextLayer => l instanceof TextLayer && l.visible && this.inPane(l, pane)).reverse();
+    const texts = this.textLayers().filter((l) => l.visible && this.inPane(l, pane)).reverse();
+    if (texts.length === 0) return undefined;
     return this.asDrawn(() => {
       this.poseTexts(this.activeCamera, pane, this.viewRects()[pane].height, this.renderer?.getPixelRatio() ?? 1);
       for (const text of texts) {
@@ -2841,7 +2843,7 @@ export class Viewer {
     }
     const prev = layer.label;
     if (prev === label) return;
-    layer.label = label;
+    layer.label = String(label);
     if (record) {
       this.history.push({
         of: itemEdits(id),
@@ -2930,7 +2932,7 @@ export class Viewer {
     this.onChange?.();
     if (!isQuiet(layer) && !again) this.onEvent?.({ type: "removed", id });
     if (back) return;
-    for (const l of this.layers) if (l instanceof TextLayer && l.settings.item === id) this.removeItem(l.id);
+    for (const l of this.textLayers()) if (l.settings.item === id) this.removeItem(l.id);
   }
 
   setGlobal(toggle: GlobalToggle, on: boolean): void {
@@ -4238,6 +4240,10 @@ export class Viewer {
 
   private lightLayers(): LightLayer[] {
     return this.layers.filter((l): l is LightLayer => l instanceof LightLayer);
+  }
+
+  private textLayers(): TextLayer[] {
+    return this.layers.filter((l) => l instanceof TextLayer);
   }
 
   private assetLayers(): AssetLayer[] {

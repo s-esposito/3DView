@@ -590,7 +590,8 @@ its size on screen. It is drawn in the scene, so captures and videos have it.
 | `position` | just above the item, or the scene | its middle, in the frame of its `item`, or in the [scene's](#the-scenes-frame) |
 
 `itemAdded` and `itemLoaded` come at once. [`setTransform`](#settransform) moves it, in the same frame; a rotation or
-a scale changes nothing. While content is loading, one without a `position` waits for it. A text is no part of the
+a scale changes nothing. Its `position` and `visible` can be [animated](#settimeline), and its `orbit` while it belongs to
+no item. While content is loading, one without a `position` waits for it. A text is no part of the
 scene's extent: the view is not fitted to it.
 
 To name the panes of a [split view](#configuration), give each text the `panes` it is for.
