@@ -11,7 +11,7 @@ IntelliJ-based IDEs. For what the viewer does and its controls, see the
 
 - The webview bundle talks to its host only through `window.__viewerHost` (see
   `core/src/shared/hostBridge.ts`) and fetches images, assets (meshes, point clouds,
-  3DGS splats, point tracks), and the COLMAP `.bin`/`.txt` files from plain URLs.
+  3DGS splats, point tracks, voxel grids), and the COLMAP `.bin`/`.txt` files from plain URLs.
 - The plugin provides that bridge with a `JBCefJSQuery` and serves all content
   from a single in-process origin (`http://colmapview/…`) via a CEF resource
   handler, guarded to allowed roots.

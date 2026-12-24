@@ -4,16 +4,24 @@
 // either alike; the asset's content hangs on the node's holder, drawn exactly where it was.
 import * as THREE from "three";
 import type { PhysicsScene, V3 } from "./sim";
-import { collisionShape, SHAPE_DEFAULTS, voxelizePoints, voxelizeTriangles, type Shape } from "./voxelize";
+import type { VoxelGrid } from "../voxels";
+import { cellShape, collisionShape, SHAPE_DEFAULTS, voxelizePoints, voxelizeTriangles, type Shape } from "./voxelize";
 
 /** An item's geometry for its collision shape, in its layer's frame: points (splat centres, a
- *  cloud) or triangles (a mesh: xyz flat, three indices a triangle or none). */
-export type CollisionGeometry = { points: Float32Array } | { positions: Float32Array; index: ArrayLike<number> | null };
+ *  cloud) or triangles (a mesh: xyz flat, three indices a triangle or none); a voxel grid's cells too. */
+export type CollisionGeometry = { points: Float32Array } | { positions: Float32Array; index: ArrayLike<number> | null; grid?: VoxelGrid };
 
 /** The collision shape of an item's geometry, in the World's frame, at the defaults for a dynamic
  *  or a static body (SHAPE_DEFAULTS). */
 export function geometryShape(geometry: CollisionGeometry, body: "dynamic" | "static",
   scale: THREE.Vector3 = new THREE.Vector3(1, 1, 1)): Shape {
+  const defaults = SHAPE_DEFAULTS[body];
+  if ("grid" in geometry && geometry.grid) {
+    const { cells, origin: [x, y, z], size } = geometry.grid;
+    const exact = cellShape(cells, [x * scale.x, -y * scale.y, -z * scale.z],
+      [size[0] * scale.x, -size[1] * scale.y, -size[2] * scale.z], defaults);
+    if (exact) return exact;
+  }
   // The item's scale first (the layer's frame is unscaled), then into the World's frame.
   const pts = toWorldFrame("points" in geometry ? geometry.points : geometry.positions);
   for (let i = 0; i < pts.length; i += 3) {
@@ -30,7 +38,7 @@ export function geometryShape(geometry: CollisionGeometry, body: "dynamic" | "st
   const voxelize = "points" in geometry
     ? (v: number) => voxelizePoints(pts, v)
     : (v: number) => voxelizeTriangles(pts, geometry.index, v);
-  return collisionShape(extent, voxelize, body === "static" ? SHAPE_DEFAULTS.static : SHAPE_DEFAULTS.dynamic);
+  return collisionShape(extent, voxelize, defaults);
 }
 
 /** From the scene's data frame (y down) into the World's (y up): the group's turn, (x, -y, -z). */

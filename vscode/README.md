@@ -1,6 +1,6 @@
 # 3DView (VS Code Extension)
 
-An interactive **WebGPU / WebGL2** 3D viewer right inside VS Code for **COLMAP reconstructions**, **3D/4D Gaussian splats**, **meshes**, **point clouds**, **3D point tracks**, and **breakable 3DGS physics** — all composable in one scene.
+An interactive **WebGPU / WebGL2** 3D viewer right inside VS Code for **COLMAP reconstructions**, **3D/4D Gaussian splats**, **meshes**, **point clouds**, **3D point tracks**, **voxel grids**, and **breakable 3DGS physics** — all composable in one scene.
 
 Try it without installing anything at the **[live web demo](https://s-esposito.github.io/3DView/)**.
 

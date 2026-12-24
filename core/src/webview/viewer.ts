@@ -2320,7 +2320,7 @@ export class Viewer {
   /**
    * Take an item into the physics or out of it. A breakable object goes in or out as it is (off:
    * back to rest, out of the World; on: it calibrates again). Any other item gets a body from its
-   * own geometry (rigidObject.ts: voxelized, merged into boxes at the defaults for its mode);
+   * own geometry (rigidObject.ts: voxelized, or a voxel grid's own cells, merged into boxes at the defaults for its mode);
    * dynamic, its content hangs on the body; off, the body goes and the content is back where it
    * was. Turning one on prepares the World, so it joins at once.
    */

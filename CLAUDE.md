@@ -315,7 +315,8 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                            splat centres -> a voxel grid (1.5-voxel margin, so faces sit
                            mid-voxel) -> stray clumps (<1%) dropped -> inside filled (flood
                            from the margin) -> boxes (mergeGrid, flat-array greedy merge) under
-                           a box budget (collisionShape coarsens 1.25x until it fits)
+                           a box budget (collisionShape coarsens 1.25x until it fits). A voxel grid
+                           collides as its own cells (cellShape), where they fit the budget
                            Any item into the physics (R3): Viewer.setPhysicsMode(id, off /
                            static / dynamic) -> the layer's collisionGeometry ->
                            rigidObject.geometryShape -> mountRigid (dynamic: AssetLayer.mountOn

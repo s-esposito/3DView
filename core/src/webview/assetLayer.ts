@@ -47,7 +47,7 @@ import {
   trackSteps,
 } from "./tracks";
 import type { TrackSet } from "./tracks";
-import { buildVoxels, decodeVoxels, isVoxelGrid, unlitVoxels } from "./voxels";
+import { buildVoxels, decodeVoxels, isVoxelGrid, unlitVoxels, type VoxelGrid } from "./voxels";
 import {
   fetchBytesWithProgress,
   yieldToPaint,
@@ -98,8 +98,8 @@ export class AssetLayer implements FrameSource {
    *  `cloud`/`tracks` rather than read back off the built object, so the answer does
    *  not depend on the scene graph's shape or on the current 3DGS render mode. */
   private isCloud = false;
-  /** Whether it is a voxel grid: a mesh in all but its name (voxels.ts). */
-  private isVoxels = false;
+  /** Of a voxel grid, its cells, which it collides as: else a mesh in all but its name (voxels.ts). */
+  private voxels?: VoxelGrid;
   private gnmFigure?: GnmFigure;
   /** A glTF's animations, and where its timeline is: frame `clipFrame` at `rate` frames a second. */
   private clips?: GltfClips;
@@ -257,7 +257,7 @@ export class AssetLayer implements FrameSource {
     if (this.bulbs) return "lightString";
     if (this.cloud) return "splats";
     if (this.isCloud) return "points";
-    if (this.isVoxels) return "voxels";
+    if (this.voxels) return "voxels";
     return this.trackSteps > 0 ? "tracks" : "mesh";
   }
 
@@ -514,7 +514,7 @@ export class AssetLayer implements FrameSource {
     onProgress?: Progress,
     signal?: AbortSignal
   ): Promise<void> {
-    const { object, bounds, cloud, tracks, isCloud, isVoxels, physics, figure, clips } = await loadAsset(
+    const { object, bounds, cloud, tracks, isCloud, voxels, physics, figure, clips } = await loadAsset(
       uri,
       name,
       opts,
@@ -525,7 +525,7 @@ export class AssetLayer implements FrameSource {
     this.cloud = cloud;
     this.tracks = tracks;
     this.isCloud = isCloud ?? false;
-    this.isVoxels = isVoxels ?? false;
+    this.voxels = voxels;
     this.physicsRun = physics;
     this.gnmFigure = figure;
     this.clips = clips;
@@ -608,7 +608,7 @@ export class AssetLayer implements FrameSource {
         else for (let i = 0; i < sizes[k]; i++) index.push(base + i);
         base += sizes[k];
       });
-      return { positions, index };
+      return { positions, index, grid: this.voxels };
     }
     if (clouds.length) {
       const total = clouds.reduce((n, g) => n + g.getAttribute("position").count, 0);
@@ -643,7 +643,7 @@ export class AssetLayer implements FrameSource {
   /** Add a freshly built object as the layer's content, in the state last set. */
   private attachCurrent(object: THREE.Object3D): void {
     this.current = object;
-    this.shadingPairs = this.shape || this.bulbs ? [] : collectShadingPairs(object, this.isVoxels ? unlitVoxels : toUnlit);
+    this.shadingPairs = this.shape || this.bulbs ? [] : collectShadingPairs(object, this.voxels ? unlitVoxels : toUnlit);
     (this.holder ?? this.object).add(object);
     this.drawSurface(this._surface);
     this.setWireframe(this.wireframe);
@@ -736,7 +736,7 @@ interface LoadedAsset {
   /** Set only for a PLY that turned out to be a bare point cloud rather than a mesh. */
   isCloud?: boolean;
   /** Set only for a voxel grid (an .npz or .npy). */
-  isVoxels?: boolean;
+  voxels?: VoxelGrid;
   /** Set only for a chunked object (an .npz from export_chunks.py): its physics. */
   physics?: PhysicsRun;
   /** Set only for a GNM Head or Body (an .npz of GNM's): the model behind its mesh. */
@@ -958,7 +958,10 @@ async function loadNumpy(
     throw new Error("a GNM animation: open it from a GNM head's or body's Inspector (Animation)");
   }
   if (isSmplModel(arrays)) throw new Error("SMPL-X is not supported yet");
-  if (isVoxelGrid(arrays)) return { ...buildVoxels(decodeVoxels(arrays), fallbackColor), isVoxels: true };
+  if (isVoxelGrid(arrays)) {
+    const grid = decodeVoxels(arrays);
+    return { ...buildVoxels(grid, fallbackColor), voxels: { ...grid, colors: undefined } }; // the mesh has them
+  }
   const set = decodeTracks(arrays);
   return { object: buildTrackLines(set, trackDensity, trackSmoothing), bounds: set.bounds, tracks: set };
 }

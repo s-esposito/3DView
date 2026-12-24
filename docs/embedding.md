@@ -143,22 +143,36 @@ np.save("grid.npy", np.argwhere(grid))   # (N, 3): the occupied cells
 np.savez("grid.npz", coords=cells, colors=colors, voxel_size=0.05, origin=[-1, -1, 0])
 ```
 
-In an `.npz` the arrays go by name:
+In an `.npz` the arrays go by name (a file's only array may have any):
 
 | Array | Shape | What it is |
 |-------|-------|------------|
-| `voxels` | `(X, Y, Z)` | a dense grid, as above |
-| `coords` | `(N, 3)` | or a sparse one: the integer cell of each voxel. With four columns: x, y, z, class; or, where the first is all 0, a batch index and x, y, z |
-| `colors` | `(X, Y, Z, 3)` or `(N, 3)` | optional: 0-255 as integers, 0-1 as floats. Without it: a colour per class, or one for the item |
+| `voxels` | `(X, Y, Z)` | a dense grid, as above. By this name it may be of any size; under no known name, as in a `.npy`, Z has to be over 4, or it could be point tracks or an image |
+| `coords` | `(N, 3)` | or a sparse one: the integer cell of each voxel. With four columns: x, y, z, class; or, where the first is all 0, a batch index and x, y, z (so save one batch, not several) |
+| `colors` | `(X, Y, Z, 3)` or `(N, 3)` | optional: 0-255 as integers, 0-1 as floats; a fourth value (alpha) is not read. Without it: a colour per class, the same one in every file, or where there is one class only, one for the item |
 | `labels` | `(N,)` | optional: the class of each of the `coords` |
 | `voxel_size` | a number, or 3 | optional: the edge of a cell. `1` |
 | `origin` | `(3,)` | optional: the corner of cell (0, 0, 0). `[0, 0, 0]` |
-| `empty` | a number | optional: the class of an empty cell. `0` |
+| `empty` | a number | optional: the class of an empty cell, in a grid of classes, dense or sparse. `0`. With another value, 0 is a class like the others |
 
 `occupancy` and `semantics` are read as `voxels`, `indices` as `coords`; so files of TRELLIS, SurroundOcc and
-Occ3D-nuScenes (whose free class is 17) open as they are. Only the outer faces are drawn, 4 million at most. A voxel grid
-takes [`setMaterial`](#setmaterial) and [`setPhysicsMode`](#setphysicsmode) as a mesh does, and several files added as
-[one group](#addgroup) are a sequence.
+Occ3D-nuScenes open as they are. Occ3D's free class, 17, is known by the masks (`mask_lidar`, `mask_camera`) beside its
+`semantics`: a grid saved without them needs `empty=17`.
+
+The arrays' x, y, z are the item's own, and a scene's y points down. A grid whose z is up, as most are, lies on its side
+until it is stood up:
+
+```json
+{ "type": "addAsset", "id": "grid", "asset": { "uri": "grid.npz", "name": "grid.npz" } }
+{ "type": "setTransform", "id": "grid", "matrix": [1, 0, 0, 0,  0, 0, -1, 0,  0, 1, 0, 0,  0, 0, 0, 1] }
+```
+
+Only the outer faces are drawn, 4 million at most: a grid with more is refused, with a message that says so. Without
+`show.shaded` a cube's sides are shades of its colour, the top the lightest. A voxel grid takes
+[`setMaterial`](#setmaterial) (`color` tints its colours, `opacity` is the whole grid's) and
+[`setPhysicsMode`](#setphysicsmode) as a mesh does, and several files added as [one group](#addgroup) can be a sequence.
+In the physics it collides as its own cells, exactly where they are drawn (a grid that takes too many boxes, over 10,000
+as `static` or 1,500 as `dynamic`, by a coarser shape). A grid is one body: what should move by itself is an item of its own.
 
 ### Before `ready`
 
