@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The Voxel Street example, made of our own shapes only: `python3.12 scripts/make-street.py <folder>` writes a city
-block as voxel grids of 25 cm (street, the see-through walls of the house in its middle, two cars, a taxi, a bus), each
+block as voxel grids of 25 cm (street, the see-through walls of the house in its middle, two cars, a taxi, a bus, crates and a ball), each
 twice: in its colours (*-colors.npz) and by class (*-classes.npz), and scene.json, which shows the ones left of a line
-and the others right of it, the traffic going round on a 16 s timeline. Needs numpy.
+and the others right of it, the traffic going round on a 16 s timeline and the ball falling on the crates (physics). Needs numpy.
 
 Made z up, x y z being the arrays' axes, and stood up by the items' matrices: the viewer's scenes are y down."""
 import json
@@ -14,6 +14,7 @@ import numpy as np
 rng = np.random.default_rng(7)
 N, HIGH, CELL = 176, 60, 0.25
 ISLAND, ROAD = (56, 120), 20  # the middle block, and how wide the road around it is
+SQUARE = 160, 116  # the middle of the square in the park, where the crates are
 OUT = ISLAND[0] - ROAD, ISLAND[1] + ROAD  # where the blocks around the road begin
 
 # Each class and its colour on the right of the line.
@@ -158,13 +159,14 @@ def street():
     g.put(rim & (Z == 2), "sidewalk", "#cfc8ba", 0.1)
     g.label[(pond & (Z == 2))] = 0
     g.put(pond & (Z == 1), "water", "#4fa3d1", 0.06)
+    g.put(((SQUARE[0] - 14, SQUARE[0] + 14), (SQUARE[1] - 14, SQUARE[1] + 14), (2, 3)), "sidewalk", "#d3cabb", 0.07)
     greens = ["#4f8f3f", "#6aa84a", "#3f7f45", "#86ad45"]
-    for i, (x, y, r, tall) in enumerate([(150, 14, 7, 8), (168, 34, 6, 7), (149, 55, 6, 6), (168, 78, 7, 8), (150, 104, 6, 7), (168, 124, 6, 6),
+    for i, (x, y, r, tall) in enumerate([(150, 14, 7, 8), (168, 34, 6, 7), (149, 55, 6, 6), (168, 78, 7, 8), 
                                          (12, 168, 7, 8), (34, 150, 6, 6), (56, 168, 6, 7), (84, 150, 6, 6), (104, 168, 7, 7), (126, 151, 5, 6)]):
         tree(g, x, y, r, tall, greens[i % 4])
     tree(g, 168, 8, 6, 7, "#d98a3a")
     tree(g, 14, 151, 5, 6, "#d98a3a")
-    for x, y, along_x in ((153, 34, False), (166, 100, False), (70, 153, True), (30, 166, True)):
+    for x, y, along_x in ((153, 34, False), (174, 113, False), (70, 153, True), (30, 166, True)):
         bench(g, x, y, along_x)
     for x, y, shirt in ((160, 45, "#e4572e"), (161, 48, "#3a86c8"), (155, 90, "#f2c14e"), (48, 158, "#8e5bb5"), (92, 160, "#e4572e"),
                         (60, 111, "#3aa07a"), (115, 74, "#f2c14e"), (88, 32, "#3a86c8"), (31, 70, "#e4572e"), (140, 88, "#8e5bb5"), (141, 91, "#3aa07a")):
@@ -276,8 +278,33 @@ def bus():
     return g
 
 
-SECONDS = 16
+# --- The crates and the ball: bodies of the physics ----------------------------------------------------------
 
+def crate(wood):
+    g = Grid(7, 7, 7)
+    g.put(((0, 7), (0, 7), (0, 7)), "object", wood, 0.08)
+    x, y, z = np.ogrid[:7, :7, :7]
+    edges = sum(((a == 0) | (a == 6)).astype(int) for a in (x, y, z)) >= 2
+    g.put(edges, "object", "#7a4b2c", 0.08)
+    return g
+
+
+def ball_():
+    g = Grid(11, 11, 11)
+    x, y, z = np.ogrid[:11, :11, :11]
+    ball = (x - 5) ** 2 + (y - 5) ** 2 + (z - 5) ** 2 <= 5.4 ** 2
+    for i, color in enumerate(("#e4572e", "#f7f3e2", "#3a86c8", "#f2c14e")):
+        g.put(ball & (((np.arctan2(y - 5, x - 5) / np.pi + 1) * 4).astype(int) % 4 == i), "object", color)
+    return g
+
+
+# Each body: its file, its label, and its place from the middle of the square: metres along x, y and up. The crates
+# only just stand on each other, and the ball falls on them.
+BODIES = [("crate-a", "crate", "Crate 1", (0, 0, 0)), ("crate-b", "crate-2", "Crate 2", (0.1, 0.28, 1.75)),
+          ("crate-c", "crate", "Crate 3", (-0.05, 0.8, 3.5)), ("crate-d", "crate-2", "Crate 4", (0.1, 1.3, 5.25)),
+          ("ball", "ball", "Ball", (0, 2, 12))]
+
+SECONDS = 16
 
 
 def lap(lane, start, way):
@@ -332,6 +359,11 @@ def scene():
         sources.append({"type": "setMaterial", "id": f"walls-{kind}", "opacity": 0.25})
         sources += [add(id_, label, id_) for id_, label, *_ in traffic]
         sources += [{"type": "setTransform", "id": f"{id_}-{kind}", "matrix": stand} for id_, *_ in traffic]
+        sources.append({"type": "setPhysicsMode", "id": f"street-{kind}", "mode": "static"})
+        for id_, file, label, (x, y, up) in BODIES:
+            at = [round(v, 3) for v in ((SQUARE[0] - N / 2) * CELL + x, -3 * CELL - up, (SQUARE[1] - N / 2) * CELL + y)]
+            sources += [add(id_, label, file), {"type": "setTransform", "id": f"{id_}-{kind}", "matrix": [1, 0, 0, at[0], 0, 0, -1, at[1], 0, 1, 0, at[2], 0, 0, 0, 1]},
+                        {"type": "setPhysicsMode", "id": f"{id_}-{kind}", "mode": "dynamic"}]
     for id_, _, lane, start, way in traffic:
         place, heading = lap(lane, start, way)
         items = [f"{id_}-{kind}" for kind, _ in kinds]
@@ -341,6 +373,7 @@ def scene():
     sources += [
         {"type": "setTimeline", "timeline": {"duration": SECONDS, "tracks": tracks}},
         {"type": "timeline", "action": "play"},
+        {"type": "physics", "action": "play"},
     ]
     return {"version": 2, "sources": sources}
 
@@ -351,7 +384,8 @@ if __name__ == "__main__":
     half = N * CELL / 2
     print("street", street().save(folder, "street", (-half, -half, 0)), "voxels")
     walls().save(folder, "walls", (-half, -half, 0))
-    for name, grid in (("car", car("#3a7bd5")), ("taxi", car("#f0b429", True)), ("van", car("#f4f4f0")), ("bus", bus())):
+    for name, grid in (("car", car("#3a7bd5")), ("taxi", car("#f0b429", True)), ("van", car("#f4f4f0")), ("bus", bus()),
+                       ("crate", crate("#c08a4e")), ("crate-2", crate("#d9a866")), ("ball", ball_())):
         x, y, _ = grid.label.shape
         grid.save(folder, name, (-x * CELL / 2, -y * CELL / 2, 0))
     (folder / "scene.json").write_text(json.dumps(scene(), separators=(",", ":")))
