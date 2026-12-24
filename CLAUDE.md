@@ -529,7 +529,9 @@ scripts/               render.mjs (a scene → a picture or video, from the comm
                        by the public messages alone; `npm run test:render`, in CI) · chrome.mjs (the headless Chrome of
                        both) · capture-diff.mjs (captures, verify-embed) + what makes the gallery's own content:
                        make-body-performance.py, make-christmas.py (tree, snowfall, scene.json with its timeline),
-                       make-street.py (voxel grids by colour and by class, crates in the physics, scene.json)
+                       make-street.py (voxel grids by colour and by class, crates in the physics, scene.json),
+                       track-gnm-head.py (a video → a GNM Head animation + its camera, by GNM's own tracker; for anyone's clip)
+                       and make-face-tracking.py (that, its video behind it and the mesh drawn as a texture, as a scene)
 vscode/                3dview — VS Code extension (Node + vscode) → out/extension.js
   src/host/
     extension.ts         activate(): commands, pickers, quick-pick. What the viewer's own panel offers

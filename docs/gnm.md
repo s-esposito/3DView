@@ -75,8 +75,44 @@ To move it in step with lights and the camera, give the scene a [timeline](embed
 
 A head's rotations turn about the head's own axes (nod, turn, tilt). A body's are each in the frame of the
 joint's bone, left and right mirrored: the [table of joints](embedding.md#setbody) says which number does what.
+
 [`make-body-performance.py`](../scripts/make-body-performance.py), which wrote the Living Bronze motion, is a
 longer example with expressions.
+
+## Track a face in a video
+
+GNM comes with a tracker, which finds the head in every frame of a video. Two scripts of this repository turn what it
+finds into a scene: the video on a plane, and the head in front of it, frame for frame.
+
+1. Install the tracker, with Python 3.12. The first run downloads about 3.5 GB of models.
+
+   ```bash
+   git clone https://github.com/google/GNM.git
+   pip install -e "GNM[predict-all]"
+   ```
+
+2. Track the clip: one person, the face well in view, and an `.mp4` in H.264, which plays nearly everywhere. Ten seconds
+   at 10 frames a second took four minutes on an RTX 4090. Without `--gpu`, a frame can take over a minute.
+
+   ```bash
+   python scripts/track-gnm-head.py --gpu face.mp4 face
+   ```
+
+   `face.npz` is the head's animation, as [above](#animate-it). `face.json` is the camera it was seen from.
+
+3. Make the scene, with GNM v4's [`gnm_head.npz`](https://huggingface.co/google/gnm-v4/resolve/main/v4_0/gnm_head.npz):
+
+   ```bash
+   python scripts/make-face-tracking.py gnm_head.npz face face.mp4 out
+   ```
+
+Open `out/scene.json` in VS Code, or drop the folder `out` on the [demo](https://s-esposito.github.io/3DView/). The view is
+split in slices: only the video on the left, the head over it on the right. Drag the line between them, or turn the view to
+see the head stand in front of its video. The head's grid is GNM's own mesh, drawn into its [textures](#texture-it).
+
+In a scene of your own, leave the head where the tracker has it: give it the identity matrix with
+[`setTransform`](embedding.md#settransform), or the viewer stands it up. The tracker's camera is then at the origin of the
+[scene's frame](embedding.md#the-scenes-frame), looking along +z.
 
 ## Texture it
 

@@ -1238,12 +1238,14 @@ const api3 = async (base, gpu, at) => {
   // A GNM Head (an .npz of GNM's): told apart from tracks by its arrays, stood up in the view.
   at("gnm head");
   // Placed while it loads (a manifest's setTransform comes before it is in): its placement wins.
-  const placedHead = viewer.add({ url: base + "/fixtures/gnm_tiny.npz", id: "placed-head" });
-  viewer.setTransform("placed-head", [1, 0, 0, 2, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
-  await placedHead;
-  expect("a head placed while it loaded stays there", item(await viewer.getState(), "placed-head").matrix.map((v) => Math.round(v) + 0),
-    [1, 0, 0, 2, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
-  viewer.removeItem("placed-head");
+  for (const x of [2, 0]) { // at the origin too, as a tracked head is
+    const placedHead = viewer.add({ url: base + "/fixtures/gnm_tiny.npz", id: "placed-head" });
+    viewer.setTransform("placed-head", [1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    await placedHead;
+    expect("a head placed while it loaded stays there", item(await viewer.getState(), "placed-head").matrix.map((v) => Math.round(v) + 0),
+      [1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    viewer.removeItem("placed-head");
+  }
   expect("a head", await viewer.add({ url: base + "/fixtures/gnm_tiny.npz", id: "head" }), "head");
   const head = item(await viewer.getState(), "head");
   expect("a mesh, turned upright", [head.type, head.matrix.slice(0, 11).map((v) => Math.round(v) + 0)],

@@ -190,7 +190,8 @@ beside other files of a dropped folder is still their texture or a photo of thei
 A video plays on the item's timeline as a glTF's animation does ([`setClip`](#setclip)): in real time at any `playbackFps`, drawn at
 its own frame rate. To have it in step with the rest of the scene, put it on the scene's [timeline](#the-scenes-timeline): a
 `progress` track from `0` to `1` over its `items[].duration`. It then shows the frame of the time the timeline is at, when
-playing, seeking and looping; with as many frames, an animated head changes its pose at the same moments.
+playing, seeking and looping; with as many frames, an animated head changes its pose at the same moments (the
+[GNM guide](https://github.com/s-esposito/3DView/blob/main/docs/gnm.md#track-a-face-in-a-video) tracks one to a video).
 [`capture`](#capture) and the videos wait for the exact frame. In live playback, a computer too slow to decode in time skips frames.
 
 ```json
@@ -902,7 +903,8 @@ when the selection changes.
 
 Places an item by a 4x4 matrix (rotation, translation, scale), **row-major**, in the
 [scene's frame](#the-scenes-frame). `node`, optional, names a node inside a glTF item to place
-instead. Cheap to resend: an unchanged matrix costs nothing, so a page may stream poses.
+instead. Cheap to resend: an unchanged matrix costs nothing, so a page may stream poses. A GNM head or body is stood
+up as it loads, unless you place it: the identity matrix leaves it in GNM's own frame.
 
 #### `setFrame`
 

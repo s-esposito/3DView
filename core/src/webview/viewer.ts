@@ -1092,7 +1092,7 @@ export class Viewer {
           }
         }
         const { position, quaternion, scale } = layer.object;
-        if (layer.figure && position.lengthSq() === 0 && quaternion.equals(UNTURNED) && scale.equals(UNSCALED)) {
+        if (layer.figure && !layer.object.userData.hostMatrix && position.lengthSq() === 0 && quaternion.equals(UNTURNED) && scale.equals(UNSCALED)) {
           // Stood up in the view: GNM's +y is up, the data frame's is down while Upright is on. Not
           // when a host or a manifest placed it while it loaded: its placement wins.
           layer.object.rotation.set(this.orientation === "upright" ? Math.PI : 0, 0, 0);
