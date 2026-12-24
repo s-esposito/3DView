@@ -180,6 +180,7 @@ holds messages until then for you.
 | 11 | 2.14 | [`setView`](#setview): `once`; [`syncScene`](#ide-host-messages), for a host that keeps the scene |
 | 12 | 2.15 | experimental: a [timeline](#the-scenes-timeline) for the scene ([`setTimeline`](#settimeline), [`timeline`](#timeline), [`renderTimeline`](#rendertimeline), `state.timeline`); strings of lights: item type `"lightString"`, [`addLightString`](#addlightstring), [`setLightString`](#setlightstring), `items[].lightString`; [configuration](#configuration): `ui.timeline`, `ui.simulation` |
 | 13 | 2.16 | experimental: the [timeline](#settimeline)'s ease `"through"`; its bar unfolds into an editor where `interaction.edit` allows; `timeline`'s `view` |
+| 14 | 2.17 | texts: item type `"text"`, [`addText`](#addtext), [`setText`](#settext), `items[].text` |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -272,6 +273,7 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `addEnvironment(id, environment?)`, `setEnvironment(id, params)` | add an environment map, change it ([`addEnvironment`](#addenvironment), API 3) |
 | `addPrimitive(id, shape, primitive?)` | add a plane, box, sphere, cylinder or cone ([`addPrimitive`](#addprimitive), API 7) |
 | `addLightString(id, string?)`, `setLightString(id, params)` | add a string of lights, change it ([`addLightString`](#addlightstring), API 12) |
+| `addText(id, text, params?)`, `setText(id, params)` | add a text label, change it ([`addText`](#addtext), API 14) |
 | `setMaterial(id, params)` | change an item's material: a splat's (`wrap`, `relight`; API 2; more in API 9), a primitive's (API 7) or a mesh's (API 9) |
 | `setAppearance(id, params)` | change how an item is drawn: points, frustums, tracks ([`setAppearance`](#setappearance), API 3) |
 | `setHead(id, params)` | shape and pose a GNM head ([`setHead`](#sethead), API 8) |
@@ -466,6 +468,8 @@ shows. With one pane left, the view is what that pane showed: the items that wer
 { "type": "setItemLabel", "id": "mug", "label": "The mug" }
 ```
 
+The item's name in the Scene list. A [text](#addtext)'s is what it says.
+
 #### `addLight`
 
 API 2. A scene light (`"point"` or `"directional"` sun), as a scene item: placed by `setTransform`
@@ -565,6 +569,42 @@ API 12, experimental. Change a string of lights: the fields given merge in. Not 
 
 ```json
 { "type": "setLightString", "id": "garland", "intensity": 0.6, "glow": 8 }
+```
+
+#### `addText`
+
+API 14. A text label in the scene, as a scene item (`type` `"text"`): it stands upright, faces the view, and keeps
+its size on screen. It is drawn in the scene, so captures and videos have it.
+
+```json
+{ "type": "addText", "id": "name", "text": "Mug", "item": "mug", "size": 28 }
+```
+
+| Field | Default | |
+|-------|---------|-|
+| `text` | `"Text 1"`, ... | what it says, over several lines with `\n`. It is the item's `label` too |
+| `size` | `20` | the height of its letters in pixels of the view (4–400); in a capture or a video, the same share of the picture |
+| `color` | `"#ffffff"` | any CSS colour. An outline, dark or light, keeps it readable on anything |
+| `item` | `null` | the `id` of the item it belongs to: it is placed in that item's own frame and follows it, by hand, [timeline](#settimeline) or [physics](#physics); shows only where and while that one does; and is removed with it. `null`: it is placed in the scene. An environment or another text cannot have one |
+| `occluded` | `false` | meshes, points and lines in front of it hide it. Splats never do. `false`: it is drawn over everything |
+| `position` | just above the item, or the scene | its middle, in the frame of its `item`, or in the [scene's](#the-scenes-frame) |
+
+`itemAdded` and `itemLoaded` come at once. [`setTransform`](#settransform) moves it, in the same frame; a rotation or
+a scale changes nothing. Its `position` and `visible` can be [animated](#settimeline), and its `orbit` while it belongs to
+no item. While content is loading, one without a `position` waits for it. A text is no part of the
+scene's extent: the view is not fitted to it.
+
+To name the panes of a [split view](#configuration), give each text the `panes` it is for.
+
+A person adds one from the Scene panel's "+" menu (**Text**), on the selected item if there is one.
+
+#### `setText`
+
+API 14. Change a text: the fields of [`addText`](#addtext) given merge in, but for `position`, which is `setTransform`'s. With
+another `item`, its place counts in that one's frame. Not a text: ignored.
+
+```json
+{ "type": "setText", "id": "name", "text": "The mug", "color": "#ffd24a" }
 ```
 
 #### `addEnvironment`
@@ -1133,10 +1173,11 @@ By a click in a [split view](#setitempanes), it also has the `pane` clicked, fro
 
 The reply to `getState`.
 - `items[].type`: `reconstruction`, `sequence`, `mesh`, `splats`, `points`, `tracks`, `physics` (a breakable
-  object), `light`, `environment`, `head` (a GNM head, API 8), `body` (a GNM body, API 10) or `lightString` (API 12).
+  object), `light`, `environment`, `head` (a GNM head, API 8), `body` (a GNM body, API 10), `lightString` (API 12) or `text` (API 14).
 - `items[].head`: a GNM head's [`setHead`](#sethead) fields that differ from the neutral head (API 8).
 - `items[].body`: a GNM body's [`setBody`](#setbody) fields, likewise (API 10).
 - `items[].lightString`: a string of lights' [`addLightString`](#addlightstring) fields that are not at their default (API 12).
+- `items[].text`: a text's [`addText`](#addtext) fields: what it says, and those that are not at their default (API 14).
 - `items[].clips`, `items[].clip`: a glTF's animations by name, and the one on its timeline (API 8).
 - `items[].panes`: the panes it is in, as [`setItemPanes`](#setitempanes) takes them (API 3).
 - `items[].matrix`: row-major, as `setTransform` takes it.

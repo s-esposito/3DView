@@ -4,6 +4,7 @@ import * as THREE from "three";
 import type { TimelineProperty } from "../../shared/messages";
 import { AssetLayer } from "../assetLayer";
 import { LightLayer } from "../lightLayer";
+import { TextLayer } from "../textLayer";
 import { cssColor, isPoint } from "../config";
 import type { SceneLayer } from "../sceneLayer";
 
@@ -58,6 +59,7 @@ const glows = (l: SceneLayer) => isLight(l) || !!stringOf(l);
 /** What a light and a string of lights share: settings, replaced (never written into) for the draw. */
 const lamp = (l: SceneLayer) => (l instanceof LightLayer ? l : stringOf(l)!) as { settings: { intensity: number } };
 const patch = <S extends object>(on: { settings: S }, part: Partial<S>) => void (on.settings = { ...on.settings, ...part });
+const turns = (l: SceneLayer) => placed(l) && l.kind !== "text"; // always faces the view, at its own size
 const placed = (l: SceneLayer) => l.kind !== "environment"; // an environment has no place, and is in use, not visible
 
 const look = ({ camera, target, roll }: Stage) => {
@@ -126,15 +128,16 @@ export const PROPERTIES = {
     read: (l) => l.object.position.clone(), apply: (l, v) => void l.object.position.copy(v),
   }),
   rotation: item<"rotation">({
-    type: "rotation", has: placed, keep: keepPlace,
+    type: "rotation", has: turns, keep: keepPlace,
     read: (l) => l.object.quaternion.clone(), apply: (l, q) => void l.object.quaternion.copy(q),
   }),
   scale: item<"vector">({
-    type: "vector", has: (l) => placed(l) && !isLight(l), keep: keepPlace,
+    type: "vector", has: (l) => turns(l) && !isLight(l), keep: keepPlace,
     read: (l) => l.object.scale.clone(), apply: (l, v) => void l.object.scale.copy(v),
   }),
   orbit: item<"number">({
-    type: "number", has: placed, keep: keepPlace, read: () => 0,
+    type: "number", keep: keepPlace, read: () => 0,
+    has: (l) => placed(l) && !(l instanceof TextLayer && l.settings.item !== null), // its centre is in the scene's frame
     apply: (l, degrees, stage, center) => orbit(l.object.position, l.object.quaternion, center ?? stage.center, degrees),
   }),
   intensity: item<"number">({

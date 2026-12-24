@@ -7,6 +7,8 @@ export interface DemoExample {
   readonly id: string;
   readonly title: string;
   readonly tag: string;
+  /** What opening it downloads. */
+  readonly size: string;
   readonly manifest: string;
 }
 
@@ -16,43 +18,50 @@ export const DEMO_EXAMPLES: readonly DemoExample[] = [
   {
     id: "christmas",
     title: "Christmas Tree",
-    tag: "Timeline · 700 lights · Northern lights · 16 MB",
+    tag: "Timeline · 700 lights · Northern lights",
+    size: "16 MB",
     manifest: `${BUCKET}/christmas/scene-2.16.json`,
   },
   {
     id: "bust",
     title: "Marble Bust",
-    tag: "Material 3DGS · Slices · Shapes · Soft shadows · 20 MB",
+    tag: "Material 3DGS · Slices · Shapes · Soft shadows",
+    size: "20 MB",
     manifest: `${BUCKET}/bust/scene.json`,
   },
   {
     id: "garden",
     title: "Garden (COLMAP)",
-    tag: "185 cameras · SfM · 12 MB",
+    tag: "185 cameras · SfM",
+    size: "12 MB",
     manifest: `${BUCKET}/garden/scene.json`,
   },
   {
     id: "sloth",
     title: "Breakable Sloth",
-    tag: "3DGS Physics · 17 MB",
+    tag: "3DGS Physics",
+    size: "17 MB",
     manifest: `${BUCKET}/sloth/scene.json`,
   },
   {
     id: "camel",
     title: "Walking Camel",
-    tag: "4DGS on a timeline · Moving lights · 24 MB",
+    tag: "4DGS on a timeline · Moving lights",
+    size: "24 MB",
     manifest: `${BUCKET}/camel/scene.json`,
   },
   {
     id: "helmet",
     title: "Damaged Helmet, Four Skies",
-    tag: "PBR mesh · 4 environments · Shadow catcher · 5 MB",
-    manifest: `${BUCKET}/helmet/scene.json`,
+    tag: "PBR mesh · 4 environments · Text labels",
+    size: "5 MB",
+    manifest: `${BUCKET}/helmet/scene-2.17.json`,
   },
   {
     id: "body",
     title: "Living Bronze (GNM Body)",
-    tag: "Parametric body · Timeline · Metal · 79 MB",
+    tag: "Parametric body · Timeline · Metal",
+    size: "79 MB",
     manifest: `${BUCKET}/body/scene-timeline.json`,
   },
 ];
@@ -74,7 +83,7 @@ const CSS = `
 .demo-ex-pill:hover,.demo-ex-share:hover{background:color-mix(in srgb,var(--demo-ex-bg) 78%,var(--vscode-foreground,#fff) 10%);color:var(--vscode-foreground,#fff)}
 .demo-ex-chev{display:inline-flex;opacity:.7;transition:transform .18s ease}
 #demo-examples.open .demo-ex-chev{transform:rotate(180deg)}
-.demo-ex-menu{margin-top:8px;width:258px;max-width:calc(100vw - 24px);padding:6px;border-radius:12px;background:var(--demo-ex-bg);backdrop-filter:var(--glass-blur,blur(14px) saturate(1.4));-webkit-backdrop-filter:var(--glass-blur,blur(14px) saturate(1.4));box-shadow:var(--glass-shadow,0 12px 32px rgba(0,0,0,.48),inset 0 0 0 1px rgba(255,255,255,.12));display:none;flex-direction:column;gap:2px}
+.demo-ex-menu{margin-top:8px;width:290px;box-sizing:border-box;max-width:calc(100vw - 24px);max-height:calc(100vh - 64px);overflow-y:auto;overscroll-behavior:contain;padding:6px;border-radius:12px;background:var(--demo-ex-bg);backdrop-filter:var(--glass-blur,blur(14px) saturate(1.4));-webkit-backdrop-filter:var(--glass-blur,blur(14px) saturate(1.4));box-shadow:var(--glass-shadow,0 12px 32px rgba(0,0,0,.48),inset 0 0 0 1px rgba(255,255,255,.12));display:none;flex-direction:column;gap:2px}
 #demo-examples.open .demo-ex-menu{display:flex}
 .demo-ex-head{padding:4px 8px 5px;font-size:10px;font-weight:600;letter-spacing:.6px;text-transform:uppercase;color:var(--vscode-descriptionForeground,#999)}
 .demo-ex-item{display:flex;align-items:center;gap:8px;width:100%;padding:7px 9px;border:none;border-radius:8px;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;transition:background .12s ease}
@@ -83,8 +92,9 @@ const CSS = `
 .demo-ex-dot{width:6px;height:6px;border-radius:50%;flex:none;background:transparent}
 .demo-ex-item.active .demo-ex-dot{background:var(--vscode-focusBorder,#03d5ff)}
 .demo-ex-meta{display:flex;flex-direction:column;min-width:0;flex:1}
-.demo-ex-title{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.demo-ex-tag{font-size:10.5px;color:var(--vscode-descriptionForeground,#999);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.demo-ex-title{font-weight:500}
+.demo-ex-size{flex:none;font-size:10.5px;color:var(--vscode-descriptionForeground,#999);font-variant-numeric:tabular-nums}
+.demo-ex-tag{font-size:10.5px;color:var(--vscode-descriptionForeground,#999)}
 `;
 
 export interface ExamplesController {
@@ -193,7 +203,10 @@ export function createExamplesController(send: (msg: HostToWebview) => void): Ex
     tag.className = "demo-ex-tag";
     tag.textContent = ex.tag;
     meta.append(title, tag);
-    btn.append(dot, meta);
+    const size = document.createElement("span");
+    size.className = "demo-ex-size";
+    size.textContent = ex.size;
+    btn.append(dot, meta, size);
     btn.addEventListener("click", () => {
       void loadExample(ex);
     });

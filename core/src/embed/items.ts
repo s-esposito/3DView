@@ -90,6 +90,8 @@ export const MANIFEST_MESSAGE_TYPES = new Set([
   "addPrimitive",
   "addLightString",
   "setLightString",
+  "addText",
+  "setText",
   "addEnvironment",
   "setEnvironment",
   "setMaterial",

@@ -4,6 +4,8 @@ An interactive **WebGPU / WebGL2** 3D viewer right inside VS Code for **COLMAP r
 
 Try it without installing anything at the **[live web demo](https://s-esposito.github.io/3DView/)**.
 
+Like it? **[Star 3DView on GitHub](https://github.com/s-esposito/3DView)**. Something broken or missing? **[Open an issue](https://github.com/s-esposito/3DView/issues)**.
+
 ## Supported Formats
 
 | Type | Formats | Highlights |
@@ -30,6 +32,7 @@ Try it without installing anything at the **[live web demo](https://s-esposito.g
 - **Drag & drop** works from your OS file manager or from VS Code's Explorer (**hold Shift** while dropping from Explorer so VS Code routes the drop to the viewer).
 - **Open Asset Folder** opens every asset directly inside a directory in one go — ideal for 4D sequences and Remote-SSH windows.
 - **Split view** (**V**): up to four panes under one camera. The numbers beside each item in the Scene list say which panes show it. **A slice**: the panes are parts of one full-window view, with lines you can drag.
+- **Text labels**: the Scene panel's **+** → *Text* puts one on the selected item, or in the scene; captures and videos have it.
 - **Timeline** (experimental): its button on the rail begins one; unfold the bar to add, drag and ease keys for items, lights and the camera. It is saved in `scene.json`.
 - **Capture** saves transparent **1× / 2× / 4× PNGs**, **Camera fly-through** and **Timeline** videos (MP4 / WebM), and replayable **`scene.json`** manifests.
 

@@ -6,7 +6,7 @@ import type {
   AddOptions, AddPrimitiveMsg, AppearanceParams, BodyParams, CaptureMsg, EnvironmentParams, HeadParams,
   HostToWebview, LightParams, LightStringParams, MaterialParams, PhysicsMode, PhysicsMsg, PhysicsParams,
   SceneTimeline, TimelineVideoOptions, TimelineView,
-  PrimitiveShape, SceneManifest, SetViewMsg, StandardView, VideoOptions, ViewerConfig, ViewerSnapshot, WebviewToHost,
+  PrimitiveShape, SceneManifest, SetViewMsg, StandardView, TextParams, VideoOptions, ViewerConfig, ViewerSnapshot, WebviewToHost,
 } from "../shared/messages";
 import { isEnvironmentPreset } from "../shared/messages";
 import { itemMessage, type EmbedItem } from "./items";
@@ -148,6 +148,14 @@ export class EmbeddedViewer {
   /** Change a string of lights (the fields given; API 12, experimental). */
   setLightString(id: string, params: LightStringParams): void {
     this.send({ type: "setLightString", id, ...params });
+  }
+  /** Add a text (an item, API 14), at `position` in the scene's frame, or in that of the `item` it belongs to. */
+  addText(id: string, text: string, params: Omit<TextParams, "text"> & AddOptions & { position?: [number, number, number] } = {}): void {
+    this.send({ type: "addText", id, text, ...params });
+  }
+  /** Change a text (the fields given; API 14). */
+  setText(id: string, params: TextParams): void {
+    this.send({ type: "setText", id, ...params });
   }
   /** Add an environment map (an item), and put it in use; a relative URL resolves against the page. */
   addEnvironment(id: string, environment: EnvironmentParams & AddOptions & { label?: string } = {}): void {

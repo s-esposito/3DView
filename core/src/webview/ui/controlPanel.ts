@@ -6,7 +6,7 @@
 // the Viewer: they read `getState()` to render and call Viewer setters on interaction; the
 // Viewer owns all state.
 import type { Viewer, ViewerState, SceneItem, ShownAppearance, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
-import type { AppearanceParams, EnvironmentParams, EnvironmentPreset, BodyParams, LightKind, LightParams, LightStringParams, MaterialParams, PanelName, PlaybackMode, SplitMode, TimelineProperty, ToneMappingMode } from "../../shared/messages";
+import type { AppearanceParams, EnvironmentParams, EnvironmentPreset, BodyParams, LightKind, LightParams, LightStringParams, MaterialParams, TextParams, PanelName, PlaybackMode, SplitMode, TimelineProperty, ToneMappingMode } from "../../shared/messages";
 import { ENVIRONMENT_PRESETS, HEAD_EXPRESSIONS, isEnvironmentPreset, MAX_PANES, PRIMITIVE_SHAPES } from "../../shared/messages";
 import { NEUTRAL, fullFigure, type FigureState } from "../gnm/params";
 import { BODY_POSES, TORSO_CONTROLS, controlValue, limbControls, withControl, type PoseControl } from "../gnm/pose";
@@ -15,6 +15,7 @@ import { linesByAxis, splitLines } from "../split";
 import { TIMELINE_VIDEO_DEFAULTS, VIDEO_DEFAULTS } from "../../shared/configDefaults";
 import { hexColor } from "../config";
 import { PRESET_NAMES, type EnvironmentSettings } from "../environmentLayer";
+import { DEFAULT_TEXT, type TextSettings } from "../textLayer";
 import { DEFAULT_LIGHT, type LightSettings } from "../lightLayer";
 import { DEFAULT_LIGHT_STRING, type LightStringSettings } from "../lightString";
 import { DEFAULT_PRIMITIVE_MATERIAL, shapeName, type PrimitiveMaterial } from "../primitives";
@@ -84,6 +85,7 @@ const TYPE_ICONS: Record<ItemType, string> = {
   environment: `<svg ${TYPE_SVG}><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg>`,
   body: `<svg ${TYPE_SVG}><circle cx="12" cy="4.5" r="2.5"/><path d="M12 7v7M5 10l7-1.5 7 1.5M8.5 21l3.5-7 3.5 7"/></svg>`,
   lightString: `<svg ${TYPE_SVG}><path d="M3 5c4 5 14 5 18 0"/><path d="M6.5 8v2.5M12 9v2.5M17.5 8v2.5"/><circle cx="6.5" cy="13" r="2.3"/><circle cx="12" cy="14" r="2.3"/><circle cx="17.5" cy="13" r="2.3"/></svg>`,
+  text: `<svg ${TYPE_SVG}><path d="M5 7V5h14v2M12 5v14M9 19h6"/></svg>`,
   head: `<svg ${TYPE_SVG}><path d="M8 20v-3.5C5.5 15 5 12.5 5 10a7 7 0 0 1 14 0c0 1 .6 1.7 1.5 3L19 14v2.5c0 .8-.7 1.5-1.5 1.5H16v2"/></svg>`,
 };
 
@@ -974,6 +976,12 @@ export class ControlPanel {
     return seg;
   }
 
+  /** A new text, on the selected item where one can have it. */
+  private addText(): void {
+    const { items, selected } = this.viewer.getState(), on = items.find((i) => i.id === selected);
+    this.viewer.addText({ item: on && canHaveText(on) ? on.id : null, select: true });
+  }
+
   /** The Scene panel's "+" add menu (its header's action). */
   private buildAddMenu(): HTMLElement {
     // One entry per loadable kind. The asset entries differ only in how the host
@@ -1001,6 +1009,7 @@ export class ControlPanel {
         title: `A ${shape}, to size, place and color`,
         onClick: () => this.viewer.addPrimitive({ shape, select: true }),
       })),
+      { label: "Text", title: "A label in the scene, on the selected item if there is one", onClick: () => this.addText() },
       { label: "String of lights", title: "Glowing bulbs along a path; they light nothing themselves", onClick: () => this.viewer.addLightString({ select: true }) },
       { label: "Point light", title: "A light that shines in all directions", onClick: () => this.viewer.addLight({ kind: "point", select: true }) },
       { label: "Sun light", title: "Parallel light from far away", onClick: () => this.viewer.addLight({ kind: "directional", select: true }) },
@@ -1130,11 +1139,11 @@ export class ControlPanel {
     const gizmoButtons = gizmo.querySelectorAll<HTMLButtonElement>("button");
     if (s.rotateLocked) {
       gizmoButtons[1].disabled = true;
-      gizmoButtons[1].title = "A point light has no orientation";
+      gizmoButtons[1].title = item.text ? "A text always faces the view" : "A point light has no orientation";
     }
     if (s.scaleLocked) {
       gizmoButtons[2].disabled = true;
-      gizmoButtons[2].title = item.kind === "light"
+      gizmoButtons[2].title = item.text ? "A text's size is below, in pixels" : item.kind === "light"
         ? "A light has no size"
         : "A breakable object's welds are calibrated to its size: turn its physics Off to scale it";
     }
@@ -1144,6 +1153,9 @@ export class ControlPanel {
     }
     if (item.appearance && s.interaction.edit) {
       wrap.append(this.buildAppearanceSection(item.id, item.appearance));
+    }
+    if (item.text && s.interaction.edit) {
+      wrap.append(this.buildTextSection(item, item.text, s.items));
     }
     if (item.light && s.interaction.edit) {
       wrap.append(this.buildLightSection(item.id, item.light, s.shaded));
@@ -1420,6 +1432,38 @@ export class ControlPanel {
     return section("Environment", rows);
   }
 
+  /** A text (textLayer.ts): what it says, how it looks, and the item it belongs to. */
+  private buildTextSection({ id, label }: SceneItem, t: TextSettings, items: SceneItem[]): HTMLElement {
+    const set = (params: TextParams) => this.viewer.setText(id, params);
+    const words = document.createElement("textarea");
+    words.className = "viewer-text";
+    words.rows = Math.min(4, label.split("\n").length + 1);
+    words.value = label;
+    words.setAttribute("aria-label", "What it says");
+    words.addEventListener("input", () => set({ text: words.value }));
+    words.addEventListener("change", () => this.render()); // its name in the list
+    words.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") words.blur();
+    });
+    const on = document.createElement("select");
+    on.className = "viewer-select";
+    on.setAttribute("aria-label", "Belongs to");
+    on.append(new Option("The scene", ""), ...items.filter(canHaveText).map((i) => new Option(i.label, i.id)));
+    on.value = t.item ?? "";
+    on.addEventListener("change", () => {
+      this.viewer.setText(id, { item: on.value || null }, true, true);
+      this.render();
+    });
+    return section("Text", [
+      words,
+      slider("Size", 8, 96, 1, t.size, (size) => set({ size }), { reset: DEFAULT_TEXT.size, format: (v) => `${v} px` }),
+      colorRow("Color", t.color, (c) => set({ color: hexColor(c) })),
+      actionRow("Belongs to", on, "It follows that item, shows and hides with it, and is removed with it."),
+      checkbox("Hidden behind objects", t.occluded, (occluded) => set({ occluded }),
+        "Meshes and points in front of it hide it; splats never do. Off: it is drawn over everything."),
+    ]);
+  }
+
   /** A light's own parameters (lightLayer.ts); hold L to place/aim it with the pointer. */
   private buildLightSection(id: string, light: LightSettings, shaded: boolean): HTMLElement {
     const set = (params: LightParams) => this.viewer.setLight(id, params);
@@ -1605,11 +1649,11 @@ export class ControlPanel {
     const wrap = document.createElement("div");
     wrap.className = "viewer-xform";
 
-    const isLight = item.kind === "light";
+    const isLight = item.kind === "light", sized = !isLight && item.kind !== "text";
     const reset = document.createElement("button");
     reset.className = "viewer-xform-reset";
     reset.textContent = "Reset placement";
-    reset.title = isLight ? "Move this light back to the origin" : "Back to the origin, unrotated, its own size";
+    reset.title = !sized ? `Move this ${item.kind} back to the origin` : "Back to the origin, unrotated, its own size";
     reset.addEventListener("click", () => {
       const keyed = (["position", "rotation", "scale"] as const).some((p) => this.viewer.hasKeys(item.id, p));
       if (keyed) this.viewer.changePlace(item.id, { position: [0, 0, 0], rotation: [0, 0, 0], ...(!scaleLocked && { scale: [1, 1, 1] }) });
@@ -1622,7 +1666,7 @@ export class ControlPanel {
         (now, change) => vectorRow(label, now, step, change));
     wrap.append(row("position", "Position", positionStep));
     if (!rotateLocked) wrap.append(row("rotation", "Rotation°", 1));
-    if (!isLight) wrap.append(lockable(row("scale", "Scale", 0.1), scaleLocked));
+    if (sized) wrap.append(lockable(row("scale", "Scale", 0.1), scaleLocked));
     wrap.append(reset);
     return wrap;
   }
@@ -1905,7 +1949,11 @@ const ITEM_TYPE_LABELS: Record<ItemType, string> = {
   head: "GNM head",
   body: "GNM body",
   lightString: "String of lights",
+  text: "Text",
 };
+
+/** Whether a text can belong to an item: to what has a place of its own. */
+const canHaveText = (item: SceneItem) => item.kind !== "text" && item.kind !== "environment";
 
 /** An item's file, on hover; its name when it comes from none. */
 const itemTitle = (item: SceneItem): string =>
@@ -2002,7 +2050,7 @@ function playbackBar({ playing, min, max, step, value, text, onPlay, onScrub }: 
 
 /** Human-readable scene summary, e.g. "1 reconstruction · 2 assets". */
 function sceneSummary(s: ViewerState): string {
-  const parts = (["reconstruction", "asset", "light", "environment"] as const).flatMap((kind) => {
+  const parts = (["reconstruction", "asset", "light", "environment", "text"] as const).flatMap((kind) => {
     const n = s.items.filter((i) => i.kind === kind).length;
     return n > 0 ? [`${n} ${kind}${n > 1 ? "s" : ""}`] : [];
   });
