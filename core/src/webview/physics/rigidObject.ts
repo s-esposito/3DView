@@ -4,23 +4,25 @@
 // either alike; the asset's content hangs on the node's holder, drawn exactly where it was.
 import * as THREE from "three";
 import type { PhysicsScene, V3 } from "./sim";
-import type { VoxelGrid } from "../voxels";
+import { voxelGeometry, type VoxelGrid } from "../voxels";
 import { cellShape, collisionShape, SHAPE_DEFAULTS, voxelizePoints, voxelizeTriangles, type Shape } from "./voxelize";
 
 /** An item's geometry for its collision shape, in its layer's frame: points (splat centres, a
- *  cloud) or triangles (a mesh: xyz flat, three indices a triangle or none); a voxel grid's cells too. */
-export type CollisionGeometry = { points: Float32Array } | { positions: Float32Array; index: ArrayLike<number> | null; grid?: VoxelGrid };
+ *  cloud), triangles (a mesh: xyz flat, three indices a triangle or none), or a voxel grid. */
+export type CollisionGeometry = { points: Float32Array } | { positions: Float32Array; index: ArrayLike<number> | null } | { grid: VoxelGrid };
 
 /** The collision shape of an item's geometry, in the World's frame, at the defaults for a dynamic
  *  or a static body (SHAPE_DEFAULTS). */
 export function geometryShape(geometry: CollisionGeometry, body: "dynamic" | "static",
   scale: THREE.Vector3 = new THREE.Vector3(1, 1, 1)): Shape {
   const defaults = SHAPE_DEFAULTS[body];
-  if ("grid" in geometry && geometry.grid) {
+  if ("grid" in geometry) {
     const { cells, origin: [x, y, z], size } = geometry.grid;
     const exact = cellShape(cells, [x * scale.x, -y * scale.y, -z * scale.z],
       [size[0] * scale.x, -size[1] * scale.y, -size[2] * scale.z], defaults);
     if (exact) return exact;
+    const drawn = voxelGeometry(geometry.grid);
+    geometry = { positions: drawn.getAttribute("position").array as Float32Array, index: drawn.index!.array };
   }
   // The item's scale first (the layer's frame is unscaled), then into the World's frame.
   const pts = toWorldFrame("points" in geometry ? geometry.points : geometry.positions);
@@ -35,9 +37,8 @@ export function geometryShape(geometry: CollisionGeometry, body: "dynamic" | "st
     hi[a] = Math.max(hi[a], pts[i + a]);
   }
   const extent = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) || 1;
-  const voxelize = "points" in geometry
-    ? (v: number) => voxelizePoints(pts, v)
-    : (v: number) => voxelizeTriangles(pts, geometry.index, v);
+  const index = "points" in geometry ? undefined : geometry.index;
+  const voxelize = (v: number) => index === undefined ? voxelizePoints(pts, v) : voxelizeTriangles(pts, index, v);
   return collisionShape(extent, voxelize, defaults);
 }
 

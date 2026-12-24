@@ -242,9 +242,8 @@ test("a voxel grid collides as its own cells, where they are drawn", () => {
   const grid: VoxelGrid = { cells: Int32Array.from(cells), size: [0.25, 0.5, 0.1], origin: [3, -2, 1] };
   const drawn = voxelGeometry(grid);
   const scale = new THREE.Vector3(2, 1, 3);
-  const geometry = { positions: drawn.getAttribute("position").array as Float32Array, index: drawn.index!.array, grid };
   for (const body of ["static", "dynamic"] as const) {
-    const { boxes } = geometryShape(geometry, body, scale);
+    const { boxes } = geometryShape({ grid }, body, scale);
     assert.equal(boxes.length, 2);
     drawn.computeBoundingBox();
     const { min, max } = drawn.boundingBox!; // the World's frame: y and z turned
@@ -265,5 +264,7 @@ test("a hollow voxel grid is filled as a dynamic body, and one too large or fine
   assert.deepEqual(shape(true)!.boxes, [[2.5, 2.5, 2.5, 2.5, 2.5, 2.5]]);
   assert.ok(shape(false)!.boxes.length > 1);
   assert.equal(shape(false, 2), undefined);
+  const sparse: VoxelGrid = { cells: Int32Array.from([0, 0, 0, 900, 900, 900]), size: [1, 1, 1], origin: [0, 0, 0] };
+  assert.equal(geometryShape({ grid: sparse }, "static").boxes.length, 2, "by the coarser shape");
   assert.equal(cellShape([0, 0, 0, 90000, 90000, 90000], [0, 0, 0], [1, 1, 1], { fill: false, maxBoxes: 100 }), undefined);
 });

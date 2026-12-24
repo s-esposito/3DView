@@ -538,9 +538,11 @@ function waitsForItem(msg: HostToWebview): boolean {
   const sets = LAST_COUNTS[msg.type];
   if (sets) lastSent[sets] = msg;
   if (!ITEM_MESSAGES.has(msg.type) || !("id" in msg) || !msg.id) return false;
-  return viewer.whenLoaded(msg.id, CONTENT_MESSAGES.has(msg.type), () => {
+  const waits = viewer.whenLoaded(msg.id, CONTENT_MESSAGES.has(msg.type), () => {
     if (!sets || lastSent[sets] === msg) handleHostMessage(msg);
   });
+  if (waits && msg.type === "setPhysicsMode" && msg.mode !== "off") viewer.willJoin(msg.id);
+  return waits;
 }
 
 // Handle a content message, whether it arrives from the embedding host (the
@@ -778,7 +780,7 @@ function handleHostMessage(msg: HostToWebview) {
     }
     case "physics":
       if (msg.action === "restoreAll") viewer.resetPhysics();
-      else if (msg.action === "play" || msg.action === "pause") viewer.playPhysics(msg.action === "play");
+      else if (msg.action === "play" || msg.action === "pause") viewer.playPhysics(msg.action === "play", false);
       else if (msg.action && msg.id) {
         const { action, id, height } = msg;
         void physicsSettled.then(() => {

@@ -671,7 +671,8 @@ built from loaded content, so a manifest's `setTransform` / `setPhysicsMode` / â
 A new message with an item `id` goes into `ITEM_MESSAGES` (and `CONTENT_MESSAGES` when it needs the
 content). What waits runs just before `itemLoaded`, and is dropped if the item fails or is removed. Once one
 waits, later ones for that item do too (order is kept); a held selection or view is dropped when a
-newer one was sent (`LAST_COUNTS`).
+newer one was sent (`LAST_COUNTS`). A scene's or a page's `play` waits for the items still to become bodies (`Viewer.joining`),
+which then join in the scene's order: what falls depends on it, and every pane is to show the same.
 
 **Scene-item flow (multiple reconstructions + assets):** the host assigns each item
 a stable `id` (VS Code: `nextId` in `panel.ts`). The Scene "+" menu posts

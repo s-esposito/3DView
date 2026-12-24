@@ -1040,7 +1040,7 @@ person can turn it off in the Physics panel.
 { "type": "physics", "action": "play" }
 ```
 
-`"play"` runs the simulation, `"pause"` stops it, `"restoreAll"` puts every object back where it
+`"play"` runs the simulation (once the items still loading that are to join it are in), `"pause"` stops it, `"restoreAll"` puts every object back where it
 started. Optional `clickMode` activates a click tool once a physics object is ready: `"select"` picks
 the item clicked, `"shoot"` fires a bullet that punches a hole through a breakable object (and shoves a
 solid one), `"blast"` sets off an explosion that blows it apart.

@@ -515,6 +515,8 @@ export class Viewer {
   /** Play was asked for while items were loading: ask again once they are in, as a World with
    *  nothing moving in it yet puts itself to sleep. */
   private playAfterLoad = false;
+  /** Items to be bodies of the physics once loaded, by id: a scene's `play` waits for them (playPhysics). */
+  private readonly joining = new Set<string>();
   /** Loading items that take the place of an item that was all there (its file read again). */
   private readonly inPlace = new Set<string>();
   /** COLMAP models fetched from http(s), by item or frame id (rememberModel). */
@@ -967,6 +969,20 @@ export class Viewer {
     return true;
   }
 
+  /** A held message makes ``id`` a body, once it is loaded. */
+  willJoin(id: string): void {
+    this.joining.add(id);
+  }
+
+  /** ``id`` is in the physics, or will not be: the last one starts a `play` that waited. They join in the scene's
+   *  order, not in that of their downloads: what happens depends on it, and is to be the same in every pane. */
+  private joined(id: string): void {
+    if (!this.joining.delete(id) || this.joining.size > 0 || !this.playAfterLoad) return;
+    const order = this.layers.map((l) => this.runOf(l));
+    this.physics.runs.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+    this.playPhysics(true);
+  }
+
   /** Keep how a model was asked for, so a manifest can ask again; a blob: URL means nothing later. */
   rememberModel(ref: ColmapModelRef): void {
     if (Object.values(ref.urls).every((url) => /^https?:/i.test(url))) this.models.set(ref.id, ref);
@@ -982,12 +998,13 @@ export class Viewer {
     const waiting = this.afterLoad.get(id) ?? [];
     this.afterLoad.delete(id);
     if (arrived) waiting.forEach((run) => run());
+    else this.joined(id);
     if (arrived && this.reselect === id) {
       this.reselect = null;
       if (this.selectedId === null) this.selectItem(id);
     }
     if (again) return;
-    if (this.playAfterLoad && this.loading.size === 0) this.playPhysics(true);
+    if (this.playAfterLoad && this.loading.size === 0) this.playPhysics(true, false);
     if (this.loading.size === 0 && this.unplaced.size > 0) {
       const waiting = [...this.unplaced].map((s) => this.byId.get(s)), shapes = waiting.filter((l) => l instanceof AssetLayer);
       shapes.forEach((l) => this.placePrimitive(l)); // still out of the bounds they are placed against
@@ -2165,9 +2182,12 @@ export class Viewer {
     this.requestRender();
   }
 
-  /** Start or stop the simulation's clock (every object's). */
-  playPhysics(on: boolean): void {
-    this.playAfterLoad = on && this.loading.size > 0;
+  /** Start or stop the simulation's clock (every object's). A scene's or a page's start (``person`` false) waits
+   *  for the items still to join, or what is there would fall before its ground comes. */
+  playPhysics(on: boolean, person = true): void {
+    const waits = on && !person && this.joining.size > 0;
+    this.playAfterLoad = on && (this.loading.size > 0 || waits);
+    if (waits) return;
     if (on) void this.physics.play();
     else this.physics.pause();
   }
@@ -2325,6 +2345,14 @@ export class Viewer {
    * was. Turning one on prepares the World, so it joins at once.
    */
   async setPhysicsMode(id: string, mode: PhysicsMode, notify = true): Promise<void> {
+    try {
+      await this.changePhysicsMode(id, mode, notify);
+    } finally {
+      this.joined(id);
+    }
+  }
+
+  private async changePhysicsMode(id: string, mode: PhysicsMode, notify: boolean): Promise<void> {
     const layer = this.byId.get(id);
     if (!layer) {
       return;
@@ -2381,7 +2409,7 @@ export class Viewer {
       }
     }
     this.physicsDropped();
-    if (mode !== "off") {
+    if (mode !== "off" && !(this.playAfterLoad && this.joining.size > 0)) {
       void this.physics.prepared(); // it joins the World at once
     }
     this.attachGizmo(); // a breakable object's scale locks while its physics is on

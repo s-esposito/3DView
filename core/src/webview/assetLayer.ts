@@ -562,6 +562,7 @@ export class AssetLayer implements FrameSource {
   collisionGeometry(): CollisionGeometry | null {
     const current = this.current;
     if (!current) return null;
+    if (this.voxels) return { grid: this.voxels };
     this.object.updateWorldMatrix(true, true);
     const toLayer = this.object.matrixWorld.clone().invert();
     const v = new THREE.Vector3();
@@ -608,7 +609,7 @@ export class AssetLayer implements FrameSource {
         else for (let i = 0; i < sizes[k]; i++) index.push(base + i);
         base += sizes[k];
       });
-      return { positions, index, grid: this.voxels };
+      return { positions, index };
     }
     if (clouds.length) {
       const total = clouds.reduce((n, g) => n + g.getAttribute("position").count, 0);
