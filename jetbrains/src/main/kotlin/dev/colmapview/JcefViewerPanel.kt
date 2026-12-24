@@ -15,7 +15,7 @@ import javax.swing.JComponent
  */
 class JcefViewerPanel(parent: Disposable) {
     /** Called when the webview's Scene "+" requests adding content
-     *  ("colmap" | "mesh" | "cloud" | "splat" | "tracks"). */
+     *  ("colmap" | "mesh" | "cloud" | "splat" | "tracks" | "picture"). */
     var onRequestAdd: (kind: String) -> Unit = {}
 
     /** Called with a user-facing error message (the canvas status is set too). */

@@ -317,6 +317,7 @@ function buildFixtures() {
     ["/fixtures/env.hdr", { body: environmentHdr(), type: "application/octet-stream" }],
     ["/fixtures/plain.ply", { body: makeSplatPly({ material: false }), type: "application/octet-stream" }],
     // A few faces of GNM's head model (core/test/fixtures/gnm): enough to load one, too small to look at.
+    ...[["cut.png", "image/png"], ["frames.mp4", "video/mp4"]].map(([name, type]) => [`/fixtures/${name}`, { body: fs.readFileSync(path.join(ROOT, "core/test/fixtures/picture", name)), type }]),
     ...["labelled.npy", "trellis.npz"].map((name) => [`/fixtures/${name}`, { body: fs.readFileSync(path.join(ROOT, "core/test/fixtures/voxels", name)), type: "application/octet-stream" }]),
     ["/fixtures/gnm_tiny.npz", { body: fs.readFileSync(path.join(ROOT, "core/test/fixtures/gnm/gnm_tiny.npz")), type: "application/octet-stream" }],
     ["/fixtures/gnm_body_tiny.npz", { body: fs.readFileSync(path.join(ROOT, "core/test/fixtures/gnm/gnm_body_tiny.npz")), type: "application/octet-stream" }],
@@ -476,6 +477,26 @@ function buildScenes(baseUrl) {
         { type: "addAsset", id: "classes", label: "labelled.npy", asset: { uri: `${baseUrl}/fixtures/labelled.npy`, name: "labelled.npy" } },
         { type: "addAsset", id: "plain", label: "trellis.npz", asset: { uri: `${baseUrl}/fixtures/trellis.npz`, name: "trellis.npz" } },
         { type: "setTransform", id: "plain", matrix: [0,0,1,5, 0,1,0,0, -1,0,0,4, 0,0,0,1] },
+      ],
+    },
+    // Pictures, cut out, one faded and two turned to the camera, before and behind a splat; a video at a time of its own.
+    pictures: {
+      waitIds: ["fixed", "faded", "vertical", "camera", "clip", "splat"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG },
+        { type: "setView", position: [2, -1.5, -4.5], target: [0, 0, 0] },
+        ...["fixed", "faded", "vertical", "camera"].flatMap((id, i) => [
+          { type: "addAsset", id, label: id, asset: { uri: `${baseUrl}/fixtures/cut.png`, name: "cut.png" } },
+          { type: "setTransform", id, matrix: [1,0,0,(i % 2) * 1.6 - 1.6, 0,1,0,i < 2 ? -0.8 : 0.5, 0,0,1,0, 0,0,0,1] },
+        ]),
+        { type: "setMaterial", id: "faded", opacity: 0.5 },
+        { type: "setFacing", id: "vertical", facing: "vertical" },
+        { type: "setFacing", id: "camera", facing: "camera" },
+        { type: "addAsset", id: "clip", label: "frames.mp4", asset: { uri: `${baseUrl}/fixtures/frames.mp4`, name: "frames.mp4" } },
+        { type: "setTransform", id: "clip", matrix: [1,0,0,1.6, 0,1,0,0, 0,0,1,0, 0,0,0,1] },
+        { type: "addAsset", id: "splat", label: "splat.ply", asset: { uri: `${baseUrl}/fixtures/plain.ply`, name: "plain.ply" } },
+        { type: "setTimeline", timeline: { duration: 2, tracks: [{ property: "progress", items: ["clip"], keys: [{ t: 0, value: 0, ease: "linear" }, { t: 59 / 30, value: 1 }] }] } },
+        { type: "timeline", time: 1.4 },
       ],
     },
     // See-through: a box around a splat, a loaded mesh in front of a primitive, a voxel grid.
@@ -1104,7 +1125,7 @@ const api3 = async (base, gpu, at) => {
   };
   const lookOf = (state) => Object.fromEntries(Object.keys(want).map((k) => [k, state.config[k]]));
   const viewer = await ThreeDView.mount(box, { src, config: look });
-  expect("apiVersion", viewer.apiVersion, 15);
+  expect("apiVersion", viewer.apiVersion, 16);
   expect("config at startup", lookOf(await viewer.getState()), want);
 
   at("load");
@@ -1217,12 +1238,14 @@ const api3 = async (base, gpu, at) => {
   // A GNM Head (an .npz of GNM's): told apart from tracks by its arrays, stood up in the view.
   at("gnm head");
   // Placed while it loads (a manifest's setTransform comes before it is in): its placement wins.
-  const placedHead = viewer.add({ url: base + "/fixtures/gnm_tiny.npz", id: "placed-head" });
-  viewer.setTransform("placed-head", [1, 0, 0, 2, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
-  await placedHead;
-  expect("a head placed while it loaded stays there", item(await viewer.getState(), "placed-head").matrix.map((v) => Math.round(v) + 0),
-    [1, 0, 0, 2, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
-  viewer.removeItem("placed-head");
+  for (const x of [2, 0]) { // at the origin too, as a tracked head is
+    const placedHead = viewer.add({ url: base + "/fixtures/gnm_tiny.npz", id: "placed-head" });
+    viewer.setTransform("placed-head", [1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    await placedHead;
+    expect("a head placed while it loaded stays there", item(await viewer.getState(), "placed-head").matrix.map((v) => Math.round(v) + 0),
+      [1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    viewer.removeItem("placed-head");
+  }
   expect("a head", await viewer.add({ url: base + "/fixtures/gnm_tiny.npz", id: "head" }), "head");
   const head = item(await viewer.getState(), "head");
   expect("a mesh, turned upright", [head.type, head.matrix.slice(0, 11).map((v) => Math.round(v) + 0)],
@@ -1295,6 +1318,45 @@ const api3 = async (base, gpu, at) => {
   // A glTF's animations (API 8): on the item timeline, a frame each 1/fps of them.
   at("gltf animations");
   viewer.configure({ playbackFps: 10 });
+  // A video's frames say their number in eight bars: a capture has the one of the timeline's time, however it got there.
+  at("pictures and videos");
+  await viewer.add({ url: base + "/fixtures/cut.png", id: "still" });
+  await viewer.add({ url: base + "/fixtures/frames.mp4", id: "clip" });
+  viewer.setFacing("still", "vertical");
+  const flat = async (id) => (({ type, facing, duration }) => ({ type, facing, duration: duration && +duration.toFixed(3) }))(item(await viewer.getState(), id));
+  expect("a picture", await flat("still"), { type: "image", facing: "vertical" });
+  expect("a video", await flat("clip"), { type: "video", facing: "fixed", duration: 1.967 });
+  viewer.removeItem("still");
+  viewer.configure({ show: { grid: false, axes: false, box: false }, camera: { roll: 0 } });
+  viewer.setTransform("clip", [1,0,0,50, 0,1,0,0, 0,0,1,0, 0,0,0,1]); // alone in the view
+  const wasAt = (await viewer.getState()).camera;
+  viewer.setView([50, 0, -4], [50, 0, 0], true);
+  viewer.setTimeline({ duration: 2, tracks: [{ property: "progress", items: ["clip"], keys: [{ t: 0, value: 0, ease: "linear" }, { t: 59 / 30, value: 1 }] }] });
+  const frameSeen = async () => {
+    const image = await createImageBitmap(await (await fetch(await viewer.capture({ transparent: false }))).blob());
+    const g = new OffscreenCanvas(image.width, image.height).getContext("2d");
+    g.drawImage(image, 0, 0);
+    const unit = image.height / (2 * 4 * Math.tan(((await viewer.getState()).camera.fov * Math.PI) / 360));
+    let n = 0;
+    for (let b = 0; b < 8; b++) {
+      const x = image.width / 2 + (-8 / 9 + ((b + 0.5) * 2) / 9) * unit;
+      if (g.getImageData(x, image.height / 2, 1, 1).data[0] > 128) n |= 1 << b;
+    }
+    return n;
+  };
+  const numbers = [];
+  for (const k of [0, 41, 7, 59, 30, 1]) {
+    viewer.send({ type: "timeline", time: k / 30 });
+    numbers.push(await frameSeen());
+  }
+  expect("a video's frames at times", numbers, [0, 41, 7, 59, 30, 1]);
+  const facingSaved = (await viewer.exportManifest()).sources.filter((m) => m.type === "setFacing");
+  expect("as it is placed: nothing to save", facingSaved, []);
+  viewer.setTimeline(null);
+  viewer.removeItem("clip");
+  viewer.setView(wasAt.position, wasAt.target, true);
+  viewer.configure({ show: { grid: true, axes: true, box: true }, camera: { roll: 10 } });
+
   expect("an animated glTF", await viewer.add({ url: base + "/fixtures/animated.gltf", id: "anim" }), "anim");
   const anim = async () => { const a = item(await viewer.getState(), "anim"); return [a.type, a.clips, a.clip, a.frameCount, a.frame]; };
   expect("2 s at 10 fps", await anim(), ["mesh", ["slide", "hop"], 0, 21, 0]);

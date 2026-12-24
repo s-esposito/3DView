@@ -1100,7 +1100,8 @@ export class TimelineEditor {
 
   /** How long an item's own animation lasts, in seconds. */
   private natural(id: string): number {
-    return Math.max(0, (this.items.find((i) => i.id === id)?.frameCount ?? 1) - 1) / this.fps;
+    const item = this.items.find((i) => i.id === id);
+    return item?.duration ?? Math.max(0, (item?.frameCount ?? 1) - 1) / this.fps;
   }
 
   private patternSide(track: number): HTMLElement[] {

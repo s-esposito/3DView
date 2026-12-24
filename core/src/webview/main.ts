@@ -9,7 +9,7 @@ import type {
   GroupingChoice,
   RenderVideoMsg,
 } from "../shared/messages";
-import { API_VERSION, MAX_PANES } from "../shared/messages";
+import { API_VERSION, isVideo, MAX_PANES } from "../shared/messages";
 import { VIDEO_DEFAULTS } from "../shared/configDefaults";
 import type { EncodedVideo } from "./videoEncoder";
 import { getHostBridge } from "../shared/hostBridge";
@@ -516,12 +516,12 @@ function updateStatus() {
 /** Messages about one item: sent while a model or a sequence is still being fetched (as a scene
  *  manifest does), they are held until it is in the scene. */
 const ITEM_MESSAGES = new Set<HostToWebview["type"]>([
-  "setTransform", "setItemVisible", "setItemPanes", "setItemLabel", "setText", "setMaterial", "setHead", "setBody", "setClip", "setAppearance", "selectItem", "setFrame",
+  "setTransform", "setItemVisible", "setItemPanes", "setItemLabel", "setText", "setMaterial", "setHead", "setBody", "setClip", "setFacing", "setAppearance", "selectItem", "setFrame",
   "setPhysicsMode", "setPhysics", "physics", "resetView", "setPlaying",
 ]);
 /** Those of them that need the item's content: a listed asset may still be loading its own. */
 const CONTENT_MESSAGES = new Set<HostToWebview["type"]>([
-  "setPhysicsMode", "setPhysics", "physics", "resetView", "setHead", "setBody", "setClip", "setFrame", "setPlaying",
+  "setPhysicsMode", "setPhysics", "physics", "resetView", "setHead", "setBody", "setClip", "setFacing", "setFrame", "setPlaying",
 ]);
 
 /** The physics modes asked for so far, applied: building a large item's body takes a moment, and
@@ -692,6 +692,9 @@ function handleHostMessage(msg: HostToWebview) {
       panel.render();
       break;
     }
+    case "setFacing":
+      viewer.setFacing(msg.id, msg.facing, false);
+      break;
     case "setClip":
       viewer.setClip(msg.id, msg.clip);
       break;
@@ -743,8 +746,9 @@ function handleHostMessage(msg: HostToWebview) {
       break;
     case "capture":
       // `ready` comes before the renderer is up: a capture asked at once waits for it.
-      void viewer.rendererUp.then(() => {
+      void viewer.rendererUp.then(async () => {
         try {
+          await viewer.framesReady();
           const data = viewer.capture(msg.scale ?? 1, msg.transparent ?? true);
           host.postMessage({ type: "captured", requestId: msg.requestId, data });
         } catch (err) {
@@ -842,7 +846,9 @@ async function addItems(
   // Loads finish out of order and pickers return their own order; the timeline
   // reads labels the way a person does.
   const ordered = [...members].sort((a, b) => compareNatural(a.label, b.label));
-  const answer = grouping ?? (await askTemporalGrouping(ordered.length, label));
+  // A video has frames of its own: it is not one of a sequence's.
+  const video = (m: AddItem) => m.type === "addAsset" && isVideo(m.asset.name);
+  const answer = ordered.some(video) ? "separate" : grouping ?? (await askTemporalGrouping(ordered.length, label));
   if (answer === "separate") {
     ordered.forEach(handleHostMessage);
     return;

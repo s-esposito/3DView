@@ -220,6 +220,13 @@ async function first(dir) {
     equal((await state(v)).items.length, 0);
     v.panel.dispose();
   });
+  await check("a video plays", async () => {
+    await vscode.commands.executeCommand("vscode.openWith", uri("clip.mp4"), "3dview.file", { preview: false });
+    const v = await viewerOf("clip.mp4");
+    const [{ type, duration }] = (await loaded(v, 1)).items;
+    equal([type, Math.round(duration * 30)], ["video", 59]);
+    v.panel.dispose();
+  });
   V.shared.panel.reveal();
   await vscode.commands.executeCommand("workbench.view.extension.3dview");
   await sleep(1500);

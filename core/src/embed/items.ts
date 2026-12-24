@@ -98,6 +98,7 @@ export const MANIFEST_MESSAGE_TYPES = new Set([
   "setHead",
   "setBody",
   "setClip",
+  "setFacing",
   "setAppearance",
   "setTransform",
   "setItemVisible",

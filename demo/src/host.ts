@@ -6,7 +6,7 @@ import type {
   ColmapModelPaths,
   AddKind,
 } from "@3dview/core";
-import { basename, extOf, groupColmapModels, isImagePath, ASSET_EXTS, ASSET_KIND_EXTS } from "@3dview/core";
+import { basename, groupColmapModels, isImagePath, assetsAmong, ASSET_EXTS, ASSET_KIND_EXTS } from "@3dview/core";
 import { readZip } from "./archive";
 import type { PickedFile } from "./archive";
 import { createExamplesController } from "./examples";
@@ -174,7 +174,7 @@ function toColmapRef(
  *  offers to load as one temporal item (it orders the frames). The folder's other
  *  files (a README, images) are ignored. */
 function sendAssetFolder(list: PickedFile[]): void {
-  const assets = list.map((p) => p.file).filter((f) => ASSET_EXTS.includes(extOf(f.name)));
+  const assets = assetsAmong(list.map((p) => p.file), (f) => f.name, () => true);
   if (assets.length === 0) {
     throw new Error(
       `No asset files in the selected folder — expected ${ASSET_EXTS.map((e) => `.${e}`).join(" / ")}.`
@@ -188,7 +188,7 @@ function sendAssetFolder(list: PickedFile[]): void {
  *  webview offers to load as a single temporal item. */
 function sendAssets(files: FileList | File[]): void {
   // An unfiltered (phone) pick can hold anything; keep the files the viewer reads.
-  const assets = Array.from(files).filter((f) => ASSET_EXTS.includes(extOf(f.name)));
+  const assets = assetsAmong(Array.from(files), (f) => f.name, () => false);
   if (assets.length === 0) {
     throw new Error(`Not an asset file — expected ${ASSET_EXTS.map((e) => `.${e}`).join(" / ")}.`);
   }

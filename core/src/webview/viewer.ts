@@ -77,7 +77,7 @@ import type { SplatCloud, SplatRenderMode } from "./splats";
 import { Bullets } from "./physics/bullets";
 import { PhysicsRun, PhysicsRuntime, type PhysicsPreset } from "./physics/run";
 import { geometryShape, mountRigid, unmountRigid } from "./physics/rigidObject";
-import { ASSET_KIND_EXTS, extOf } from "../shared/messages";
+import { ASSET_KIND_EXTS, FACINGS, extOf, type Facing } from "../shared/messages";
 import { CameraInteraction, DEFAULT_FOV, type PanePoint } from "./cameraInteraction";
 import {
   nearestCardinalView,
@@ -188,6 +188,10 @@ export interface SceneItem {
   /** A glTF's animations (their names), and the one playing. */
   clips?: string[];
   clip?: number;
+  /** How long a glTF's animation or a video plays, in seconds. */
+  duration?: number;
+  /** Which way a picture or a video faces. */
+  facing?: Facing;
   /** What a head's animation plays (the rest is the head's own parameters). */
   animates?: { expression: boolean; pose: boolean; identity: boolean };
   /** Its physics mode and the modes it can take; null when it cannot take part (tracks, a
@@ -929,6 +933,8 @@ export class Viewer {
           ...(l instanceof AssetLayer && l.primitive && { primitive: { shape: l.primitive.shape, ...l.primitive.settings } }),
           ...(l instanceof AssetLayer && l.figure && { figure: l.figure.state }),
           ...(l instanceof AssetLayer && l.clipNames && { clips: l.clipNames, clip: l.clip }),
+          ...(l instanceof AssetLayer && l.duration !== undefined && { duration: l.duration }),
+          ...(l instanceof AssetLayer && l.facing && { facing: l.facing }),
           ...(l instanceof AssetLayer && l.figure?.animation && { animates: {
             expression: !!l.figure.animation.expression, pose: !!l.figure.animation.rotations, identity: !!l.figure.animation.identity,
           } }),
@@ -1061,6 +1067,7 @@ export class Viewer {
   addAsset(id: string, label: string, uri: string, name: string): void {
     const signal = this.expectItem(id);
     const layer = new AssetLayer(id, label, fileOf({ uri, name }), cloudColor(this.colorTurn++));
+    layer.onRedraw = () => this.requestRender();
     this.layers.push(layer);
     this.byId.set(id, layer);
     this.root.add(layer.object);
@@ -1085,7 +1092,7 @@ export class Viewer {
           }
         }
         const { position, quaternion, scale } = layer.object;
-        if (layer.figure && position.lengthSq() === 0 && quaternion.equals(UNTURNED) && scale.equals(UNSCALED)) {
+        if (layer.figure && !layer.object.userData.hostMatrix && position.lengthSq() === 0 && quaternion.equals(UNTURNED) && scale.equals(UNSCALED)) {
           // Stood up in the view: GNM's +y is up, the data frame's is down while Upright is on. Not
           // when a host or a manifest placed it while it loaded: its placement wins.
           layer.object.rotation.set(this.orientation === "upright" ? Math.PI : 0, 0, 0);
@@ -1878,7 +1885,7 @@ export class Viewer {
       },
       goTo: (l, position) => {
         const own = timelineOf(l)!;
-        const to = this.interpolate ? position : Math.round(position);
+        const to = this.interpolate || (own instanceof AssetLayer && own.keepsTime) ? position : Math.round(position);
         if (own instanceof AssetLayer) own.goTo(to);
         else {
           this.staleTextures ||= own.frame !== Math.round(to);
@@ -1986,6 +1993,28 @@ export class Viewer {
     const layer = this.byId.get(id);
     if (!(layer instanceof AssetLayer) || !layer.clipNames) return;
     layer.setClip(clip);
+    this.recomputeBounds();
+    this.rebuildHelpers(); // requests a render
+    this.onChange?.();
+  }
+
+  /** Which way a picture or a video faces (setFacing). One that turns to the camera leaves the physics. */
+  setFacing(id: string, facing: Facing, record = true): void {
+    const layer = this.byId.get(id), before = layer instanceof AssetLayer ? layer.facing : undefined;
+    if (!before || before === facing || !FACINGS.includes(facing)) return;
+    const mode = this.rigidMode(id);
+    if (mode !== "off") void this.setPhysicsMode(id, "off");
+    (layer as AssetLayer).setFacing(facing);
+    if (record) {
+      this.history.push({
+        of: itemEdits(id), label: `Turn ${layer!.label}`,
+        undo: () => {
+          this.setFacing(id, before, false);
+          if (mode !== "off") void this.setPhysicsMode(id, mode);
+        },
+        redo: () => this.setFacing(id, facing, false),
+      });
+    }
     this.recomputeBounds();
     this.rebuildHelpers(); // requests a render
     this.onChange?.();
@@ -2312,8 +2341,8 @@ export class Viewer {
     const shape = run?.shapeShown ?? false;
     if (l instanceof AssetLayer && l.physics) return { mode: run ? "dynamic" : "off", modes: ["off", "dynamic"], shape };
     if (l instanceof ReconstructionLayer) return { mode: this.rigidMode(l.id), modes: ["off", "static"], shape };
-    if (l instanceof AssetLayer && ["mesh", "voxels", "points", "splats"].includes(l.type) &&
-        (l.frameCount === 0 || l.clipNames)) { // not a splat sequence; a glTF's animations collide in their bind pose
+    if (l instanceof AssetLayer && ["mesh", "voxels", "points", "splats", "image", "video"].includes(l.type) &&
+        (l.frameCount === 0 || l.hasTimeline) && (l.facing ?? "fixed") === "fixed") { // not a splat sequence; a glTF's animations collide in their bind pose
       return { mode: this.rigidMode(l.id), modes: ["off", "static", "dynamic"], shape };
     }
     return null;
@@ -3887,6 +3916,8 @@ export class Viewer {
           }),
           ...(l instanceof AssetLayer && l.figure && { [l.figure.kind]: l.figure.fields }),
           ...(l instanceof AssetLayer && l.clipNames && { clips: l.clipNames, clip: l.clip }),
+          ...(l instanceof AssetLayer && l.duration !== undefined && { duration: l.duration }),
+          ...(l instanceof AssetLayer && l.facing && { facing: l.facing }),
           ...(() => {
             const surface = this.drawnAsset(l)?.surface;
             const own = surface ? surfaceFields(surface) : {};
@@ -4394,12 +4425,13 @@ export class Viewer {
    * only (no UI overlay) is captured, with a fully transparent background (the
    * viewer background color is dropped). Guards against exceeding the GPU's max buffer.
    */
-  saveViewpoint(scale: number): void {
+  async saveViewpoint(scale: number): Promise<void> {
     if (this.videoRender || !this.renderer) {
       return; // the drawing buffer is a video frame until encodeCameraPath is done
     }
     let png: string;
     try {
+      await this.framesReady();
       png = this.capture(scale);
     } catch (err) {
       this.onError?.((err as Error).message);
@@ -4681,6 +4713,21 @@ export class Viewer {
     };
   }
 
+  /** How many wait for `framesReady`. */
+  private awaited = 0;
+
+  /** Resolves once every video item shows its frame for now, where the timeline has it: a decoder gives it later. What
+   *  plays stands still meanwhile, or that frame would be another one by then. */
+  async framesReady(camera: THREE.Camera = this.activeCamera): Promise<void> {
+    this.showTimeline(camera)(); // asks for them; where an item is in its animation is not taken back
+    this.awaited++;
+    try {
+      await Promise.all(this.layers.map((l) => (l instanceof AssetLayer ? l.ready() : undefined)));
+    } finally {
+      this.awaited--;
+    }
+  }
+
   /** Render `camera`'s view, in each pane of a split, as the timeline has it. */
   private draw(camera: THREE.Camera, live = false): void {
     if (this.paths) {
@@ -4698,6 +4745,7 @@ export class Viewer {
 
   private drawPanes(camera: THREE.Camera, live: boolean): void {
     const renderer = this.renderer!;
+    camera.updateMatrixWorld(); // the timeline or a video's path has moved it; what faces it reads where it is
     const count = this.paneCount;
     const panes = [...Array(count).keys()];
     const apart = this.physics.apart;
@@ -4753,6 +4801,7 @@ export class Viewer {
       this.bullets.show(live ? this.physics.shots.filter((shot) => shot.pane === pane) : []);
       this.lighting.update(lights, center, live && this.lightMarkers, (l) => here.includes(l));
       this.poseTexts(camera, pane, tall, ratio);
+      for (const l of this.layers) if (l instanceof AssetLayer) l.face(camera);
       splats?.show(pane);
       if (this.shadows) {
         const castingHere = here.filter((l) => casts(l) && l.shining.visible);
@@ -4790,6 +4839,7 @@ export class Viewer {
    * pane's and draw again. WebGPU sorts within the frame, so its first draw is already settled.
    */
   private async renderSettled(camera: THREE.Camera): Promise<void> {
+    await this.framesReady(camera);
     this.draw(camera);
     if (this.splats?.sortsLater) {
       // Each pane's order is worked out before the first wait, with the scene and the camera as drawn.
@@ -4927,13 +4977,13 @@ export class Viewer {
           this.onFrame?.(l.id, l.frame);
         }
       }
-    } else if (this.interpolate) {
+    } else {
       // Between two steps, what can be drawn between its frames is: toward the frame the next step
       // gives it (linked, the lead's next one, held at its own end).
       const f = (now - this.lastStep) / step;
       const leadNext = lead && this.nextFrame(lead);
       for (const layer of playing) {
-        if (!(layer instanceof AssetLayer)) continue;
+        if (!(layer instanceof AssetLayer) || !(this.interpolate || layer.keepsTime)) continue;
         const next = leadNext === undefined ? this.nextFrame(layer) : Math.min(leadNext, layer.frameCount - 1);
         if (Math.abs(next - layer.frame) !== 1) continue;
         layer.drawAt(layer.frame + f * (next - layer.frame));
@@ -4990,9 +5040,9 @@ export class Viewer {
     const dtSec = this.lastAnimTime ? Math.min((now - this.lastAnimTime) / 1000, 0.1) : 0;
     this.lastAnimTime = now;
 
-    this.advancePlayback();
+    if (this.awaited === 0) this.advancePlayback();
     this.advancePhysics();
-    if (this.timeline.tick(dtSec)) {
+    if (this.awaited === 0 && this.timeline.tick(dtSec)) {
       this.needsRender = true;
       this.tellTimeline(); // its end too, without the panel being built anew: something may be typed or dragged there
     }

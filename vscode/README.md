@@ -1,6 +1,6 @@
 # 3DView (VS Code Extension)
 
-An interactive **WebGPU / WebGL2** 3D viewer right inside VS Code for **COLMAP reconstructions**, **3D/4D Gaussian splats**, **meshes**, **point clouds**, **3D point tracks**, **voxel grids**, and **breakable 3DGS physics** — all composable in one scene.
+An interactive **WebGPU / WebGL2** 3D viewer right inside VS Code for **COLMAP reconstructions**, **3D/4D Gaussian splats**, **meshes**, **point clouds**, **3D point tracks**, **voxel grids**, **pictures and videos**, and **breakable 3DGS physics** — all composable in one scene.
 
 Try it without installing anything at the **[live web demo](https://s-esposito.github.io/3DView/)**.
 
@@ -18,6 +18,7 @@ Like it? **[Star 3DView on GitHub](https://github.com/s-esposito/3DView)**. Some
 | **Point Clouds** | `.ply` | Auto-detected; uncolored clouds get distinct per-item palette colors. |
 | **3D Point Tracks** | `.npz`, `.npy` | Colored trajectories with trail length, opacity, density, pixel width, and smoothing sliders. |
 | **Voxel Grids** | `.npz`, `.npy` | Occupancy and semantic grids as cubes, dense or as a list of cells ([arrays](https://github.com/s-esposito/3DView/blob/main/docs/embedding.md#voxel-grids)). |
+| **Pictures and Videos** | `.png`, `.jpg`, `.webp`, `.mp4`, `.webm` | On a flat plane in the scene, fixed or facing the camera; a video plays in step with the [timeline](https://github.com/s-esposito/3DView/blob/main/docs/embedding.md#pictures-and-videos), exact to the frame in captures and exported videos (H.264 `.mp4` recommended). |
 | **Temporal (4D) Sequences** | Multi-file / folder | Scrub or play back per-frame captures with shared FPS and **Loop / Bounce** modes. |
 | **Physics (Experimental)** | Any item + breakable `.npz` | Static/Dynamic rigid bodies and breakable 3DGS chunks via Box3D WASM (**Shoot** a hole in them, **Blast** them apart). |
 | **Environment / HDRI** | `.hdr`, `.exr` | Scene items (**+** → *Environment*, or drag-and-drop): procedural presets (*Room*, *Studio*, *Day*, *Sunset*) or custom HDRI maps, with rotation and **Show skybox**. |

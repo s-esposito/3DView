@@ -22,7 +22,7 @@
 // recognised file loads as an asset. The path classification is shared with the
 // demo host's folder picker via `colmap/grouping.ts` (groupColmapModels).
 import type { AddAssetMsg, HostToWebview, ColmapModelRef } from "../shared/messages";
-import { ASSET_EXTS, extOf } from "../shared/messages";
+import { ASSET_EXTS, assetsAmong, extOf } from "../shared/messages";
 import { sharedFolderName } from "../shared/naming";
 import { parseUriList, URI_LIST_MIME } from "../shared/uriList";
 import { resolveDroppedManifest } from "../shared/manifest";
@@ -277,7 +277,7 @@ function buildContent(files: DroppedFile[]): HostToWebview {
   }
   // Every asset in the drop, not just the first: dropping a folder of per-frame
   // splats is how a temporal item is meant to arrive.
-  const assets = files.filter((f) => ASSET_EXTS.includes(extOf(f.path)));
+  const assets = assetsAmong(files, (f) => f.path, (f) => f.path.includes("/"));
   // An .obj's .mtl and textures: dropped with it, they are found by name.
   const sides = files.filter((f) => extOf(f.path) === "mtl" || isImagePath(f.path));
   const sideUrls = new Map<string, string>();

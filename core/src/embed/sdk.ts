@@ -3,7 +3,7 @@
 // over the same messages and events the IDE hosts use (messages.ts), nothing of its own. Each
 // method is named after the message it sends. A plain script that defines the global `ThreeDView`.
 import type {
-  AddOptions, AddPrimitiveMsg, AppearanceParams, BodyParams, CaptureMsg, EnvironmentParams, HeadParams,
+  AddOptions, AddPrimitiveMsg, AppearanceParams, BodyParams, CaptureMsg, EnvironmentParams, Facing, HeadParams,
   HostToWebview, LightParams, LightStringParams, MaterialParams, PhysicsMode, PhysicsMsg, PhysicsParams,
   SceneTimeline, TimelineVideoOptions, TimelineView,
   PrimitiveShape, SceneManifest, SetViewMsg, StandardView, TextParams, VideoOptions, ViewerConfig, ViewerSnapshot, WebviewToHost,
@@ -187,6 +187,12 @@ export class EmbeddedViewer {
   setClip(id: string, clip: number): void {
     this.send({ type: "setClip", id, clip });
   }
+
+  /** Have a picture or a video face the camera (setFacing, API 16). */
+  setFacing(id: string, facing: Facing): void {
+    this.send({ type: "setFacing", id, facing });
+  }
+
   /** Change how an item is drawn (the fields given): points, frustums, tracks. */
   setAppearance(id: string, params: AppearanceParams): void {
     this.send({ type: "setAppearance", id, ...params });

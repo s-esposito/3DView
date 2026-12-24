@@ -1,7 +1,7 @@
 // Encode frames drawn into a canvas as a video file, in the webview, with
 // WebCodecs (via Mediabunny, which also muxes the container). Frame timing comes
 // from the frame index, not the wall clock, so a slow render still plays smoothly.
-// The only module that touches Mediabunny.
+// Mediabunny is here and in video.ts, which reads videos, only.
 import {
   BufferTarget,
   CanvasSource,
