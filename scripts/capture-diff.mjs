@@ -10,13 +10,12 @@
 //   node scripts/capture-diff.mjs diff   [--ref scripts/baseline] [--dist demo] [--only a,b] [--max-diff 0] [--out /tmp/actual]
 //   node scripts/capture-diff.mjs verify-embed          the embedding API, in the browser
 //   node scripts/capture-diff.mjs verify-material       its last part alone, the Material section
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
+import { SOFTWARE_GL, launchChrome } from "./chrome.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const VIEWPORT = { width: 512, height: 512 };
@@ -1713,120 +1712,6 @@ function startServer(distDir) {
   });
 }
 
-// --- Minimal CDP client -----------------------------------------------------
-
-function findChrome() {
-  const candidates = [
-    process.env.CHROME_BIN,
-    "/usr/bin/google-chrome",
-    "/usr/bin/google-chrome-stable",
-    "/usr/bin/chromium",
-    "/usr/bin/chromium-browser",
-  ].filter(Boolean);
-  for (const bin of candidates) {
-    if (fs.existsSync(bin)) return bin;
-  }
-  throw new Error("No Chrome/Chromium binary found (set CHROME_BIN)");
-}
-
-async function launchChrome(gpu) {
-  const bin = findChrome();
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "3dview-cdp-"));
-  const args = [
-    "--headless=new",
-    "--no-sandbox",
-    "--disable-dev-shm-usage",
-    `--user-data-dir=${userDataDir}`,
-    `--window-size=${VIEWPORT.width},${VIEWPORT.height}`,
-    "--remote-debugging-port=0",
-    "--no-first-run",
-    "--no-default-browser-check",
-    ...(gpu === "webgpu"
-      ? ["--enable-unsafe-webgpu"]
-      : ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]),
-    "about:blank",
-  ];
-  const proc = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"] });
-  const wsUrl = await new Promise((resolve, reject) => {
-    let stderr = "";
-    const timer = setTimeout(() => reject(new Error(`Chrome failed to start:\n${stderr}`)), 15000);
-    proc.stderr.on("data", (chunk) => {
-      stderr += chunk.toString();
-      const m = /DevTools listening on (ws:\/\/[^\s]+)/.exec(stderr);
-      if (m) {
-        clearTimeout(timer);
-        resolve(m[1]);
-      }
-    });
-    proc.once("exit", (code) => {
-      clearTimeout(timer);
-      reject(new Error(`Chrome exited early (${code}):\n${stderr}`));
-    });
-  });
-  const port = new URL(wsUrl).port;
-  const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-  const page = targets.find((t) => t.type === "page");
-  if (!page?.webSocketDebuggerUrl) throw new Error("No page target from Chrome");
-
-  const ws = new WebSocket(page.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    ws.addEventListener("open", resolve, { once: true });
-    ws.addEventListener("error", reject, { once: true });
-  });
-
-  let nextId = 0;
-  const inflight = new Map();
-  const consoleErrors = [];
-  ws.addEventListener("message", (ev) => {
-    const msg = JSON.parse(ev.data);
-    if (msg.id) {
-      const p = inflight.get(msg.id);
-      if (!p) return;
-      inflight.delete(msg.id);
-      if (msg.error) p.reject(new Error(`CDP ${msg.error.message}`));
-      else p.resolve(msg.result);
-    } else if (msg.method === "Runtime.exceptionThrown") {
-      const d = msg.params.exceptionDetails;
-      consoleErrors.push(d.exception?.description || d.text || "uncaught exception");
-    } else if (msg.method === "Runtime.consoleAPICalled") {
-      const text = (msg.params.args || []).map((a) => a.value ?? a.description ?? "").join(" ");
-      if (msg.params.type === "error") consoleErrors.push(text);
-      else if (process.env.DEBUG_CONSOLE) console.log(`  [console.${msg.params.type}] ${text}`);
-    }
-  });
-
-  const send = (method, params = {}) =>
-    new Promise((resolve, reject) => {
-      const id = ++nextId;
-      inflight.set(id, { resolve, reject });
-      ws.send(JSON.stringify({ id, method, params }));
-    });
-
-  await send("Page.enable");
-  await send("Runtime.enable");
-  await send("Log.enable");
-  ws.addEventListener("message", (ev) => {
-    const msg = JSON.parse(ev.data);
-    if (msg.method === "Log.entryAdded" && (msg.params.entry.level === "error" || process.env.DEBUG_CONSOLE)) {
-      console.log(`  [log.${msg.params.entry.level}] ${msg.params.entry.text}`);
-    }
-  });
-
-  const close = async () => {
-    try { ws.close(); } catch {}
-    if (proc.exitCode === null) {
-      const exited = new Promise((resolve) => proc.once("exit", resolve));
-      try { proc.kill("SIGTERM"); } catch {}
-      await Promise.race([exited, new Promise((r) => setTimeout(r, 2000))]);
-      if (proc.exitCode === null) {
-        try { proc.kill("SIGKILL"); } catch {}
-      }
-    }
-    try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}
-  };
-  return { send, consoleErrors, close };
-}
-
 // --- Pure-Node RGBA PNG decoder (for exact pixel diff) ----------------------
 
 function paeth(a, b, c) {
@@ -1955,7 +1840,14 @@ function parseArgs(argv) {
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   const { server, baseUrl } = await startServer(opts.dist);
-  const chrome = await launchChrome(opts.gpu);
+  const chrome = await launchChrome({
+    ...VIEWPORT,
+    noSandbox: true,
+    args: opts.gpu === "webgpu" ? ["--enable-unsafe-webgpu"] : SOFTWARE_GL,
+  });
+  chrome.on("Log.entryAdded", ({ entry }) => {
+    if (entry.level === "error" || process.env.DEBUG_CONSOLE) console.log(`  [log.${entry.level}] ${entry.text}`);
+  });
   try {
     await chrome.send("Page.navigate", { url: `${baseUrl}/harness.html` });
     await new Promise((r) => setTimeout(r, 300));

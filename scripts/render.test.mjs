@@ -1,0 +1,65 @@
+// render.mjs as it is used: the command, on scenes that render and on ones that cannot. Needs the build and a Chrome.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const grid = path.join(here, "../core/test/fixtures/voxels/dense.npy");
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "3dview-render-"));
+process.on("exit", () => fs.rmSync(dir, { recursive: true, force: true }));
+
+const file = (name) => path.join(dir, name);
+fs.copyFileSync(grid, file("grid 1.npy"));
+const asset = (uri) => ({ type: "addAsset", id: "grid", asset: { uri, name: "grid.npy" } });
+const scene = (name, sources) => {
+  fs.writeFileSync(file(name), JSON.stringify({ version: 2, sources }));
+  return file(name);
+};
+const render = (...args) =>
+  new Promise((resolve) =>
+    execFile(process.execPath, [path.join(here, "render.mjs"), "--size", "160x90", ...args], (err, stdout, stderr) => resolve({ code: err?.code ?? 0, stdout, stderr })));
+/** A PNG's width and height. */
+const sizeOf = (png) => [png.readUInt32BE(16), png.readUInt32BE(20)];
+
+test("a scene gives the same picture each time, at its size", async () => {
+  const from = scene("scene.json", [asset("grid%201.npy")]);
+  const runs = await Promise.all(["a.png", "b.png"].map((out) => render(from, "-o", file(out), "--scale", "2")));
+  for (const { code, stderr } of runs) assert.equal(code, 0, stderr);
+  const [a, b] = ["a.png", "b.png"].map((out) => fs.readFileSync(file(out)));
+  assert.deepEqual(sizeOf(a), [320, 180]);
+  assert.ok(a.equals(b));
+  assert.ok(a.length > 1000, "something is in it");
+});
+
+test("a picture is of the timeline's time asked for, and a video of all of it", async () => {
+  const from = scene("moving.json", [
+    asset("grid%201.npy"),
+    { type: "setTimeline", timeline: { duration: 0.5, tracks: [{ property: "cameraOrbit", keys: [{ t: 0, value: 0 }, { t: 0.5, value: 90 }] }] } },
+    { type: "timeline", action: "play" },
+  ]);
+  const outs = await Promise.all([
+    render(from, "-o", file("0.png")), render(from, "-o", file("1.png"), "--time", "0.25"), render(from, "-o", file("v.mp4"), "--fps", "10"),
+  ]);
+  for (const { code, stderr } of outs) assert.equal(code, 0, stderr);
+  assert.ok(!fs.readFileSync(file("0.png")).equals(fs.readFileSync(file("1.png"))));
+  assert.ok(fs.statSync(outs[2].stdout.trim()).size > 500);
+});
+
+test("what cannot be loaded is said, with exit code 1 and no output", async () => {
+  const cases = [
+    [scene("missing.json", [asset("nope.npy")]), /nope\.npy.*404[\s\S]*--root/],
+    [scene("unknown.json", [{ type: "dance" }]), /unsupported message type "dance"$/m],
+    [file("nowhere.json"), /No such file/],
+  ];
+  const out = file("never.png");
+  for (const [from, says] of cases) {
+    const { code, stderr } = await render(from, "-o", out);
+    assert.equal(code, 1);
+    assert.match(stderr, says);
+  }
+  assert.ok(!fs.existsSync(out));
+});

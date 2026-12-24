@@ -97,6 +97,7 @@ Or drive the viewer programmatically with the JS SDK (`/v2/dist/embed.js`: `Thre
 - **Multi-Source Scene Composition** — Combine reconstructions, splats, meshes, tracks, and lights in one scene. Each item has visibility, rename, remove, Inspector controls, and a Blender-style transform gizmo (**G** / **R** / **S**) to align sources across coordinate frames.
 - **Interactive Physics (Experimental)** — Any mesh, point cloud, splat, or reconstruction can join the Box3D physics as **Static** or **Dynamic** (voxelized into boxes automatically), alongside breakable `.npz` 3DGS objects. Click tools: **Shoot** fires a bullet that punches a hole, **Blast** blows the object apart, **Select** picks an item. In a split view each pane runs its own simulation. Gravity, floor and scene unit are adjustable.
 - **Capture & Export** — Save transparent **1× / 2× / 4× PNGs** (with adaptive **Fill point gaps**), render **Camera fly-through videos** (MP4 / WebM) along COLMAP poses or the scene's **Timeline** as a seamless loop (9:16, 1:1 or 16:9), or export a replayable **`scene.json` manifest**.
+- **Render from the Command Line** — `node scripts/render.mjs scene.json -o figure.png` (or `.mp4`) draws a scene without a window, so figures can be made again when their data changes ([guide](docs/render.md)).
 - **Built for Large Scenes** — WebGPU compute sorting (with WebGL2 worker fallback), on-demand rendering, streaming download progress bars, lazy downscaled frustum textures (256 resident), and Light / Dark / Dim glassmorphic themes.
 
 ---

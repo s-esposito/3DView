@@ -5,7 +5,7 @@ Code auto-loads this file each session, so it is the single source of truth for
 "how this project is built." **Keep it current: whenever you change architecture,
 module responsibilities, invariants, build/commands, or conventions, update this
 file in the same change.** Roadmap/status lives in [TODO.md](TODO.md); user-facing
-docs live in [README.md](README.md) and [docs/](docs/) (embedding, GNM).
+docs live in [README.md](README.md) and [docs/](docs/) (embedding, GNM, rendering from the command line).
 
 Outside contributors and their agents start at [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md), which also
 say which parts of this file are the maintainer's alone. CI (`.github/workflows/ci.yml`) runs build, lint and tests on
@@ -47,6 +47,7 @@ npm run lint     # tsc --noEmit in each package, sources AND tests (tsconfig.tes
                  # esbuild type-checks nothing, here or in the test bundle
 npm run check    # boundary guard (host-agnostic core); also runs inside core's build
 npm test         # esbuild --test per package, then node --test
+npm run test:render   # scripts/render.mjs on small scenes (needs the build and a Chrome)
 ./vscode_build.sh     # build monorepo + vsce package → vscode/*.vsix (then code --install-extension)
 ./jetbrains_build.sh  # build webview bundle + gradle buildPlugin → jetbrains/build/distributions/*.zip
 ```
@@ -510,7 +511,9 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          rigid.test.ts, chunkedObject.test.ts, gnm.test.ts (GNM Head and its decoder vs
                          GNM's NumPy outputs, fixtures/gnm: pruned models, make_fixture.py and make_body_fixture.py write them; SMPL-X's equations)
   scripts/check-boundaries.mjs   boundary guard (run by core's build)
-scripts/               capture-diff.mjs (captures, verify-embed) + what makes the gallery's own content:
+scripts/               render.mjs (a scene → a picture or video, from the command line: docs/render.md; speaks to embed.html
+                       by the public messages alone; `npm run test:render`, in CI) · chrome.mjs (the headless Chrome of
+                       both) · capture-diff.mjs (captures, verify-embed) + what makes the gallery's own content:
                        make-body-performance.py, make-christmas.py (tree, snowfall, scene.json with its timeline)
 vscode/                3dview — VS Code extension (Node + vscode) → out/extension.js
   src/host/
@@ -1135,7 +1138,7 @@ Step-by-step playbook for cutting a release `vX.Y.Z` from `dev` to `main`.
 
 1. **Pre-flight on `dev`** — ensure working tree is clean and all checks pass:
    ```bash
-   npm run lint && npm run check && npm run build && npm test
+   npm run lint && npm run check && npm run build && npm test && npm run test:render
    node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,spot-shadows,room-shadows,light-string,texts,voxels,see-through,environment,environment-hdr,split,primitives,shadow-catcher,materials,splat-materials,gnm-head,gnm-head-textured,gnm-body,gltf-anim --max-diff 1
    node scripts/capture-diff.mjs verify-embed
    ```

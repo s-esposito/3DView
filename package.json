@@ -19,6 +19,7 @@
     "lint": "npm run lint -w @3dview/core && npm run lint -w 3dview && npm run lint -w 3dview-demo",
     "check": "npm run check -w @3dview/core",
     "test": "npm run test -w @3dview/core && npm run test -w 3dview",
+    "test:render": "node --test scripts/render.test.mjs",
     "clean": "npm run clean --workspaces --if-present"
   },
   "engines": {
