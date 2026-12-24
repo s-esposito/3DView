@@ -514,7 +514,8 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
 scripts/               render.mjs (a scene → a picture or video, from the command line: docs/render.md; speaks to embed.html
                        by the public messages alone; `npm run test:render`, in CI) · chrome.mjs (the headless Chrome of
                        both) · capture-diff.mjs (captures, verify-embed) + what makes the gallery's own content:
-                       make-body-performance.py, make-christmas.py (tree, snowfall, scene.json with its timeline)
+                       make-body-performance.py, make-christmas.py (tree, snowfall, scene.json with its timeline),
+                       make-street.py (voxel grids by colour and by class, scene.json)
 vscode/                3dview — VS Code extension (Node + vscode) → out/extension.js
   src/host/
     extension.ts         activate(): commands, pickers, quick-pick. What the viewer's own panel offers
