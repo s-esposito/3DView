@@ -148,7 +148,8 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          material + a derived unlit-albedo twin; "Shaded" swaps
                          between them (unlit is the default), "Wireframe" sets both
     surface.ts           a loaded mesh's (or head's) material as setMaterial changes it: colour, roughness,
-                         metalness (null: the file's) and whether its textures are drawn. A value is the
+                         metalness (null: the file's), opacity (`fade`, primitives' too: below 1 no depth is written and
+                         the mesh is drawn after the splats, SEE_THROUGH_ORDER) and whether its textures are drawn. A value is the
                          material's factor, so three's maps still multiply it; without textures a factor that
                          only carried its map goes neutral (metalness, transmission… 0, no glow). AssetLayer keeps each lit
                          material's FileMaterial in its ShadingPair: whatever changes what the file gave (a
@@ -1135,7 +1136,7 @@ Step-by-step playbook for cutting a release `vX.Y.Z` from `dev` to `main`.
 1. **Pre-flight on `dev`** — ensure working tree is clean and all checks pass:
    ```bash
    npm run lint && npm run check && npm run build && npm test
-   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,spot-shadows,room-shadows,light-string,texts,voxels,environment,environment-hdr,split,primitives,shadow-catcher,materials,splat-materials,gnm-head,gnm-head-textured,gnm-body,gltf-anim --max-diff 1
+   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,spot-shadows,room-shadows,light-string,texts,voxels,see-through,environment,environment-hdr,split,primitives,shadow-catcher,materials,splat-materials,gnm-head,gnm-head-textured,gnm-body,gltf-anim --max-diff 1
    node scripts/capture-diff.mjs verify-embed
    ```
    (`gnm-head` and `gnm-head-textured` need `GNM_HEAD=<path to GNM's gnm_head.npz>`, 53 MB, from huggingface.co/google/gnm-v3

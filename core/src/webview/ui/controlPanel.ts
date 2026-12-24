@@ -149,6 +149,14 @@ function buttons(...children: HTMLElement[]): HTMLElement {
   return row;
 }
 
+/** How opaque a mesh or a primitive is. */
+function opacitySlider(value: number, set: (params: MaterialParams) => void): HTMLElement {
+  return slider("Opacity", 0, 1, 0.01, value, (opacity) => set({ opacity }), {
+    reset: 1,
+    info: "Below 1 you see what is behind it, splats too. It then casts no shadow.",
+  });
+}
+
 /** Roughness and metalness; `reset`: what a double-click restores, where that is not the file's own. */
 function finishSliders(
   roughness: number, metalness: number, set: (params: MaterialParams) => void,
@@ -1208,6 +1216,7 @@ export class ControlPanel {
         : m.textures ? "Scales the file's own texture, where it has one." : undefined;
       rows.push(...finishSliders(m.roughness!, m.metalness!, set, info, splat && { roughness: 1, metalness: splat.native ? 1 : 0 }));
     }
+    if (m.opacity !== null) rows.push(opacitySlider(m.opacity, set));
     if (m.textures !== null) {
       rows.push(checkbox("Use textures", m.textures, (textures) => set({ textures }),
         "Off: the bare shape, without any of the file's textures (colour, relief, glow)."));
@@ -1219,7 +1228,7 @@ export class ControlPanel {
       }));
     }
     rows.push(button("Reset material", "Back to the material in its file", () => set({
-      color: null, roughness: null, metalness: null, textures: true, ...(splat && { wrap: 0 }),
+      color: null, roughness: null, metalness: null, opacity: 1, textures: true, ...(splat && { wrap: 0 }),
     }), true));
     if (!shaded && finish) rows.push(hint(splat ? UNSHADED_HINT : "Roughness and metalness show with Shaded on (Display, Lighting)."));
     return section("Material", rows);
@@ -1246,6 +1255,7 @@ export class ControlPanel {
         colorRow("Color", m.color, (c) => set({ color: hexColor(c) })),
         this.materialPresets(id),
         ...finishSliders(m.roughness, m.metalness, set, undefined, DEFAULT_PRIMITIVE_MATERIAL),
+        opacitySlider(m.opacity, set),
       );
     }
     if (!shaded) rows.push(hint(UNSHADED_HINT));

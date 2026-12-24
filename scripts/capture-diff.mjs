@@ -479,6 +479,26 @@ function buildScenes(baseUrl) {
         { type: "setTransform", id: "plain", matrix: [0,0,1,5, 0,1,0,0, -1,0,0,4, 0,0,0,1] },
       ],
     },
+    // See-through: a box around a splat, a loaded mesh in front of a primitive, a voxel grid.
+    "see-through": {
+      waitIds: ["splat-1", "around", "file", "behind", "grid"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG },
+        { type: "setView", position: [0.4, -1.6, -5.2], target: [0, 0, 0] },
+        { type: "addAsset", id: "splat-1", label: "plain.ply", asset: { uri: `${baseUrl}/fixtures/plain.ply`, name: "plain.ply" } },
+        { type: "setTransform", id: "splat-1", matrix: [0.5,0,0,-1.4, 0,0.5,0,0, 0,0,0.5,0, 0,0,0,1] },
+        { type: "addPrimitive", id: "around", shape: "box", color: "#3c6fc6", opacity: 0.35 },
+        { type: "setTransform", id: "around", matrix: [1.3,0,0,-1.4, 0,1.3,0,0, 0,0,1.3,0, 0,0,0,1] },
+        { type: "addPrimitive", id: "behind", shape: "cone", color: "#d4af37" },
+        { type: "setTransform", id: "behind", matrix: [1,0,0,0.3, 0,1,0,0, 0,0,1,1.4, 0,0,0,1] },
+        { type: "addAsset", id: "file", label: "sphere", asset: { uri: `${baseUrl}/fixtures/lambert-sphere.gltf`, name: "lambert-sphere.gltf" } },
+        { type: "setTransform", id: "file", matrix: [0.6,0,0,0.2, 0,0.6,0,0, 0,0,0.6,0, 0,0,0,1] },
+        { type: "setMaterial", id: "file", opacity: 0.5 },
+        { type: "addAsset", id: "grid", label: "labelled.npy", asset: { uri: `${baseUrl}/fixtures/labelled.npy`, name: "labelled.npy" } },
+        { type: "setTransform", id: "grid", matrix: [0.3,0,0,1.1, 0,0.3,0,-0.5, 0,0,0.3,-0.5, 0,0,0,1] },
+        { type: "setMaterial", id: "grid", opacity: 0.6 },
+      ],
+    },
     // Texts: on an item (which is turned), in the scene, behind something, and one per pane.
     texts: {
       waitIds: ["splat-1", "ball", "name", "free", "behind", "left", "right"],

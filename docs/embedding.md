@@ -209,7 +209,7 @@ holds messages until then for you.
 | 12 | 2.15 | experimental: a [timeline](#the-scenes-timeline) for the scene ([`setTimeline`](#settimeline), [`timeline`](#timeline), [`renderTimeline`](#rendertimeline), `state.timeline`); strings of lights: item type `"lightString"`, [`addLightString`](#addlightstring), [`setLightString`](#setlightstring), `items[].lightString`; [configuration](#configuration): `ui.timeline`, `ui.simulation` |
 | 13 | 2.16 | experimental: the [timeline](#settimeline)'s ease `"through"`; its bar unfolds into an editor where `interaction.edit` allows; `timeline`'s `view` |
 | 14 | 2.17 | texts: item type `"text"`, [`addText`](#addtext), [`setText`](#settext), `items[].text` |
-| 15 | 2.18 | [voxel grids](#voxel-grids): item type `"voxels"` |
+| 15 | 2.18 | [voxel grids](#voxel-grids): item type `"voxels"`; [`setMaterial`](#setmaterial)'s `opacity` |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -554,7 +554,7 @@ scene: at the origin, one unit). A plane faces up and is seen from both sides. `
 ```
 
 `shape` is fixed; `label` is optional. Its material fields are those of [`setMaterial`](#setmaterial),
-which changes them: `color`, `roughness`, `metalness`, and `shadowOnly`, which makes it a shadow catcher,
+which changes them: `color`, `roughness`, `metalness`, `opacity`, and `shadowOnly`, which makes it a shadow catcher,
 drawing nothing but the shadows cast onto it (at `shadowStrength`) while it still hides what is behind it,
 as a floor would: the way to ground a capture with no floor of its own. Lit like any mesh: with
 `"show": { "shaded": true }`, and shadows from a light with `castShadow`. A primitive takes part in the
@@ -697,6 +697,7 @@ ones of a material PLY, so there they can only lower them. They show in the `spl
 | `color` | `"#cccccc"`; a mesh: `null` | any CSS colour, of a primitive (API 7) or a mesh (API 9) |
 | `roughness` | `0.5`; others: `null` | `0` (mirror) to `1` (matte), of a primitive (API 7), a mesh or a lit splat (API 9). `null`: the file's own; `1` on a relit 3DGS item |
 | `metalness` | `0`; others: `null` | `0` to `1`, of a primitive (API 7), a mesh or a lit splat (API 9). `null`: the file's own; `0` on a relit 3DGS item |
+| `opacity` | `1` | how opaque a primitive or a mesh is, `0` to `1`, times its file's own opacity. Below 1 what is behind it shows, splats too; it casts no shadow, and is drawn over splats that are in front of it. API 15 |
 | `textures` | `true` | draw a mesh with its textures; `false` takes all of them off, bumps and glow included (and cut-outs: a leaf becomes its card), leaving the bare shape. API 9 |
 | `shadowOnly` | `false` | a primitive as a shadow catcher: only the shadows on it are drawn (it still hides what is behind it); its colour, roughness and metalness wait meanwhile. API 7 |
 | `shadowStrength` | `0.5` | how dark a shadow catcher's shadows are: their opacity, `0` to `1`. API 7 |
@@ -1222,9 +1223,9 @@ While an item takes part, `items[].physics` also has its `shape` and, for a brea
 `strength` and `shatterSpeed`, as [`setPhysics`](#setphysics) takes them (API 3).
 
 `items[]` also carries `light: { color, intensity, kind?, castShadow?, angle?, penumbra?, shadowSoftness? }` (a field at its default left out) on `"light"` items and `material: { wrap, relight?, roughness?, metalness? }`
-on lit and relit splat items (API 2; the last two, where set, API 9), `primitive: { shape }` and `material: { color, roughness?, metalness?,
+on lit and relit splat items (API 2; the last two, where set, API 9), `primitive: { shape }` and `material: { color, roughness?, metalness?, opacity?,
 shadowOnly?, shadowStrength? }` (a field at its default left out) on primitives (API 7), `material: { color?, roughness?,
-metalness?, textures? }` on meshes, heads and bodies (what `setMaterial` changed, absent when nothing; API 9), and `environment: { source, name?, rotation }` on `"environment"` items, whose
+metalness?, opacity?, textures? }` on meshes, heads and bodies (what `setMaterial` changed, absent when nothing; API 9), and `environment: { source, name?, rotation }` on `"environment"` items, whose
 `visible` says which one is in use (API 3). `config` includes `show.studio`, `ambient` and `toneMapping`.
 
 #### `captured`

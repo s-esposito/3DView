@@ -66,7 +66,7 @@ import { PointCloud } from "./builders";
 import { DEFAULT_ASSET_OPTIONS } from "./sceneLayer";
 import type { LightString, LightStringSettings } from "./lightString";
 import type { Primitive } from "./primitives";
-import { FILE_SURFACE, applySurface, mergeSurface, readFileMaterial, shownSurface, type FileMaterial, type ShownSurface, type Surface } from "./surface";
+import { FILE_SURFACE, SEE_THROUGH_ORDER, applySurface, mergeSurface, readFileMaterial, shownSurface, type FileMaterial, type ShownSurface, type Surface } from "./surface";
 import type { AssetOptions, FrameSource } from "./sceneLayer";
 
 /** A single loaded asset — mesh, point cloud, 3DGS splat or point tracks — as a scene layer. */
@@ -224,7 +224,7 @@ export class AssetLayer implements FrameSource {
     const { surface } = this;
     if (!surface) return undefined;
     if (this.isSplat) {
-      return { color: null, roughness: surface.roughness ?? 1, metalness: surface.metalness ?? (this.isLit ? 1 : 0), textures: null };
+      return { color: null, roughness: surface.roughness ?? 1, metalness: surface.metalness ?? (this.isLit ? 1 : 0), opacity: null, textures: null };
     }
     return shownSurface(this.shadingPairs.flatMap((p) => p.lit), this.shadingPairs.flatMap((p) => p.file), surface);
   }
@@ -243,7 +243,8 @@ export class AssetLayer implements FrameSource {
       }
       return;
     }
-    for (const { lit, unlit, file } of this.shadingPairs) {
+    for (const { mesh, lit, unlit, file } of this.shadingPairs) {
+      mesh.renderOrder = surface.opacity < 1 ? SEE_THROUGH_ORDER : 0;
       const twins = [unlit].flat();
       [lit].flat().forEach((material, i) => applySurface(material, twins[i], file[i], surface));
     }

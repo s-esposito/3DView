@@ -524,6 +524,9 @@ export interface MaterialParams {
   /** 0 to 1: a primitive's (default 0); a mesh's, scaling its metalness texture (default null: the
    *  file's own); a relit 3DGS item's (null: 0), or what a material splat's own is multiplied by (null: 1). */
   metalness?: number | null;
+  /** 0 to 1 (default 1): how opaque a primitive or a mesh is, times its file's own opacity. Below 1 what is behind it
+   *  shows, splats too, and it casts no shadow (API 15). */
+  opacity?: number | null;
   /** Draw a mesh with its textures (default true). False takes all of them off, the relief and the
    *  glow too: the bare shape in its colour, roughness and metalness (API 9). */
   textures?: boolean;

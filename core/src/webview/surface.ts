@@ -1,5 +1,5 @@
 // A loaded mesh's material as `setMaterial` changes it (API 9): its colour, roughness and metalness,
-// and whether its texture maps are drawn. A value given is the material's own factor, which three
+// how opaque it is (API 15) and whether its texture maps are drawn. A value given is the material's own factor, which three
 // multiplies its maps by (a colour tints the colour map, roughness and metalness scale theirs); one
 // not given is the file's. An AssetLayer keeps what the file had beside each material it shows.
 import * as THREE from "three";
@@ -11,10 +11,12 @@ export interface Surface {
   color: number | null;
   roughness: number | null;
   metalness: number | null;
+  /** 0 to 1, of what the file's own is. */
+  opacity: number;
   textures: boolean;
 }
 
-export const FILE_SURFACE: Surface = { color: null, roughness: null, metalness: null, textures: true };
+export const FILE_SURFACE: Surface = { color: null, roughness: null, metalness: null, opacity: 1, textures: true };
 
 /** A CSS colour, or undefined for one three cannot read (it keeps the colour it has: two starts tell). */
 function readColor(css: unknown): number | undefined {
@@ -25,12 +27,13 @@ function readColor(css: unknown): number | undefined {
 
 /** `params` merged into `base`, clamped; null gives the file's own back, what is not valid is ignored. */
 export function mergeSurface(base: Surface, params: MaterialParams): Surface {
-  const factor = (v: unknown, was: number | null) =>
+  const factor = <T extends number | null>(v: unknown, was: T) =>
     v === null ? null : typeof v === "number" && Number.isFinite(v) ? Math.min(Math.max(v, 0), 1) : was;
   return {
     color: params.color === null ? null : (readColor(params.color) ?? base.color),
     roughness: factor(params.roughness, base.roughness),
     metalness: factor(params.metalness, base.metalness),
+    opacity: factor(params.opacity, base.opacity) ?? 1,
     textures: typeof params.textures === "boolean" ? params.textures : base.textures,
   };
 }
@@ -56,6 +59,9 @@ export interface FileMaterial {
   color: THREE.Color;
   roughness: number;
   metalness: number;
+  opacity: number;
+  transparent: boolean;
+  depthWrite: boolean;
   emissive?: THREE.Color;
   /** Every texture it has, by its field. */
   maps: Record<string, THREE.Texture | undefined>;
@@ -69,6 +75,9 @@ export function readFileMaterial(material: THREE.Material): FileMaterial {
     color: m.color.clone(),
     roughness: m.roughness,
     metalness: m.metalness,
+    opacity: m.opacity,
+    transparent: m.transparent,
+    depthWrite: m.depthWrite,
     emissive: m.emissive?.clone(),
     maps: Object.fromEntries(Object.entries(m).filter(([, value]) => value instanceof THREE.Texture)),
     carried: Object.fromEntries((Object.keys(CARRIED) as Carried[]).filter((map) => m[map]).map((map) => [map, m[CARRIED[map]]])),
@@ -80,6 +89,7 @@ export interface ShownSurface {
   color: number | null;
   roughness: number | null;
   metalness: number | null;
+  opacity: number | null;
   /** Whether its textures are drawn; null when the file has none. */
   textures: boolean | null;
 }
@@ -91,8 +101,22 @@ export function shownSurface(materials: THREE.Material[], files: FileMaterial[],
     color: first.color.getHex(),
     roughness: first.roughness ?? null,
     metalness: first.metalness ?? null,
+    opacity: surface.opacity,
     textures: files.some((file) => Object.values(file.maps).some(Boolean)) ? surface.textures : null,
   };
+}
+
+/** Where a mesh made see-through is drawn: after the splats, which write no depth. Before them, those behind it would
+ *  cover it. (So it also covers splats in front of it.) */
+export const SEE_THROUGH_ORDER = 1;
+
+/** Draw `material` at `opacity` of what it had. What is behind it shows, so it writes no depth. */
+export function fade(material: THREE.Material, opacity: number, had: { opacity: number; transparent: boolean; depthWrite: boolean }): void {
+  const transparent = had.transparent || opacity < 1;
+  if (material.transparent !== transparent) material.needsUpdate = true; // its blending is compiled in
+  material.transparent = transparent;
+  material.depthWrite = had.depthWrite && opacity === 1;
+  material.opacity = had.opacity * opacity;
 }
 
 /** Draw `lit`, loaded as `file`, as `surface` says; and its unlit twin, which has its colour and colour map. */
@@ -116,6 +140,7 @@ export function applySurface(lit: THREE.Material, unlit: THREE.Material, file: F
     fields[key] = map;
     m.needsUpdate = true; // whether there is a map is compiled in
   }
+  for (const material of [m, twin]) fade(material, surface.opacity, file);
   twin.color.copy(m.color);
   if (twin.map !== (m.map ?? null)) {
     twin.map = m.map;
