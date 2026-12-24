@@ -62,6 +62,7 @@ export interface FileMaterial {
   opacity: number;
   transparent: boolean;
   depthWrite: boolean;
+  alphaTest: number;
   emissive?: THREE.Color;
   /** Every texture it has, by its field. */
   maps: Record<string, THREE.Texture | undefined>;
@@ -78,6 +79,7 @@ export function readFileMaterial(material: THREE.Material): FileMaterial {
     opacity: m.opacity,
     transparent: m.transparent,
     depthWrite: m.depthWrite,
+    alphaTest: m.alphaTest,
     emissive: m.emissive?.clone(),
     maps: Object.fromEntries(Object.entries(m).filter(([, value]) => value instanceof THREE.Texture)),
     carried: Object.fromEntries((Object.keys(CARRIED) as Carried[]).filter((map) => m[map]).map((map) => [map, m[CARRIED[map]]])),
@@ -111,12 +113,14 @@ export function shownSurface(materials: THREE.Material[], files: FileMaterial[],
 export const SEE_THROUGH_ORDER = 1;
 
 /** Draw `material` at `opacity` of what it had. What is behind it shows, so it writes no depth. */
-export function fade(material: THREE.Material, opacity: number, had: { opacity: number; transparent: boolean; depthWrite: boolean }): void {
+export function fade(material: THREE.Material, opacity: number, had: { opacity: number; transparent: boolean; depthWrite: boolean; alphaTest?: number }): void {
   const transparent = had.transparent || opacity < 1;
   if (material.transparent !== transparent) material.needsUpdate = true; // its blending is compiled in
   material.transparent = transparent;
   material.depthWrite = had.depthWrite && opacity === 1;
   material.opacity = had.opacity * opacity;
+  // What is cut out is told by the alpha after the opacity. Never 0: that there is a test is compiled in.
+  if (had.alphaTest) material.alphaTest = Math.max(had.alphaTest * opacity, 1e-4);
 }
 
 /** Draw `lit`, loaded as `file`, as `surface` says; and its unlit twin, which has its colour and colour map. */

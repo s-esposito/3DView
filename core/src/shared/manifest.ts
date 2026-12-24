@@ -330,6 +330,8 @@ export function buildSceneManifest(
       if (item.clip) out.push({ type: "setClip", id: item.id, clip: item.clip });
       timeline(item); // a glTF's animation
     }
+    if (item.type === "video") timeline(item);
+    if (item.facing && item.facing !== "fixed") out.push({ type: "setFacing", id: item.id, facing: item.facing });
     const appearance = changed(item.appearance ?? {}, APPEARANCE_DEFAULTS);
     if (Object.keys(appearance).length > 0) {
       out.push({ type: "setAppearance", id: item.id, ...appearance });

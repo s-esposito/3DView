@@ -1,7 +1,7 @@
 {
   "name": "3dview",
   "displayName": "3DView",
-  "description": "View COLMAP reconstructions, 3D meshes, point clouds, 3D Gaussian splats, 3D point tracks and voxel grids in the editor.",
+  "description": "View COLMAP reconstructions, 3D meshes, point clouds, 3D Gaussian splats, 3D point tracks, voxel grids, pictures and videos in the editor.",
   "version": "2.18.0",
   "publisher": "sesposito",
   "license": "MIT",
@@ -198,7 +198,7 @@
       "explorer/context": [
         {
           "command": "3dview.openFromExplorer",
-          "when": "explorerResourceIsFolder || resourceExtname =~ /\\.(glb|gltf|obj|ply|splat|spz|ksplat|npz|npy)$/i || resourceExtname =~ /\\.(hdr|exr)$/i || resourceFilename =~ /(^|\\.)scene\\.json$/i",
+          "when": "explorerResourceIsFolder || resourceExtname =~ /\\.(glb|gltf|obj|ply|splat|spz|ksplat|npz|npy|png|jpe?g|webp|mp4|webm)$/i || resourceExtname =~ /\\.(hdr|exr)$/i || resourceFilename =~ /(^|\\.)scene\\.json$/i",
           "group": "navigation@100"
         }
       ],
@@ -264,6 +264,24 @@
           },
           {
             "filenamePattern": "*.npy"
+          },
+          {
+            "filenamePattern": "*.png"
+          },
+          {
+            "filenamePattern": "*.jpg"
+          },
+          {
+            "filenamePattern": "*.jpeg"
+          },
+          {
+            "filenamePattern": "*.webp"
+          },
+          {
+            "filenamePattern": "*.mp4"
+          },
+          {
+            "filenamePattern": "*.webm"
           },
           {
             "filenamePattern": "scene.json"

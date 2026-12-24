@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { ASSET_EXTS, ASSET_KIND_EXTS, ASSET_KIND_LABELS, type AssetKind } from "@3dview/core";
+import { assetsAmong, ASSET_EXTS, ASSET_KIND_EXTS, ASSET_KIND_LABELS, type AssetKind } from "@3dview/core";
 import { openInTab, registerEditors, setDefaultViewer } from "./editors";
 import { ViewerPanel, nextId, reveal, viewerTheme, type Kept } from "./panel";
 import { addMessage, group, isEnvironmentFile, isSceneFile, labelOf, pathOf, type AddMessage, type OpenTarget } from "./scene";
@@ -226,8 +226,7 @@ function assetFilesIn(dir: string): string[] {
   } catch {
     return [];
   }
-  return entries
-    .filter((e) => e.isFile() && ASSET_EXTS.includes(path.extname(e.name).slice(1).toLowerCase()))
+  return assetsAmong(entries.filter((e) => e.isFile()), (e) => e.name, () => true)
     .map((e) => path.join(dir, e.name));
 }
 
@@ -262,7 +261,7 @@ async function openDropped(recents: RecentsProvider, uris: vscode.Uri[], into: I
   const found = locals.flatMap((uri, i) => (uri && stats[i] ? [{ file: uri.fsPath, dir: !!(stats[i]!.type & vscode.FileType.Directory) }] : []));
   const files = found.filter((f) => !f.dir).map((f) => f.file);
   const dirs = found.filter((f) => f.dir).map((f) => f.file);
-  const assets = files.filter((f) => ASSET_EXTS.includes(path.extname(f).slice(1).toLowerCase()));
+  const assets = assetsAmong(files, (f) => f, () => false);
   const environments = files.filter(isEnvironmentFile);
   const scenes = files.filter(isSceneFile);
   if (assets.length + environments.length + scenes.length + dirs.length === 0) {

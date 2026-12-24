@@ -157,6 +157,18 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          head's atlas) writes there, then drawSurface; the file's maps go back on before
                          disposal, which frees only textures a material holds. The panel shows `shownSurface`
                          (the values drawn, the file's too); its presets only set these fields
+    picture.ts           a picture (.png / .jpg / .webp) or a video as an item ("image" / "video"): a plane of its proportions, one
+                         unit high, facing -z (a COLMAP camera sees it upright). An AssetLayer mesh whose own material is unlit:
+                         lights and shadows leave it alone. See-through is cut out (alphaTest, which `fade` scales with the
+                         opacity). `turnToCamera` (setFacing) sets the mesh's matrix under the item for each pane's draw. Sprites
+                         (many copies, lit, soft edges) are to come here, not as a type of their own. In a folder or a drop
+                         a picture beside other assets is no item: `assetsAmong` (messages.ts), for every host
+    video.ts             Video: which frame is shown is a function of the time asked for alone (Mediabunny + WebCodecs).
+                         FrameReader (pure, node-tested) decodes a few frames ahead and keeps the first ones, so a loop is back
+                         without a wait. A frame may come later than its draw: what needs the exact one (captures, videos) awaits
+                         `Viewer.framesReady`; a new way to take a picture of the scene must too. It shows the frame NEAREST to the
+                         time, as an animation with a pose per frame rounds to; it is drawn between its item's frames whatever
+                         `interpolate` says (`keepsTime`). VS Code decodes H.264 and VP8, not VP9 / AV1 / HEVC
     gltfClips.ts         GltfClips: a glTF's animations (skinned, morph, node) through three's
                          AnimationMixer, one at a time (setClip), posed at a time in seconds:
                          the AssetLayer's own timeline, frame k = k / playbackFps (setRate keeps
@@ -477,8 +489,8 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          and the timeline (encodeTimeline: the view, or the timeline's camera, `timed`; its end frame is
                          left out, so it loops). In headless Chrome a WebGPU canvas encodes black: test on webgpu-gl
     videoEncoder.ts      encodeVideo(): frames drawn into the canvas → MP4 (H.264) or
-                         WebM (VP9/VP8) via WebCodecs + Mediabunny — the only module
-                         that imports Mediabunny (MPL-2.0)
+                         WebM (VP9/VP8) via WebCodecs + Mediabunny — with video.ts the only
+                         module that imports Mediabunny (MPL-2.0)
     builders.ts          pure three.js geometry builders + scene math (bounds, frustum
                          sizing, dispose; sRGB → linear vertex colors; point spacing;
                          PointCloud: sized points as an instanced sprite, + adapt():
@@ -506,7 +518,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          sss decode), lights.test.ts (light param merge + defaults),
                          tracks.test.ts (NumPy reader + track polylines),
                          split.test.ts, naming.test.ts, uriList.test.ts, temporal.test.ts,
-                         cameraPath.test.ts, sideFiles.test.ts, shadows.test.ts, primitives.test.ts, surface.test.ts, text.test.ts, voxels.test.ts (fixtures/voxels: as NumPy saves them), config.test.ts, embed.test.ts,
+                         cameraPath.test.ts, sideFiles.test.ts, shadows.test.ts, primitives.test.ts, surface.test.ts, text.test.ts, picture.test.ts (pictures and the video reader), voxels.test.ts (fixtures/voxels: as NumPy saves them), config.test.ts, embed.test.ts,
                          embeddingDocs.test.ts, apiCoverage.test.ts (everything the panel and the keys
                          call on the Viewer has an API counterpart, or a reason), physics.test.ts, voxelize.test.ts,
                          rigid.test.ts, chunkedObject.test.ts, gnm.test.ts (GNM Head and its decoder vs
@@ -614,7 +626,7 @@ on-demand-rendering invariant. With Link timelines on, whatever moves one sequen
 all (`linkedWith`), and the longest has the clock: a shorter one, held at its end, does not say
 what the time is. **The timeline is not TemporalLayer's alone**: the Viewer drives a `Timeline`
 (viewer.ts `timelineOf`) — a TemporalLayer, or an AssetLayer with frames of its own
-(`hasTimeline`: a GNM head playing an animation, a glTF with clips; one layer, reshaped per
+(`hasTimeline`: a GNM head playing an animation, a glTF with clips, a video; one layer, reshaped per
 frame; its type stays "head" / "mesh", not "sequence"). Playback steps on the fps's own cadence
 (`advancePlayback`), not from the frame a step landed on; with `interpolate` on, an AssetLayer
 timeline is also drawn between its frames every display frame (`drawAt`), and set back on a frame
@@ -1144,7 +1156,7 @@ Step-by-step playbook for cutting a release `vX.Y.Z` from `dev` to `main`.
 1. **Pre-flight on `dev`** — ensure working tree is clean and all checks pass:
    ```bash
    npm run lint && npm run check && npm run build && npm test && npm run test:render
-   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,spot-shadows,room-shadows,light-string,texts,voxels,see-through,environment,environment-hdr,split,primitives,shadow-catcher,materials,splat-materials,gnm-head,gnm-head-textured,gnm-body,gltf-anim --max-diff 1
+   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,spot-shadows,room-shadows,light-string,texts,voxels,see-through,pictures,environment,environment-hdr,split,primitives,shadow-catcher,materials,splat-materials,gnm-head,gnm-head-textured,gnm-body,gltf-anim --max-diff 1
    node scripts/capture-diff.mjs verify-embed
    ```
    (`gnm-head` and `gnm-head-textured` need `GNM_HEAD=<path to GNM's gnm_head.npz>`, 53 MB, from huggingface.co/google/gnm-v3

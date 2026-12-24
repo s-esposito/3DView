@@ -6,7 +6,7 @@
 // the Viewer: they read `getState()` to render and call Viewer setters on interaction; the
 // Viewer owns all state.
 import type { Viewer, ViewerState, SceneItem, ShownAppearance, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
-import type { AppearanceParams, EnvironmentParams, EnvironmentPreset, BodyParams, LightKind, LightParams, LightStringParams, MaterialParams, TextParams, PanelName, PlaybackMode, SplitMode, TimelineProperty, ToneMappingMode } from "../../shared/messages";
+import type { AppearanceParams, Facing, EnvironmentParams, EnvironmentPreset, BodyParams, LightKind, LightParams, LightStringParams, MaterialParams, TextParams, PanelName, PlaybackMode, SplitMode, TimelineProperty, ToneMappingMode } from "../../shared/messages";
 import { ENVIRONMENT_PRESETS, HEAD_EXPRESSIONS, isEnvironmentPreset, MAX_PANES, PRIMITIVE_SHAPES } from "../../shared/messages";
 import { NEUTRAL, fullFigure, type FigureState } from "../gnm/params";
 import { BODY_POSES, TORSO_CONTROLS, controlValue, limbControls, withControl, type PoseControl } from "../gnm/pose";
@@ -81,6 +81,8 @@ const TYPE_ICONS: Record<ItemType, string> = {
   points: `<svg ${TYPE_SVG}><circle cx="6" cy="8" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="17" cy="10" r="1"/><circle cx="8" cy="15" r="1"/><circle cx="14" cy="17" r="1"/><circle cx="19" cy="18" r="1"/></svg>`,
   tracks: `<svg ${TYPE_SVG}><path d="M4 18c4-10 8 2 15-10"/><circle cx="19.5" cy="7.5" r="1.5"/></svg>`,
   voxels: `<svg ${TYPE_SVG}><path d="M4 11h8v9H4zM12 11h8v9h-8zM8 4h8v7H8z"/></svg>`,
+  image: `<svg ${TYPE_SVG}><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="M4 18l5.5-4.5 3 2L16 11l5 5"/></svg>`,
+  video: `<svg ${TYPE_SVG}><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9v6l5-3z"/></svg>`,
   physics: `<svg ${TYPE_SVG}><circle cx="12" cy="8" r="4"/><path d="M4 20h16M9 14.5l-1 2.5M15 14.5l1 2.5M12 15v2.5"/></svg>`,
   light: `<svg ${TYPE_SVG}><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/></svg>`,
   environment: `<svg ${TYPE_SVG}><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg>`,
@@ -1008,6 +1010,7 @@ export class ControlPanel {
       { label: "Point cloud", title: "A point cloud from a .ply file", onClick: () => this.viewer.requestAdd("cloud") },
       { label: "3DGS", title: "3D Gaussian splats from a file", onClick: () => this.viewer.requestAdd("splat") },
       { label: "Tracks", title: "3D point tracks, a voxel grid, or another NumPy asset", onClick: () => this.viewer.requestAdd("tracks") },
+      { label: "Picture or video", title: "A picture or a video, on a flat plane", onClick: () => this.viewer.requestAdd("picture") },
       // Every asset in a folder, as one temporal item — a per-frame capture, and the
       // way in where a host's file dialog can't select several files at once.
       { label: "Asset folder", title: "Every asset in a folder, such as the frames of a sequence", onClick: () => this.viewer.requestAdd("assetFolder") },
@@ -1183,6 +1186,17 @@ export class ControlPanel {
     }
     if (item.figure && s.interaction.edit) {
       wrap.append(...this.buildFigureSections(item, item.figure));
+    }
+    if (item.facing && s.interaction.edit) {
+      wrap.append(section("Facing", [choiceRow(
+        [
+          { value: "fixed", label: "Fixed", title: "As it is placed" },
+          { value: "vertical", label: "Upright", title: "Turns to the camera about its own vertical, as a tree would" },
+          { value: "camera", label: "Camera", title: "Always faces the camera" },
+        ],
+        item.facing,
+        (facing) => this.viewer.setFacing(item.id, facing as Facing)
+      )]));
     }
     if (item.clips && item.clips.length > 1 && s.interaction.edit) {
       // One on the timeline at a time; its frames are 1/fps of it (Display, Playback).
@@ -1955,6 +1969,8 @@ const ITEM_TYPE_LABELS: Record<ItemType, string> = {
   points: "Point cloud",
   tracks: "Point tracks",
   voxels: "Voxel grid",
+  image: "Picture",
+  video: "Video",
   physics: "Breakable object (physics)",
   light: "Point light",
   environment: "Environment map",

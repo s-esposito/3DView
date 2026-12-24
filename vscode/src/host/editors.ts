@@ -88,7 +88,8 @@ const NAMES: Record<string, string> = {
   glb: "glTF mesh, binary", gltf: "glTF mesh; text otherwise", obj: "OBJ mesh; text otherwise",
   ply: "Mesh, point cloud or 3D Gaussian splats", splat: "3D Gaussian splats", spz: "3D Gaussian splats, compressed",
   ksplat: "3D Gaussian splats, compressed", npz: "NumPy archive: point tracks, GNM Head or Body, breakable object",
-  npy: "NumPy array: point tracks", [SCENE]: "Scene saved by 3DView; text otherwise",
+  npy: "NumPy array: point tracks",
+  png: "Picture", jpg: "Picture", jpeg: "Picture", webp: "Picture", mp4: "Video", webm: "Video", [SCENE]: "Scene saved by 3DView; text otherwise",
 };
 
 /** The command: tick the formats a click opens in 3DView. */

@@ -69,7 +69,7 @@ class ColmapViewerService(private val project: Project) : Disposable {
         if (!ensureSupported()) return
         val exts = kind?.let { ASSET_KIND_EXTS[it] } ?: ASSET_EXTS
         val title = kind?.let { ASSET_KIND_TITLES[it] }
-            ?: "Select an asset — mesh, point cloud, 3DGS splat, or 3D point tracks"
+            ?: "Select an asset — mesh, point cloud, 3DGS splat, 3D point tracks, picture or video"
         // One file, no folders or jar contents: what createSingleFileDescriptor() gave, which
         // 2026 deprecates while its replacement, singleFile(), is newer than 2024.3.
         val descriptor = FileChooserDescriptor(true, false, false, false, false, false)
@@ -164,6 +164,7 @@ class ColmapViewerService(private val project: Project) : Disposable {
             "cloud" to setOf("ply"),
             "splat" to setOf("ply", "splat", "spz", "ksplat"),
             "tracks" to setOf("npz", "npy"),
+            "picture" to setOf("png", "jpg", "jpeg", "webp", "mp4", "webm"),
         )
         private val ASSET_EXTS = ASSET_KIND_EXTS.values.flatten().toSet()
         private val ASSET_KIND_TITLES = mapOf(
@@ -171,6 +172,7 @@ class ColmapViewerService(private val project: Project) : Disposable {
             "cloud" to "Select a point cloud (PLY)",
             "splat" to "Select a 3DGS splat (PLY / SPLAT / SPZ / KSPLAT)",
             "tracks" to "Select 3D point tracks (NPZ / NPY)",
+            "picture" to "Select a picture or a video (PNG / JPG / WEBP / MP4 / WEBM)",
         )
     }
 }

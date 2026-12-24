@@ -23,7 +23,7 @@ package dev.colmapview
  */
 sealed interface WebviewToHost {
     object Ready : WebviewToHost
-    // "colmap" | "mesh" | "cloud" | "splat" | "tracks" | "assetFolder" — this host
+    // "colmap" | "mesh" | "cloud" | "splat" | "tracks" | "picture" | "assetFolder" — this host
     // treats the last as a plain asset pick; see the note above.
     data class RequestAdd(val kind: String) : WebviewToHost
     data class Removed(val id: String) : WebviewToHost

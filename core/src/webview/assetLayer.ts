@@ -2,7 +2,7 @@
 // mirroring CameraLayer so the Viewer treats all scene sources uniformly. An
 // asset is a mesh (glTF/GLB/OBJ/PLY), a bare point cloud (PLY), a 3D Gaussian
 // Splatting cloud (.ply / .splat / .spz / .ksplat), or 3D point tracks or a voxel grid
-// (.npz / .npy). Mesh asset siblings (.bin, .mtl, textures) resolve relative to the file's
+// (.npz / .npy), or a picture or video on a plane (picture.ts, video.ts). Mesh asset siblings (.bin, .mtl, textures) resolve relative to the file's
 // webview URI; splats are decoded via Spark (see splats.ts) and drawn as centers or
 // ellipsoids per the current render mode; tracks become trajectory polylines
 // (tracks.ts).
@@ -18,7 +18,7 @@ import { MTLLoader } from "three/examples/jsm/loaders/MTLLoader.js";
 import { PLYLoader } from "three/examples/jsm/loaders/PLYLoader.js";
 import { LineSegments2 } from "three/examples/jsm/lines/webgpu/LineSegments2.js";
 import { sideFileUrl } from "./sideFiles";
-import type { Bounds, MaterialParams } from "../shared/messages";
+import type { Bounds, Facing, MaterialParams } from "../shared/messages";
 import { extOf } from "../shared/messages";
 import {
   buildBox,
@@ -60,6 +60,8 @@ import { GnmFigure } from "./gnm/figure";
 import { expressionDecoder } from "./gnm/expressions";
 import { isGnmAnimation } from "./gnm/animation";
 import { GltfClips } from "./gltfClips";
+import { loadPicture, pictureBounds, pictureMesh, turnToCamera } from "./picture";
+import { Video } from "./video";
 import { PhysicsRun } from "./physics/run";
 import type { CollisionGeometry } from "./physics/rigidObject";
 import { PointCloud } from "./builders";
@@ -103,6 +105,10 @@ export class AssetLayer implements FrameSource {
   private gnmFigure?: GnmFigure;
   /** A glTF's animations, and where its timeline is: frame `clipFrame` at `rate` frames a second. */
   private clips?: GltfClips;
+  /** A video (video.ts), on the same timeline. */
+  private video?: Video;
+  private isPicture = false;
+  private _facing: Facing = "fixed";
   private clipFrame = 0;
   private rate = 10;
   /** A chunked object's physics (physics/run.ts). */
@@ -251,13 +257,14 @@ export class AssetLayer implements FrameSource {
   }
 
   /** What it holds, once loaded (the Scene list's type). */
-  get type(): "physics" | "splats" | "points" | "tracks" | "voxels" | "mesh" | "head" | "body" | "lightString" {
+  get type(): "physics" | "splats" | "points" | "tracks" | "voxels" | "mesh" | "image" | "video" | "head" | "body" | "lightString" {
     if (this.physicsRun) return "physics";
     if (this.gnmFigure) return this.gnmFigure.kind;
     if (this.bulbs) return "lightString";
     if (this.cloud) return "splats";
     if (this.isCloud) return "points";
     if (this.voxels) return "voxels";
+    if (this.isPicture) return this.video ? "video" : "image";
     return this.trackSteps > 0 ? "tracks" : "mesh";
   }
 
@@ -327,18 +334,34 @@ export class AssetLayer implements FrameSource {
     return this.isCloud;
   }
 
-  /** Frames in the splat sequence this layer holds, in its figure's (gnm/figure.ts) animation or its glTF clip (one
-   *  each 1/fps of it); 0 when it holds a lone asset. */
+  /** Frames in the splat sequence this layer holds, in its figure's (gnm/figure.ts) animation, its glTF clip or its
+   *  video (one each 1/fps of it); 0 when it holds a lone asset. */
   get frameCount(): number {
     if (this.gnmFigure) return this.gnmFigure.animation?.frameCount ?? 0;
-    if (this.clips) return Math.floor(this.clips.duration * this.rate + 1e-6) + 1;
+    const { duration } = this;
+    if (duration !== undefined) return Math.floor(duration * this.rate + 1e-6) + 1;
     return this.clouds?.length ?? 0;
   }
 
+  /** How long a glTF clip or a video plays, in seconds: from its first frame to its last. */
+  get duration(): number | undefined {
+    return this.clips?.duration ?? this.video?.span;
+  }
+
   /** Whether it is a timeline of its own, one layer reshaped per frame: a figure playing an animation, a
-   *  glTF with clips (a splat sequence's timeline is its TemporalLayer's). */
+   *  glTF with clips, a video (a splat sequence's timeline is its TemporalLayer's). */
   get hasTimeline(): boolean {
-    return !!(this.gnmFigure?.animation || this.clips);
+    return !!(this.gnmFigure?.animation || this.clips || this.video);
+  }
+
+  /** A video keeps to the time, whatever the timeline's frames are: it is drawn between them too. */
+  get keepsTime(): boolean {
+    return this.video !== undefined;
+  }
+
+  /** Whether the frame it was last put on is not drawn yet: a video's, until decoded; `ready` then waits for it. */
+  ready(): Promise<void> | undefined {
+    return this.video?.ready();
   }
 
   get frame(): number {
@@ -348,30 +371,32 @@ export class AssetLayer implements FrameSource {
   /** Draw frame `frame` of its own timeline, clamped. */
   setFrame(frame: number): void {
     if (this.gnmFigure) return this.gnmFigure.setFrame(frame);
-    if (!this.clips) return;
+    if (!this.clips && !this.video) return;
     this.clipFrame = Math.min(Math.max(Math.round(frame), 0), this.frameCount - 1);
-    this.clips.pose(this.clipFrame / this.rate);
+    this.drawAt(this.clipFrame);
   }
 
   /** Draw it at a position between two frames (playback with interpolation); setFrame draws a frame again. */
   drawAt(position: number): void {
     if (this.gnmFigure) this.gnmFigure.drawAt(position);
-    else this.clips?.pose(position / this.rate);
+    this.clips?.pose(position / this.rate);
+    this.video?.show(position / this.rate);
   }
 
-  /** Be at a position in it, between two frames or on one (the scene's timeline). */
+  /** Be at a position in it, between two frames or on one (the scene's timeline). A clip and a video go by
+   *  their share of the whole: their end need not be on a frame of the item's. */
   goTo(position: number): void {
     if (this.gnmFigure) return this.gnmFigure.goTo(position);
     this.clipFrame = Math.round(position);
-    this.drawAt(position);
+    this.drawAt((position / Math.max(1, this.frameCount - 1)) * (this.duration ?? 0) * this.rate);
   }
 
-  /** The timeline's frames per second: a glTF clip has one frame each 1/fps (the time it shows is kept). */
+  /** The timeline's frames per second: a glTF clip or a video has one frame each 1/fps (the time it shows is kept). */
   setRate(fps: number): void {
     if (fps === this.rate) return;
     const seconds = this.clipFrame / this.rate;
     this.rate = fps;
-    if (this.clips) this.setFrame(seconds * fps);
+    if (this.clips || this.video) this.setFrame(seconds * fps);
   }
 
   /** Texture a figure: its atlas (gnm/atlas.ts) on its lit and unlit materials, or none (grey again). */
@@ -514,7 +539,7 @@ export class AssetLayer implements FrameSource {
     onProgress?: Progress,
     signal?: AbortSignal
   ): Promise<void> {
-    const { object, bounds, cloud, tracks, isCloud, voxels, physics, figure, clips } = await loadAsset(
+    const { object, bounds, cloud, tracks, isCloud, voxels, physics, figure, clips, video, isPicture } = await loadAsset(
       uri,
       name,
       opts,
@@ -529,6 +554,9 @@ export class AssetLayer implements FrameSource {
     this.physicsRun = physics;
     this.gnmFigure = figure;
     this.clips = clips;
+    this.video = video;
+    this.isPicture = isPicture ?? false;
+    if (video) video.onDraw = () => this.redrawn(object as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>);
     this.opts = { ...opts };
     this.currentBounds = bounds;
     this.attachCurrent(object);
@@ -624,6 +652,36 @@ export class AssetLayer implements FrameSource {
     return null;
   }
 
+  /** Which way a picture or a video faces; undefined for anything else. */
+  get facing(): Facing | undefined {
+    return this.isPicture ? this._facing : undefined;
+  }
+
+  setFacing(facing: Facing): void {
+    const mesh = this.current;
+    if (!this.isPicture || !(mesh instanceof THREE.Mesh)) return;
+    this._facing = facing;
+    if (facing === "fixed") {
+      mesh.matrixAutoUpdate = true;
+      mesh.updateMatrix();
+    }
+    this.currentBounds = pictureBounds(mesh.geometry.parameters.width, facing);
+    this.setBoxBounds(this.currentBounds);
+  }
+
+  /** Before each draw with `camera`: turn a picture that faces it. */
+  face(camera: THREE.Camera): void {
+    if (this.isPicture && this._facing !== "fixed") turnToCamera(this.current as THREE.Mesh, this.object, this._facing, camera);
+  }
+
+  /** Told when it shows something else by itself: a video's frame, once decoded. */
+  onRedraw?: () => void;
+
+  private redrawn(mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>): void {
+    if (mesh.material.map) mesh.material.map.needsUpdate = true;
+    this.onRedraw?.();
+  }
+
   dispose(): void {
     this.disposeCurrent();
     disposeObject(this.object); // also disposes the box (a child of object)
@@ -639,6 +697,8 @@ export class AssetLayer implements FrameSource {
     this.gnmFigure = undefined; // its model: 150 MB, a body's 200
     this.clips?.dispose();
     this.clips = undefined;
+    this.video?.dispose();
+    this.video = undefined;
   }
 
   /** Add a freshly built object as the layer's content, in the state last set. */
@@ -744,6 +804,9 @@ interface LoadedAsset {
   figure?: GnmFigure;
   /** Set only for a glTF with animations. */
   clips?: GltfClips;
+  /** Set only for a picture or a video (picture.ts), and of the latter the video. */
+  isPicture?: boolean;
+  video?: Video;
 }
 
 /** Reports structured loading progress (phase + optional 0..1 fraction + byte detail). */
@@ -794,6 +857,17 @@ function loadAsset(
     case "npz":
     case "npy":
       return loadNumpy(uri, ext === "npy", opts, fallbackColor, onProgress, signal);
+    case "png":
+    case "jpg":
+    case "jpeg":
+    case "webp":
+      return loadFlat(uri, onProgress, signal, async (bytes) => ({ mesh: await loadPicture(bytes, name) }));
+    case "mp4":
+    case "webm":
+      return loadFlat(uri, onProgress, signal, async (bytes) => {
+        const video = await Video.open(bytes, name), { width, height } = video.canvas;
+        return { mesh: pictureMesh(new THREE.CanvasTexture(video.canvas), width / height, false), video };
+      });
     default:
       return Promise.reject(new Error(`Unsupported asset format: .${ext}`));
   }
@@ -829,6 +903,17 @@ async function loadGltf(uri: string, onProgress?: Progress, signal?: AbortSignal
   const gltf = await new GLTFLoader(abortable(signal)).parseAsync(file, THREE.LoaderUtils.extractUrlBase(uri));
   const clips = gltf.animations.length > 0 ? new GltfClips(gltf.scene, gltf.animations) : undefined;
   return { ...finalize(gltf.scene, clips?.extent), clips };
+}
+
+/** A picture or a video, made of its file's bytes by `make`. */
+async function loadFlat(
+  uri: string, onProgress: Progress | undefined, signal: AbortSignal | undefined,
+  make: (bytes: Uint8Array<ArrayBuffer>) => Promise<{ mesh: THREE.Mesh; video?: Video }>
+): Promise<LoadedAsset> {
+  const bytes = await fetchBytesWithProgress(uri, onProgress, signal);
+  onProgress?.({ phase: "Decoding", fraction: null });
+  const { mesh, video } = await make(bytes);
+  return { ...finalize(mesh), isPicture: true, video };
 }
 
 /** An .obj with the materials of its `mtllib` (colours, textures), found next to it, or among the

@@ -40,6 +40,7 @@ function cube(s) {
 }
 const write = (name, data) => fs.writeFileSync(path.join(dir, name), data);
 write("cube.glb", cube(1));
+write("clip.mp4", fs.readFileSync(path.join(HERE, "../../core/test/fixtures/picture/frames.mp4")));
 write("big.glb", cube(4));
 write("mesh.ply", "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n0 0 0\n1 0 0\n0 1 0\n3 0 1 2\n");
 write("model/cameras.txt", "1 PINHOLE 64 48 50 50 32 24\n");

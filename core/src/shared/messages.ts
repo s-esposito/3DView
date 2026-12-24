@@ -48,8 +48,8 @@ export interface ModelData {
 /**
  * An asset to load in the webview, identified by a webview-resolvable URI. An
  * asset is a mesh (glTF/GLB/OBJ/PLY), a bare point cloud (PLY), a 3D Gaussian
- * Splatting cloud (.ply / .splat / .spz / .ksplat), or 3D point tracks or a
- * voxel grid (.npz / .npy); the loader is picked by file extension.
+ * Splatting cloud (.ply / .splat / .spz / .ksplat), 3D point tracks or a
+ * voxel grid (.npz / .npy), or a picture or a video on a plane (.png / .jpg / .webp / .mp4 / .webm); the loader is picked by file extension.
  */
 export interface AssetRef {
   /** Webview URI of the asset file (mesh siblings resolve relative to it). */
@@ -59,7 +59,7 @@ export interface AssetRef {
 }
 
 /** The asset families a host offers separately in its "add" menu and file picker. */
-export type AssetKind = "mesh" | "cloud" | "splat" | "tracks";
+export type AssetKind = "mesh" | "cloud" | "splat" | "tracks" | "picture";
 
 /** What kind of content the "+" add action should pick — a COLMAP *folder*, an
  *  asset *file* of one family, or a *folder of asset files* (`"assetFolder"`: every
@@ -83,6 +83,7 @@ export const ASSET_KIND_EXTS: Record<AssetKind, readonly string[]> = {
   cloud: ["ply"],
   splat: ["ply", "splat", "spz", "ksplat"],
   tracks: ["npz", "npy"],
+  picture: ["png", "jpg", "jpeg", "webp", "mp4", "webm"],
 };
 
 /** Every loadable asset extension, in menu order and without duplicates. */
@@ -97,12 +98,22 @@ export function extOf(name: string): string {
   return name.split(".").pop()?.toLowerCase() ?? "";
 }
 
+/** Those of `files` to open as items, when they were found in a folder or dropped together. A picture beside
+ *  other assets is a texture, a preview or a capture's photo, not an item; nor is a video in a folder of them. */
+export function assetsAmong<T>(files: readonly T[], nameOf: (file: T) => string, inFolder: (file: T) => boolean): T[] {
+  const assets = files.filter((f) => ASSET_EXTS.includes(extOf(nameOf(f))));
+  const flat = (f: T) => ASSET_KIND_EXTS.picture.includes(extOf(nameOf(f)));
+  if (assets.every(flat)) return assets;
+  return assets.filter((f) => !flat(f) || (["mp4", "webm"].includes(extOf(nameOf(f))) && !inFolder(f)));
+}
+
 /** Human-readable name of an asset family, for picker titles and messages. */
 export const ASSET_KIND_LABELS: Record<AssetKind, string> = {
   mesh: "Mesh",
   cloud: "Point cloud",
   splat: "3DGS splat",
   tracks: "3D point tracks",
+  picture: "Picture or video",
 };
 
 /** What every message that adds an item may say. */
@@ -347,7 +358,7 @@ export interface ViewerConfig {
 export type ConfigureMsg = { type: "configure" } & ViewerConfig;
 
 /** What a scene item holds: a COLMAP reconstruction, a sequence of frames, or one asset. */
-export type ItemType = "reconstruction" | "sequence" | "mesh" | "splats" | "points" | "tracks" | "voxels" | "physics" | "light" | "environment" | "head" | "body" | "lightString" | "text";
+export type ItemType = "reconstruction" | "sequence" | "mesh" | "splats" | "points" | "tracks" | "voxels" | "image" | "video" | "physics" | "light" | "environment" | "head" | "body" | "lightString" | "text";
 
 /** Whether an item takes part in the physics: not at all, as a static body (an environment that
  *  only stops others), or as a dynamic one that moves (a breakable object is always the last). */
@@ -402,6 +413,10 @@ export interface ItemState {
   clips?: string[];
   /** The one on its timeline (setClip), an index into `clips`. */
   clip?: number;
+  /** How long a glTF's animation or a video plays, in seconds, from its first frame to its last (API 16). */
+  duration?: number;
+  /** Which way a picture or a video faces (setFacing, API 16); undefined for anything else. */
+  facing?: Facing;
 }
 
 /** The viewer's state, in `state`. Positions are in the scene's frame (COLMAP's, +y down). */
@@ -421,7 +436,7 @@ export interface ViewerSnapshot {
 
 /** The embedding API's version, in `ready`: raised whenever a message, event or field is added
  *  (additions only; an embedder feature-detects with it). */
-export const API_VERSION = 15;
+export const API_VERSION = 16;
 
 /** Remove an item from the scene, or one still loading (it never appears); answered by `removed`. */
 export interface RemoveItemMsg {
@@ -715,6 +730,15 @@ export type SetBodyMsg = { type: "setBody"; id: string } & BodyParams;
  *  timeline stays where it is. Held until the item is in; ignored for anything else. */
 export interface SetClipMsg { type: "setClip"; id: string; clip: number }
 
+/** Which way a picture or a video faces: as it was placed; to the camera about its own vertical (a tree); or wholly
+ *  to the camera (an icon). */
+export type Facing = "fixed" | "vertical" | "camera";
+export const FACINGS: readonly Facing[] = ["fixed", "vertical", "camera"];
+
+/** Have a picture or a video face the camera, or not (API 16). Held until the item is in; ignored for anything
+ *  else. One that turns takes no part in the physics. */
+export interface SetFacingMsg { type: "setFacing"; id: string; facing: Facing }
+
 /** Change how an item is drawn: the fields given merge in. A sequence's frames share one appearance. */
 export type SetAppearanceMsg = { type: "setAppearance"; id: string } & AppearanceParams;
 
@@ -977,6 +1001,7 @@ export type HostToWebview =
   | SetHeadMsg
   | SetBodyMsg
   | SetClipMsg
+  | SetFacingMsg
   | SetAppearanceMsg
   | SelectItemMsg
   | SetFrameMsg

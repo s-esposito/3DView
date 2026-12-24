@@ -126,6 +126,8 @@ Formats:
 | 3D Gaussian splats | `.ply` `.splat` `.spz` `.ksplat` | a `.ply` with a 3DGS header |
 | Point tracks | `.npz` `.npy` | 3D tracks over time |
 | Voxel grid | `.npz` `.npy` | the occupied cells of a grid, as cubes: [its arrays](#voxel-grids) (API 15) |
+| Picture | `.png` `.jpg` `.webp` | on a [flat plane](#pictures-and-videos) (API 16) |
+| Video | `.mp4` `.webm` | likewise, played on the item's timeline, without its sound (API 16) |
 | Breakable physics object | `.npz` | holding `physics_scene` + `physics_splats` (the README's Features) |
 | GNM Head | `.npz` | [GNM](https://github.com/google/GNM)'s `gnm_head.npz`: a parametric head, shaped and posed with [`setHead`](#sethead) (API 8) |
 | GNM Body | `.npz` | GNM's `gnm_body.npz`: a whole parametric body, face and hands included, with [`setBody`](#setbody) (API 10) |
@@ -173,6 +175,33 @@ Only the outer faces are drawn, 4 million at most: a grid with more is refused, 
 [`setPhysicsMode`](#setphysicsmode) as a mesh does, and several files added as [one group](#addgroup) can be a sequence.
 In the physics it collides as its own cells, exactly where they are drawn (a grid that takes too many boxes, over 10,000
 as `static` or 1,500 as `dynamic`, by a coarser shape). A grid is one body: what should move by itself is an item of its own.
+
+### Pictures and videos
+
+A picture or a video file is an item of its own (API 16), type `"image"` or `"video"`: a flat plane with the file's
+proportions, one unit high, centred on the item's origin. Unturned it stands upright and faces -z, as a
+COLMAP camera at the origin's near side sees it; [`setTransform`](#settransform) places, turns and scales it. A picture
+beside other files of a dropped folder is still their texture or a photo of theirs, not an item.
+
+- It keeps the file's colours: the scene's lights and shadows leave it alone, with Shaded on too.
+- What a picture has see-through (alpha below one half) is cut out. [`setMaterial`](#setmaterial)'s `opacity` fades the whole.
+- [`setFacing`](#setfacing) has it turn to the camera. One that stays as placed can take part in the physics.
+
+A video plays on the item's timeline as a glTF's animation does ([`setClip`](#setclip)): in real time at any `playbackFps`, drawn at
+its own frame rate. To have it in step with the rest of the scene, put it on the scene's [timeline](#the-scenes-timeline): a
+`progress` track from `0` to `1` over its `items[].duration`. It then shows the frame of the time the timeline is at, when
+playing, seeking and looping; with as many frames, an animated head changes its pose at the same moments.
+[`capture`](#capture) and the videos wait for the exact frame. In live playback, a computer too slow to decode in time skips frames.
+
+```json
+{ "type": "setTimeline", "timeline": { "duration": 4, "tracks": [
+  { "property": "progress", "items": ["clip", "head"], "keys": [
+    { "t": 0, "value": 0, "ease": "linear" }, { "t": 3.9667, "value": 1 } ] } ] } }
+```
+
+Which videos play is up to the browser. H.264 in an `.mp4` plays in nearly every one, and in VS Code, which plays neither
+VP9 nor AV1 nor H.265. One that cannot be played fails with [`itemFailed`](#itemfailed), which names its format. The whole file is
+read into memory.
 
 ### Before `ready`
 
@@ -224,6 +253,7 @@ holds messages until then for you.
 | 13 | 2.16 | experimental: the [timeline](#settimeline)'s ease `"through"`; its bar unfolds into an editor where `interaction.edit` allows; `timeline`'s `view` |
 | 14 | 2.17 | texts: item type `"text"`, [`addText`](#addtext), [`setText`](#settext), `items[].text` |
 | 15 | 2.18 | [voxel grids](#voxel-grids): item type `"voxels"`; [`setMaterial`](#setmaterial)'s `opacity` |
+| 16 | 2.19 | [pictures and videos](#pictures-and-videos): item types `"image"` and `"video"`, [`setFacing`](#setfacing), `items[].facing`; `items[].duration` |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -322,6 +352,7 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `setHead(id, params)` | shape and pose a GNM head ([`setHead`](#sethead), API 8) |
 | `setBody(id, params)` | shape and pose a GNM body ([`setBody`](#setbody), API 10) |
 | `setClip(id, clip)` | put another of a glTF's animations on its timeline ([`setClip`](#setclip), API 8) |
+| `setFacing(id, facing)` | have a picture or a video face the camera ([`setFacing`](#setfacing), API 16) |
 | `selectItem(id \| null)` | selects an item, or nothing |
 | `setFrame(id, frame)` | shows a sequence's frame |
 | `setPlaying(id, playing)` | plays / pauses a sequence |
@@ -844,6 +875,16 @@ time at any rate (between frames with [`interpolate`](#configuration)), and [`se
 `setClip` puts another (an index into `items[].clips`) in its place, the timeline staying where it is.
 Ignored for anything else.
 
+#### `setFacing`
+
+```json
+{ "type": "setFacing", "id": "tree", "facing": "vertical" }
+```
+
+API 16. Which way a [picture or a video](#pictures-and-videos) faces: `"fixed"` as it is placed (the default), `"vertical"`
+turned to the camera about its own vertical (a tree, a person), `"camera"` always facing the camera (an icon). Place and
+scale stay the item's. One that turns takes no part in the physics. Ignored for anything else.
+
 #### `selectItem`
 
 ```json
@@ -962,7 +1003,7 @@ A track has `keys`, a `pattern`, or both.
 | `intensity` | lights, strings of lights | a number, as in [`addLight`](#addlight) and [`addLightString`](#addlightstring) |
 | `color` | the same | a CSS colour |
 | `reveal`, `shift` | strings of lights | a number, as in [`addLightString`](#addlightstring) |
-| `progress` | what has frames of its own: a sequence, an animated head, body or glTF | `0` its first frame, `1` its last. The item then follows the scene's timeline alone: `setPlaying` and `linkTimelines` do nothing to it |
+| `progress` | what has frames of its own: a sequence, an animated head, body or glTF, a video | `0` its first frame, `1` its last. The item then follows the scene's timeline alone: `setPlaying` and `linkTimelines` do nothing to it |
 | `ambient` | the scene (no `items`) | a number, as `configure`'s |
 | `cameraPosition`, `cameraTarget` | the scene | `[x, y, z]`, as in [`setView`](#setview) |
 | `cameraOrbit` | the scene | degrees around what the camera looks at, from where it is |
@@ -1217,12 +1258,14 @@ By a click in a [split view](#setitempanes), it also has the `pane` clicked, fro
 
 The reply to `getState`.
 - `items[].type`: `reconstruction`, `sequence`, `mesh`, `splats`, `points`, `tracks`, `physics` (a breakable
-  object), `light`, `environment`, `head` (a GNM head, API 8), `body` (a GNM body, API 10), `lightString` (API 12), `text` (API 14) or `voxels` (API 15).
+  object), `light`, `environment`, `head` (a GNM head, API 8), `body` (a GNM body, API 10), `lightString` (API 12), `text` (API 14), `voxels` (API 15), `image` or `video` (API 16).
 - `items[].head`: a GNM head's [`setHead`](#sethead) fields that differ from the neutral head (API 8).
 - `items[].body`: a GNM body's [`setBody`](#setbody) fields, likewise (API 10).
 - `items[].lightString`: a string of lights' [`addLightString`](#addlightstring) fields that are not at their default (API 12).
 - `items[].text`: a text's [`addText`](#addtext) fields: what it says, and those that are not at their default (API 14).
 - `items[].clips`, `items[].clip`: a glTF's animations by name, and the one on its timeline (API 8).
+- `items[].duration`: how long a glTF's animation or a video plays, in seconds, from its first frame to its last (API 16).
+- `items[].facing`: which way a picture or a video faces, as [`setFacing`](#setfacing) takes it (API 16).
 - `items[].panes`: the panes it is in, as [`setItemPanes`](#setitempanes) takes them (API 3).
 - `items[].matrix`: row-major, as `setTransform` takes it.
 - `items[].appearance`: how the item is drawn, the [`setAppearance`](#setappearance) fields that apply to it (API 3).
