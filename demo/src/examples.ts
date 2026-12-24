@@ -71,6 +71,13 @@ export const DEMO_EXAMPLES: readonly DemoExample[] = [
     size: "79 MB",
     manifest: `${BUCKET}/body/scene-timeline.json`,
   },
+  {
+    id: "face",
+    title: "Face Tracking (GNM Head)",
+    tag: "Video in 3D · Slices · Timeline",
+    size: "58 MB",
+    manifest: `${BUCKET}/face/scene.json`,
+  },
 ];
 
 /** Examples since merged into another or replaced, by their old id: shared links to them keep working. */

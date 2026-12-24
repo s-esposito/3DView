@@ -82,7 +82,8 @@ longer example with expressions.
 ## Track a face in a video
 
 GNM comes with a tracker, which finds the head in every frame of a video. Two scripts of this repository turn what it
-finds into a scene: the video on a plane, and the head in front of it, frame for frame.
+finds into a scene: the video on a plane, and the head in front of it, frame for frame, as in the
+[Face Tracking](https://s-esposito.github.io/3DView/?example=face) example.
 
 1. Install the tracker, with Python 3.12. The first run downloads about 3.5 GB of models.
 
