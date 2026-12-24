@@ -125,12 +125,6 @@ test("readNpy handles bool, int64 and 0-d arrays", () => {
 test("readNpy rejects what it cannot read, with a readable reason", () => {
   assert.throws(() => readNpy(new Uint8Array([1, 2, 3])), /bad magic/);
 
-  // Flip the header's fortran_order in place (same length, so nothing else moves).
-  const fortran = npy("<f4", [2], new Float32Array([1, 2]));
-  const header = String.fromCharCode(...fortran.subarray(10, 128));
-  const at = 10 + header.indexOf("'fortran_order': False");
-  [..."'fortran_order': True "].forEach((c, i) => (fortran[at + i] = c.charCodeAt(0)));
-  assert.throws(() => readNpy(fortran), /Fortran-order/);
   assert.throws(() => readNpy(npy(">f4", [1], new Float32Array([1]))), /Big-endian/);
 });
 

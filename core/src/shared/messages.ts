@@ -48,8 +48,8 @@ export interface ModelData {
 /**
  * An asset to load in the webview, identified by a webview-resolvable URI. An
  * asset is a mesh (glTF/GLB/OBJ/PLY), a bare point cloud (PLY), a 3D Gaussian
- * Splatting cloud (.ply / .splat / .spz / .ksplat), or 3D point tracks
- * (.npz / .npy); the loader is picked by file extension.
+ * Splatting cloud (.ply / .splat / .spz / .ksplat), or 3D point tracks or a
+ * voxel grid (.npz / .npy); the loader is picked by file extension.
  */
 export interface AssetRef {
   /** Webview URI of the asset file (mesh siblings resolve relative to it). */
@@ -347,7 +347,7 @@ export interface ViewerConfig {
 export type ConfigureMsg = { type: "configure" } & ViewerConfig;
 
 /** What a scene item holds: a COLMAP reconstruction, a sequence of frames, or one asset. */
-export type ItemType = "reconstruction" | "sequence" | "mesh" | "splats" | "points" | "tracks" | "physics" | "light" | "environment" | "head" | "body" | "lightString" | "text";
+export type ItemType = "reconstruction" | "sequence" | "mesh" | "splats" | "points" | "tracks" | "voxels" | "physics" | "light" | "environment" | "head" | "body" | "lightString" | "text";
 
 /** Whether an item takes part in the physics: not at all, as a static body (an environment that
  *  only stops others), or as a dynamic one that moves (a breakable object is always the last). */
@@ -421,7 +421,7 @@ export interface ViewerSnapshot {
 
 /** The embedding API's version, in `ready`: raised whenever a message, event or field is added
  *  (additions only; an embedder feature-detects with it). */
-export const API_VERSION = 14;
+export const API_VERSION = 15;
 
 /** Remove an item from the scene, or one still loading (it never appears); answered by `removed`. */
 export interface RemoveItemMsg {

@@ -200,6 +200,11 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          and width are material tweaks; density (a stable hashed
                          subset) and smoothTracks() (a Gaussian along time, over the
                          visible samples only) do rebuild
+    voxels.ts            voxel grids: a NumPy file whose arrays (`voxels`, `coords`, `colors`… or the names common tools
+                         write; the file's one array under any name) say which cells are occupied → one mesh of the
+                         outer faces (4 M at most). An AssetLayer mesh in all but its type ("voxels") and its unlit
+                         twin (`unlitVoxels`: each side of a cube a shade, or a grid of one colour is a flat shape).
+                         Checked before tracks: a new NumPy content that shares its shapes must be told apart in `source`
     splatDrawer.ts       SplatDrawer: the one Radix SplatRenderer (sortBits: 16 for 2-pass
                          GPU / 1-pass CPU sorting, scale-invariant WebGL2 autoSort via
                          setSceneScale, sortFor/endVideo: exact orders for a video
@@ -451,7 +456,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          is random numbers in the same layout (fixtures/smplx/make_fixture.py)
     npz.ts               dependency-free NumPy reader: .npy headers + the ZIP subset
                          np.savez writes (stored / raw-deflate via DecompressionStream); unicode
-                         (`U<n>`) arrays as string[]; pickled entries kept as dtype "O", unread; each array read once, into a
+                         (`U<n>`) arrays as string[]; Fortran order (np.argwhere) put in C order, half floats as float32; pickled entries kept as dtype "O", unread; each array read once, into a
                          buffer of its inflated size, and viewed in place (copied only
                          when misaligned): a GNM head is 150 MB of float32
     cameraLayer.ts       per-camera frustums (fat lines: LineSegments2/Line2NodeMaterial,
@@ -498,7 +503,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          sss decode), lights.test.ts (light param merge + defaults),
                          tracks.test.ts (NumPy reader + track polylines),
                          split.test.ts, naming.test.ts, uriList.test.ts, temporal.test.ts,
-                         cameraPath.test.ts, sideFiles.test.ts, shadows.test.ts, primitives.test.ts, surface.test.ts, text.test.ts, config.test.ts, embed.test.ts,
+                         cameraPath.test.ts, sideFiles.test.ts, shadows.test.ts, primitives.test.ts, surface.test.ts, text.test.ts, voxels.test.ts (fixtures/voxels: as NumPy saves them), config.test.ts, embed.test.ts,
                          embeddingDocs.test.ts, apiCoverage.test.ts (everything the panel and the keys
                          call on the Viewer has an API counterpart, or a reason), physics.test.ts, voxelize.test.ts,
                          rigid.test.ts, chunkedObject.test.ts, gnm.test.ts (GNM Head and its decoder vs
@@ -1130,7 +1135,7 @@ Step-by-step playbook for cutting a release `vX.Y.Z` from `dev` to `main`.
 1. **Pre-flight on `dev`** — ensure working tree is clean and all checks pass:
    ```bash
    npm run lint && npm run check && npm run build && npm test
-   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,spot-shadows,room-shadows,light-string,texts,environment,environment-hdr,split,primitives,shadow-catcher,materials,splat-materials,gnm-head,gnm-head-textured,gnm-body,gltf-anim --max-diff 1
+   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,spot-shadows,room-shadows,light-string,texts,voxels,environment,environment-hdr,split,primitives,shadow-catcher,materials,splat-materials,gnm-head,gnm-head-textured,gnm-body,gltf-anim --max-diff 1
    node scripts/capture-diff.mjs verify-embed
    ```
    (`gnm-head` and `gnm-head-textured` need `GNM_HEAD=<path to GNM's gnm_head.npz>`, 53 MB, from huggingface.co/google/gnm-v3

@@ -855,7 +855,7 @@ export class Viewer {
       hasCameras: recon.some((l) => l.cameraCount > 0),
       hasAssets: this.layers.some((l) => l.kind === "asset"),
       hasMeshes: this.assetLayers().some(
-        (l) => l.type === "mesh" || l.figure || (l.isSplat && this.splatMode === "ellipsoids")
+        (l) => l.type === "mesh" || l.type === "voxels" || l.figure || (l.isSplat && this.splatMode === "ellipsoids")
       ),
       hasSplat: this.assetLayers().some((l) => l.isSplat),
       hasLights: this.lightLayers().length > 0,
@@ -2289,7 +2289,7 @@ export class Viewer {
     const shape = run?.shapeShown ?? false;
     if (l instanceof AssetLayer && l.physics) return { mode: run ? "dynamic" : "off", modes: ["off", "dynamic"], shape };
     if (l instanceof ReconstructionLayer) return { mode: this.rigidMode(l.id), modes: ["off", "static"], shape };
-    if (l instanceof AssetLayer && (l.type === "mesh" || l.type === "points" || l.type === "splats") &&
+    if (l instanceof AssetLayer && ["mesh", "voxels", "points", "splats"].includes(l.type) &&
         (l.frameCount === 0 || l.clipNames)) { // not a splat sequence; a glTF's animations collide in their bind pose
       return { mode: this.rigidMode(l.id), modes: ["off", "static", "dynamic"], shape };
     }

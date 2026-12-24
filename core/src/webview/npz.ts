@@ -3,21 +3,24 @@
 // dependency: an `.npz` is a ZIP of `.npy` members, and the only compression
 // NumPy uses is raw deflate, which the platform inflates via DecompressionStream.
 //
-// Deliberately strict: it reads C-order, little-endian arrays and throws a clear
-// error on anything else (Fortran order, big-endian, ZIP64 payloads) rather than
-// quietly returning wrong numbers.
+// Deliberately strict: it reads little-endian arrays and throws a clear error on
+// anything else (big-endian, ZIP64 payloads) rather than quietly returning wrong
+// numbers. A Fortran-order array (what np.argwhere gives, and a transposed one) is put
+// in C order, and half floats become float32.
 //
 // Each array is read once into a buffer of its own size and viewed in place, not
 // copied again: a model such as GNM's head is 150 MB of float32 once inflated.
 
 /** One decoded array: a typed view plus the shape/dtype it was stored with. */
 export interface NpyArray {
-  /** NumPy dtype without byte order — "f4", "f8", "i4", "i8", "u4", "u1", "b1", "U<n>" (strings of at
-   *  most n characters), or "O" (a pickled object, not read). */
+  /** NumPy dtype without byte order — "f2", "f4", "f8", "i1", "i2", "i4", "i8", "u1", "u2", "u4", "b1",
+   *  "U<n>" (strings of at most n characters), or "O" (a pickled object, not read). */
   dtype: string;
   shape: number[];
   /** Row-major (C-order) elements. `b1` (bool) arrives as 0/1 bytes; `U<n>` as strings. */
-  data: Float32Array | Float64Array | Int32Array | Uint32Array | BigInt64Array | Uint8Array | string[];
+  data:
+    | Float32Array | Float64Array | Int8Array | Int16Array | Int32Array | BigInt64Array
+    | Uint8Array | Uint16Array | Uint32Array | string[];
 }
 
 /** Total element count of a shape (an empty shape is a 0-d array: one element). */
@@ -58,9 +61,6 @@ export function readNpy(bytes: Uint8Array): NpyArray {
   if (!descr || shapeText === undefined) {
     throw new Error(`Unreadable .npy header: ${header.trim()}`);
   }
-  if (/'fortran_order'\s*:\s*True/.test(header)) {
-    throw new Error("Fortran-order .npy arrays are not supported (re-save C-order)");
-  }
   if (descr.startsWith(">")) {
     throw new Error(`Big-endian .npy arrays are not supported (dtype ${descr})`);
   }
@@ -79,11 +79,30 @@ export function readNpy(bytes: Uint8Array): NpyArray {
   // archive), since e.g. a Float32Array cannot start on an offset that isn't a multiple of 4.
   let payload = bytes.subarray(headerStart + headerLength);
   if (payload.byteOffset % elementSize(dtype) !== 0) payload = payload.slice();
-  return { dtype, shape, data: typedView(dtype, payload, numel(shape)) };
+  const data = typedView(dtype, payload, numel(shape));
+  const fortran = /'fortran_order'\s*:\s*True/.test(header) && shape.length > 1;
+  return { dtype, shape, data: fortran ? toRowMajor(data, shape) : data };
+}
+
+/** Column-major elements (the first index runs fastest) in row-major order. */
+function toRowMajor(data: NpyArray["data"], shape: number[]): NpyArray["data"] {
+  const out = data.slice();
+  const steps = shape.map((_, axis) => numel(shape.slice(0, axis)));
+  const index = shape.map(() => 0);
+  for (let i = 0, from = 0; i < out.length; i++) {
+    out[i] = data[from];
+    for (let axis = shape.length - 1; axis >= 0; axis--) {
+      from += steps[axis];
+      if (++index[axis] < shape[axis]) break;
+      from -= steps[axis] * shape[axis];
+      index[axis] = 0;
+    }
+  }
+  return out;
 }
 
 function elementSize(dtype: string): number {
-  return /^[fi]8$/.test(dtype) ? 8 : /^([fiu]4|U\d+)$/.test(dtype) ? 4 : 1;
+  return /^[fi]8$/.test(dtype) ? 8 : /^([fiu]4|U\d+)$/.test(dtype) ? 4 : /^[fiu]2$/.test(dtype) ? 2 : 1;
 }
 
 function typedView(dtype: string, payload: Uint8Array, count: number): NpyArray["data"] {
@@ -100,12 +119,24 @@ function typedView(dtype: string, payload: Uint8Array, count: number): NpyArray[
     return strings(new Uint32Array(buffer, at, count * n), n);
   }
   switch (dtype) {
+    case "f2":
+      need(2);
+      return Float32Array.from(new Uint16Array(buffer, at, count), halfToFloat);
     case "f4":
       need(4);
       return new Float32Array(buffer, at, count);
     case "f8":
       need(8);
       return new Float64Array(buffer, at, count);
+    case "i1":
+      need(1);
+      return new Int8Array(buffer, at, count);
+    case "i2":
+      need(2);
+      return new Int16Array(buffer, at, count);
+    case "u2":
+      need(2);
+      return new Uint16Array(buffer, at, count);
     case "i4":
       need(4);
       return new Int32Array(buffer, at, count);
@@ -122,6 +153,13 @@ function typedView(dtype: string, payload: Uint8Array, count: number): NpyArray[
     default:
       throw new Error(`Unsupported .npy dtype "${dtype}"`);
   }
+}
+
+function halfToFloat(bits: number): number {
+  const sign = bits & 0x8000 ? -1 : 1, exponent = (bits >> 10) & 31, fraction = bits & 1023;
+  if (exponent === 0) return sign * fraction * 2 ** -24;
+  if (exponent === 31) return fraction ? NaN : sign * Infinity;
+  return sign * (1 + fraction / 1024) * 2 ** (exponent - 15);
 }
 
 /** NumPy's fixed-width unicode: n UTF-32 code points per element, padded with zeros. */

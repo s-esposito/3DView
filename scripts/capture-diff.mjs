@@ -318,6 +318,7 @@ function buildFixtures() {
     ["/fixtures/env.hdr", { body: environmentHdr(), type: "application/octet-stream" }],
     ["/fixtures/plain.ply", { body: makeSplatPly({ material: false }), type: "application/octet-stream" }],
     // A few faces of GNM's head model (core/test/fixtures/gnm): enough to load one, too small to look at.
+    ...["labelled.npy", "trellis.npz"].map((name) => [`/fixtures/${name}`, { body: fs.readFileSync(path.join(ROOT, "core/test/fixtures/voxels", name)), type: "application/octet-stream" }]),
     ["/fixtures/gnm_tiny.npz", { body: fs.readFileSync(path.join(ROOT, "core/test/fixtures/gnm/gnm_tiny.npz")), type: "application/octet-stream" }],
     ["/fixtures/gnm_body_tiny.npz", { body: fs.readFileSync(path.join(ROOT, "core/test/fixtures/gnm/gnm_body_tiny.npz")), type: "application/octet-stream" }],
     ...Object.entries(makeHeadTiles()).map(([tile, body]) => [`/fixtures/head_${tile}.png`, { body, type: "image/png" }]),
@@ -465,6 +466,17 @@ function buildScenes(baseUrl) {
         { type: "setTransform", id: "lights", matrix: [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1] },
         { type: "setTimeline", timeline: { duration: 4, tracks: [{ property: "intensity", items: ["lights"], pattern: { kind: "pulse", spread: 3, depth: 0.9 } }] } },
         { type: "timeline", time: 1.3 },
+      ],
+    },
+    // Voxel grids, unlit: one with a class per voxel, and the same cells without, turned.
+    voxels: {
+      waitIds: ["classes", "plain"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG, show: { ...BASE_CONFIG.show, shaded: false } },
+        { type: "setView", position: [3, -7, -9], target: [3, 1.5, 2.5] },
+        { type: "addAsset", id: "classes", label: "labelled.npy", asset: { uri: `${baseUrl}/fixtures/labelled.npy`, name: "labelled.npy" } },
+        { type: "addAsset", id: "plain", label: "trellis.npz", asset: { uri: `${baseUrl}/fixtures/trellis.npz`, name: "trellis.npz" } },
+        { type: "setTransform", id: "plain", matrix: [0,0,1,5, 0,1,0,0, -1,0,0,4, 0,0,0,1] },
       ],
     },
     // Texts: on an item (which is turned), in the scene, behind something, and one per pane.
@@ -1073,7 +1085,7 @@ const api3 = async (base, gpu, at) => {
   };
   const lookOf = (state) => Object.fromEntries(Object.keys(want).map((k) => [k, state.config[k]]));
   const viewer = await ThreeDView.mount(box, { src, config: look });
-  expect("apiVersion", viewer.apiVersion, 14);
+  expect("apiVersion", viewer.apiVersion, 15);
   expect("config at startup", lookOf(await viewer.getState()), want);
 
   at("load");

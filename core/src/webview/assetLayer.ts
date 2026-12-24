@@ -1,8 +1,8 @@
 // The asset layer: holds at most one loaded asset under a container group,
 // mirroring CameraLayer so the Viewer treats all scene sources uniformly. An
 // asset is a mesh (glTF/GLB/OBJ/PLY), a bare point cloud (PLY), a 3D Gaussian
-// Splatting cloud (.ply / .splat / .spz / .ksplat), or 3D point tracks (.npz /
-// .npy). Mesh asset siblings (.bin, .mtl, textures) resolve relative to the file's
+// Splatting cloud (.ply / .splat / .spz / .ksplat), or 3D point tracks or a voxel grid
+// (.npz / .npy). Mesh asset siblings (.bin, .mtl, textures) resolve relative to the file's
 // webview URI; splats are decoded via Spark (see splats.ts) and drawn as centers or
 // ellipsoids per the current render mode; tracks become trajectory polylines
 // (tracks.ts).
@@ -47,6 +47,7 @@ import {
   trackSteps,
 } from "./tracks";
 import type { TrackSet } from "./tracks";
+import { buildVoxels, decodeVoxels, isVoxelGrid, unlitVoxels } from "./voxels";
 import {
   fetchBytesWithProgress,
   yieldToPaint,
@@ -97,6 +98,8 @@ export class AssetLayer implements FrameSource {
    *  `cloud`/`tracks` rather than read back off the built object, so the answer does
    *  not depend on the scene graph's shape or on the current 3DGS render mode. */
   private isCloud = false;
+  /** Whether it is a voxel grid: a mesh in all but its name (voxels.ts). */
+  private isVoxels = false;
   private gnmFigure?: GnmFigure;
   /** A glTF's animations, and where its timeline is: frame `clipFrame` at `rate` frames a second. */
   private clips?: GltfClips;
@@ -247,12 +250,13 @@ export class AssetLayer implements FrameSource {
   }
 
   /** What it holds, once loaded (the Scene list's type). */
-  get type(): "physics" | "splats" | "points" | "tracks" | "mesh" | "head" | "body" | "lightString" {
+  get type(): "physics" | "splats" | "points" | "tracks" | "voxels" | "mesh" | "head" | "body" | "lightString" {
     if (this.physicsRun) return "physics";
     if (this.gnmFigure) return this.gnmFigure.kind;
     if (this.bulbs) return "lightString";
     if (this.cloud) return "splats";
     if (this.isCloud) return "points";
+    if (this.isVoxels) return "voxels";
     return this.trackSteps > 0 ? "tracks" : "mesh";
   }
 
@@ -509,7 +513,7 @@ export class AssetLayer implements FrameSource {
     onProgress?: Progress,
     signal?: AbortSignal
   ): Promise<void> {
-    const { object, bounds, cloud, tracks, isCloud, physics, figure, clips } = await loadAsset(
+    const { object, bounds, cloud, tracks, isCloud, isVoxels, physics, figure, clips } = await loadAsset(
       uri,
       name,
       opts,
@@ -520,6 +524,7 @@ export class AssetLayer implements FrameSource {
     this.cloud = cloud;
     this.tracks = tracks;
     this.isCloud = isCloud ?? false;
+    this.isVoxels = isVoxels ?? false;
     this.physicsRun = physics;
     this.gnmFigure = figure;
     this.clips = clips;
@@ -637,7 +642,7 @@ export class AssetLayer implements FrameSource {
   /** Add a freshly built object as the layer's content, in the state last set. */
   private attachCurrent(object: THREE.Object3D): void {
     this.current = object;
-    this.shadingPairs = this.shape || this.bulbs ? [] : collectShadingPairs(object);
+    this.shadingPairs = this.shape || this.bulbs ? [] : collectShadingPairs(object, this.isVoxels ? unlitVoxels : toUnlit);
     (this.holder ?? this.object).add(object);
     this.drawSurface(this._surface);
     this.setWireframe(this.wireframe);
@@ -684,7 +689,7 @@ interface ShadingPair {
 }
 
 /** Walk an object's meshes, pairing each loaded material with an unlit albedo twin. */
-function collectShadingPairs(object: THREE.Object3D): ShadingPair[] {
+function collectShadingPairs(object: THREE.Object3D, toTwin: (lit: THREE.MeshStandardMaterial) => THREE.Material): ShadingPair[] {
   const pairs: ShadingPair[] = [];
   object.traverse((child) => {
     const mesh = child as THREE.Mesh;
@@ -693,8 +698,8 @@ function collectShadingPairs(object: THREE.Object3D): ShadingPair[] {
     if (!mesh.isMesh || child instanceof LineSegments2) {
       return;
     }
-    const lit = mesh.material;
-    const unlit = Array.isArray(lit) ? lit.map(toUnlit) : toUnlit(lit);
+    const lit = mesh.material as THREE.MeshStandardMaterial | THREE.MeshStandardMaterial[];
+    const unlit = Array.isArray(lit) ? lit.map(toTwin) : toTwin(lit);
     pairs.push({ mesh, lit, unlit, file: [lit].flat().map(readFileMaterial) });
   });
   return pairs;
@@ -729,6 +734,8 @@ interface LoadedAsset {
   tracks?: TrackSet;
   /** Set only for a PLY that turned out to be a bare point cloud rather than a mesh. */
   isCloud?: boolean;
+  /** Set only for a voxel grid (an .npz or .npy). */
+  isVoxels?: boolean;
   /** Set only for a chunked object (an .npz from export_chunks.py): its physics. */
   physics?: PhysicsRun;
   /** Set only for a GNM Head or Body (an .npz of GNM's): the model behind its mesh. */
@@ -784,7 +791,7 @@ function loadAsset(
       return loadSplat(uri, name, opts.splatMode, onProgress, signal);
     case "npz":
     case "npy":
-      return loadNumpy(uri, ext === "npy", opts.trackDensity, opts.trackSmoothing, onProgress, signal);
+      return loadNumpy(uri, ext === "npy", opts, fallbackColor, onProgress, signal);
     default:
       return Promise.reject(new Error(`Unsupported asset format: .${ext}`));
   }
@@ -921,21 +928,21 @@ function isSplatPly(bytes: Uint8Array): boolean {
 
 /**
  * Load a NumPy file: 3D point tracks — an archive of trajectory arrays (`.npz`) or a single
- * (steps, tracks, 3) array (`.npy`) — or a chunked object, an `.npz` told apart by its keys
- * (physics/chunkedObject.ts). All parse in-process — no worker, no wasm.
+ * (steps, tracks, 3) array (`.npy`) — a voxel grid (voxels.ts), or, told apart by an `.npz`'s keys, a chunked
+ * object (physics/chunkedObject.ts) or a GNM figure. All parse in-process — no worker, no wasm.
  */
 async function loadNumpy(
   uri: string,
   bare: boolean,
-  density: number,
-  smoothing: number,
+  { trackDensity, trackSmoothing }: AssetOptions,
+  fallbackColor: number,
   onProgress?: Progress,
   signal?: AbortSignal
 ): Promise<LoadedAsset> {
   const bytes = await fetchBytesWithProgress(uri, onProgress, signal);
   onProgress?.({ phase: "Decoding", fraction: null });
   await yieldToPaint();
-  const arrays = bare ? new Map([["tracks", readNpy(bytes)]]) : await readNpz(bytes);
+  const arrays = bare ? new Map([["array", readNpy(bytes)]]) : await readNpz(bytes);
   if (isChunkedObject(arrays)) {
     const chunked = decodeChunkedObject(arrays);
     const { object, bounds, chunks } = buildChunkedObject(chunked);
@@ -950,8 +957,9 @@ async function loadNumpy(
     throw new Error("a GNM animation: open it from a GNM head's or body's Inspector (Animation)");
   }
   if (isSmplModel(arrays)) throw new Error("SMPL-X is not supported yet");
+  if (isVoxelGrid(arrays)) return { ...buildVoxels(decodeVoxels(arrays), fallbackColor), isVoxels: true };
   const set = decodeTracks(arrays);
-  return { object: buildTrackLines(set, density, smoothing), bounds: set.bounds, tracks: set };
+  return { object: buildTrackLines(set, trackDensity, trackSmoothing), bounds: set.bounds, tracks: set };
 }
 
 /** Decode a splat file (Spark, WASM in a worker) and build it in `splatMode`. */
