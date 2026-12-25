@@ -10,12 +10,15 @@
 //   node scripts/capture-diff.mjs diff   [--ref scripts/baseline] [--dist demo] [--only a,b] [--max-diff 0] [--out /tmp/actual]
 //   node scripts/capture-diff.mjs verify-embed          the embedding API, in the browser
 //   node scripts/capture-diff.mjs verify-material       its last part alone, the Material section
+//   node scripts/capture-diff.mjs verify-photography    what a camera does to a picture (blur, focus, smooth edges,
+//                                                        exposure, tone mappings), for each kind of asset [--only a,b]
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
-import { SOFTWARE_GL, launchChrome } from "./chrome.mjs";
+import { HARDWARE_WEBGPU, SOFTWARE_GL, launchChrome } from "./chrome.mjs";
+import { photographyFixtures } from "./photography-fixtures.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const VIEWPORT = { width: 512, height: 512 };
@@ -1125,7 +1128,7 @@ const api3 = async (base, gpu, at) => {
   };
   const lookOf = (state) => Object.fromEntries(Object.keys(want).map((k) => [k, state.config[k]]));
   const viewer = await ThreeDView.mount(box, { src, config: look });
-  expect("apiVersion", viewer.apiVersion, 17);
+  expect("apiVersion", viewer.apiVersion, 18);
   expect("config at startup", lookOf(await viewer.getState()), want);
 
   at("load");
@@ -1466,6 +1469,68 @@ const api3 = async (base, gpu, at) => {
     film.iframe.contentWindow.dispatchEvent(new KeyboardEvent("keydown", { key: "z", code: "KeyZ", ctrlKey: true }));
     expect("in one step", (await film.getState()).timeline.tracks.length, 4);
   }
+  // The timeline's camera as an item (API 18): the view goes with it, its lens too, and comes back to its own.
+  {
+    film.configure({ camera: { fov: 50 } });
+    film.addCamera("film", { position: [0, -1, -6], fov: 30, size: [320, 240], lookAt: [0, 0, 0] });
+    const round = { duration: 8, camera: "film", tracks: [
+      { property: "orbit", items: ["film"], center: [0, 0, 0], keys: [{ t: 0, value: 0, ease: "linear" }, { t: 8, value: 360 }] }] };
+    film.setTimeline(round);
+    film.timeline(undefined, 2); // a quarter round
+    const seen = async () => {
+      await film.capture();
+      const { camera, timeline, config, lookingThrough } = await film.getState();
+      return [timeline?.view, camera.position.map((v) => Math.round(v * 100) / 100 + 0), Math.round(camera.fov), config.camera.fov, lookingThrough];
+    };
+    const there = ["camera", [6, 1, 0], 30, 50, null];
+    const at2 = await seen();
+    expect("seen with it, its own lens kept", [at2[0], at2[1].map(Math.abs), ...at2.slice(2)], there);
+    expect("kept in the state", (await film.getState()).timeline.camera, "film");
+    film.configure({ camera: { fov: 55 } });
+    film.setView([0, -3, -9], [0, 0, 0]);
+    expect("a page's view and lens are for after", (await seen()).slice(0, 4), [...at2.slice(0, 3), 55]);
+    const wide = await film.capture({ width: 200, height: 150 });
+    film.timeline(undefined, undefined, "free");
+    film.setView([0, -3, -9], [0, 0, 0]);
+    expect("free, the view is a page's to set", (await seen()).slice(0, 2), ["free", [0, -3, -9]]);
+    expect("and what a picture of the view shows", await film.capture({ width: 200, height: 150 }) !== wide, true);
+    film.timeline(undefined, undefined, "camera");
+    expect("back with it", (await seen()).slice(0, 3), at2.slice(0, 3));
+    film.lookThrough("film");
+    expect("looked through, it is framed", (await seen()).at(-1), "film");
+    film.lookThrough(null);
+    expect("then the timeline's again", (await seen()).slice(0, 3), at2.slice(0, 3));
+    // Blurred, what the view shows is the same picture however it is asked for; one drawing alone has no blur.
+    film.setCamera("film", { blur: 0.1, focus: 2, lookAt: null });
+    const { innerWidth: width, innerHeight: height } = film.iframe.contentWindow;
+    const [asSeen, sized, sharp] = [await film.capture(), await film.capture({ width, height }), await film.capture({ samples: 1 })];
+    expect("a capture has the blur", [asSeen === sized, asSeen === sharp], [true, false]);
+    film.setCamera("film", { blur: 0, lookAt: [0, 0, 0] });
+    // A person turns away: the view's own is kept for after, and for the scene saved. Without the bar they cannot.
+    const typed = async (key, code) => {
+      await film.getState(); // after what was sent
+      film.iframe.contentWindow.dispatchEvent(new KeyboardEvent("keydown", { key, code }));
+      return (await seen()).slice(0, 3);
+    };
+    const ownView = async () => (await film.exportManifest()).sources.find((m) => m.type === "setView").position.map((v) => Math.round(v * 1e3));
+    const own = await ownView();
+    film.configure({ ui: { timeline: "hidden" } });
+    expect("no bar: neither turned nor flattened", [await typed("1", "Digit1"), await typed("5", "Digit5")], [at2.slice(0, 3), at2.slice(0, 3)]);
+    film.configure({ ui: { timeline: true } });
+    expect("turned away", (await typed("1", "Digit1"))[0], "free");
+    expect("the own view is saved", await ownView(), own);
+    film.timeline(undefined, undefined, "camera");
+    expect("and is back under the timeline's", [(await seen()).slice(0, 3), await ownView()], [at2.slice(0, 3), own]);
+    const saved = (await film.exportManifest()).sources.filter((m) => m.type === "setTimeline")[0];
+    expect("saved with the scene", saved.timeline.camera, "film");
+    film.removeItem("film");
+    expect("removed: the view stays there", (await seen()).slice(0, 3), [undefined, ...at2.slice(1, 3)]);
+    film.setTimeline(tale);
+    film.timeline(undefined, 2);
+    film.setView(base0.camera.position, base0.camera.target, true);
+    film.configure({ camera: { fov: base0.camera.fov } });
+    await film.getState();
+  }
   // Several keys at once, by the keyboard, wherever in the viewer it is.
   {
     const press = async (key, more = {}) => {
@@ -1593,7 +1658,7 @@ const api3 = async (base, gpu, at) => {
     near3([m[3], m[7], m[11]], viewBefore.position), near3([3, 7, 11].map((k) => m[k] + m[k - 1] * about), viewBefore.target)], ["camera", viewBefore.fov, [1920, 1080], true, true]);
   const { camera: placedAs, matrix: placedAt } = await cameraNow("placed");
   expect("one placed: it looks along its +z, y down", [placedAs, placedAt.map((v) => Math.round(v * 1e6) / 1e6 + 0)],
-    [{ projection: "perspective", fov: 30, orthoHeight: placedAs.orthoHeight, size: [300, 200], focus: 4 }, [1,0,0,0, 0,1,0,0, 0,0,1,-4, 0,0,0,1]]);
+    [{ projection: "perspective", fov: 30, orthoHeight: placedAs.orthoHeight, size: [300, 200], focus: 4, blur: 0, lookAt: null, autofocus: false }, [1,0,0,0, 0,1,0,0, 0,0,1,-4, 0,0,0,1]]);
   expect("not in a capture", await film.capture() === plain, true);
   // A picture with it: at its own size, the same whatever the window's; and a video, where the timeline has it.
   const sized = async (data) => (({ width, height }) => [width, height])(await createImageBitmap(await (await fetch(data)).blob()));
@@ -1616,6 +1681,80 @@ const api3 = async (base, gpu, at) => {
   await new Promise((r, no) => { byCamera.onloadedmetadata = r; byCamera.onerror = () => no(new Error("the video does not open")); byCamera.src = itsClip.data; });
   expect("a video of its size", [byCamera.videoWidth, byCamera.videoHeight], [300, 200]);
   film.setTimeline(null);
+  // Blurred away from its focus: a cube at the focus keeps its picture, but for its edges' smoothness; from afar it does not.
+  const differ = async (a, b) => {
+    const [one, other] = await Promise.all([a, b].map(async (data) => {
+      const bitmap = await createImageBitmap(await (await fetch(data)).blob());
+      const context = Object.assign(document.createElement("canvas"), { width: bitmap.width, height: bitmap.height }).getContext("2d");
+      context.drawImage(bitmap, 0, 0);
+      return context.getImageData(0, 0, bitmap.width, bitmap.height).data;
+    }));
+    return one.reduce((sum, v, i) => sum + Math.abs(v - other[i]), 0) / one.length;
+  };
+  expect("one sample is the picture as ever", await film.capture({ camera: "placed", samples: 1 }) === own, true);
+  await fails("no samples", film.capture({ camera: "placed", samples: 0 }), "samples");
+  const smooth = await film.capture({ camera: "placed", samples: 32 });
+  film.setCamera("placed", { blur: 0.1, focus: 4 });
+  const atFocus = await film.capture({ camera: "placed", samples: 32 });
+  film.setCamera("placed", { focus: 1 });
+  const nearer = await film.capture({ camera: "placed", samples: 32 });
+  const by = [await differ(own, smooth), await differ(smooth, atFocus), await differ(smooth, nearer)];
+  expect("blurred by how far it is from the focus " + by, [by[0] < 1.5, by[1] < by[2] / 2, by[2] > 3], [true, true, true]);
+  film.setCamera("placed", { blur: 0, focus: 4 });
+  expect("sharp again", await film.capture({ camera: "placed" }) === own, true);
+  // It keeps looking at an item, while both move, and that is sharp; the camera itself stays as it was set.
+  film.addPrimitive("ball", "sphere", { color: "#ff00ff" });
+  film.setTransform("ball", [0.8,0,0,2, 0,0.8,0,0, 0,0,0.8,0, 0,0,0,1]);
+  film.setItemVisible("cube", false); // in the way
+  film.addCamera("eye", { position: [0, -1, -4], size: [300, 200], lookAt: { item: "ball" } });
+  const middle = async () => {
+    const bitmap = await createImageBitmap(await (await fetch(await film.capture({ camera: "eye" }))).blob());
+    const context = Object.assign(document.createElement("canvas"), { width: 300, height: 200 }).getContext("2d");
+    context.drawImage(bitmap, 0, 0);
+    const { data } = context.getImageData(0, 0, 300, 200);
+    let n = 0, x = 0, y = 0;
+    for (let i = 0; i < data.length; i += 4) if (Math.min(data[i], data[i + 2]) > data[i + 1] + 25) { n++; x += (i / 4) % 300; y += Math.floor(i / 4 / 300); }
+    const off = Math.hypot(x / n - 149.5, y / n - 99.5);
+    return n > 20 && off < 3 ? true : n + " pixels of it, off by " + off + " at " + data.slice(4 * (100 * 300 + 150), 4 * (100 * 300 + 150) + 4);
+  };
+  const eye = await cameraNow("eye");
+  expect("it looks at the ball", [eye.camera.lookAt, eye.camera.autofocus, await middle()], [{ item: "ball" }, true, true]);
+  film.setTimeline({ duration: 1, tracks: [
+    { property: "position", items: ["ball"], keys: [{ t: 0, value: [2, 0, 0] }, { t: 1, value: [-2, -1, 1] }] },
+    { property: "orbit", items: ["eye"], keys: [{ t: 0, value: 0 }, { t: 1, value: 300 }] },
+  ] });
+  for (const t of [0.3, 0.6, 1]) {
+    film.timeline(undefined, t);
+    expect("still in the middle at " + t, await middle(), true);
+  }
+  expect("as it was set", (await cameraNow("eye")).matrix, eye.matrix);
+  const savedEye = (await film.exportManifest()).sources.find((m) => m.type === "addCamera" && m.id === "eye");
+  expect("saved", [savedEye.lookAt, savedEye.autofocus], [{ item: "ball" }, true]);
+  film.setTimeline(null);
+  film.addPrimitive("ball", "sphere", { color: "#ff00ff" }); // in its place
+  film.setTransform("ball", [0.8,0,0,-1, 0,0.8,0,0, 0,0,0.8,0, 0,0,0,1]);
+  expect("another ball of that id", [(await cameraNow("eye")).camera.lookAt, await middle()], [{ item: "ball" }, true]);
+  film.setItemVisible("cube", true);
+  const seenLast = await film.capture({ camera: "eye", transparent: false });
+  film.setCamera("eye", { lookAt: null });
+  const stays = await film.capture({ camera: "eye", transparent: false });
+  expect("no more, it stays as it is " + await differ(seenLast, stays), await differ(seenLast, stays) < 0.5, true);
+  film.setCamera("eye", { lookAt: { item: "ball" } });
+  film.removeItem("ball");
+  expect("the ball is gone", (await cameraNow("eye")).camera.lookAt, null);
+  film.setCamera("eye", { lookAt: [0, 0, 0] });
+  film.setTimeline({ duration: 1, tracks: [
+    { property: "lookAt", items: ["eye"], keys: [{ t: 0, value: [0, 0, 0] }, { t: 1, value: [5, 0, 0] }] },
+    { property: "fov", items: ["eye"], keys: [{ t: 0, value: 60 }, { t: 1, value: 20 }] },
+    { property: "blur", items: ["eye"], keys: [{ t: 0, value: 0 }, { t: 1, value: 0.1 }] },
+  ] });
+  const atStart = await film.capture({ camera: "eye" });
+  film.timeline(undefined, 0.5);
+  expect("its lens and its point move", await differ(atStart, await film.capture({ camera: "eye" })) > 1, true);
+  film.timeline(undefined, 0);
+  expect("and are back", await film.capture({ camera: "eye" }) === atStart, true);
+  film.setTimeline(null);
+  film.removeItem("eye");
   // Looking through it: framed, saved, over when a page sets the view or the person turns it; then the view from before.
   const through = async () => { const { lookingThrough, camera } = await film.getState(); return [lookingThrough, camera.position.map((v) => Math.round(v * 1e3) / 1e3 + 0)]; };
   const outside = await through(), doc3 = film.iframe.contentDocument;
@@ -1631,6 +1770,9 @@ const api3 = async (base, gpu, at) => {
   film.configure({ splitMode: "slices" });
   expect("a slice, whole", await film.capture({ camera: "placed", pane: 2 }) === pane2, true);
   expect("no such pane", await film.capture({ camera: "placed", pane: 3 }).catch((e) => e.message), "No pane 3.");
+  film.configure({ splitMode: "panes" });
+  const smoothPanes = await Promise.all([1, 2].map((pane) => film.capture({ camera: "placed", pane, samples: 8, transparent: true })));
+  expect("the same mean in each pane", await differ(...smoothPanes) < 0.5, true);
   film.configure({ split: 1, splitMode: "panes" });
   const key3 = (code) => film.iframe.contentWindow.dispatchEvent(new KeyboardEvent("keydown", { key: code.at(-1), code }));
   key3("Digit4");
@@ -1870,6 +2012,11 @@ function startServer(distDir) {
       res.end(HARNESS_HTML);
       return;
     }
+    if (urlPath === "/photography.js") {
+      res.writeHead(200, { "Content-Type": "text/javascript" });
+      res.end(fs.readFileSync(path.join(ROOT, "scripts/photography-page.js")));
+      return;
+    }
     if (urlPath === "/fixtures/slow-material.ply") {
       // Stream the material PLY in 4 chunks over ~600ms with Content-Length so tests can observe
       // determinate download progress + non-hiding under concurrent onChange.
@@ -1907,7 +2054,7 @@ function startServer(distDir) {
   return new Promise((resolve) => {
     server.listen(0, "127.0.0.1", () => {
       const { port } = server.address();
-      resolve({ server, baseUrl: `http://127.0.0.1:${port}` });
+      resolve({ server, baseUrl: `http://127.0.0.1:${port}`, fixtures });
     });
   });
 }
@@ -2010,8 +2157,8 @@ function diffPngs(aBuf, bBuf) {
 
 function parseArgs(argv) {
   const mode = argv[0];
-  if (mode !== "record" && mode !== "diff" && mode !== "verify-embed" && mode !== "verify-material") {
-    console.error("Usage: node scripts/capture-diff.mjs <record|diff|verify-embed|verify-material> [--ref dir] [--out dir] [--dist dir] [--only a,b] [--gpu webgpu-gl] [--max-diff 0]");
+  if (mode !== "record" && mode !== "diff" && mode !== "verify-embed" && mode !== "verify-material" && mode !== "verify-photography") {
+    console.error("Usage: node scripts/capture-diff.mjs <record|diff|verify-embed|verify-material|verify-photography> [--ref dir] [--out dir] [--dist dir] [--only a,b] [--gpu webgpu-gl] [--max-diff 0]");
     process.exit(2);
   }
   const opts = {
@@ -2039,11 +2186,11 @@ function parseArgs(argv) {
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
-  const { server, baseUrl } = await startServer(opts.dist);
+  const { server, baseUrl, fixtures } = await startServer(opts.dist);
   const chrome = await launchChrome({
     ...VIEWPORT,
     noSandbox: true,
-    args: opts.gpu === "webgpu" ? ["--enable-unsafe-webgpu"] : SOFTWARE_GL,
+    args: opts.gpu === "webgpu" ? HARDWARE_WEBGPU : SOFTWARE_GL,
   });
   chrome.on("Log.entryAdded", ({ entry }) => {
     if (entry.level === "error" || process.env.DEBUG_CONSOLE) console.log(`  [log.${entry.level}] ${entry.text}`);
@@ -2122,6 +2269,33 @@ async function main() {
       if (panelRes.exceptionDetails) throw new Error(panelRes.exceptionDetails.exception?.description || "Material panel test failed");
       if (opts.out) for (const [name, url] of Object.entries(panelRes.result.value)) fs.writeFileSync(`${opts.out}/${name}.png`, Buffer.from(url.split(",")[1], "base64"));
       console.log("PASS Inspector: Material (sliders, presets, textures, Reset, undo / redo), a body's pose");
+      return;
+    }
+
+    if (opts.mode === "verify-photography") {
+      const run = async (expression) => {
+        const { result, exceptionDetails } = await chrome.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+        if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text);
+        return result.value;
+      };
+      for (const [name, body] of Object.entries(await photographyFixtures())) fixtures.set(`/fixtures/${name}`, { body, type: "application/octet-stream" });
+      const kinds = await run(`import("/photography.js").then((m) => (window.photography = m).start(${JSON.stringify(baseUrl)}, ${JSON.stringify(opts.gpu)}))`);
+      let failures = 0;
+      for (const { name: kind, needs } of kinds.filter(({ name }) => !opts.only || opts.only.includes(name))) {
+        if (needs && !process.env[needs]) {
+          console.log(`SKIP ${kind}: set ${needs}`);
+          continue;
+        }
+        const { wrong, says, pictures } = await run(`photography.check(${JSON.stringify(kind)})`).catch((err) => ({ wrong: [err.message.split("\n")[0]], says: "" }));
+        const errors = chrome.consoleErrors.splice(0);
+        console.log(`${wrong.length + errors.length ? "FAIL" : "PASS"} ${kind}: ${[...wrong, ...errors, says].join("; ")}`);
+        failures += wrong.length + errors.length;
+        if (opts.out) {
+          fs.mkdirSync(opts.out, { recursive: true });
+          for (const [what, url] of Object.entries(pictures ?? {})) fs.writeFileSync(path.join(opts.out, `${kind}-${what}.png`), Buffer.from(url.split(",")[1], "base64"));
+        }
+      }
+      if (failures) process.exitCode = 1;
       return;
     }
 

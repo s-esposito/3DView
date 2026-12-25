@@ -256,6 +256,7 @@ holds messages until then for you.
 | 15 | 2.18 | [voxel grids](#voxel-grids): item type `"voxels"`; [`setMaterial`](#setmaterial)'s `opacity` |
 | 16 | 2.19 | [pictures and videos](#pictures-and-videos): item types `"image"` and `"video"`, [`setFacing`](#setfacing), `items[].facing`; `items[].duration` |
 | 17 | 2.20 | cameras: item type `"camera"`, [`addCamera`](#addcamera), [`setCamera`](#setcamera), [`lookThrough`](#lookthrough), `items[].camera`, `state.lookingThrough`; [`capture`](#capture): `camera`, `width`, `height`, `pane`; [`renderTimeline`](#rendertimeline): `camera` |
+| 18 | 2.21 | [`configure`](#configure): `exposure`, `toneMapping` `"agx"` and `"neutral"`; a camera's `blur`, `lookAt` and `autofocus` ([`addCamera`](#addcamera)), and as [timeline](#settimeline) properties `lookAt`, `focus`, `fov`, `blur`; the [timeline's `camera`](#settimeline); [`capture`](#capture), [`renderTimeline`](#rendertimeline): `samples` |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -393,7 +394,8 @@ its range is brought to the nearest end of it.
 | `background` | CSS colour \| `null` | `null` | the viewport's background; `null` = the theme's |
 | `show` | `{ grid, axes, box, points, frustums, images, shaded, wireframe, studio, lightMarkers, skybox }`, each boolean | the helpers and contents on (`grid`, `axes`, `box`, `points`, `frustums`, `images`); `wireframe` and the lighting switches off (`shaded`, `studio`, `lightMarkers`, `skybox`) | helpers and display switches. Lights, the environment and shadows show only with `shaded` on |
 | `ambient` | number | `0.6` | scene-wide ambient lighting strength (mesh environment intensity & material splat ambient) |
-| `toneMapping` | `"none"` \| `"aces"` | `"none"` | scene-wide tone mapping applied identically to meshes and material splats |
+| `toneMapping` | `"none"` \| `"aces"` \| `"agx"` \| `"neutral"` (the last two: API 18) | `"none"` | scene-wide tone mapping, applied to all that is drawn |
+| `exposure` | `-10` – `10` | `0` | API 18. How much brighter the whole picture is, in stops: `1` twice as bright, `-1` half. 3D Gaussians have their light baked in: they too only get brighter or darker |
 | `environment` | `"room"` \| `"studio"` \| `"outdoor"` \| `"sunset"` \| `.hdr`/`.exr` URL | `"room"` | the environment map in use: a built-in preset or an equirectangular file (relative URLs in manifests resolve against the manifest URL). The short form of an [environment item](#addenvironment): it changes the one in use, or adds one with the id `environment` |
 | `envRotation` | number (`0`–`360` degrees) | `0` | its turn about the vertical axis |
 | `split` | number (`1`–`4`) | `1` | splits the view into that many panes under one camera: columns for 2 and 3 (rows where the view is taller than wide), 2 x 2 for 4. Every item is in all of them until [`setItemPanes`](#setitempanes); everything else in this table holds for all of them (API 3) |
@@ -703,6 +705,9 @@ its picture. The view shows a marker of it, which captures and videos leave out.
 | `orthoHeight` | what the lens sees at `focus` | how much of the scene its picture shows from top to bottom, in scene units (orthographic) |
 | `size` | `[1920, 1080]` | its picture's width and height, in pixels (1–16384 each) |
 | `focus` | the distance to `target` | how far away is what it is about, in scene units |
+| `blur` | `0` | API 18. How blurred is what is nearer or farther than `focus`: how wide a far-off point of light is in the picture, as a share of its height (0–0.2; perspective). `0`: all of it is sharp; `0.02` is strong |
+| `lookAt` | `null` | API 18. What it keeps looking at, however either of them moves: `[x, y, z]` in the scene's frame, or `{ item }`, the middle of that item (of all its frames; without a size, where it is). Its picture is then upright, and its own rotation does not count, but is what `getState` gives as `matrix`. An item that is not there (yet) counts as `null`. Back to `null`, or once the item is removed, it stays turned as it is |
+| `autofocus` | see right | API 18. Whether what it looks at is sharp: `focus` then follows the distance to it, and `getState`'s `focus` is the one set before. `true` once `lookAt` is given, until `focus` is |
 
 `itemAdded` and `itemLoaded` come at once. [`setTransform`](#settransform) moves it: its frame is a COLMAP camera's,
 which looks along its +z with y down; a scale changes nothing. Its `position` and `rotation` can be
@@ -1031,11 +1036,12 @@ So does the physics: things collide with an item where it was set, not where the
 ```json
 { "type": "setTimeline", "timeline": {
   "duration": 12,
+  "camera": "film",
   "tracks": [
     { "property": "reveal", "items": ["garland"], "keys": [{ "t": 0, "value": 0 }, { "t": 3, "value": 1 }] },
     { "property": "intensity", "items": ["garland"], "pattern": { "kind": "pulse", "period": 2, "spread": 1 } },
     { "property": "visible", "items": ["gift"], "keys": [{ "t": 0, "value": false }, { "t": 4, "value": true }] },
-    { "property": "cameraOrbit", "keys": [{ "t": 0, "value": 0, "ease": "linear" }, { "t": 12, "value": 360 }] }
+    { "property": "orbit", "items": ["film"], "center": [0, 0, 0], "keys": [{ "t": 0, "value": 0, "ease": "linear" }, { "t": 12, "value": 360 }] }
   ] } }
 ```
 
@@ -1045,6 +1051,9 @@ one it had.
 
 - `duration`: seconds. `loop` (default `true`): start again at the end; let the last keys give what the first
   ones do, and there is no seam.
+- `camera` (API 18): the id of a [camera](#addcamera) that the view goes with: its place, what it looks at, its lens and
+  blur, moved by the tracks that name it in `items`. Its picture fills the view, by its height (looked through with
+  [`lookThrough`](#lookthrough), it is framed whole instead). An id that is not in the scene (yet) counts as none.
 - `tracks`: each animates one `property`, of all the `items` named. An id that is not in the scene (yet) is
   skipped, and so is an item without that property.
 
@@ -1061,8 +1070,10 @@ A track has `keys`, a `pattern`, or both.
 | `color` | the same | a CSS colour |
 | `reveal`, `shift` | strings of lights | a number, as in [`addLightString`](#addlightstring) |
 | `progress` | what has frames of its own: a sequence, an animated head, body or glTF, a video | `0` its first frame, `1` its last. The item then follows the scene's timeline alone: `setPlaying` and `linkTimelines` do nothing to it |
+| `lookAt` | cameras that look at a point | `[x, y, z]` (API 18), as in [`addCamera`](#addcamera) |
+| `focus`, `fov`, `blur` | perspective cameras (`focus`: without `autofocus`) | a number (API 18), as in [`addCamera`](#addcamera) |
 | `ambient` | the scene (no `items`) | a number, as `configure`'s |
-| `cameraPosition`, `cameraTarget` | the scene | `[x, y, z]`, as in [`setView`](#setview) |
+| `cameraPosition`, `cameraTarget` | the scene | `[x, y, z]`, as in [`setView`](#setview). These and `cameraOrbit` move the view itself, for scenes without a `camera` for their timeline: rather give it one |
 | `cameraOrbit` | the scene | degrees around what the camera looks at, from where it is |
 
 **Keys** give the value at a time. The value holds before the first key and after the last.
@@ -1203,6 +1214,8 @@ From API 17 also:
 - `width`, `height`: its size at `scale` 1, in pixels; default: the camera's `size`, or the view's. One alone keeps
   the proportions. Without a `camera` the view is as tall in it as in the window.
 - `pane`: with a `camera`, only this pane of the split view (`1` to `4`), at that size, and whole where the panes are slices.
+- `samples` (API 18): how many drawings the picture is the mean of (1–1024). More of them make its edges, and a camera's `blur`,
+  smoother, and take longer. Default `1`, or `64` with a camera that blurs, also where the view goes with one.
 
 #### `renderVideo`
 
@@ -1229,9 +1242,10 @@ It needs a browser with WebCodecs, and renders one video at a time. Reported by
 
 API 12, experimental. A video of the scene's [timeline](#the-scenes-timeline), once from start to end; that of a looping one
 repeats without a stop. `width` and `height` are in pixels, `fps` in frames per second; the values above are the
-defaults. The view is the current one, as tall in the video as in the window, moved by the timeline's camera
-tracks if it has any. With `camera` (API 17) it is filmed with that [camera](#addcamera) instead, which the timeline may
-move, at its `size` unless given another. The physics stands still in it. Like `renderVideo`, it needs WebCodecs, runs one at a time,
+defaults. It is filmed with the timeline's [`camera`](#settimeline) (API 18), at that one's `size` unless given another. Without one, the
+view is the current one, as tall in the video as in the window, moved by the timeline's camera tracks if it has any. With `camera` (API 17) it is filmed with that [camera](#addcamera) instead, which the timeline may
+move, at its `size` unless given another. `samples` (API 18) is as in [`capture`](#capture), for each frame; default `1`, or `16` with
+a camera that blurs. The physics stands still in it. Like `renderVideo`, it needs WebCodecs, runs one at a time,
 is reported by [`videoProgress`](#videoprogress) and answered by [`videoRendered`](#videorendered).
 
 #### `cancelVideo`

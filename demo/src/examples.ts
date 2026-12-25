@@ -20,14 +20,14 @@ export const DEMO_EXAMPLES: readonly DemoExample[] = [
     title: "Christmas Tree",
     tag: "Timeline · 700 lights · Northern lights",
     size: "16 MB",
-    manifest: `${BUCKET}/christmas/scene-2.16.json`,
+    manifest: `${BUCKET}/christmas/scene-2.21.json`,
   },
   {
     id: "bust",
     title: "Marble Bust",
-    tag: "Material 3DGS · Slices · Shapes · Soft shadows",
+    tag: "Material 3DGS · Portrait camera, lens blur · Slices",
     size: "20 MB",
-    manifest: `${BUCKET}/bust/scene.json`,
+    manifest: `${BUCKET}/bust/scene-2.21.json`,
   },
   {
     id: "street",

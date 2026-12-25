@@ -498,6 +498,32 @@ export function iconButton(
   return el;
 }
 
+/** A caption (with optional ⓘ tooltip) + the buttons it names, aligned with slider labels. */
+export function actionRow(label: string, buttons: HTMLElement, info?: string): HTMLElement {
+  const row = document.createElement("div");
+  row.className = "viewer-action";
+  const caption = document.createElement("span");
+  caption.className = "viewer-action-label";
+  const text = document.createElement("span");
+  text.className = "viewer-slider-label-text";
+  text.textContent = label;
+  caption.append(text);
+  if (info) caption.append(infoTip(info));
+  row.append(caption, buttons);
+  return row;
+}
+
+/** One of `options`, by its place among them: what they stand for may have any name. */
+export function selectBox(label: string, options: readonly string[], index: number, onPick: (index: number) => void): HTMLSelectElement {
+  const box = document.createElement("select");
+  box.className = "viewer-select";
+  box.setAttribute("aria-label", label);
+  box.append(...options.map((o) => new Option(o)));
+  box.selectedIndex = index;
+  box.addEventListener("change", () => onPick(box.selectedIndex));
+  return box;
+}
+
 /** An icon button that opens a small popup menu; closes on outside click. */
 export function menuButton(
   symbol: string,
@@ -609,7 +635,7 @@ export function vectorRow(
 export function numberRow(
   label: string, value: number, onInput: (value: number) => number | void,
   { step, min = -Infinity, max = Infinity, unit }: { step: number; min?: number; max?: number; unit?: string }
-): HTMLElement {
+): Showing<number> {
   const row = document.createElement("label");
   row.className = "viewer-number";
   const held = (v: number) => Math.min(max, Math.max(min, v));
@@ -631,7 +657,12 @@ export function numberRow(
   });
   input.addEventListener("change", () => (input.value = fmtField(taken))); // once typed, or left empty
   row.append(caption, withStepper(input));
-  return row;
+  return Object.assign(row, {
+    show: (to: number) => {
+      taken = to;
+      if (document.activeElement !== input) input.value = fmtField(to);
+    },
+  });
 }
 
 const STEP_DELAY_MS = 400;

@@ -7,6 +7,9 @@ import path from "node:path";
 /** WebGL2 drawn on the CPU: the same picture on every machine, with a GPU or without. */
 export const SOFTWARE_GL = ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"];
 
+/** WebGPU on the machine's GPU. */
+export const HARDWARE_WEBGPU = ["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-angle=vulkan", "--ignore-gpu-blocklist"];
+
 function findChrome() {
   if (process.env.CHROME_BIN) return process.env.CHROME_BIN;
   const candidates = [

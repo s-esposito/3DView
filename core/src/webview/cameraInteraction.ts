@@ -40,6 +40,8 @@ export interface InteractionDeps {
   /** A click that hit no camera, as a world-space ray from the eye in a pane (it selects an item, or
    *  shoots / blasts a physics object, by the Viewer's click mode). */
   onMiss?: (ray: THREE.Ray, pane: number) => void;
+  /** Asked first about a click: true when it was for this (a surface to focus on), whatever is there. */
+  takesClick?: (ray: THREE.Ray, pane: number) => boolean;
   /** True when this click belongs to something else (the gizmo): it neither picks nor misses. */
   ignoreClick?: () => boolean;
 }
@@ -135,6 +137,7 @@ export class CameraInteraction {
       this.raycaster.setFromCamera(at.ndc, this.deps.getCamera());
       return { hit: this.pick(at), ray: this.raycaster.ray.clone() };
     });
+    if (this.deps.takesClick?.(ray, at.pane)) return;
     if (hit) this.select(hit);
     else this.deps.onMiss?.(ray, at.pane);
   }

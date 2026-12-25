@@ -377,7 +377,7 @@ def scene():
     flight = [(0, 0.5, 2.1, -1.9), (3, 1.9, 1.9, -1.7), (7.5, 2.7, 0.9, 1.5), (12, -1.2, 1.3, 3.9), (16, -4.3, 1.5, -0.6), (20, 0.5, 2.1, -1.9)]
     spot = lambda up: [0.42, round(-0.13 - up, 3), 1.02]
     gift = ["gift", "ribbon-1", "ribbon-2"]
-    timeline = dict(duration=20, tracks=[
+    timeline = dict(duration=20, camera="film", tracks=[
         # The star, then the garland from the bottom up, then the little lights; the night takes them back.
         track("intensity", ["star"], keys((0.6, 0, [0.3, 0, 0.35, 2.2]), (2, 1.4), (out[0], 1.4), (out[1], 0))),  # up beyond, and back
         track("intensity", ["star-light"], keys((0.6, 0), (1.3, 0.1), (2.2, 0.04), (out[0], 0.04), (out[1], 0))),
@@ -397,8 +397,8 @@ def scene():
                                      (11.02, spot(0.05), "in"), (11.14, spot(0)))),
         track("rotation", gift, keys((9.6, [25, -60, 15], "out"), (10.4, [0, 20, 0], "out"), (11.14, [0, 34, 0]))),
         # One flight round the tree without a stop: by the star as it lights, down along the garland, out to all of it.
-        track("cameraPosition", None, keys(*((t, [x, -y, z], "through") for t, x, y, z in flight))),
-        track("cameraTarget", None, keys(*((t, [0, -y, 0], "through") for t, y in ((0, 2.0), (3, 1.75), (7.5, 0.8), (12, 1.05), (16, 1.12), (20, 2.0))))),
+        track("position", ["film"], keys(*((t, [x, -y, z], "through") for t, x, y, z in flight))),
+        track("lookAt", ["film"], keys(*((t, [0, -y, 0], "through") for t, y in ((0, 2.0), (3, 1.75), (7.5, 0.8), (12, 1.05), (16, 1.12), (20, 2.0))))),
     ])
     light = lambda id, label, position, **more: dict(type="addLight", id=id, label=label, position=points([position])[0], **more)
     def part(id, label, size, color, **more):
@@ -425,6 +425,7 @@ def scene():
         light("star-light", "Star light", (0, top + 0.05, 0.35), color="#ffcf80", intensity=0.6),
         light("glow", "Garland glow", (0.9, 1.0, 1.9), color="#ffb060", intensity=1.5, castShadow=True, shadowSoftness=0.6),
         light("fire", "Warm glow", (-1.6, 0.7, -1.5), color="#ff9a48", intensity=0.8),
+        dict(type="addCamera", id="film", label="Film camera", position=[0, -1.35, -4.5], lookAt=[0, -1.12, 0], fov=40, size=[1920, 1080]),
         dict(type="setTimeline", timeline=timeline),
         dict(type="timeline", action="play"),
     ])

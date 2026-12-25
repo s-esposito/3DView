@@ -370,8 +370,9 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   if (key === "escape") {
-    // Out of Shoot / Blast first; then out of a camera's view.
-    if (viewer.getState().clickMode !== "select") viewer.setClickMode("select");
+    // Out of picking a focus and Shoot / Blast first; then out of a camera's view.
+    if (viewer.getState().focusing) viewer.pickFocus(null);
+    else if (viewer.getState().clickMode !== "select") viewer.setClickMode("select");
     else viewer.exitCamera();
     return;
   }
@@ -782,10 +783,7 @@ function handleHostMessage(msg: HostToWebview) {
       captures = Promise.all([captures, viewer.rendererUp]).then(async () => {
         try {
           await viewer.picturesTaken;
-          const own = [msg.camera, msg.width, msg.height, msg.pane].some((v) => v !== undefined);
-          if (!own) await viewer.framesReady();
-          const data = own ? await viewer.still(msg) : viewer.capture(msg.scale ?? 1, msg.transparent ?? true);
-          host.postMessage({ type: "captured", requestId: msg.requestId, data });
+          host.postMessage({ type: "captured", requestId: msg.requestId, data: await viewer.picture(msg) });
         } catch (err) {
           host.postMessage({ type: "captured", requestId: msg.requestId, error: (err as Error).message });
         }

@@ -10,6 +10,7 @@ import { MeshBasicNodeMaterial, SpriteNodeMaterial } from "three/webgpu";
 import { float, instancedDynamicBufferAttribute, instancedBufferAttribute, positionLocal, uv, vec3, vec4 } from "three/tsl";
 import type { Bounds, LightStringParams } from "../shared/messages";
 import { cssColor, hexColor, isPoint } from "./config";
+import type { Bulbs } from "./pick";
 
 export interface LightStringSettings {
   /** The path the bulbs hang along, in the item's frame. */
@@ -163,6 +164,7 @@ export class LightString {
     const bulbs = new THREE.Mesh(geometry, glass);
     bulbs.frustumCulled = false; // culled by the geometry's own box: a single ball's
 
+    bulbs.userData.bulbs = { centers: hung, size } satisfies Bulbs;
     this.object.add(bulbs);
     if (glow > 0) {
       const soft = new SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });

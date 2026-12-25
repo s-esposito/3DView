@@ -124,8 +124,13 @@ test("SceneLighting toggles Studio and Shaded, and syncs PointLights + uniforms 
   assert.equal(lighting.toneMapping, DEFAULT_TONE_MAPPING);
   assert.equal(threeToneMapping("none"), THREE.NoToneMapping);
   assert.equal(threeToneMapping("aces"), THREE.ACESFilmicToneMapping);
-  const fakeRenderer = { toneMapping: THREE.NoToneMapping as THREE.ToneMapping };
-  lighting.setToneMapping("aces", fakeRenderer);
+  const fakeRenderer = { toneMapping: THREE.NoToneMapping as THREE.ToneMapping, toneMappingExposure: 1 };
+  lighting.exposure = -1;
+  lighting.tone(fakeRenderer);
+  assert.deepEqual(fakeRenderer, { toneMapping: THREE.LinearToneMapping, toneMappingExposure: 0.5 }); // "none" has no exposure in three
+  lighting.setToneMapping("aces");
+  lighting.setToneMapping("film" as "aces"); // no such one
+  lighting.tone(fakeRenderer);
   assert.equal(lighting.toneMapping, "aces");
   assert.equal(fakeRenderer.toneMapping, THREE.ACESFilmicToneMapping);
 

@@ -43,9 +43,10 @@ import {
   choiceRow,
   vectorRow,
   iconButton,
+  actionRow,
   menuButton,
   numberRow,
-  infoTip,
+  selectBox,
   hideTooltip,
   isTouchOnly,
   hexToNum,
@@ -587,15 +588,21 @@ export class ControlPanel {
     const tmCopy: Record<ToneMappingMode, { label: string; title: string }> = {
       none: { label: "None", title: "No tone mapping — linear radiance clips directly at 1.0" },
       aces: { label: "ACES", title: "ACES filmic tone mapping — rolls off bright HDR highlights smoothly" },
+      agx: { label: "AgX", title: "AgX: bright colors fade to white, softly, as on film" },
+      neutral: { label: "Neutral", title: "Khronos PBR Neutral: colors stay as they are, but for the brightest" },
     };
     const tmRow = actionRow(
       "Tone mapping",
       choiceRow(TONE_MAPPING_MODES.map((value) => ({ value, ...tmCopy[value] })), s.toneMapping, (m) =>
         this.viewer.setToneMapping(m)
       ),
-      "Maps bright HDR lighting into screen colors. None clips directly at 1.0; ACES rolls off highlights smoothly."
+      "Maps bright HDR lighting into screen colors. None clips directly at 1.0; the others roll off highlights smoothly."
     );
-    body.append(section("Lighting", [lighting, ambientSlider, tmRow]));
+    const exposure = slider("Exposure", -4, 4, 0.1, s.exposure, (v) => this.viewer.setExposure(v), {
+      reset: 0, format: (v) => `${v > 0 ? "+" : ""}${+v.toFixed(1)}`,
+      info: "How bright the whole picture is, in stops: +1 is twice as bright, -1 half.",
+    });
+    body.append(section("Lighting", [lighting, ambientSlider, exposure, tmRow]));
 
     // Gaussians — how 3DGS assets are drawn; only when the scene holds one.
     if (s.hasSplat) {
@@ -677,22 +684,23 @@ export class ControlPanel {
     if (isOrtho) {
       fovSlider.title = "Applies in Perspective mode (press 5 to switch)";
     }
-    body.append(
-      section("Camera", [
-        projRow,
-        fovSlider,
-        slider("Roll", -180, 180, 1, s.roll, (v) => this.viewer.setRoll(v), { format: (v) => `${v}°`, reset: 0 }),
-        button(
-          "Default lens",
-          "Field of view and roll back to their defaults",
-          () => {
-            this.viewer.resetCamera();
-            this.render(); // a click, not a keystroke — re-reading the sliders is safe
-          },
-          true
-        ),
-      ])
-    );
+    const lens = section("Camera", [
+      projRow,
+      fovSlider,
+      slider("Roll", -180, 180, 1, s.roll, (v) => this.viewer.setRoll(v), { format: (v) => `${v}°`, reset: 0 }),
+      button(
+        "Default lens",
+        "Field of view and roll back to their defaults",
+        () => {
+          this.viewer.resetCamera();
+          this.render(); // a click, not a keystroke — re-reading the sliders is safe
+        },
+        true
+      ),
+    ]);
+    // A slider has taken the view from the timeline's camera: once it is let go, the way back is shown.
+    if (s.timeline?.view === "camera") lens.addEventListener("change", () => this.render());
+    body.append(lens);
 
     return body;
   }
@@ -1231,7 +1239,7 @@ export class ControlPanel {
     const gizmoButtons = gizmo.querySelectorAll<HTMLButtonElement>("button");
     if (s.rotateLocked) {
       gizmoButtons[1].disabled = true;
-      gizmoButtons[1].title = item.text ? "A text always faces the view" : "A point light has no orientation";
+      gizmoButtons[1].title = item.text ? "A text always faces the view" : item.shot ? "It turns to what it looks at (Look at, below)" : "A point light has no orientation";
     }
     if (s.scaleLocked) {
       gizmoButtons[2].disabled = true;
@@ -1250,7 +1258,7 @@ export class ControlPanel {
       wrap.append(this.buildTextSection(item, item.text, s.items));
     }
     if (item.shot && s.interaction.edit) {
-      wrap.append(this.buildShotSection(item.id, item.shot));
+      wrap.append(this.buildShotSection(item.id, item.shot, s.items, s.positionStep));
     }
     if (item.light && s.interaction.edit) {
       wrap.append(this.buildLightSection(item.id, item.light, s.shaded));
@@ -1553,13 +1561,9 @@ export class ControlPanel {
     words.addEventListener("keydown", (e) => {
       if (e.key === "Escape") words.blur();
     });
-    const on = document.createElement("select");
-    on.className = "viewer-select";
-    on.setAttribute("aria-label", "Belongs to");
-    on.append(new Option("The scene", ""), ...items.filter(canHaveText).map((i) => new Option(i.label, i.id)));
-    on.value = t.item ?? "";
-    on.addEventListener("change", () => {
-      this.viewer.setText(id, { item: on.value || null }, true, true);
+    const hosts = items.filter(canHaveText);
+    const on = selectBox("Belongs to", ["The scene", ...hosts.map((i) => i.label)], 1 + hosts.findIndex((i) => i.id === t.item), (at) => {
+      this.viewer.setText(id, { item: at === 0 ? null : hosts[at - 1].id }, true, true);
       this.render();
     });
     return section("Text", [
@@ -1573,7 +1577,7 @@ export class ControlPanel {
   }
 
   /** A camera's lens and picture (shotLayer.ts). */
-  private buildShotSection(id: string, shot: ShotSettings): HTMLElement {
+  private buildShotSection(id: string, shot: ShotSettings, items: SceneItem[], step: number): HTMLElement {
     const set = (params: CameraParams) => this.viewer.setCamera(id, params);
     const change = (params: CameraParams) => { // other rows, or other values in them
       set(params);
@@ -1583,14 +1587,40 @@ export class ControlPanel {
       { value: "perspective", label: "Persp", title: "Perspective, as a lens sees" },
       { value: "orthographic", label: "Ortho", title: "Orthographic, no foreshortening" },
     ], shot.projection, (to: ProjectionMode) => change({ projection: to })));
+    const { look: looks, focusing } = this.viewer.getState();
     let { size, fov } = shot;
     const lensRow = () => shot.projection === "perspective"
-      ? slider("Focal length", 8, 300, 1, focalLength(fov, size), (mm) => set({ fov: (fov = fovOf(mm, size)) }), {
-          format: (mm) => `${Math.round(mm)} mm`,
-          info: "As on a full-frame camera, whose picture is 36 mm along its longer side: 24 is wide, 50 normal, 100 a telephoto lens.",
+      ? this.keyable(id, "fov", fov, (to) => set({ fov: (fov = to) }), (now, change) => {
+          const row = slider("Focal length", 8, 300, 1, focalLength(now, size), (mm) => change(fovOf(mm, size)), {
+            format: (mm) => `${Math.round(mm)} mm`,
+            info: "As on a full-frame camera, whose picture is 36 mm along its longer side: 24 is wide, 50 normal, 100 a telephoto lens.",
+          }), show = row.show;
+          return Object.assign(row, { show: (to: number) => show(focalLength(to, size)) });
         })
       : numberRow("Height shown", shot.orthoHeight, (orthoHeight) => set({ orthoHeight }), { step: 0.1, min: 0.0001 });
     let lens = lensRow();
+    const others = items.filter((i) => i.id !== id && !i.environment);
+    const { lookAt } = shot, seen = lookAt && !Array.isArray(lookAt) ? others.findIndex((i) => i.id === lookAt.item) : -1;
+    const target = selectBox("Look at", ["Nothing", "A point", ...others.map((i) => i.label)],
+      seen >= 0 ? 2 + seen : Array.isArray(lookAt) ? 1 : 0,
+      (at) => change({ lookAt: at === 0 ? null : at === 1 ? this.viewer.pointAtFocus(id) : { item: others[at - 2].id } }));
+    const aim = [actionRow("Look at", target, "It keeps turned to it, wherever either of them moves.")];
+    if (Array.isArray(lookAt)) {
+      aim.push(this.keyable(id, "lookAt", lookAt, (at) => set({ lookAt: at, autofocus: shot.autofocus }), (now, input) => vectorRow("Point", now, step, input)));
+    }
+    if (lookAt && shot.projection === "perspective") {
+      aim.push(checkbox("Autofocus", shot.autofocus, (autofocus) => change({ autofocus }), "What it looks at is sharp."));
+    }
+    const depth = shot.projection === "perspective" ? [
+      this.keyable(id, "blur", shot.blur, (blur) => set({ blur }), (now, input) => slider("Blur", 0, 0.1, 0.002, now, input, {
+        format: (v) => `${+(v * 100).toFixed(1)}%`, reset: 0,
+        info: "Of what is nearer or farther than the focus: how wide a far-off point of light gets, as a share of the picture's height. The view through the camera shows it once it stands still.",
+      })),
+      ...(shot.autofocus ? [] : [this.keyable(id, "focus", shot.focus, (focus) => set({ focus }), (now, input) =>
+        numberRow("Focus distance", now, input, { step: 0.1, min: 0.0001 }))]),
+      focusing ? button("Click what is to be sharp…", "Not now (Esc)", () => this.viewer.pickFocus(null))
+        : button("Focus on…", "Then click in the view what is to be sharp", () => this.viewer.pickFocus(id)),
+    ] : [];
     const sizes = document.createElement("select");
     sizes.className = "viewer-select";
     sizes.setAttribute("aria-label", "Picture");
@@ -1610,11 +1640,11 @@ export class ControlPanel {
       old.replaceWith((lens = lensRow()));
       return size[i];
     }, { step: 1, min: 1, max: MAX_SHOT_SIDE, unit: "px" });
-    const looks = this.viewer.getState().look, through = looks?.camera === id && looks.held;
+    const through = looks?.camera === id && looks.held;
     const look = through
       ? button("Stop looking through it", "Back to the view from before (0)", () => this.viewer.lookThrough(null))
       : button("Look through it", "See what it sees, in a frame as large as its picture (0)", () => this.viewer.lookThrough(id));
-    return section("Camera", [look, projection, lens, actionRow("Picture", sizes, "The size of its picture: the same in every window."), side("Width", 0), side("Height", 1)]);
+    return section("Camera", [look, ...aim, projection, lens, ...depth, actionRow("Picture", sizes, "The size of its picture: the same in every window."), side("Width", 0), side("Height", 1)]);
   }
 
   /** A light's own parameters (lightLayer.ts); hold L to place/aim it with the pointer. */
@@ -2001,21 +2031,6 @@ function scaleButtons(
     b.addEventListener("click", () => onClick(sc));
     row.append(b);
   }
-  return row;
-}
-
-/** A caption (with optional ⓘ tooltip) + the buttons it names, aligned with slider labels. */
-function actionRow(label: string, buttons: HTMLElement, info?: string): HTMLElement {
-  const row = document.createElement("div");
-  row.className = "viewer-action";
-  const caption = document.createElement("span");
-  caption.className = "viewer-action-label";
-  const text = document.createElement("span");
-  text.className = "viewer-slider-label-text";
-  text.textContent = label;
-  caption.append(text);
-  if (info) caption.append(infoTip(info));
-  row.append(caption, buttons);
   return row;
 }
 

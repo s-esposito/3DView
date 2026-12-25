@@ -18,6 +18,7 @@ const API: Record<string, string> = {
   toggleGlobal: "configure.show",
   setAmbient: "configure.ambient",
   setToneMapping: "configure.toneMapping",
+  setExposure: "configure.exposure",
   setOrientation: "configure.upright",
   toggleOrientation: "configure.upright",
   setSplatMode: "configure.splatMode",
@@ -101,8 +102,7 @@ const API: Record<string, string> = {
   setClickMode: "physics",
 
   snapshot: "getState",
-  capture: "capture",
-  still: "capture",
+  picture: "capture",
   saveViewpoint: "capture",
   renderCameras: "capture",
   encodeCameraPath: "renderVideo",
@@ -117,6 +117,7 @@ const API: Record<string, string> = {
   writeKeys: "setTimeline",
   toggleKey: "setTimeline",
   keyView: "setTimeline",
+  itemCamera: "setTimeline",
   freeView: "timeline",
   backToCamera: "timeline",
   changePlace: "setTimeline",
@@ -133,6 +134,7 @@ const PANEL_ONLY: Record<string, string> = {
   redo: "as undo",
   setGizmoMode: "which handles the pointer drags; a page places items with setTransform",
   setPlacingLight: "aiming a light with the pointer; a page gives its position and rotation",
+  pickFocus: "a click on what is to be sharp; a page gives setCamera the focus",
   enterWalkMode: "takes the pointer and keyboard, which only a person's key press may",
   exitCamera: "Escape out of a camera the person entered; a page calls resetView",
   requestAdd: "asks the host for its file picker; a page adds items itself",
@@ -141,7 +143,7 @@ const PANEL_ONLY: Record<string, string> = {
 /** Plumbing between the modules: nothing a person does. */
 const INTERNAL = new Set([
   "getState", "settings", "isRenderingVideo", "isWalking", "projectionMode", "pointerScreen", "rendererUp",
-  "animatable", "animated", "hasKeys", "pauseForKey", "sceneCenter", "sceneTimeline", "cover", "shotFrames", "shotPanes", "showTimelinePaths", "expectItem", "whenLoaded", "willJoin", "framesReady", "picturesTaken", "rememberModel", "fail", "figureKind", "savedLights", "savedEnvironment", "savedSplit", "savedPrimitives",
+  "pointAtFocus", "animatable", "animated", "hasKeys", "pauseForKey", "sceneCenter", "orbitCenter", "tracksCamera", "canItemCamera", "sceneTimeline", "cover", "shotFrames", "shotPanes", "showTimelinePaths", "expectItem", "whenLoaded", "willJoin", "picturesTaken", "rememberModel", "fail", "figureKind", "savedLights", "savedEnvironment", "savedSplit", "savedPrimitives",
 ]);
 
 const used = new Set(

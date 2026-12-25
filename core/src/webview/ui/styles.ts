@@ -284,6 +284,7 @@ body{--tl-h:min(440px,55vh)}
 .viewer-click-mark{position:fixed;z-index:2;pointer-events:none;box-sizing:border-box;border:2px solid var(--vscode-focusBorder,#0e639c);animation:viewer-mark 1.1s ease-out forwards}
 .viewer-click-mark.select{border-radius:8px}
 .viewer-click-mark span{position:absolute;left:-2px;bottom:100%;margin-bottom:4px;max-width:20em;padding:2px 7px;border-radius:5px;font:600 11px/16px var(--vscode-font-family,sans-serif);width:max-content;overflow-wrap:anywhere;color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 85%,transparent)}
+.viewer-click-mark.focus{border-radius:50%}
 .viewer-click-mark.shoot,.viewer-click-mark.blast{border-radius:50%;border-color:#ff8a1f;animation:viewer-burst .45s ease-out forwards}
 .viewer-click-mark.blast{background:radial-gradient(circle,rgba(255,190,90,.55),rgba(255,120,20,.12) 70%);animation-duration:.6s}
 @keyframes viewer-mark{0%,60%{opacity:1}100%{opacity:0}}

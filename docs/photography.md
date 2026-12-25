@@ -14,9 +14,20 @@ same figure can be made again next month, at another resolution, or after the da
 |---|---|
 | **Projection** | *Persp*, or *Ortho*: no perspective, for plans and comparisons |
 | **Focal length** | in mm, as on a full-frame camera: 24 is wide, 50 normal, 85 for portraits |
+| **Blur**, **Focus distance** | what is nearer or farther than the focus gets blurred, as with a wide lens; 0 is all sharp. The view through the camera shows it once it stands still. **Focus on…**, then a click in the view, puts the focus on what is there: a mesh, a splat, a point, a track or a bulb |
+| **Look at** | a point, or an item: the camera keeps turned to it, wherever either of them moves, with its picture upright. **Autofocus** keeps that sharp |
 | **Picture**, **Width**, **Height** | the size of its picture in pixels, whatever the size of your window |
 
-A camera can be moved and turned with the gizmo (**G**, **R**), and animated on the [timeline](embedding.md#the-scenes-timeline).
+A camera can be moved and turned with the gizmo (**G**, **R**), and animated on the [timeline](embedding.md#the-scenes-timeline):
+its place, the point it looks at, its focal length, blur and focus distance.
+
+## Film with it
+
+In the timeline's editor, **Key this view** gives the timeline a camera, with a first key: turn the view, move the playhead,
+and press it again. The view then goes with that camera while the timeline plays; turn it at any time, and **Back to
+camera** returns. It is a camera like the others: select it to change its lens, let it look at an item, or blur what is out of
+focus. In the timeline's settings you can choose another camera, or, in a scene from before 2.21, turn its camera's tracks into an item.
+
 **Ctrl+Z** undoes any of it.
 
 ## The photos of a COLMAP model
