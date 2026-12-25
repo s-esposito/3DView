@@ -1125,7 +1125,7 @@ const api3 = async (base, gpu, at) => {
   };
   const lookOf = (state) => Object.fromEntries(Object.keys(want).map((k) => [k, state.config[k]]));
   const viewer = await ThreeDView.mount(box, { src, config: look });
-  expect("apiVersion", viewer.apiVersion, 16);
+  expect("apiVersion", viewer.apiVersion, 17);
   expect("config at startup", lookOf(await viewer.getState()), want);
 
   at("load");
@@ -1580,6 +1580,144 @@ const api3 = async (base, gpu, at) => {
   expect("saved", (await film.exportManifest()).sources.filter((m) => m.type === "addText"), [{ type: "addText", id: "word", ...word, text: " ", position: [0, -0.55, 0] }]);
   film.removeItem("mug");
   expect("removed with it", (await film.getState()).items.some((i) => i.id === "word" || i.id === "mug"), false);
+
+  // A camera: the view as it is, or placed; no part of the scene or of a capture; saved, and the same again.
+  const plain = await film.capture(), viewBefore = (await film.getState()).camera;
+  film.addCamera("asView", { label: "As the view" });
+  film.addCamera("placed", { position: [0, 0, -4], target: [0, 0, 0], fov: 40, size: [300, 200] });
+  film.setCamera("placed", { fov: 30, focus: -1 });
+  const cameraNow = async (id) => (await film.getState()).items.find((i) => i.id === id);
+  const near3 = (a, b) => a.every((v, k) => Math.abs(v - b[k]) < 1e-4);
+  const asView = await cameraNow("asView"), m = asView.matrix, about = asView.camera.focus;
+  expect("a camera, as the view", [asView.type, asView.camera.fov, asView.camera.size,
+    near3([m[3], m[7], m[11]], viewBefore.position), near3([3, 7, 11].map((k) => m[k] + m[k - 1] * about), viewBefore.target)], ["camera", viewBefore.fov, [1920, 1080], true, true]);
+  const { camera: placedAs, matrix: placedAt } = await cameraNow("placed");
+  expect("one placed: it looks along its +z, y down", [placedAs, placedAt.map((v) => Math.round(v * 1e6) / 1e6 + 0)],
+    [{ projection: "perspective", fov: 30, orthoHeight: placedAs.orthoHeight, size: [300, 200], focus: 4 }, [1,0,0,0, 0,1,0,0, 0,0,1,-4, 0,0,0,1]]);
+  expect("not in a capture", await film.capture() === plain, true);
+  // A picture with it: at its own size, the same whatever the window's; and a video, where the timeline has it.
+  const sized = async (data) => (({ width, height }) => [width, height])(await createImageBitmap(await (await fetch(data)).blob()));
+  const own = await film.capture({ camera: "placed" });
+  const [twice, narrow, square] = await Promise.all([{ camera: "placed", scale: 2 }, { camera: "placed", width: 150 }, { width: 200, height: 200 }].map((o) => film.capture(o)));
+  expect("their sizes", await Promise.all([own, twice, narrow, square].map(sized)), [[300, 200], [600, 400], [150, 100], [200, 200]]);
+  const { width: wasWide, height: wasTall } = film.iframe.style;
+  Object.assign(film.iframe.style, { width: "333px", height: "555px" });
+  await new Promise((r) => setTimeout(r, 200));
+  expect("in another window", await film.capture({ camera: "placed" }) === own, true);
+  Object.assign(film.iframe.style, { width: wasWide, height: wasTall });
+  await new Promise((r) => setTimeout(r, 200));
+  expect("not a camera", await film.capture({ camera: "cube" }).catch((e) => e.message), '"cube" is not a camera.');
+  film.setTimeline({ duration: 0.2, tracks: [{ property: "position", items: ["placed"], keys: [{ t: 0, value: [0, 0, -4], ease: "linear" }, { t: 0.2, value: [0, 0, -8] }] }] });
+  film.timeline(undefined, 0.2);
+  expect("where the timeline has it", await film.capture({ camera: "placed" }) === own, false);
+  film.timeline(undefined, 0);
+  expect("and back at its start", await film.capture({ camera: "placed" }) === own, true);
+  const byCamera = document.createElement("video"), itsClip = await film.renderTimeline({ camera: "placed", fps: 10 });
+  await new Promise((r, no) => { byCamera.onloadedmetadata = r; byCamera.onerror = () => no(new Error("the video does not open")); byCamera.src = itsClip.data; });
+  expect("a video of its size", [byCamera.videoWidth, byCamera.videoHeight], [300, 200]);
+  film.setTimeline(null);
+  // Looking through it: framed, saved, over when a page sets the view or the person turns it; then the view from before.
+  const through = async () => { const { lookingThrough, camera } = await film.getState(); return [lookingThrough, camera.position.map((v) => Math.round(v * 1e3) / 1e3 + 0)]; };
+  const outside = await through(), doc3 = film.iframe.contentDocument;
+  const frames = () => doc3.querySelectorAll(".viewer-shot-pane > div").length;
+  film.lookThrough("placed");
+  await new Promise((r) => setTimeout(r, 100));
+  expect("the view is where it is", [await through(), frames()], [["placed", [0, 0, -4]], 1]);
+  expect("saved with the scene", (await film.exportManifest()).sources.at(-1), { type: "lookThrough", camera: "placed" });
+  film.configure({ split: 2 });
+  expect("a frame in each pane", [(await film.getState()).config.split, frames()], [2, 2]);
+  const [bothPanes, pane1, pane2] = await Promise.all([{}, { pane: 1 }, { pane: 2 }].map((o) => film.capture({ camera: "placed", ...o })));
+  expect("both panes, and each", [await Promise.all([bothPanes, pane1, pane2].map(sized)), pane1 === pane2], [[[602, 200], [300, 200], [300, 200]], true]);
+  film.configure({ splitMode: "slices" });
+  expect("a slice, whole", await film.capture({ camera: "placed", pane: 2 }) === pane2, true);
+  expect("no such pane", await film.capture({ camera: "placed", pane: 3 }).catch((e) => e.message), "No pane 3.");
+  film.configure({ split: 1, splitMode: "panes" });
+  const key3 = (code) => film.iframe.contentWindow.dispatchEvent(new KeyboardEvent("keydown", { key: code.at(-1), code }));
+  key3("Digit4");
+  expect("turned, the frame stays", [(await through())[0], frames()], [null, 1]);
+  key3("Digit0");
+  expect("back in it", await through(), ["placed", [0, 0, -4]]);
+  key3("Digit0");
+  expect("and out: the view from before", [await through(), frames()], [outside, 0]);
+  const keptCameras = async () => (await film.exportManifest()).sources.filter((s) => ["asView", "placed"].includes(s.id));
+  const keptAs = await keptCameras();
+  for (const id of ["asView", "placed"]) film.removeItem(id);
+  for (const message of keptAs) film.send(message);
+  expect("saved, and the same again", await keptCameras(), keptAs);
+  for (const id of ["asView", "placed"]) film.removeItem(id);
+  // As a photo was taken: the model's points where COLMAP has them in it (f 500, 640 x 480), and not its own frustum.
+  film.send({ type: "loadColmap", id: "model", label: "model", format: "txt", urls: Object.fromEntries(
+    [["cameras", "cameras"], ["images", "images"], ["points3d", "points3D"]].map(([k, name]) => [k, base + "/fixtures/colmap/" + name + ".txt"])) });
+  film.setItemVisible("cube", false);
+  const settled = (...ids) => Promise.all(ids.map((id) => new Promise((resolve) => {
+    for (const type of ["itemLoaded", "itemFailed"]) film.on(type, (e) => e.id === id && resolve(e.message));
+  })));
+  const taken = settled("photo0", "photo1");
+  for (const i of [0, 1]) film.addCamera("photo" + i, { photo: { item: "model", image: "img" + i + ".jpg" } });
+  film.lookThrough("photo0"); // it waits with them
+  await taken;
+  expect("looked through once there", [await through(), frames()], [["photo0", [0, 0, -3]], 1]);
+  // The photo itself is a camera too.
+  const photo = { item: "model", image: "img1.jpg" };
+  film.lookThrough(photo);
+  expect("through the photo", [await through(), (await film.exportManifest()).sources.at(-1)], [[photo, [-3, 0, 0]], { type: "lookThrough", camera: photo }]);
+  expect("its picture is its copy's", await film.capture({ camera: photo }) === await film.capture({ camera: "photo1" }), true);
+  film.lookThrough({ item: "model", image: "no.jpg" });
+  expect("no other", [(await through())[0], await film.capture({ camera: { item: "model", image: "no.jpg" } }).catch((e) => e.message)], [photo, 'No photo "no.jpg" in "model".']);
+  const pixels = async (camera) => {
+    const bitmap = await createImageBitmap(await (await fetch(await film.capture({ camera }))).blob());
+    const context = Object.assign(document.createElement("canvas"), { width: bitmap.width, height: bitmap.height }).getContext("2d");
+    context.drawImage(bitmap, 0, 0);
+    return context.getImageData(0, 0, bitmap.width, bitmap.height);
+  };
+  const offBy = ({ data, width }, [px, py], rgb) => { // from the middle of the point's own colour
+    let n = 0, sx = 0, sy = 0;
+    for (let y = py - 15; y < py + 15; y++) for (let x = px - 15; x < px + 15; x++) {
+      if (rgb.some((c, k) => Math.abs(c - data[4 * (y * width + x) + k]) > 3)) continue;
+      n++; sx += x + 0.5; sy += y + 0.5;
+    }
+    return n > 0 && Math.hypot(sx / n - px, sy / n - py) < 1 ? "there" : [n, sx / n, sy / n];
+  };
+  film.configure({ show: { frustums: false } });
+  const [photo0, photo1] = [await pixels("photo0"), await pixels("photo1")];
+  expect("a photo's camera", [photo0.width, photo0.height, offBy(photo0, [570, 90], [255, 51, 0]), offBy(photo0, [570, 390], [255, 204, 0]),
+    offBy(photo1, [70, 90], [0, 51, 255]), offBy(photo1, [70, 390], [0, 204, 255])], [640, 480, "there", "there", "there", "there"]);
+  const without = await film.capture({ camera: "photo0" });
+  film.configure({ show: { frustums: true } });
+  expect("without its own frustum", await film.capture({ camera: "photo0" }) === without, true);
+  expect("saved as it is, no longer the photo's", (await film.exportManifest()).sources.filter((s) => s.type === "addCamera").map((s) => [s.label, s.photo, s.size]),
+    [["img0.jpg", undefined, [640, 480]], ["img1.jpg", undefined, [640, 480]]]);
+  const refused = settled("photo2");
+  film.addCamera("photo2", { photo: { item: "model", image: "no.jpg" } });
+  expect("no such photo", await refused, ['No photo "no.jpg" in "model".']);
+  for (const id of ["photo0", "photo1", "model"]) film.removeItem(id);
+  expect("gone with its reconstruction", [await through(), frames()], [outside, 0]);
+  // A sequence's photo: where each frame has it, and where it was last in one without it. Loaded anew, it is still looked through.
+  const step = (x, names) => ({ format: "txt", urls: Object.fromEntries(Object.entries({
+    cameras: "1 PINHOLE 320 240 250 250 160 120", points3d: "1 0 0 0 9 9 9 0",
+    images: names.map((name, i) => i + 1 + " 1 0 0 0 " + -x + " 0 4 1 " + name + "\\n\\n").join(""),
+  }).map(([k, text]) => [k, "data:text/plain," + encodeURIComponent(text)])) });
+  const load = async () => {
+    const there = settled("steps");
+    film.send({ type: "addGroup", id: "steps", label: "steps", grouping: "temporal", members: [step(0, ["a.jpg"]), step(1, ["b.jpg", "a.jpg"]), step(2, ["b.jpg"])]
+      .map((frame, i) => ({ type: "loadColmap", id: "step" + i, label: "step", ...frame })) });
+    await there;
+  };
+  await load();
+  const inSteps = { item: "steps", image: "a.jpg" };
+  film.lookThrough(inSteps);
+  const seenAt = [];
+  for (const frame of [0, 1, 2, 0]) {
+    film.setFrame("steps", frame);
+    await new Promise((r) => setTimeout(r, 100)); // the view follows as it is drawn
+    seenAt.push(await through());
+  }
+  expect("a sequence's photo", seenAt, [0, 1, 1, 0].map((x) => [inSteps, [x, 0, -4]]));
+  await load();
+  expect("after a reload", await through(), [inSteps, [0, 0, -4]]);
+  film.removeItem("steps");
+  expect("and gone with it", await through(), outside);
+  film.setItemVisible("cube", true);
 
   // An item's own animation: the timeline has it, not its own playback.
   await film.add({ url: base + "/fixtures/animated.gltf", id: "anim" });

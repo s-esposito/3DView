@@ -225,7 +225,7 @@ test("adapt swaps in a world-sized material for a render, and restore puts the l
   assert.notEqual(materialOf(cloud), live, "a copy; the live material is left alone");
   assert.notEqual(materialOf(cloud).sizeNode, live.sizeNode, "sized by its own node");
   assert.equal(materialOf(cloud).colorNode, live.colorNode, "same per-point colors");
-  adaptive.fit(90, 2, 40);
+  adaptive.fit(new THREE.PerspectiveCamera(90), 2, 40);
   adaptive.restore();
   assert.equal(materialOf(cloud), live);
 });

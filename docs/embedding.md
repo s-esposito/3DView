@@ -255,6 +255,7 @@ holds messages until then for you.
 | 14 | 2.17 | texts: item type `"text"`, [`addText`](#addtext), [`setText`](#settext), `items[].text` |
 | 15 | 2.18 | [voxel grids](#voxel-grids): item type `"voxels"`; [`setMaterial`](#setmaterial)'s `opacity` |
 | 16 | 2.19 | [pictures and videos](#pictures-and-videos): item types `"image"` and `"video"`, [`setFacing`](#setfacing), `items[].facing`; `items[].duration` |
+| 17 | 2.20 | cameras: item type `"camera"`, [`addCamera`](#addcamera), [`setCamera`](#setcamera), [`lookThrough`](#lookthrough), `items[].camera`, `state.lookingThrough`; [`capture`](#capture): `camera`, `width`, `height`, `pane`; [`renderTimeline`](#rendertimeline): `camera` |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -348,6 +349,8 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `addPrimitive(id, shape, primitive?)` | add a plane, box, sphere, cylinder or cone ([`addPrimitive`](#addprimitive), API 7) |
 | `addLightString(id, string?)`, `setLightString(id, params)` | add a string of lights, change it ([`addLightString`](#addlightstring), API 12) |
 | `addText(id, text, params?)`, `setText(id, params)` | add a text label, change it ([`addText`](#addtext), API 14) |
+| `addCamera(id, camera?)`, `setCamera(id, params)` | keep a shot as a camera, change it ([`addCamera`](#addcamera), API 17) |
+| `lookThrough(camera \| null)` | look through a camera, or no longer ([`lookThrough`](#lookthrough), API 17) |
 | `setMaterial(id, params)` | change an item's material: a splat's (`wrap`, `relight`; API 2; more in API 9), a primitive's (API 7) or a mesh's (API 9) |
 | `setAppearance(id, params)` | change how an item is drawn: points, frustums, tracks ([`setAppearance`](#setappearance), API 3) |
 | `setHead(id, params)` | shape and pose a GNM head ([`setHead`](#sethead), API 8) |
@@ -363,7 +366,7 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `setTimeline(timeline \| null)` | give the scene a timeline, or none ([`setTimeline`](#settimeline), API 12) |
 | `timeline(action?, time?, view?)` | `"play"` or `"pause"` it, go to a time in it, free the view from its camera or go back to it ([`timeline`](#timeline), API 12; `view`: API 13) |
 | `getState() → Promise<ViewerSnapshot>` | the viewer's state |
-| `capture(options?) → Promise<dataURL>` | a PNG of the view; `{ scale?, transparent? }` |
+| `capture(options?) → Promise<dataURL>` | a PNG of the view, or of a camera; `{ scale?, transparent?, camera?, width?, height?, pane? }` ([`capture`](#capture)) |
 | `renderVideo(id, options?, onProgress?) → Promise<{ data, extension }>` | a video through a reconstruction's cameras ([`renderVideo`](#rendervideo)); `onProgress(frame, frames)` (API 3) |
 | `renderTimeline(options?, onProgress?) → Promise<{ data, extension }>` | the timeline as a video ([`renderTimeline`](#rendertimeline), API 12) |
 | `cancelVideo()` | stops it: the promise rejects (API 3) |
@@ -681,6 +684,58 @@ another `item`, its place counts in that one's frame. Not a text: ignored.
 ```json
 { "type": "setText", "id": "name", "text": "The mug", "color": "#ffd24a" }
 ```
+
+#### `addCamera`
+
+API 17. Keep a shot with the scene, as a scene item (`type` `"camera"`): where it is taken from, its lens, and the size of
+its picture. The view shows a marker of it, which captures and videos leave out.
+
+```json
+{ "type": "addCamera", "id": "front", "label": "Front", "position": [0, -1, -4], "target": [0, 0, 0], "fov": 40 }
+```
+
+| Field | Default | |
+|-------|---------|-|
+| `position`, `target` | the current view | where it is and what it looks at, in the [scene's frame](#the-scenes-frame). Without a `position` it is the current view, its lens included; with a `position` alone it looks at the middle of the scene |
+| `photo` | | `{ "item": "garden", "image": "DSC07956.JPG" }`: a copy of that photo of a reconstruction, to move or to give another lens ([to look through it](#lookthrough) or [take a picture](#capture) needs none): its place, field of view and size. Waits for the reconstruction. Lens distortion, a principal point off the middle and different `fx` and `fy` are left out |
+| `projection` | `"perspective"` | or `"orthographic"` |
+| `fov` | `60` | the vertical field of view of its picture, in degrees (1–150; perspective) |
+| `orthoHeight` | what the lens sees at `focus` | how much of the scene its picture shows from top to bottom, in scene units (orthographic) |
+| `size` | `[1920, 1080]` | its picture's width and height, in pixels (1–16384 each) |
+| `focus` | the distance to `target` | how far away is what it is about, in scene units |
+
+`itemAdded` and `itemLoaded` come at once. [`setTransform`](#settransform) moves it: its frame is a COLMAP camera's,
+which looks along its +z with y down; a scale changes nothing. Its `position` and `rotation` can be
+[animated](#settimeline). A camera is no part of the scene's extent: the view is not fitted to it.
+
+A person adds one from the Scene panel's "+" menu (**Camera**), as the view is then, or from a photo's popup (**Add as a camera**).
+
+#### `setCamera`
+
+API 17. Change a camera: the fields of [`addCamera`](#addcamera) given merge in, but for `position` and `target`, which are
+`setTransform`'s. Not a camera: ignored.
+
+```json
+{ "type": "setCamera", "id": "front", "size": [2000, 3000] }
+```
+
+#### `lookThrough`
+
+API 17. Look through a [camera](#addcamera), at what its picture shows: that is framed, whole, and the rest of the view is dimmed.
+
+```json
+{ "type": "lookThrough", "camera": "front" }
+{ "type": "lookThrough", "camera": { "item": "garden", "image": "DSC07956.JPG" } }
+```
+
+The `id` of a camera, or a photo of a reconstruction, by its image's name in the model: that is a camera too, at the photo's place, with
+its field of view and size. [`capture`](#capture) and [`renderTimeline`](#rendertimeline) take either as well.
+
+The view follows the camera, also where the [timeline](#the-scenes-timeline) moves it, and rather than the timeline's own camera.
+When a person turns the view it goes free: the camera stays where it is, and the frame, with buttons to
+move the camera to this view (not a photo's), to go back to it, and to close the frame. `camera` `null` goes back to the view from before, as do
+[`setView`](#setview), [`resetView`](#resetview) and a [configuration](#configuration)'s `camera`. An unknown one is ignored.
+A person does it with the camera's button in the Scene panel, a click on a photo's frustum, or **0**.
 
 #### `addEnvironment`
 
@@ -1134,7 +1189,20 @@ Answered by [`state`](#state).
 
 A PNG of the current view at `scale` times the view's size (default 1). It is transparent unless
 `transparent` is `false`, which keeps the viewport's background. A split view is captured as it is
-shown, without the pane numbers. Answered by [`captured`](#captured).
+shown, without the pane numbers. Answered by [`captured`](#captured). Several asked at once are drawn one after another.
+
+From API 17 also:
+
+```json
+{ "type": "capture", "requestId": "front", "camera": "front", "scale": 2 }
+```
+
+- `camera`: the [camera](#addcamera) it is taken with, by its `id`, or a [photo of a reconstruction](#lookthrough), where the [timeline](#the-scenes-timeline) has it now. It is
+  the same picture whatever the window's size: points, lines and texts have their sizes in pixels of the camera's
+  `size`, times `scale`. In a split view each pane has that size.
+- `width`, `height`: its size at `scale` 1, in pixels; default: the camera's `size`, or the view's. One alone keeps
+  the proportions. Without a `camera` the view is as tall in it as in the window.
+- `pane`: with a `camera`, only this pane of the split view (`1` to `4`), at that size, and whole where the panes are slices.
 
 #### `renderVideo`
 
@@ -1162,7 +1230,8 @@ It needs a browser with WebCodecs, and renders one video at a time. Reported by
 API 12, experimental. A video of the scene's [timeline](#the-scenes-timeline), once from start to end; that of a looping one
 repeats without a stop. `width` and `height` are in pixels, `fps` in frames per second; the values above are the
 defaults. The view is the current one, as tall in the video as in the window, moved by the timeline's camera
-tracks if it has any. The physics stands still in it. Like `renderVideo`, it needs WebCodecs, runs one at a time,
+tracks if it has any. With `camera` (API 17) it is filmed with that [camera](#addcamera) instead, which the timeline may
+move, at its `size` unless given another. The physics stands still in it. Like `renderVideo`, it needs WebCodecs, runs one at a time,
 is reported by [`videoProgress`](#videoprogress) and answered by [`videoRendered`](#videorendered).
 
 #### `cancelVideo`
@@ -1260,11 +1329,12 @@ By a click in a [split view](#setitempanes), it also has the `pane` clicked, fro
 
 The reply to `getState`.
 - `items[].type`: `reconstruction`, `sequence`, `mesh`, `splats`, `points`, `tracks`, `physics` (a breakable
-  object), `light`, `environment`, `head` (a GNM head, API 8), `body` (a GNM body, API 10), `lightString` (API 12), `text` (API 14), `voxels` (API 15), `image` or `video` (API 16).
+  object), `light`, `environment`, `head` (a GNM head, API 8), `body` (a GNM body, API 10), `lightString` (API 12), `text` (API 14), `voxels` (API 15), `image` or `video` (API 16), `camera` (API 17).
 - `items[].head`: a GNM head's [`setHead`](#sethead) fields that differ from the neutral head (API 8).
 - `items[].body`: a GNM body's [`setBody`](#setbody) fields, likewise (API 10).
 - `items[].lightString`: a string of lights' [`addLightString`](#addlightstring) fields that are not at their default (API 12).
 - `items[].text`: a text's [`addText`](#addtext) fields: what it says, and those that are not at their default (API 14).
+- `items[].camera`: a camera's [`addCamera`](#addcamera) fields, every one but `position` and `target`: its `matrix` places it (API 17).
 - `items[].clips`, `items[].clip`: a glTF's animations by name, and the one on its timeline (API 8).
 - `items[].duration`: how long a glTF's animation or a video plays, in seconds, from its first frame to its last (API 16).
 - `items[].facing`: which way a picture or a video faces, as [`setFacing`](#setfacing) takes it (API 16).
@@ -1272,6 +1342,7 @@ The reply to `getState`.
 - `items[].matrix`: row-major, as `setTransform` takes it.
 - `items[].appearance`: how the item is drawn, the [`setAppearance`](#setappearance) fields that apply to it (API 3).
 - `items[].physics`: `null` for an item that cannot take part.
+- `lookingThrough`: the camera the view looks through, as [`lookThrough`](#lookthrough) names it; `null` also once a person has turned the view (API 17).
 - `camera`: in the [scene's frame](#the-scenes-frame), as `setView` takes it.
 - `physics`: `{ "running": boolean }`, or `null` while no item is in the physics.
 - `timeline`: the scene's, as [`setTimeline`](#settimeline) takes it, with the `time` it is at and whether it is

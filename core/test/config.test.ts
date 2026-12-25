@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { APPEARANCE_DEFAULTS, CONFIG_DEFAULTS, PHYSICS_DEFAULTS } from "../src/shared/configDefaults";
-import { DEFAULT_FOV } from "../src/webview/cameraInteraction";
+import { DEFAULT_FOV } from "../src/webview/blenderCamera";
 import { ALL_PANELS, expand, inRange, PRESETS, readAppearance, writeAppearance } from "../src/webview/config";
 import { DEFAULTS, EARTH_GRAVITY } from "../src/webview/physics/sim";
 import { DEFAULT_APPEARANCE } from "../src/webview/sceneLayer";

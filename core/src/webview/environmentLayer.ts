@@ -44,6 +44,7 @@ export function environmentName({ source, name }: EnvironmentSettings): string {
 
 export class EnvironmentLayer implements SceneLayer {
   readonly kind = "environment" as const;
+  readonly aside = true;
   readonly object = new THREE.Group(); // empty
   label: string;
   visible = true;

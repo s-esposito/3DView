@@ -108,6 +108,9 @@ export function buildPlyPoints(
   return new PointCloud(geometry, hasColor ? null : fallbackColor);
 }
 
+/** A camera the scene is drawn with. */
+export type ViewCamera = THREE.PerspectiveCamera | THREE.OrthographicCamera;
+
 /** Half the viewport's height in px (a pane's, of a split view): what turns a world size at a depth into
  *  pixels (three keeps one like it for attenuated points, but doesn't export it). */
 const halfHeight = uniform(1).onRenderUpdate(function ({ renderer }) {
@@ -167,21 +170,25 @@ export class PointCloud extends THREE.Sprite {
   /**
    * For a render: swap in a material whose points are `ADAPTIVE_POINT_FILL × spacing`
    * wide in world units, so neighbours touch at any distance and render resolution.
-   * A length s at depth z spans s·(H/2)/(z·tan(fov/2)) px — hence the tan in fit —
+   * A length s at depth z spans s·(H/2)/(z·tan(fov/2)) px — hence the tan in fit; orthographic,
+   * s·(H/2)/(half the height it sees), at any depth —
    * clamped to `minPx`..`maxPx`: a floor so far points don't vanish, a cap so points
    * right at the lens don't flood the frame. `restore` puts the live material back.
    */
-  adapt(spacing: number): { fit(fov: number, minPx: number, maxPx: number): void; restore(): void } {
+  adapt(spacing: number): { fit(camera: ViewCamera, minPx: number, maxPx: number): void; restore(): void } {
     const world = uniform(0);
+    const flat = uniform(0);
     const minPx = uniform(1);
     const maxPx = uniform(64);
     const material = this.live.clone();
     material.sizeAttenuation = false; // clone() drops it; the size below is attenuated already
-    material.sizeNode = clamp(world.mul(halfHeight).div(positionView.z.negate()), minPx, maxPx);
+    material.sizeNode = clamp(world.mul(halfHeight).div(mix(positionView.z.negate(), 1, flat)), minPx, maxPx);
     this.material = material as unknown as THREE.SpriteMaterial;
     return {
-      fit(fov, min, max) {
-        world.value = (ADAPTIVE_POINT_FILL * spacing) / Math.tan(THREE.MathUtils.degToRad(fov) / 2);
+      fit(camera, min, max) {
+        const ortho = camera instanceof THREE.OrthographicCamera;
+        flat.value = ortho ? 1 : 0;
+        world.value = (ADAPTIVE_POINT_FILL * spacing) / (ortho ? camera.top / camera.zoom : Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
         minPx.value = min;
         maxPx.value = Math.max(min, max);
       },
@@ -350,6 +357,11 @@ export function buildFrustumLines(
   push(corners[1], corners[2]);
   push(corners[2], corners[3]);
   push(corners[3], corners[0]);
+  return buildFatLines(seg, color, linewidth);
+}
+
+/** Lines between pairs of points (six numbers a line), `linewidth` screen pixels thick. */
+export function buildFatLines(seg: number[], color: number, linewidth: number): LineSegments2 {
   const geometry = new LineSegmentsGeometry();
   geometry.setPositions(seg);
   const material = new Line2NodeMaterial({

@@ -47,6 +47,12 @@ const API: Record<string, string> = {
   addPrimitive: "addPrimitive",
   addText: "addText",
   setText: "setText",
+  addCamera: "addCamera",
+  setCamera: "setCamera",
+  keepPhoto: "addCamera",
+  lookThrough: "lookThrough",
+  toggleLook: "lookThrough",
+  setShotToView: "setTransform", // and setCamera
   startInPanes: "setItemPanes", // `panes` on the add messages
   removeItem: "removeItem",
   discardItem: "removeItem", // and the home view with the last one: a page sets its own again with setView
@@ -96,7 +102,9 @@ const API: Record<string, string> = {
 
   snapshot: "getState",
   capture: "capture",
+  still: "capture",
   saveViewpoint: "capture",
+  renderCameras: "capture",
   encodeCameraPath: "renderVideo",
   encodeTimeline: "renderTimeline",
   renderCameraPath: "renderVideo",
@@ -126,14 +134,14 @@ const PANEL_ONLY: Record<string, string> = {
   setGizmoMode: "which handles the pointer drags; a page places items with setTransform",
   setPlacingLight: "aiming a light with the pointer; a page gives its position and rotation",
   enterWalkMode: "takes the pointer and keyboard, which only a person's key press may",
-  exitPov: "Escape out of a camera the person entered; a page calls resetView",
+  exitCamera: "Escape out of a camera the person entered; a page calls resetView",
   requestAdd: "asks the host for its file picker; a page adds items itself",
 };
 
 /** Plumbing between the modules: nothing a person does. */
 const INTERNAL = new Set([
   "getState", "settings", "isRenderingVideo", "isWalking", "projectionMode", "pointerScreen", "rendererUp",
-  "animatable", "animated", "hasKeys", "pauseForKey", "sceneCenter", "sceneTimeline", "coverBottom", "showTimelinePaths", "expectItem", "whenLoaded", "willJoin", "framesReady", "rememberModel", "fail", "figureKind", "savedLights", "savedEnvironment", "savedSplit", "savedPrimitives",
+  "animatable", "animated", "hasKeys", "pauseForKey", "sceneCenter", "sceneTimeline", "cover", "shotFrames", "shotPanes", "showTimelinePaths", "expectItem", "whenLoaded", "willJoin", "framesReady", "picturesTaken", "rememberModel", "fail", "figureKind", "savedLights", "savedEnvironment", "savedSplit", "savedPrimitives",
 ]);
 
 const used = new Set(

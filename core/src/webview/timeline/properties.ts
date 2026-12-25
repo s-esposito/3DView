@@ -132,7 +132,7 @@ export const PROPERTIES = {
     read: (l) => l.object.quaternion.clone(), apply: (l, q) => void l.object.quaternion.copy(q),
   }),
   scale: item<"vector">({
-    type: "vector", has: (l) => turns(l) && !isLight(l), keep: keepPlace,
+    type: "vector", has: (l) => !l.aside, keep: keepPlace,
     read: (l) => l.object.scale.clone(), apply: (l, v) => void l.object.scale.copy(v),
   }),
   orbit: item<"number">({
@@ -172,7 +172,7 @@ export const PROPERTIES = {
     apply: (l, v, stage) => stage.goTo(l, THREE.MathUtils.clamp(v, 0, 1) * (stage.frames(l)!.count - 1)),
   }),
   visible: item<"switch">({
-    type: "switch", has: placed, keep: keepShown, read: () => true,
+    type: "switch", has: (l) => placed(l) && l.kind !== "camera", keep: keepShown, read: () => true,
     apply: (l, on) => { // one a person hid stays hidden
       if (on) return;
       // A light shines at no strength: without it, three would build every lit mesh's shader again.

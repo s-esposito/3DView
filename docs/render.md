@@ -26,11 +26,14 @@ A scene may read files from its own folder and those in it. For `../data/mesh.gl
 node scripts/render.mjs scene.json -o figure.png --size 1600x900 --scale 2 --transparent
 node scripts/render.mjs scene.json -o side.png --view 3,-1,0,0,0,0
 node scripts/render.mjs scene.json -o late.png --time 4.5
+node scripts/render.mjs scene.json -o front.png --camera camera-1 --scale 2
+node scripts/render.mjs scene.json -o figures --camera all             # figures/<id>.png with each camera of the scene
 ```
 
 | Option | Default | |
 |--------|---------|-|
-| `--size <WxH>` | `1280x720` | in pixels |
+| `--camera <id>` | the view | taken with this camera of the scene (**+** → *Camera* keeps the view as one); `all`: with each of them, into the folder `-o`; `garden/DSC07956.JPG`: with the camera of that photo of the reconstruction `garden` |
+| `--size <WxH>` | the camera's, or `1280x720` | in pixels |
 | `--scale <n>` | `1` | `n` times `--size`, with points, lines and texts as large in it as before: for print |
 | `--transparent` | | no background |
 | `--background <css>` | the scene's | the background's colour |
@@ -46,7 +49,8 @@ node scripts/render.mjs scene.json -o fly.mp4 --cameras garden               # t
 
 | Option | Default | |
 |--------|---------|-|
-| `--size <WxH>` | `1920x1080` | of a timeline's video |
+| `--camera <id>` | the view | a timeline's video is filmed with this camera of the scene |
+| `--size <WxH>` | the camera's, or `1920x1080` | of a timeline's video |
 | `--fps <n>` | `30` | frames per second |
 | `--cameras <id>` | | fly through a COLMAP reconstruction's cameras instead, at the size of their images |
 | `--scale <n>` | `1` | with `--cameras`: `n` times that size |

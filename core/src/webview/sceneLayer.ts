@@ -80,7 +80,9 @@ export interface DisplayOptions extends Appearance, DisplayToggles {
 /** One source of content in the scene. */
 export interface SceneLayer {
   readonly id: string;
-  readonly kind: "reconstruction" | "asset" | "light" | "environment" | "text";
+  readonly kind: "reconstruction" | "asset" | "light" | "environment" | "text" | "camera";
+  /** It is about the scene, not a part of it (a light, a text, a camera…): not in its extent, and it has no scale. */
+  readonly aside?: true;
   /** Display name in the Scene list; editable via Viewer.renameItem. */
   label: string;
   /** Source location (e.g. asset file URI) for the Scene-list hover tooltip; undefined when unknown. */

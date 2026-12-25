@@ -67,16 +67,16 @@ export async function encodeVideo(
     throw err;
   }
   return {
-    dataUrl: await toDataUrl(target.buffer!, format.mimeType),
+    dataUrl: await toDataUrl([target.buffer!], format.mimeType),
     extension: mp4 ? "mp4" : "webm",
   };
 }
 
-function toDataUrl(buffer: ArrayBuffer, mimeType: string): Promise<string> {
+export function toDataUrl(parts: BlobPart[], mimeType: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result as string);
     reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(new Blob([buffer], { type: mimeType }));
+    reader.readAsDataURL(new Blob(parts, { type: mimeType }));
   });
 }

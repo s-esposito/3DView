@@ -69,6 +69,7 @@ export function pixelAt(point: THREE.Vector3, camera: THREE.Camera, height: numb
 
 export class TextLayer implements SceneLayer {
   readonly kind = "text" as const;
+  readonly aside = true;
   /** Its place, in the frame of `holder`. */
   readonly object = new THREE.Group();
   /** Under the root: the frame of the item it is placed in (`follow`), else the root's own. */

@@ -204,7 +204,7 @@ export interface AddGroupMsg extends AddOptions {
  * and assets are loaded in (COLMAP's, +y down) — so the Upright toggle turns them
  * with the content. It becomes the scene's home view: the viewer moves there now
  * and goes back there wherever it would otherwise fit the camera to the scene (the
- * first item landing, Reset view, the Upright toggle, leaving a camera's POV). It
+ * first item landing, Reset view, the Upright toggle, Escape). It
  * may arrive before the content does. With `once` (API 11) it is where the camera
  * starts, for a host bringing a scene back: Reset view then fits the scene again.
  */
@@ -361,7 +361,7 @@ export interface ViewerConfig {
 export type ConfigureMsg = { type: "configure" } & ViewerConfig;
 
 /** What a scene item holds: a COLMAP reconstruction, a sequence of frames, or one asset. */
-export type ItemType = "reconstruction" | "sequence" | "mesh" | "splats" | "points" | "tracks" | "voxels" | "image" | "video" | "physics" | "light" | "environment" | "head" | "body" | "lightString" | "text";
+export type ItemType = "reconstruction" | "sequence" | "mesh" | "splats" | "points" | "tracks" | "voxels" | "image" | "video" | "physics" | "light" | "environment" | "head" | "body" | "lightString" | "text" | "camera";
 
 /** Whether an item takes part in the physics: not at all, as a static body (an environment that
  *  only stops others), or as a dynamic one that moves (a breakable object is always the last). */
@@ -399,6 +399,8 @@ export interface ItemState {
   /** A text's parameters, those not at their default, and what it says, which is its `label` too (API 14);
    *  undefined for anything else. */
   text?: TextParams;
+  /** A camera's parameters, every one (API 17); undefined for anything else. */
+  camera?: Required<CameraParams>;
   /** A primitive's shape (API 7); undefined for anything else. */
   primitive?: { shape: PrimitiveShape };
   /** A lit or relit splat item's material parameters (`wrap`; `relight`, and from API 9 `roughness` and
@@ -431,6 +433,8 @@ export interface ViewerSnapshot {
   camera: { position: [number, number, number]; target: [number, number, number]; fov: number };
   /** The configuration in force, every field filled: a `configure` with it restores this look. */
   config: ViewerConfig;
+  /** The camera the view looks through; null: none, or a person has turned the view since (API 17). */
+  lookingThrough?: CameraRef | null;
   /** The simulation; null while no item takes part in it. */
   physics: { running: boolean } | null;
   /** The scene's timeline (setTimeline), where it is, in seconds, and whether it plays; null without one (API 12). */
@@ -439,7 +443,7 @@ export interface ViewerSnapshot {
 
 /** The embedding API's version, in `ready`: raised whenever a message, event or field is added
  *  (additions only; an embedder feature-detects with it). */
-export const API_VERSION = 16;
+export const API_VERSION = 17;
 
 /** Remove an item from the scene, or one still loading (it never appears); answered by `removed`. */
 export interface RemoveItemMsg {
@@ -660,6 +664,52 @@ export type AddTextMsg = {
 /** Change a text: the fields given merge in. With another `item`, its place is then in that one's frame. An unknown id is ignored. */
 export type SetTextMsg = { type: "setText"; id: string } & TextParams;
 
+export type ProjectionMode = "perspective" | "orthographic";
+
+/** A camera item: a shot kept with the scene (API 17). */
+export interface CameraParams {
+  projection?: ProjectionMode;
+  /** The vertical field of view of its picture, in degrees (1 to 150; perspective). */
+  fov?: number;
+  /** How much of the scene its picture shows from top to bottom, in scene units (orthographic). */
+  orthoHeight?: number;
+  /** Its picture's width and height, in pixels (default 1920 x 1080). */
+  size?: [number, number];
+  /** How far away is what it is about, in scene units: the point the view turns around when it looks through it. */
+  focus?: number;
+}
+
+/** Add a camera, at `position`, looking at `target`, in the scene's frame. Without a `position` it is the current view,
+ *  its lens included. */
+export type AddCameraMsg = {
+  type: "addCamera";
+  id: string;
+  label?: string;
+  position?: [number, number, number];
+  target?: [number, number, number];
+  /** A copy of a reconstruction's photo: its place, field of view and size. */
+  photo?: PhotoRef;
+} & CameraParams & AddOptions;
+
+/** Change a camera: the fields given merge in. An unknown id is ignored. */
+export type SetCameraMsg = { type: "setCamera"; id: string } & CameraParams;
+
+/** A photo of a reconstruction, by its item and its image's name in the model: a camera like a camera item, but for
+ *  its place and lens, which are the model's (API 17). */
+export interface PhotoRef {
+  item: string;
+  image: string;
+}
+
+/** A camera: a camera item, by its id, or a reconstruction's photo (API 17). */
+export type CameraRef = string | PhotoRef;
+
+/** Look through a camera, whose picture is then shown whole and framed (null: no longer). An unknown one is ignored. */
+export interface LookThroughMsg {
+  type: "lookThrough";
+  camera: CameraRef | null;
+}
+
 /** Change a light's parameters: the fields given merge in. An unknown id is ignored. */
 export type SetLightMsg = { type: "setLight"; id: string } & LightParams;
 
@@ -817,14 +867,22 @@ export interface GetStateMsg {
   requestId?: string | number;
 }
 
-/** Ask for a PNG of the current view, as Capture > Save viewpoint draws it: `scale` times the
- *  view's size (default 1), on a transparent background unless `transparent` is false (then on
+/** Ask for a PNG of the current view, as Capture > Save viewpoint draws it, or of a camera's: `scale` times its
+ *  size (default 1), on a transparent background unless `transparent` is false (then on
  *  the viewport's). Answered by `captured` with the same `requestId`. */
 export interface CaptureMsg {
   type: "capture";
   requestId?: string | number;
   scale?: number;
   transparent?: boolean;
+  /** The camera it is taken with (API 17): the same picture whatever the window's size. */
+  camera?: CameraRef;
+  /** Its size in pixels at scale 1 (API 17; default: the camera's `size`, or the view's). One alone keeps that one's
+   *  proportions. */
+  width?: number;
+  height?: number;
+  /** With `camera`: only this pane of the split view (1 to 4), whole, at that size. */
+  pane?: number;
 }
 
 /** How a camera-path video is rendered. */
@@ -846,7 +904,9 @@ export interface VideoOptions {
 export type RenderVideoMsg = { type: "renderVideo"; requestId?: string | number; id: string } & VideoOptions;
 
 export interface TimelineVideoOptions {
-  /** Size in pixels (default 1080 x 1920). */
+  /** The camera it is filmed with, where the timeline has it (API 17; default: the view). */
+  camera?: CameraRef;
+  /** Size in pixels (default: the camera's, or 1080 x 1920). */
   width?: number;
   height?: number;
   /** Default 30. */
@@ -998,6 +1058,9 @@ export type HostToWebview =
   | SetLightStringMsg
   | AddTextMsg
   | SetTextMsg
+  | AddCameraMsg
+  | SetCameraMsg
+  | LookThroughMsg
   | AddEnvironmentMsg
   | SetEnvironmentMsg
   | SetMaterialMsg

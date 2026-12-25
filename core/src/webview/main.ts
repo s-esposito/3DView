@@ -53,11 +53,10 @@ if (host.config) {
 }
 const popup = new InfoPopup();
 
-// Selecting a camera shows its info popup; closing it (✕) clears the highlight
-// but keeps the view; deselecting (Esc / exit POV) hides it.
+// Clicking a photo's frustum looks through its camera and shows its popup; the two end together.
 viewer.onSelect = (cam) => {
   if (cam) {
-    popup.show(cam, () => viewer.clearSelection());
+    popup.show(cam, () => viewer.clearSelection(), viewer.settings.interaction.edit ? () => viewer.keepPhoto() : undefined);
   } else {
     popup.hide();
   }
@@ -124,6 +123,7 @@ viewer.onTimeline = (time, playing) => {
 };
 viewer.onPhysics = (id, status) => panel.setPhysicsStatus(id, status);
 viewer.onFps = (fps) => panel.setFps(fps);
+viewer.onFrames = () => panel.placeShotFrame();
 
 // The Scene "+" asks the host to open a picker; what happens to the items (added, loaded,
 // failed, removed, selected) is the host's to hear.
@@ -271,6 +271,15 @@ window.addEventListener("keydown", (e) => {
         return;
       }
       break;
+    case "Numpad0":
+    case "Digit0":
+      if (!ctrl && !e.altKey) {
+        e.preventDefault();
+        dismissViewPieMenu();
+        viewer.toggleLook();
+        return;
+      }
+      break;
     case "Numpad5":
     case "Digit5":
       if (!ctrl && !e.altKey) {
@@ -363,7 +372,7 @@ window.addEventListener("keydown", (e) => {
   if (key === "escape") {
     // Out of Shoot / Blast first; then out of a camera's view.
     if (viewer.getState().clickMode !== "select") viewer.setClickMode("select");
-    else viewer.exitPov();
+    else viewer.exitCamera();
     return;
   }
   if (key === "u") {
@@ -516,7 +525,7 @@ function updateStatus() {
 /** Messages about one item: sent while a model or a sequence is still being fetched (as a scene
  *  manifest does), they are held until it is in the scene. */
 const ITEM_MESSAGES = new Set<HostToWebview["type"]>([
-  "setTransform", "setItemVisible", "setItemPanes", "setItemLabel", "setText", "setMaterial", "setHead", "setBody", "setClip", "setFacing", "setAppearance", "selectItem", "setFrame",
+  "setTransform", "setItemVisible", "setItemPanes", "setItemLabel", "setText", "setCamera", "setMaterial", "setHead", "setBody", "setClip", "setFacing", "setAppearance", "selectItem", "setFrame",
   "setPhysicsMode", "setPhysics", "physics", "resetView", "setPlaying",
 ]);
 /** Those of them that need the item's content: a listed asset may still be loading its own. */
@@ -531,17 +540,26 @@ let physicsSettled: Promise<void> = Promise.resolve();
 /** Of those that set one thing of the whole scene, only the last one sent counts: a held one is
  *  dropped when a newer one came. */
 const LAST_COUNTS: Partial<Record<HostToWebview["type"], "selection" | "view">> = {
-  selectItem: "selection", resetView: "view", setView: "view", setStandardView: "view",
+  selectItem: "selection", resetView: "view", setView: "view", setStandardView: "view", lookThrough: "view",
 };
 const lastSent: { selection?: HostToWebview; view?: HostToWebview } = {};
+
+/** Cameras that wait to be added, as a photo's reconstruction does not have it yet: what is about them waits with them. */
+const photoCameras = new Map<string, string>();
 
 function waitsForItem(msg: HostToWebview): boolean {
   const sets = LAST_COUNTS[msg.type];
   if (sets) lastSent[sets] = msg;
-  if (!ITEM_MESSAGES.has(msg.type) || !("id" in msg) || !msg.id) return false;
-  const waits = viewer.whenLoaded(msg.id, CONTENT_MESSAGES.has(msg.type), () => {
+  const camera = msg.type === "lookThrough" ? msg.camera : msg.type === "addCamera" ? msg.photo : undefined;
+  const about = camera ? (typeof camera === "string" ? camera : camera.item) : ITEM_MESSAGES.has(msg.type) && "id" in msg && msg.id;
+  if (!about) return false;
+  // A photo may be of any frame of a sequence: all of them are to be there.
+  const content = CONTENT_MESSAGES.has(msg.type) || (!!camera && typeof camera !== "string");
+  const waits = viewer.whenLoaded(photoCameras.get(about) ?? about, content, () => {
     if (!sets || lastSent[sets] === msg) handleHostMessage(msg);
   });
+  if (msg.type === "addCamera" && waits) photoCameras.set(msg.id, about);
+  else if (!waits) photoCameras.delete(msg.type === "addCamera" ? msg.id : about);
   if (waits && msg.type === "setPhysicsMode" && msg.mode !== "off") viewer.willJoin(msg.id);
   return waits;
 }
@@ -668,6 +686,21 @@ function handleHostMessage(msg: HostToWebview) {
       panel.render();
       break;
     }
+    case "addCamera": {
+      loading.done("host");
+      const { type: _type, panes: _panes, ...camera } = msg;
+      viewer.addCamera(camera);
+      break;
+    }
+    case "setCamera": {
+      const { type: _type, id, ...params } = msg;
+      viewer.setCamera(id, params, false);
+      panel.render();
+      break;
+    }
+    case "lookThrough":
+      viewer.lookThrough(msg.camera);
+      break;
     case "setLight": {
       const { type: _type, id, ...params } = msg;
       viewer.setLight(id, params, false);
@@ -745,11 +778,13 @@ function handleHostMessage(msg: HostToWebview) {
       host.postMessage({ type: "state", requestId: msg.requestId, state: viewer.snapshot() });
       break;
     case "capture":
-      // `ready` comes before the renderer is up: a capture asked at once waits for it.
-      void viewer.rendererUp.then(async () => {
+      // `ready` comes before the renderer is up: a capture asked at once waits for it. One at a time.
+      captures = Promise.all([captures, viewer.rendererUp]).then(async () => {
         try {
-          await viewer.framesReady();
-          const data = viewer.capture(msg.scale ?? 1, msg.transparent ?? true);
+          await viewer.picturesTaken;
+          const own = [msg.camera, msg.width, msg.height, msg.pane].some((v) => v !== undefined);
+          if (!own) await viewer.framesReady();
+          const data = own ? await viewer.still(msg) : viewer.capture(msg.scale ?? 1, msg.transparent ?? true);
           host.postMessage({ type: "captured", requestId: msg.requestId, data });
         } catch (err) {
           host.postMessage({ type: "captured", requestId: msg.requestId, error: (err as Error).message });
@@ -801,6 +836,9 @@ function handleHostMessage(msg: HostToWebview) {
   }
 }
 
+/** Settled once the captures asked for are drawn. */
+let captures: Promise<unknown> = Promise.resolve();
+
 /** Render a camera-path video for the host, reporting as it goes. */
 const renderVideo = ({ requestId, id, framesPerCamera, fps, loop, scale, fov }: RenderVideoMsg) =>
   answerVideo(requestId, (onFrame) => viewer.encodeCameraPath({
@@ -817,7 +855,8 @@ async function answerVideo(
   requestId: string | number | undefined,
   encode: (onFrame: (frame: number, frames: number) => void) => Promise<EncodedVideo | null>
 ) {
-  await viewer.rendererUp;
+  await Promise.all([captures, viewer.rendererUp]);
+  await viewer.picturesTaken;
   try {
     const video = await encode((frame, frames) => host.postMessage({ type: "videoProgress", requestId, frame, frames }));
     if (!video) throw new Error("The video was cancelled.");

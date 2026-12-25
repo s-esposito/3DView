@@ -123,3 +123,19 @@ test("HistoryStack: drop forgets the edits of one thing, and leaves the others",
   assert.equal(h.canRedo, false);
   assert.deepEqual([h.undo(), h.undo(), h.undo()], ["Move B", "Move A", null]);
 });
+
+test("edits made together are one step, undone last to first", () => {
+  const h = new HistoryStack(), log: string[] = [];
+  const entry = (name: string) => ({ label: name, of: "item:a", undo: () => void log.push(`-${name}`), redo: () => void log.push(`+${name}`) });
+  h.together("Both", () => {
+    h.push(entry("a"));
+    h.push(entry("b"));
+  });
+  h.together("Nothing", () => {});
+  assert.equal(h.undo(), "Both");
+  assert.equal(h.canUndo, false);
+  h.redo();
+  assert.deepEqual(log, ["-b", "-a", "+a", "+b"]);
+  h.drop("item:a");
+  assert.equal(h.canUndo, false);
+});

@@ -21,7 +21,7 @@ Click any scene below to open it live in the browser (no install required):
   </tr>
   <tr>
     <td width="50%" align="center" valign="top"><a href="https://s-esposito.github.io/3DView/?example=helmet"><img src="docs/teasers/helmet.jpg" alt="Damaged Helmet, Four Skies"></a><br><a href="https://s-esposito.github.io/3DView/?example=helmet">Damaged Helmet, Four Skies</a> — PBR <code>.glb</code> mesh in a split view under four environments (an <code>.hdr</code> sky and three presets), each with its own light, named by a text label and grounded by one shadow-catching floor</td>
-    <td width="50%" align="center" valign="top"><a href="https://s-esposito.github.io/3DView/?example=garden"><img src="docs/teasers/garden.jpg" alt="Garden (COLMAP)"></a><br><a href="https://s-esposito.github.io/3DView/?example=garden">Garden (COLMAP)</a> — 185 SfM camera frustums, sparse cloud, click-frustum POV</td>
+    <td width="50%" align="center" valign="top"><a href="https://s-esposito.github.io/3DView/?example=garden"><img src="docs/teasers/garden.jpg" alt="Garden (COLMAP)"></a><br><a href="https://s-esposito.github.io/3DView/?example=garden">Garden (COLMAP)</a> — A sparse cloud and its 185 photos: click a frustum to look through that photo's camera, the photo laid over the points; or take pictures with the three cameras saved in the scene (a wide shot, a plan from above, and one as photographed): Capture → Cameras</td>
   </tr>
   <tr>
     <td width="50%" align="center" valign="top"><a href="https://s-esposito.github.io/3DView/?example=sloth"><img src="docs/teasers/sloth.jpg" alt="Breakable Sloth"></a><br><a href="https://s-esposito.github.io/3DView/?example=sloth">Breakable Sloth</a> — Interactive 3DGS physics (Shoot, Blast, Drop) with live shadows</td>
@@ -47,7 +47,7 @@ Open **[s-esposito.github.io/3DView](https://s-esposito.github.io/3DView/)** and
 Install the latest release in one command:
 
 ```bash
-curl -fsSL https://github.com/s-esposito/3DView/releases/download/v2.19.0/3dview-2.19.0.vsix -o /tmp/3dview.vsix && code --install-extension /tmp/3dview.vsix --force && rm /tmp/3dview.vsix
+curl -fsSL https://github.com/s-esposito/3DView/releases/download/v2.20.0/3dview-2.20.0.vsix -o /tmp/3dview.vsix && code --install-extension /tmp/3dview.vsix --force && rm /tmp/3dview.vsix
 ```
 
 Click a `.glb`, `.splat`, `.spz` or `.ksplat` in the Explorer and it opens in 3DView. For the other formats, right-click → **Open in 3DView**, or make 3DView their default viewer with *3DView: Set as Default Viewer for…* in the Command Palette. You can also open files from the **3DView** Activity Bar icon or by drag-and-drop (**hold Shift** when dragging from VS Code's own Explorer). Scenes come back when VS Code restarts, and files reload when they change on disk. **Open Asset Folder** opens every asset inside a directory at once — useful for 4D sequences and Remote-SSH windows where multi-file dialogs aren't available.
@@ -74,7 +74,7 @@ Or drive the viewer programmatically with the JS SDK (`/v2/dist/embed.js`: `Thre
 
 | Type | Formats | Notes |
 |---|---|---|
-| **COLMAP reconstructions** | `.bin`, `.txt`, `.zip` (web) | Colored sparse cloud + textured camera frustums; click any frustum to fly to its POV. Multi-model folders (`sparse/0`, `sparse/1`, …) offer a picker or 4D grouping. |
+| **COLMAP reconstructions** | `.bin`, `.txt`, `.zip` (web) | Colored sparse cloud + textured camera frustums; click any frustum to look through that photo's camera, the photo laid over the view. Multi-model folders (`sparse/0`, `sparse/1`, …) offer a picker or 4D grouping. |
 | **3D Gaussian Splats** | `.ply`, `.splat`, `.spz`, `.ksplat` | Decoded via [Spark](https://sparkjs.dev), rendered via [Radix](https://sparkjs.dev/radix/) (incl. SuperSplat compressed `.ply`). Switch between **Splats**, **Ellipsoids**, and **Points** (`E`). |
 | **Material 3DGS (Relightable)** | `.ply` (`roughness` / `metallic` + `nx ny nz`, optional `sss`) | Full PBR shading (GGX specular, wrapped diffuse, subsurface scattering, PMREM IBL) synced with scene lights and tone mapping. |
 | **3D Meshes** | `.glb`, `.gltf`, `.obj`, `.ply` | Unlit albedo by default (incl. embedded textures, and an `.obj`'s `.mtl` textures), with lit PBR (`Shift+S`) and wireframe (`W`) modes. A glTF's animations (skinned, morph-target or node) play on its timeline; pick one in the Inspector. |
@@ -95,13 +95,14 @@ Or drive the viewer programmatically with the JS SDK (`/v2/dist/embed.js`: `Thre
 - **Unified Relighting, Environments & Tone Mapping** — Meshes, ellipsoids, material 3DGS, and opt-in **Relight** plain 3DGS/4DGS share one lighting pipeline: built-in **Studio lights** (hemisphere + key), up to 4 movable **Point**, **Directional / Sun** and **Spot** lights (**+** → *Point light* / *Sun light* / *Spot light*, with a spot's cone angle and edge, **R** to aim a sun or spot, hold **L** to place/aim at pointer, **Cast shadows** for every kind with a **Shadow softness** slider, optional **Light markers** toggle), **Environments** (**+** → *Environment*: the presets *Room*, *Studio*, *Day*, *Sunset* or custom **`.hdr` / `.exr`** maps) with rotation & **Show skybox**, scene-wide **Ambient** IBL, per-asset **Translucency** (`wrap`), editable **Materials** (color, roughness, metalness, the *Matte / Plastic / Metal / Chrome* presets, textures on or off) on meshes, shapes and GNM heads, with roughness and metalness on lit 3DGS too, and **None / ACES** tone mapping. Lighting is off by default: turn on **Shaded** (**Shift+S**).
 - **Shapes** — **+** → *Plane*, *Box*, *Sphere*, *Cylinder* or *Cone*: one unit, sized with **S**, a plane placed under the scene and the others standing on it; each with its own **Color**, **Roughness** and **Metalness**, or **Shadows only**: a shadow catcher that grounds a capture with no floor of its own, hiding what is below it.
 - **Text Labels** — **+** → *Text*: a label at a point of the scene, or on the selected item, which it then follows (by hand, on a timeline, in the physics). It keeps its size on screen, is in captures and videos, and can name the panes of a split view.
+- **Cameras** — **+** → *Camera*: keeps the current view as a shot, with a lens (in mm) and a picture size of its own. **Look through it** (**0**) and its picture is framed: turn the view and *Set to this view* moves the camera there. It is saved with the scene, and can be moved, turned and animated like any item. The photos of a COLMAP model are cameras too: look through one and fade between photo and scene ([guide](docs/photography.md)).
 - **4D Temporal Sequences** — Load a multi-file selection or folder as a single timeline item (`⏱ N`) to scrub or play back reconstructions, meshes, clouds, or fast-swapping 3DGS frames with shared **Playback FPS** and **Loop / Bounce** modes. A glTF's animations and a GNM Head's play on the same timeline, and **Interpolate** draws them between frames.
 - **Timeline (Experimental)** — Animate a whole scene from one timeline: items move, turn, orbit and appear, lights change strength, color and place, sequences and animations play, the camera flies. Keys with eases, jumps, and *pulse* / *blink* / *flicker* patterns; make them in its editor (unfold the **Timeline bar**: drag, copy and ease keys, key the view, turn a setting's diamond on; its **?** says what each sign means), or write it in `scene.json` or over the [embedding API](docs/embedding.md#the-scenes-timeline).
 - **Strings of Lights (Experimental)** — **+** → *String of lights*: up to 5000 glowing bulbs along a path, with their own colors, size and glow, lit one after another or as a wave by the timeline.
 - **Split View** — Compare up to four panes under one camera (**V**, or the **Split view** panel; the **✕** at a pane's number closes it). The numbers beside each item in the Scene list say which panes show it (**Shift**-click: only that one), lights and environments included; **Link timelines** keeps sequences on the same frame. With **A slice**, the panes are parts of one full-window view instead, with lines you can drag: a before / after comparison. Captures and videos show the split.
 - **Multi-Source Scene Composition** — Combine reconstructions, splats, meshes, tracks, and lights in one scene. Each item has visibility, rename, remove, Inspector controls, and a Blender-style transform gizmo (**G** / **R** / **S**) to align sources across coordinate frames.
 - **Interactive Physics (Experimental)** — Any mesh, point cloud, splat, or reconstruction can join the Box3D physics as **Static** or **Dynamic** (voxelized into boxes automatically), alongside breakable `.npz` 3DGS objects. Click tools: **Shoot** fires a bullet that punches a hole, **Blast** blows the object apart, **Select** picks an item. In a split view each pane runs its own simulation. Gravity, floor and scene unit are adjustable.
-- **Capture & Export** — Save transparent **1× / 2× / 4× PNGs** (with adaptive **Fill point gaps**), render **Camera fly-through videos** (MP4 / WebM) along COLMAP poses or the scene's **Timeline** as a seamless loop (9:16, 1:1 or 16:9), or export a replayable **`scene.json` manifest**.
+- **Capture & Export** — Save transparent **1× / 2× / 4× PNGs** (with adaptive **Fill point gaps**), of the view or with every **camera** you kept, render **Camera fly-through videos** (MP4 / WebM) along COLMAP poses or the scene's **Timeline** as a seamless loop (9:16, 1:1 or 16:9), or export a replayable **`scene.json` manifest**.
 - **Render from the Command Line** — `node scripts/render.mjs scene.json -o figure.png` (or `.mp4`) draws a scene without a window, so figures can be made again when their data changes ([guide](docs/render.md)).
 - **Built for Large Scenes** — WebGPU compute sorting (with WebGL2 worker fallback), on-demand rendering, streaming download progress bars, lazy downscaled frustum textures (256 resident), and Light / Dark / Dim glassmorphic themes.
 
@@ -118,10 +119,11 @@ Press **`?`** anywhere in the viewer (or click **`?`** in the footer) for the li
 | Orbit / Pan / Zoom | **MMB** (or **LMB**) drag / **Shift+MMB** (or **RMB**) drag / **Ctrl+MMB** or scroll |
 | Axis-snap orbit to nearest cardinal | hold **Alt** while orbiting |
 | Front · Right · Top (opposite with **Ctrl**) / Flip 180° | **1** · **3** · **7** (**Ctrl+** opposite) / **9** (Numpad or top row) |
+| Look through the selected camera, or the last one, and back | **0** |
 | Step-orbit 15° / Roll ±15° / Zoom step | **2** · **4** · **6** · **8** / **Shift+4** · **6** / **+** · **−** |
 | Perspective ↔ Orthographic / Frame selected / Fit all | **5** / **.** / **Home** |
 | View pie menu / Walk & Fly mode (WASD + Q/E) | **`** / **Shift+`** |
-| Fly to COLMAP camera POV / Exit POV or cancel render | click frustum / **Esc** |
+| Look through a COLMAP photo's camera / Back, or cancel render | click frustum / **Esc** |
 
 ### Scene, Editing & Display
 

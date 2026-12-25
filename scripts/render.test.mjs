@@ -49,6 +49,33 @@ test("a picture is of the timeline's time asked for, and a video of all of it", 
   assert.ok(fs.statSync(outs[2].stdout.trim()).size > 500);
 });
 
+test("a camera of the scene: at its own size, or another", async () => {
+  const from = scene("shot.json", [asset("grid%201.npy"), { type: "addCamera", id: "side", position: [9, -3, -9], size: [300, 200] }]);
+  const args = [path.join(here, "render.mjs"), from, "--camera", "side"];
+  const take = (out, ...more) => new Promise((resolve) => execFile(process.execPath, [...args, "-o", file(out), ...more], (err, _, stderr) => resolve(stderr)));
+  const [own, twice, other] = await Promise.all([take("own.png"), take("twice.png", "--scale", "2"), take("other.png", "--camera", "front")]);
+  assert.equal(own + twice, "");
+  assert.deepEqual(["own.png", "twice.png"].map((out) => sizeOf(fs.readFileSync(file(out)))), [[300, 200], [600, 400]]);
+  assert.match(other, /no camera "front" \(side\)/);
+});
+
+test("the camera of a reconstruction's photo", async () => {
+  for (const [name, text] of [["cameras", "1 PINHOLE 200 100 150 150 100 50"], ["images", "1 1 0 0 0 0 0 4 1 left/a.jpg\n"], ["points3D", "1 0 0 0 255 0 0 0"]]) fs.writeFileSync(file(`${name}.txt`), text);
+  const from = scene("model.json", [{ type: "loadColmap", id: "m", label: "m", format: "txt", urls: { cameras: "cameras.txt", images: "images.txt", points3d: "points3D.txt" } }]);
+  const run = (camera) => new Promise((resolve) => execFile(process.execPath, [path.join(here, "render.mjs"), from, "--camera", camera, "-o", file("photo.png")], (err, _, stderr) => resolve(stderr)));
+  assert.equal(await run("m/left/a.jpg"), "");
+  assert.deepEqual(sizeOf(fs.readFileSync(file("photo.png"))), [200, 100]);
+  assert.match(await run("m/b.jpg"), /No photo "b\.jpg" in "m"/);
+});
+
+test("each camera of the scene, into a folder", async () => {
+  const cameras = [["side", [300, 200]], ["from above", [90, 120]]];
+  const from = scene("shots.json", [asset("grid%201.npy"), ...cameras.map(([id, size], i) => ({ type: "addCamera", id, position: [9, -3 - 9 * i, -9], size }))]);
+  const run = (out) => new Promise((resolve) => execFile(process.execPath, [path.join(here, "render.mjs"), from, "--camera", "all", "-o", file(out)], (err, _, stderr) => resolve(stderr)));
+  assert.equal(await run("figures"), "");
+  assert.deepEqual(["side.png", "from-above.png"].map((out) => sizeOf(fs.readFileSync(file(`figures/${out}`)))), [[300, 200], [90, 120]]);
+});
+
 test("what cannot be loaded is said, with exit code 1 and no output", async () => {
   const cases = [
     [scene("missing.json", [asset("nope.npy")]), /nope\.npy.*404[\s\S]*--root/],

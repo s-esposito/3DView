@@ -35,6 +35,8 @@ export class HistoryStack {
   private readonly coalesceMs: number;
   private readonly now: () => number;
   private replaying = false;
+  /** The edits of a `together` under way. */
+  private group: HistoryEntry[] | null = null;
 
   constructor(options: HistoryOptions = {}) {
     this.maxEntries = options.maxEntries ?? 100;
@@ -65,6 +67,10 @@ export class HistoryStack {
   /** Record a reversible edit. Ignored while an undo/redo replay is running. */
   push(entry: HistoryEntry): void {
     if (this.replaying) return;
+    if (this.group) {
+      this.group.push(entry);
+      return;
+    }
     const at = this.now();
     this.redoStack.length = 0;
     const top = this.undoStack[this.undoStack.length - 1];
@@ -78,6 +84,22 @@ export class HistoryStack {
     if (this.undoStack.length > this.maxEntries) {
       this.undoStack.shift();
     }
+  }
+
+  /** Record what `edit` pushes as one step. */
+  together(label: string, edit: () => void): void {
+    const steps: HistoryEntry[] = (this.group = []);
+    try {
+      edit();
+    } finally {
+      this.group = null;
+    }
+    if (steps.length === 0) return;
+    this.push({
+      label, of: steps[0].of,
+      undo: () => [...steps].reverse().forEach((s) => s.undo()),
+      redo: () => steps.forEach((s) => s.redo()),
+    });
   }
 
   /** Revert the most recent edit; returns its label, or null if nothing to undo. */
