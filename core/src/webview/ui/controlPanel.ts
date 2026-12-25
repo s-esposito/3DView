@@ -55,6 +55,7 @@ import {
 } from "./components";
 import { showShortcuts } from "./overlays";
 import { TimelineEditor } from "./timelineEditor";
+import { photoRows } from "./photoRows";
 
 // Inline (themeable, currentColor) eye glyphs for the per-item show/hide toggle.
 const EYE_OPEN = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>`;
@@ -192,6 +193,8 @@ export class ControlPanel {
   /** How to rewrite each physics status line, by item id ("" = the simulation's) — repopulated
    *  on every render, so a running simulation updates the lines instead of rebuilding the panel. */
   private readonly physicsLines = new Map<string, (status: string) => void>();
+  /** The reconstructions whose photos the Scene list shows. */
+  private readonly unfolded = new Set<string>();
   /** Which Capture sub-menus are open, kept across panel re-renders. */
   private readonly captureOpen = { image: true, cameras: true, video: true, timeline: true, manifest: false };
   /** Capture > Cameras: those left out, and how the pictures are. */
@@ -1131,6 +1134,8 @@ export class ControlPanel {
       return body;
     }
 
+    const folds = (item: SceneItem) => item.cameraCount > 0 && s.interaction.select;
+    const anyFolds = s.items.some(folds);
     for (const item of s.items) {
       const row = document.createElement("div");
       row.className = "viewer-scene-item";
@@ -1169,6 +1174,7 @@ export class ControlPanel {
         row.classList.add("static"); // nothing to select: no pointer, no highlight
       }
 
+      if (anyFolds) row.append(folds(item) ? this.foldButton(item) : foldGap());
       row.append(this.visibilityToggle(item));
       if (s.split > 1) {
         row.append(this.paneChips(item, s.split));
@@ -1204,6 +1210,7 @@ export class ControlPanel {
         row.append(actions);
       }
       body.append(row);
+      if (folds(item) && this.unfolded.has(item.id)) body.append(this.buildPhotos(item, s));
       if (item.frameCount > 1 && !item.driven) {
         body.append(this.buildTimeline(item));
       }
@@ -1213,6 +1220,27 @@ export class ControlPanel {
       body.append(this.buildInspector(selected, s));
     }
     return body;
+  }
+
+  /** Shows and hides the photos of a reconstruction under its row. */
+  private foldButton({ id, label, cameraCount }: SceneItem): HTMLButtonElement {
+    const open = this.unfolded.has(id);
+    const fold = iconButton(open ? "▾" : "▸", `${open ? "Hide" : "Show"} its ${cameraCount} photos`, () => {
+      if (!this.unfolded.delete(id)) this.unfolded.add(id);
+      this.render();
+    });
+    fold.classList.add("viewer-fold");
+    fold.setAttribute("aria-expanded", String(open));
+    fold.setAttribute("aria-label", `Photos of ${label}`);
+    return fold;
+  }
+
+  private buildPhotos({ id }: SceneItem, { look }: ViewerState): HTMLElement {
+    const through = look && typeof look.camera !== "string" && look.camera.item === id ? look.camera.image : null;
+    return photoRows(this.viewer.photosOf(id), through, (image) => {
+      if (image === through) this.viewer.lookThrough(null);
+      else this.viewer.openPhoto({ item: id, image });
+    });
   }
 
   /**
@@ -2237,4 +2265,11 @@ function sceneSummary(s: ViewerState): string {
     return n > 0 ? [`${n} ${kind}${n > 1 ? "s" : ""}`] : [];
   });
   return parts.join(" · ") || "Empty scene";
+}
+
+/** In place of a row's fold button, where only others have one. */
+function foldGap(): HTMLElement {
+  const gap = document.createElement("span");
+  gap.className = "viewer-fold";
+  return gap;
 }

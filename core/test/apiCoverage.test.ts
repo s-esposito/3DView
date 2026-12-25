@@ -52,6 +52,7 @@ const API: Record<string, string> = {
   setCamera: "setCamera",
   keepPhoto: "addCamera",
   lookThrough: "lookThrough",
+  openPhoto: "lookThrough",
   toggleLook: "lookThrough",
   setShotToView: "setTransform", // and setCamera
   startInPanes: "setItemPanes", // `panes` on the add messages
@@ -143,7 +144,7 @@ const PANEL_ONLY: Record<string, string> = {
 /** Plumbing between the modules: nothing a person does. */
 const INTERNAL = new Set([
   "getState", "settings", "isRenderingVideo", "isWalking", "projectionMode", "pointerScreen", "rendererUp",
-  "pointAtFocus", "animatable", "animated", "hasKeys", "pauseForKey", "sceneCenter", "orbitCenter", "tracksCamera", "canItemCamera", "sceneTimeline", "cover", "shotFrames", "shotPanes", "showTimelinePaths", "expectItem", "whenLoaded", "willJoin", "picturesTaken", "rememberModel", "fail", "figureKind", "savedLights", "savedEnvironment", "savedSplit", "savedPrimitives",
+  "pointAtFocus", "photosOf", "animatable", "animated", "hasKeys", "pauseForKey", "sceneCenter", "orbitCenter", "tracksCamera", "canItemCamera", "sceneTimeline", "cover", "shotFrames", "shotPanes", "showTimelinePaths", "expectItem", "whenLoaded", "willJoin", "picturesTaken", "rememberModel", "fail", "figureKind", "savedLights", "savedEnvironment", "savedSplit", "savedPrimitives",
 ]);
 
 const used = new Set(

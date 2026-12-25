@@ -77,6 +77,13 @@ body[data-viewer-theme="dim"]{--vscode-editor-background:#152433;--vscode-editor
 .viewer-scene-item:hover{background:color-mix(in srgb,var(--vscode-list-hoverBackground,#ffffff) 45%,transparent)}
 .viewer-scene-item.selected{background:color-mix(in srgb,var(--vscode-focusBorder,#0e639c) 20%,transparent)}
 .viewer-scene-item .label:focus-visible{outline:2px solid var(--vscode-focusBorder,#0e639c);outline-offset:1px;border-radius:3px}
+.viewer-fold{flex:none;width:14px;height:18px;padding:0;margin-right:-4px;font-size:10px}
+/* A reconstruction's photos: photoRows.ts builds those in sight, by this height. */
+.viewer-photos{position:relative;margin-left:22px}
+.viewer-photo{position:absolute;left:0;right:0;height:22px;box-sizing:border-box;padding:0 6px;border:none;border-radius:5px;background:none;color:inherit;font:inherit;line-height:22px;text-align:left;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.8}
+.viewer-photo:hover{background:color-mix(in srgb,var(--vscode-list-hoverBackground,#ffffff) 45%,transparent)}
+.viewer-photo[aria-pressed="true"]{opacity:1;background:color-mix(in srgb,var(--vscode-focusBorder,#0e639c) 20%,transparent)}
+.viewer-photo:focus-visible{outline:2px solid var(--vscode-focusBorder,#0e639c);outline-offset:-2px}
 /* The Inspector: the selected item's settings, under the list. */
 .viewer-inspector{margin-top:12px;padding-top:10px;border-top:1px solid color-mix(in srgb,var(--vscode-widget-border,#ffffff) 25%,transparent)}
 .viewer-inspector-name{font-weight:600;overflow-wrap:anywhere}

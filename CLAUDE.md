@@ -548,6 +548,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          selected; one object across renders. An edit goes through `Viewer.editTimeline` (undo; with a
                          `key`, no rebuild, so a field being typed in stays), a drag through `previewTimeline` until it is
                          let go; selecting changes classes in place, or the key under the pointer would be gone),
+                         photoRows.ts (a reconstruction's photos under its row in the Scene list, only those in sight built),
                          overlays.ts (InfoPopup, model chooser, temporal-grouping prompt, the help dialogs: shortcuts, and the signs of the timeline (a new one there gets its row in timelineEditor.ts `help`))
   test/                  pure unit tests, run under `node --test`: colmap.test.ts
                          (parsers/poses/grouping), builders.test.ts (bounds + scene

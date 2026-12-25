@@ -1872,9 +1872,20 @@ export class Viewer {
   toggleLook(): void {
     if (this.look?.framed) return this.look.held ? this.stopLooking() : this.lookThrough(this.look.camera);
     const camera = [this.selectedId, this.lastShot, this.shotLayers().at(-1)?.id].find((c) => this.shotFor(c)) ?? null;
-    const layer = camera && typeof camera !== "string" && drawnOf(this.byId.get(camera.item)!);
-    if (layer) this.interaction.selectPhoto(layer.id, (camera as PhotoRef).image);
+    if (camera && typeof camera !== "string") this.openPhoto(camera);
     else this.lookThrough(camera);
+  }
+
+  /** As a click on its frustum: look through a photo and show it. */
+  openPhoto({ item, image }: PhotoRef): void {
+    const its = this.byId.get(item), layer = its && drawnOf(its);
+    if (layer) this.interaction.selectPhoto(layer.id, image);
+  }
+
+  /** The names of a reconstruction's photos, in order. */
+  photosOf(id: string): string[] {
+    const layer = this.byId.get(id);
+    return layer instanceof ReconstructionLayer ? orderCameras(layer.data.cameras).map((c) => c.name) : [];
   }
 
   /** The view goes back to where it was; where a person has turned it since (or with `stay`) it stays, with its own
