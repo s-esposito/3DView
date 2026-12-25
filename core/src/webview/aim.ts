@@ -2,7 +2,7 @@
 import * as THREE from "three";
 import type { SceneLayer } from "./sceneLayer";
 import type { ShotLayer } from "./shotLayer";
-import { frameOf, toItsFrame } from "./mount";
+import { frameOf, groupScale, toItsFrame } from "./mount";
 
 /** Turn `object` at a point of its parent's frame, as a camera item looks (along its +z, y down), with `up` upwards in
  *  its picture. Looking straight along that, it is as if it had only tilted there from the way it is turned. */
@@ -26,7 +26,7 @@ export function middleOf(layer: SceneLayer, frame: THREE.Object3D): THREE.Vector
 /** Have `shot` look at a point of the scene's frame (`up` too), and (autofocus) be sharp there; what it returns takes that back. */
 export function aim(shot: ShotLayer, at: THREE.Vector3, up: THREE.Vector3): () => void {
   const { object, settings } = shot, turn = object.quaternion.clone(), frame = frameOf(object);
-  const its = toItsFrame(object, at), focus = object.position.distanceTo(its) * (frame?.getMaxScaleOnAxis() ?? 1);
+  const its = toItsFrame(object, at), focus = object.position.distanceTo(its) * groupScale(object);
   if (focus < 1e-9) return () => {};
   turnTo(object, its, frame ? up.clone().transformDirection(frame.clone().invert()) : up);
   if (settings.autofocus) shot.settings = { ...settings, focus };

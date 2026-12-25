@@ -65,7 +65,7 @@ import { surfaceAt } from "./pick";
 import { blurs, lensOf, lensPoint, SAMPLES, samplesOf, toLensPoint } from "./lens";
 import { aim, middleOf, turnTo } from "./aim";
 import { GroupLayer, evenScale } from "./groupLayer";
-import { Mount, frameOf as frameItIsIn, placeInScene, putInScene, scaleInScene, toItsFrame, atScale, groupScale } from "./mount";
+import { Mount, frameOf, placeInScene, putInScene, scaleInScene, toItsFrame, atScale, groupScale } from "./mount";
 import * as tree from "./sceneTree";
 import { DEFAULT_SHOT_SIZE, PLAIN_SHOT, ShotLayer, TURNED, heightAt, frameIn, mergeShot, sizeOf, type Pose, type Shot, type ShotSettings } from "./shotLayer";
 import { DEFAULT_LIGHT, LightLayer, aimed, lightFields, mergeLight, registerLightNodes, type LightSettings } from "./lightLayer";
@@ -2329,11 +2329,11 @@ export class Viewer {
     const layer = this.byId.get(lookAt.item);
     // Nor is there a way to turn at what turns with it.
     if (!layer || layer === shot || layer.kind === "environment" || this.wayOf(layer.id).includes(shot.id)) return null;
-    return this.root.worldToLocal(middleOf(layer, this.frameOf(layer)));
+    return this.root.worldToLocal(middleOf(layer, this.carrierOf(layer)));
   }
 
   /** What an item's content moves with: its body's holder, in the physics. */
-  private frameOf(l: SceneLayer): THREE.Object3D {
+  private carrierOf(l: SceneLayer): THREE.Object3D {
     return this.rigid.get(l.id)?.holder ?? l.object;
   }
 
@@ -2654,7 +2654,7 @@ export class Viewer {
     const across = camera instanceof THREE.OrthographicCamera ? () => (camera.top - camera.bottom) / camera.zoom
       : (t: number) => 2 * t * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
     return this.asDrawn(() => surfaceAt(
-      this.layers.filter((l) => !l.aside && this.shown(l, pane)).map((l) => this.frameOf(l)),
+      this.layers.filter((l) => !l.aside && this.shown(l, pane)).map((l) => this.carrierOf(l)),
       ray, (t) => across(t) / height,
     ));
   }
@@ -3028,7 +3028,7 @@ export class Viewer {
       if (!local || !this.shown(l, pane) || (this.look?.held && l.id === this.look.camera)) return [];
       if (l instanceof LightLayer && !this.lightMarkers) return [];
       // A dynamic rigid item is drawn through its body's holder; its bounds move with it.
-      const frame = this.frameOf(l);
+      const frame = this.carrierOf(l);
       frame.updateWorldMatrix(true, false);
       const box = new THREE.Box3(new THREE.Vector3(...local.min), new THREE.Vector3(...local.max))
         .applyMatrix4(frame.matrixWorld);
@@ -3310,7 +3310,7 @@ export class Viewer {
       const host = () => this.byId.get(this.parentOf(id) ?? "");
       const mount = new Mount(() => {
         const its = host();
-        return its && this.frameOf(its);
+        return its && this.carrierOf(its);
       }, () => {
         const its = host();
         return !its || layer instanceof TextLayer || its instanceof GroupLayer ? null : groupScale(its.object); // a text is at a point of it
@@ -3331,7 +3331,7 @@ export class Viewer {
   private ownPlace(layer: SceneLayer): THREE.Matrix4 {
     layer.object.updateMatrix();
     const place = layer.object.matrix.clone(), host = this.byId.get(this.parentOf(layer.id) ?? "");
-    if (!host) return frameItIsIn(layer.object)?.clone().multiply(place) ?? place;
+    if (!host) return frameOf(layer.object)?.clone().multiply(place) ?? place;
     return (layer instanceof TextLayer ? this.ownPlace(host) : this.frameFor(host.id)!).multiply(place);
   }
 
@@ -3367,11 +3367,11 @@ export class Viewer {
       parent: this.parentOf(id), place: readTransform(object), timeline: this.timeline.timeline,
       modes: [layer, ...this.under(id)].map((l) => [l.id, this.physicsModes(l)?.mode ?? "off"] as const),
     });
-    const before = state(), from = frameItIsIn(object)?.clone() ?? new THREE.Matrix4(), center = this.defaultCenter(id);
+    const before = state(), from = frameOf(object)?.clone() ?? new THREE.Matrix4(), center = this.defaultCenter(id);
     const size = scaleInScene(object);
     this.link(layer, parent);
     if (keepPlace) {
-      const to = (at ?? frameItIsIn(object) ?? new THREE.Matrix4()).clone().invert().multiply(from);
+      const to = (at ?? frameOf(object) ?? new THREE.Matrix4()).clone().invert().multiply(from);
       const position = new THREE.Vector3(), quaternion = new THREE.Quaternion(), scale = new THREE.Vector3();
       if (layer instanceof TextLayer) object.position.applyMatrix4(to);
       else {
@@ -4733,13 +4733,14 @@ export class Viewer {
 
   /** Current scene lights in replayable form (for hosts with syncsLights). */
   savedLights(): SavedLight[] {
-    return this.lightLayers().map((l) => ({
-      id: l.id,
-      label: l.label,
-      ...lightFields(l.settings),
-      ...(({ position, rotation }) => ({ position, ...(aimed(l.settings.kind) && { rotation }) }))(transformOf(this.ownPlace(l))),
-      visible: l.visible,
-    }));
+    return this.lightLayers().map((l) => {
+      const { position, rotation } = transformOf(this.ownPlace(l));
+      return {
+        id: l.id, label: l.label, ...lightFields(l.settings),
+        position, ...(aimed(l.settings.kind) && { rotation }),
+        visible: l.visible,
+      };
+    });
   }
 
   /** The state an embedding host reads (messages.ts ViewerSnapshot, the `getState` reply). */
