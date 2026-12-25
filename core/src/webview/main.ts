@@ -269,6 +269,15 @@ window.addEventListener("keydown", (e) => {
     e.preventDefault();
     return;
   }
+  const removes = key === "delete" || key === "backspace";
+  if (!e.altKey && !e.shiftKey && (ctrl ? key === "d" : removes) && viewer.settings.interaction.edit) {
+    e.preventDefault(); // the browser's bookmark
+    const { selected } = viewer.getState();
+    if (selected === null || e.repeat) return;
+    if (removes) viewer.discardItem(selected);
+    else viewer.duplicateItem(selected);
+    return;
+  }
   switch (e.code) {
     case "Backquote":
       e.preventDefault();
@@ -576,11 +585,11 @@ function updateStatus() {
  *  manifest does), they are held until it is in the scene. */
 const ITEM_MESSAGES = new Set<HostToWebview["type"]>([
   "setTransform", "setItemVisible", "setItemPanes", "setItemLabel", "setText", "setCamera", "setMaterial", "setHead", "setBody", "setClip", "setFacing", "setAppearance", "selectItem", "setFrame",
-  "setPhysicsMode", "setPhysics", "physics", "resetView", "setPlaying", "setParent",
+  "setPhysicsMode", "setPhysics", "physics", "resetView", "setPlaying", "setParent", "duplicateItem",
 ]);
 /** Those of them that need the item's content: a listed asset may still be loading its own. */
 const CONTENT_MESSAGES = new Set<HostToWebview["type"]>([
-  "setPhysicsMode", "setPhysics", "physics", "resetView", "setHead", "setBody", "setClip", "setFacing", "setFrame", "setPlaying", "setParent",
+  "setPhysicsMode", "setPhysics", "physics", "resetView", "setHead", "setBody", "setClip", "setFacing", "setFrame", "setPlaying", "setParent", "duplicateItem",
 ]);
 
 /** The physics modes asked for so far, applied: building a large item's body takes a moment, and
@@ -720,7 +729,7 @@ function act(msg: HostToWebview) {
     // The item and physics messages are the panel's own actions; the panel follows where the
     // viewer call does not re-render it (onChange) itself.
     case "removeItem":
-      if (msg.withChildren) viewer.removeTree(msg.id, false);
+      if (msg.withChildren) viewer.removeTree(msg.id);
       else viewer.removeItem(msg.id);
       break;
     case "setParent":
@@ -730,6 +739,9 @@ function act(msg: HostToWebview) {
       loading.done("host");
       viewer.addEmptyGroup({ id: msg.id, label: msg.label });
       for (const id of msg.items ?? []) handleHostMessage({ type: "setParent", id, parent: msg.id });
+      break;
+    case "duplicateItem":
+      viewer.duplicateItem(msg.id, { as: msg.as, person: false });
       break;
     case "setItemVisible":
       viewer.setItemVisible(msg.id, msg.visible);

@@ -1236,10 +1236,7 @@ export class ControlPanel {
         actions.className = "viewer-scene-actions";
         actions.append(
           iconButton("✎", "Rename", () => this.startRename(label, item)),
-          iconButton("✕", item.type === "group" && holds.has(item.id) ? "Remove, with what is in it" : "Remove", () => {
-            if (item.type === "group") this.viewer.removeTree(item.id);
-            else this.viewer.discardItem(item.id);
-          })
+          iconButton("✕", item.type === "group" && holds.has(item.id) ? "Remove, with what is in it" : "Remove", () => this.viewer.discardItem(item.id))
         );
         row.append(actions);
       }
@@ -1375,9 +1372,10 @@ export class ControlPanel {
         : "It goes along with that item, shows and hides with it. Its position and rotation count from there."));
     }
     if (item.type === "group" && items.some((i) => i.parent === item.id)) {
-      rows.push(button("Ungroup", "Remove the group only: what is in it stays where it is", () => this.viewer.discardItem(item.id), true));
+      rows.push(button("Ungroup", "Remove the group only: what is in it stays where it is", () => this.viewer.ungroup(item.id), true));
     }
     if (!item.text) rows.push(button("Group", "Put it in a new group, which others can then be attached to", () => this.viewer.groupItem(item.id), true));
+    rows.push(button("Duplicate", "Add a copy beside it, with what is attached to it and its animation (Ctrl+D)", () => void this.viewer.duplicateItem(item.id), true));
     return rows;
   }
 

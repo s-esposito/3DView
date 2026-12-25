@@ -121,6 +121,10 @@ export class EmbeddedViewer {
   groupItems(id: string, items: string[] = [], label?: string): void {
     this.send({ type: "groupItems", id, items, label });
   }
+  /** Add a copy of an item beside it, with what is attached to it and its timeline keys; `as`: its id (API 21). */
+  duplicateItem(id: string, as?: string): void {
+    this.send({ type: "duplicateItem", id, as });
+  }
   setItemVisible(id: string, visible: boolean): void {
     this.send({ type: "setItemVisible", id, visible });
   }

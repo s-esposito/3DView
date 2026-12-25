@@ -456,7 +456,7 @@ export interface ViewerSnapshot {
 
 /** The embedding API's version, in `ready`: raised whenever a message, event or field is added
  *  (additions only; an embedder feature-detects with it). */
-export const API_VERSION = 20;
+export const API_VERSION = 21;
 
 /** Remove an item from the scene, or one still loading (it never appears); answered by `removed`. What is attached
  *  to it stays where it is (its texts go), or goes too: `withChildren` (API 19). */
@@ -482,6 +482,14 @@ export interface GroupItemsMsg {
   id: string;
   label?: string;
   items?: string[];
+}
+
+/** Add a copy of an item, with what is attached to it, its look, physics and timeline keys, beside it: by its own width
+ *  along the scene's x. `as`: the copy's id, if that is free. Not of an environment (API 21). */
+export interface DuplicateItemMsg {
+  type: "duplicateItem";
+  id: string;
+  as?: string;
 }
 
 /** Show or hide an item. A hidden physics item leaves the simulation: nothing hits it. */
@@ -1123,6 +1131,7 @@ export type HostToWebview =
   | RemoveItemMsg
   | SetParentMsg
   | GroupItemsMsg
+  | DuplicateItemMsg
   | SetItemVisibleMsg
   | SetItemPanesMsg
   | ClosePaneMsg

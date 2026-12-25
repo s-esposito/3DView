@@ -95,7 +95,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
     sceneFiles.ts        a scene's files, one list for all: packScene (a manifest `asRead` → the files of a .zip,
                          read one at a time by the caller's `ReadFile`; what cannot be read keeps its link, `left`),
                          openScene (a scene.json among files that came with it → messages; `missing`), joining (add
-                         a scene to another: its items only, taken ids renamed). filesBeside: what an .obj / .mtl /
+                         a scene to another: its items only, taken ids renamed; a copy of an item uses the same). filesBeside: what an .obj / .mtl /
                          .gltf / .glb names. A new message that names a file goes into mapManifestUris
     sceneTree.ts         who is attached to whom, by id: above, below, canHang (no circles), asTree (the Scene list, and a saved scene's
                          order), putBack (where what comes back was in the list). Pure
@@ -915,8 +915,9 @@ routinely carries `dense/fused.ply` and friends.
   (`messagesOf`, places exact; a model VS Code sent parsed, as its data), which `back` sends again through `onMessages`, with what of
   the others went with it (what was attached, cameras looking at it, keys, environments replaced, the timeline's camera, selection). So
   a new property of an item is undone with it once the manifest has it. Something new that a person can add goes through
-  `Viewer.adding` (`main.ts asPerson` for what comes as messages, also after a question); removing through `discardItem` / `removeTree`,
-  which leaves earlier edits undoable (`undoable`). What a page, an opened scene or a reload does is no step.
+  `Viewer.adding` (`main.ts asPerson` for what comes as messages, also after a question); removing through `discardItem` (a group with
+  what is in it; `ungroup` without), which leaves earlier edits undoable (`undoable`). A copy (`duplicateItem`) is the same messages
+  under free ids (`takenIds`, sceneFiles.ts `freeIds` / `renameItems`), its keys moved along. What a page, an opened scene or a reload does is no step.
 - **The list's order is `Viewer.order`** (ids, given when asked for: `enters`), not the one downloads end in; `layers` follows it. An
   uncoloured cloud's colour is its id's (`colorFor`). Both survive undo and a reload.
 - **A dropped file stays readable while its item, or a step that could bring it back (`heldFiles`), is there** (`Viewer.rememberFiles` / `forgetFiles`, by item, frames

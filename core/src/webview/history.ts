@@ -148,9 +148,9 @@ export class HistoryStack {
     run();
   }
 
-  /** Whether an edit `of` something can be undone or redone. */
-  has(of: string): boolean {
-    return [...this.undoStack, ...this.redoStack].some((e) => namesOf(e).includes(of));
+  /** All that some edit can be undone or redone of. */
+  get about(): string[] {
+    return [...this.undoStack, ...this.redoStack].flatMap(namesOf);
   }
 
   /** Forget the edits `of` something that is another now: undoing them would bring the old one back. */

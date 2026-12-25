@@ -173,7 +173,7 @@ export class SceneDocument {
   }
 
   private put(messages: HostToWebview[], name: string, add: boolean, person = false): void {
-    if (add) messages = joining(messages, this.viewer.itemIds(), {
+    if (add) messages = joining(messages, this.viewer.takenIds(), {
       timeline: this.viewer.sceneTimeline !== null, environment: this.viewer.getState().items.some((i) => i.environment),
     });
     else {

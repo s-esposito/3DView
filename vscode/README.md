@@ -58,6 +58,7 @@ Press **`?`** in the viewer for the live shortcut sheet.
 | Move / Rotate / Scale selected item (gizmo) | **G** / **R** / **S** |
 | Timeline: play / pause · step · next / previous key · add a key | **Space** · **←** / **→** · **↑** / **↓** · **K** |
 | Save the scene | **Ctrl+S** |
+| Duplicate · remove the selected item | **Ctrl+D** · **Delete** |
 | Undo / Redo any change of the scene | **Ctrl+Z** / **Ctrl+Shift+Z** |
 | Move point light (or aim sun light) to pointer | hold **L** |
 | Cycle Gaussians (Splats → Ellipsoids → Points) | **E** |

@@ -67,6 +67,7 @@ import { blurs, lensOf, lensPoint, SAMPLES, samplesOf, toLensPoint } from "./len
 import { aim, middleOf, turnTo } from "./aim";
 import { GroupLayer, evenScale } from "./groupLayer";
 import { Mount, frameOf, placeInScene, putInScene, scaleInScene, toItsFrame, atScale, groupScale } from "./mount";
+import { freeIds, nextName, renameItems } from "../shared/sceneFiles";
 import * as tree from "../shared/sceneTree";
 import { DEFAULT_SHOT_SIZE, PLAIN_SHOT, ShotLayer, TURNED, heightAt, frameIn, mergeShot, sizeOf, type Pose, type Shot, type ShotSettings } from "./shotLayer";
 import { DEFAULT_LIGHT, LightLayer, aimed, lightFields, mergeLight, registerLightNodes, type LightSettings } from "./lightLayer";
@@ -1249,10 +1250,17 @@ export class Viewer {
 
   /** The next number after `n` that makes an id of `prefix` not in the scene (a replay may have taken it). */
   private freeNumber(prefix: string, n: number): number {
-    const tracks = this.timeline.timeline?.tracks ?? []; // one gone may still have its own, which would move the new one
-    const taken = (id: string) => this.byId.has(id) || this.history.has(itemEdits(id)) || tracks.some((t) => t.items?.includes(id));
-    do n += 1; while (taken(`${prefix}-${n}`));
+    const taken = this.takenIds();
+    do n += 1; while (taken.has(`${prefix}-${n}`));
     return n;
+  }
+
+  /** The ids that a new item, or a frame of one, cannot have. */
+  takenIds(): Set<string> {
+    const tracks = this.timeline.timeline?.tracks ?? []; // one gone may still have its own, which would move the new one
+    const frames = this.layers.flatMap((l) => (l instanceof TemporalLayer ? l.members.map((f) => f.id) : []));
+    const edited = this.history.about.flatMap((of) => (of.startsWith(EDITS) ? of.slice(EDITS.length) : [])); // of one removed, perhaps
+    return new Set([...this.itemIds(), ...frames, ...this.readFrom.keys(), ...tracks.flatMap((t) => t.items ?? []), ...edited]);
   }
 
   /** Add a string of lights (lightString.ts), placed as a primitive is, or, along points given, at the origin. */
@@ -3491,10 +3499,8 @@ export class Viewer {
   }
 
   /** Take an item away with all that is attached to it. */
-  removeTree(id: string, person = true): void {
-    const all = [id, ...this.under(id).map((l) => l.id)];
-    if (person) return this.discard(all, id);
-    for (const other of all.reverse()) this.removeItem(other);
+  removeTree(id: string): void {
+    for (const other of [id, ...this.under(id).map((l) => l.id)].reverse()) this.removeItem(other);
   }
 
   /** What is attached to an item that is being removed stays where it is, with what that was attached to. `undoable`: a
@@ -3721,9 +3727,58 @@ export class Viewer {
     return true;
   }
 
-  /** A person takes an item away; what is attached to it stays, but its texts. */
+  /** A person takes an item away. What is attached to it stays, but its texts; a group goes with all that is in it. */
   discardItem(id: string): void {
+    this.discard([id, ...(this.byId.get(id) instanceof GroupLayer ? this.under(id).map((l) => l.id) : [])], id);
+  }
+
+  /** A person takes a group away, not what is in it. */
+  ungroup(id: string): void {
     this.discard([id], id);
+  }
+
+  /** Add a copy of an item, with all that is attached to it, its look, physics and keys. It is beside the item, as in the
+   *  same place two bodies would fly apart: on the right as the view is now, or for a page along x. A person's is selected. */
+  duplicateItem(id: string, { as, person = true }: { as?: string; person?: boolean } = {}): void {
+    const layer = this.byId.get(id);
+    if (!layer || layer.kind === "environment") return;
+    const all = [layer, ...this.under(id)], messages = this.messagesOf(this.inTree(all.map((l) => l.id))), { timeline } = this.timeline;
+    const taken = this.takenIds(), ids = freeIds(messages, taken);
+    if (as && !taken.has(as)) ids.set(id, as);
+    const copy = ids.get(id)!;
+    const frame = frameOf(layer.object)?.clone() ?? new THREE.Matrix4(), to = frame.clone().invert().multiply(this.beside(all, person)).multiply(frame);
+    // The first is about the item itself: what adds it.
+    const own = messages.findIndex((m) => m.type === "setTransform" && m.id === id), added = messages[0];
+    const place = layer.object.matrix.clone().premultiply(to), at = new THREE.Vector3().setFromMatrixPosition(place).toArray();
+    if (added.type === "addText" || added.type === "addLight") messages[0] = { ...added, position: at };
+    if (own > 0 || !("position" in messages[0])) {
+      messages.splice(own > 0 ? own : 1, own > 0 ? 1 : 0, { type: "setTransform", id, matrix: place.transpose().toArray() });
+    }
+    if ("label" in messages[0]) messages[0] = { ...messages[0], label: nextName(layer.label, new Set(this.layers.map((l) => l.label))) } as HostToWebview;
+    const add = () => {
+      this.onMessages?.(renameItems(messages, ids));
+      const tracks = (timeline?.tracks ?? []).flatMap((t) => {
+        const items = t.items?.filter((i) => ids.has(i)) ?? [];
+        return items.length > 0 ? renameItems([{ ...t, items }], ids) : [];
+      });
+      if (tracks.length === 0) return;
+      const moved = reframe({ ...timeline!, tracks }, copy, to, this.defaultCenter(id));
+      this.putTimeline({ ...timeline!, tracks: [...timeline!.tracks, ...moved.tracks] }, true);
+    };
+    if (!person) return add();
+    this.adding(add, `Duplicate ${layer.label}`);
+    if (this.allowed.select) this.onMessages?.([{ type: "selectItem", id: copy }]);
+  }
+
+  /** What moves `layers` by their own width, along the scene's x or (`seen`) that of its axes that goes most to the right in the view. */
+  private beside(layers: SceneLayer[], seen: boolean): THREE.Matrix4 {
+    const right = new THREE.Vector3(1, 0, 0);
+    if (seen) right.setFromMatrixColumn(this.activeCamera.matrixWorld, 0).transformDirection(this.root.matrixWorld.clone().invert());
+    const axis = Math.abs(right.x) >= Math.abs(right.z) ? 0 : 2;
+    const boxes = layers.filter((l) => !l.aside).map(itemBounds).filter((b): b is Bounds => b !== null), box = unionBounds(boxes);
+    const width = boxes.length > 0 ? 1.1 * (box.max[axis] - box.min[axis]) : 0;
+    const by = new THREE.Vector3().setComponent(axis, (width || 0.2 * this.sceneSphere().radius) * (Math.sign(right.getComponent(axis)) || 1));
+    return new THREE.Matrix4().makeTranslation(by);
   }
 
   private discard(ids: string[], named: string): void {
@@ -3735,12 +3790,12 @@ export class Viewer {
   }
 
   /** What a person has `add` put in the scene is one step to undo. */
-  adding(add: () => void): void {
+  adding(add: () => void, label?: string): void {
     const before = this.itemIds(), environments = this.keepEnvironments(), { timeline } = this.timeline;
     add();
     const ids = [...this.itemIds()].filter((id) => !before.has(id));
     if (ids.length === 0) return;
-    const step = this.itemsStep(ids, `Add ${ids.length === 1 ? this.nameOf(ids[0]) : `${ids.length} items`}`);
+    const step = this.itemsStep(ids, label ?? `Add ${ids.length === 1 ? this.nameOf(ids[0]) : `${ids.length} items`}`);
     const joined = this.timeline.timeline; // a scene's, joining one without
     const swap = (from: SceneTimeline | null, to: SceneTimeline | null) => { // not one that a page has set since
       if (from !== to && this.timeline.timeline === from) this.putTimeline(to, true);
@@ -3773,6 +3828,11 @@ export class Viewer {
     else this.sent.get(msg.id)?.push(msg);
   }
 
+  /** `ids` as the Scene list has them: what others are attached to before them. */
+  private inTree(ids: readonly string[]): string[] {
+    return tree.asTree(this.order.map((id) => ({ id })), this.parentOf).map(({ item }) => item.id).filter((id) => ids.includes(id));
+  }
+
   /** The messages that put items there again as they are now: those a saved scene has, their places exact. */
   private messagesOf(ids: readonly string[]): HostToWebview[] {
     const { sources } = this.manifest(true);
@@ -3802,7 +3862,7 @@ export class Viewer {
     const of = ids.map(itemEdits), files: string[] = [];
     const away = () => {
       this.dropHeld();
-      ids = tree.asTree(this.order.map((id) => ({ id })), this.parentOf).map(({ item }) => item.id).filter((id) => ids.includes(id));
+      ids = this.inTree(ids);
       const went = (id: string | null | undefined) => id != null && ids.includes(id);
       const messages = this.messagesOf(ids), { order, selectedId, homeView } = this, { timeline } = this.timeline;
       const attached = this.layers.filter((l) => !went(l.id) && went(this.parentOf(l.id)))

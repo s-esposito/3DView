@@ -159,7 +159,7 @@ test("a step says when it is over, waits for what it is about, and goes on witho
   held.forEach((run) => run());
   assert.deepEqual(log.splice(0), ["-move"]);
   h.drop("item:a");
-  assert.deepEqual([log.splice(0), h.has("item:a"), h.has("item:b")], [["move gone"], false, true]);
+  assert.deepEqual([log.splice(0), h.about], [["move gone"], ["item:b"]]);
   push("other", []);
   assert.deepEqual([log, h.canRedo], [["add gone"], false]);
 });

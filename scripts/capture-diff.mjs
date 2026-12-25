@@ -1149,7 +1149,7 @@ const api3 = async (base, gpu, part, at) => {
   };
   const lookOf = (state) => Object.fromEntries(Object.keys(want).map((k) => [k, state.config[k]]));
   const viewer = await ThreeDView.mount(box, { src, config: look });
-  expect("apiVersion", viewer.apiVersion, 20);
+  expect("apiVersion", viewer.apiVersion, 21);
   expect("config at startup", lookOf(await viewer.getState()), want);
 
   at("load");
@@ -1555,6 +1555,26 @@ const removeAndUndo = async ({ copy, frame, expect, at }) => {
   for (let i = 0; i < steps; i++) key(false);
   await same("all back", was);
   expect("selected again", (await copy.getState()).selected, "box");
+  // A copy of the pallet, with what is on it: beside it, its keys with it, and nothing of the one it is of.
+  const press = (k, ctrlKey) => doc.defaultView.dispatchEvent(new KeyboardEvent("keydown", { key: k, ctrlKey, bubbles: true, cancelable: true }));
+  row("Pallet").click();
+  press("d", true);
+  const { items, selected, timeline } = await copy.getState(), its = (id) => items.find((i) => i.id === id);
+  expect("the copy", [selected, its("group-2").label, items.length - names.length], ["group-2", "Pallet 2", 4]);
+  expect("what is in it", ["box-2", "lid-2", "on-2"].map((id) => [its(id).label, its(id).parent, its(id).matrix.map((v) => v.toFixed(4)).join()]),
+    ["box", "lid", "on"].map((id) => [its(id).label, its(id).parent + "-2", its(id).matrix.map((v) => v.toFixed(4)).join()]));
+  expect("its keys", timeline.tracks.map((t) => [t.items, t.keys]), [[["lid"], timeline.tracks[0].keys], [["lid-2"], timeline.tracks[0].keys]]);
+  const [mine, copied] = ["box", "box-2"].map((id) => its(id).bounds), beside = [0, 2].map((a) => Math.min(mine.max[a], copied.max[a]) - Math.max(mine.min[a], copied.min[a]));
+  if (Math.min(...beside) > 0) throw new Error("the copy is in the other: " + beside);
+  press("Delete");
+  expect("removed", (await copy.getState()).items.length, names.length);
+  key(false);
+  key(false);
+  await same("no copy", was);
+  copy.duplicateItem("lamp", "lamp-too"); // a page's, which is no step
+  copy.duplicateItem("lamp", "box");
+  expect("a page's copies", (await copy.getState()).items.filter((i) => i.type === "light").map((i) => [i.id, i.label]), [["lamp", "Lamp"], ["lamp-too", "Lamp 2"], ["lamp-2", "Lamp 3"]]);
+  ["lamp-too", "lamp-2"].forEach((id) => copy.removeItem(id));
   // A page's removal is no step, and what was done to that item is none any more.
   cross(row("Lamp")).click();
   copy.removeItem("lamp");
