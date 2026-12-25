@@ -1,0 +1,30 @@
+// Which item is attached to which: questions about it, by id. Pure. `parentOf`: null for one attached to nothing.
+export type ParentOf = (id: string) => string | null;
+
+/** What an item is attached to, and that in turn, nearest first. */
+export function above(id: string, parentOf: ParentOf): string[] {
+  const chain: string[] = [];
+  for (let up = parentOf(id); up !== null && !chain.includes(up); up = parentOf(up)) chain.push(up);
+  return chain;
+}
+
+/** Whether `id` can be attached to `parent`: not to itself, nor to what is attached to it. */
+export const canHang = (id: string, parent: string, parentOf: ParentOf): boolean =>
+  id !== parent && !above(parent, parentOf).includes(id);
+
+/** All that is attached to an item, and to that in turn. */
+export const below = (id: string, ids: readonly string[], parentOf: ParentOf): string[] =>
+  ids.filter((other) => above(other, parentOf).includes(id));
+
+/** The items as a tree shows them: each after its parent, a level deeper, else in their order. One whose parent is not
+ *  there is at the top. */
+export function asTree<T extends { id: string }>(items: readonly T[], parentOf: ParentOf): { item: T; depth: number }[] {
+  const ids = new Set(items.map((i) => i.id)), under = new Map<string | null, T[]>();
+  for (const item of items) {
+    const parent = parentOf(item.id), key = parent !== null && ids.has(parent) ? parent : null;
+    under.set(key, [...(under.get(key) ?? []), item]);
+  }
+  const walk = (key: string | null, depth: number): { item: T; depth: number }[] =>
+    (under.get(key) ?? []).flatMap((item) => [{ item, depth }, ...walk(item.id, depth + 1)]);
+  return walk(null, 0);
+}

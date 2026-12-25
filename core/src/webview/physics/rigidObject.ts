@@ -3,6 +3,7 @@
 // runs y-up; the scene's data frame is COLMAP's, y down — see chunkedObject.ts), so PhysicsRun moves
 // either alike; the asset's content hangs on the node's holder, drawn exactly where it was.
 import * as THREE from "three";
+import { scaleInScene } from "../mount";
 import type { PhysicsScene, V3 } from "./sim";
 import { voxelGeometry, type VoxelGrid } from "../voxels";
 import { cellShape, collisionShape, SHAPE_DEFAULTS, voxelizePoints, voxelizeTriangles, type Shape } from "./voxelize";
@@ -24,7 +25,7 @@ export function geometryShape(geometry: CollisionGeometry, body: "dynamic" | "st
     const drawn = voxelGeometry(geometry.grid);
     geometry = { positions: drawn.getAttribute("position").array as Float32Array, index: drawn.index!.array };
   }
-  // The item's scale first (the layer's frame is unscaled), then into the World's frame.
+  // The item's scale first (its body's frame has none), then into the World's frame.
   const pts = toWorldFrame("points" in geometry ? geometry.points : geometry.positions);
   for (let i = 0; i < pts.length; i += 3) {
     pts[i] *= scale.x;
@@ -67,7 +68,8 @@ export function mountRigid(parent: THREE.Object3D, shape: Shape):
   const holder = new THREE.Group();
   turn.updateMatrix();
   node.updateMatrix();
-  node.matrix.premultiply(new THREE.Matrix4().makeScale(1 / parent.scale.x, 1 / parent.scale.y, 1 / parent.scale.z));
+  const { x, y, z } = scaleInScene(parent);
+  node.matrix.premultiply(new THREE.Matrix4().makeScale(1 / x, 1 / y, 1 / z));
   node.matrixAutoUpdate = false;
   turn.matrix.clone().multiply(node.matrix).invert().decompose(holder.position, holder.quaternion, holder.scale);
   node.add(holder);

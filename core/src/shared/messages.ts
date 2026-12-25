@@ -363,7 +363,7 @@ export interface ViewerConfig {
 export type ConfigureMsg = { type: "configure" } & ViewerConfig;
 
 /** What a scene item holds: a COLMAP reconstruction, a sequence of frames, or one asset. */
-export type ItemType = "reconstruction" | "sequence" | "mesh" | "splats" | "points" | "tracks" | "voxels" | "image" | "video" | "physics" | "light" | "environment" | "head" | "body" | "lightString" | "text" | "camera";
+export type ItemType = "reconstruction" | "sequence" | "mesh" | "splats" | "points" | "tracks" | "voxels" | "image" | "video" | "physics" | "light" | "environment" | "head" | "body" | "lightString" | "text" | "camera" | "group";
 
 /** Whether an item takes part in the physics: not at all, as a static body (an environment that
  *  only stops others), or as a dynamic one that moves (a breakable object is always the last). */
@@ -377,8 +377,13 @@ export interface ItemState {
   visible: boolean;
   /** The panes it is in (setItemPanes). */
   panes?: number[];
-  /** Its placement: the 4x4 matrix row-major, in the scene's frame (as setTransform takes it). */
+  /** Its placement: the 4x4 matrix row-major, in the scene's frame (as setTransform takes it), or, attached to
+   *  another item, in that one's. */
   matrix: number[];
+  /** The item it is attached to (setParent, API 19); undefined: none. */
+  parent?: string;
+  /** Of an attached item: its placement in the scene's frame (API 19). */
+  sceneMatrix?: number[];
   /** Its box in the scene's frame, placement included; null while it has nothing to measure. */
   bounds: Bounds | null;
   /** A sequence's frames (0 for anything else), the one shown (0-based), and whether it plays. */
@@ -445,12 +450,32 @@ export interface ViewerSnapshot {
 
 /** The embedding API's version, in `ready`: raised whenever a message, event or field is added
  *  (additions only; an embedder feature-detects with it). */
-export const API_VERSION = 18;
+export const API_VERSION = 19;
 
-/** Remove an item from the scene, or one still loading (it never appears); answered by `removed`. */
+/** Remove an item from the scene, or one still loading (it never appears); answered by `removed`. What is attached
+ *  to it stays where it is (its texts go), or goes too: `withChildren` (API 19). */
 export interface RemoveItemMsg {
   type: "removeItem";
   id: string;
+  withChildren?: boolean;
+}
+
+/** Attach an item to another, or to none (`null`): it moves, shows and hides with it (API 19). */
+export interface SetParentMsg {
+  type: "setParent";
+  id: string;
+  parent: string | null;
+  /** It stays where it is (default). `false`: its placement stays the same numbers, now in the other's frame. */
+  keepPlace?: boolean;
+}
+
+/** A group, at the scene's origin: an item with nothing of its own, for others to be attached to. `items` are, where
+ *  they are. One with that id already there takes them in (API 19). */
+export interface GroupItemsMsg {
+  type: "groupItems";
+  id: string;
+  label?: string;
+  items?: string[];
 }
 
 /** Show or hide an item. A hidden physics item leaves the simulation: nothing hits it. */
@@ -1069,6 +1094,8 @@ export type HostToWebview =
   | SetTransformMsg
   | ConfigureMsg
   | RemoveItemMsg
+  | SetParentMsg
+  | GroupItemsMsg
   | SetItemVisibleMsg
   | SetItemPanesMsg
   | ClosePaneMsg

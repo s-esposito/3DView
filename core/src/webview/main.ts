@@ -527,11 +527,11 @@ function updateStatus() {
  *  manifest does), they are held until it is in the scene. */
 const ITEM_MESSAGES = new Set<HostToWebview["type"]>([
   "setTransform", "setItemVisible", "setItemPanes", "setItemLabel", "setText", "setCamera", "setMaterial", "setHead", "setBody", "setClip", "setFacing", "setAppearance", "selectItem", "setFrame",
-  "setPhysicsMode", "setPhysics", "physics", "resetView", "setPlaying",
+  "setPhysicsMode", "setPhysics", "physics", "resetView", "setPlaying", "setParent",
 ]);
 /** Those of them that need the item's content: a listed asset may still be loading its own. */
 const CONTENT_MESSAGES = new Set<HostToWebview["type"]>([
-  "setPhysicsMode", "setPhysics", "physics", "resetView", "setHead", "setBody", "setClip", "setFacing", "setFrame", "setPlaying",
+  "setPhysicsMode", "setPhysics", "physics", "resetView", "setHead", "setBody", "setClip", "setFacing", "setFrame", "setPlaying", "setParent",
 ]);
 
 /** The physics modes asked for so far, applied: building a large item's body takes a moment, and
@@ -545,8 +545,9 @@ const LAST_COUNTS: Partial<Record<HostToWebview["type"], "selection" | "view">> 
 };
 const lastSent: { selection?: HostToWebview; view?: HostToWebview } = {};
 
-/** Cameras that wait to be added, as a photo's reconstruction does not have it yet: what is about them waits with them. */
-const photoCameras = new Map<string, string>();
+/** Items that something else is waited for: a camera whose photo's reconstruction is not there yet, one to be attached
+ *  to an item still loading. What is about them waits with them. */
+const waitsWith = new Map<string, string>();
 
 function waitsForItem(msg: HostToWebview): boolean {
   const sets = LAST_COUNTS[msg.type];
@@ -556,11 +557,25 @@ function waitsForItem(msg: HostToWebview): boolean {
   if (!about) return false;
   // A photo may be of any frame of a sequence: all of them are to be there.
   const content = CONTENT_MESSAGES.has(msg.type) || (!!camera && typeof camera !== "string");
-  const waits = viewer.whenLoaded(photoCameras.get(about) ?? about, content, () => {
+  const run = () => {
     if (!sets || lastSent[sets] === msg) handleHostMessage(msg);
-  });
-  if (msg.type === "addCamera" && waits) photoCameras.set(msg.id, about);
-  else if (!waits) photoCameras.delete(msg.type === "addCamera" ? msg.id : about);
+  };
+  const other = waitsWith.get(about), item = msg.type === "addCamera" ? msg.id : about;
+  if (msg.type === "setParent" && msg.parent !== null && other === undefined) {
+    if (viewer.whenLoaded(msg.parent, true, run, true)) {
+      waitsWith.set(item, msg.parent);
+      return true;
+    }
+    // It joins the other as that is now, wherever that goes until it is loaded itself.
+    const at = viewer.frameFor(msg.parent);
+    return viewer.whenLoaded(item, true, () => viewer.setParent(msg.id, msg.parent, { keepPlace: msg.keepPlace, record: false, at }));
+  }
+  const waits = viewer.whenLoaded(other ?? about, content, run, other !== undefined);
+  if (waits && msg.type === "addCamera") waitsWith.set(item, about);
+  if (!waits) {
+    waitsWith.delete(item);
+    if (msg.type === "setParent" && other !== undefined) return waitsForItem(msg); // of what it is attached to next
+  }
   if (waits && msg.type === "setPhysicsMode" && msg.mode !== "off") viewer.willJoin(msg.id);
   return waits;
 }
@@ -636,7 +651,16 @@ function handleHostMessage(msg: HostToWebview) {
     // The item and physics messages are the panel's own actions; the panel follows where the
     // viewer call does not re-render it (onChange) itself.
     case "removeItem":
-      viewer.removeItem(msg.id);
+      if (msg.withChildren) viewer.removeTree(msg.id, false);
+      else viewer.removeItem(msg.id);
+      break;
+    case "setParent":
+      viewer.setParent(msg.id, msg.parent, { keepPlace: msg.keepPlace, record: false });
+      break;
+    case "groupItems":
+      loading.done("host");
+      viewer.addEmptyGroup({ id: msg.id, label: msg.label });
+      for (const id of msg.items ?? []) handleHostMessage({ type: "setParent", id, parent: msg.id });
       break;
     case "setItemVisible":
       viewer.setItemVisible(msg.id, msg.visible);

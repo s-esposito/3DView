@@ -4,7 +4,7 @@ import * as THREE from "three";
 import type { SceneTimeline, TimelineKey, TimelineProperty, TimelineTrack } from "../../shared/messages";
 import { hexColor } from "../config";
 import { compileTrack, DEFAULT_PATTERN } from "./player";
-import { entryOf, type Value } from "./properties";
+import { entryOf, parseValue, type Value } from "./properties";
 import { valueOfKeys } from "./sources";
 
 export type KeyValue = TimelineKey["value"];
@@ -262,4 +262,32 @@ export function setDuration(timeline: SceneTimeline, duration: number, stretch: 
       ...(t.pattern && { pattern: { ...t.pattern, period: round((t.pattern.period ?? DEFAULT_PATTERN.period) * f) } }),
     })),
   };
+}
+
+/** `timeline` with the place of the item `id` in another frame, `to` of the one it was in: its keys, and the point an
+ *  orbit goes round (`center`, where the track has none). An orbit is about the vertical of its frame, so about another
+ *  if that is turned. A track it shares with others is split. The same object when nothing is about its place. */
+export function reframe(timeline: SceneTimeline, id: string, to: THREE.Matrix4, center: [number, number, number]): SceneTimeline {
+  const position = new THREE.Vector3(), turn = new THREE.Quaternion(), scale = new THREE.Vector3();
+  to.decompose(position, turn, scale);
+  const point = (v: KeyValue | undefined) => keyValue(new THREE.Vector3(...(v as [number, number, number])).applyMatrix4(to));
+  const values: Partial<Record<TimelineProperty, (v: KeyValue) => KeyValue>> = {
+    position: point,
+    rotation: (v) => keyValue(turn.clone().multiply(parseValue("rotation", v) as THREE.Quaternion)),
+    scale: (v) => keyValue(new THREE.Vector3(...(v as [number, number, number])).multiply(scale)),
+  };
+  let changed = false;
+  const tracks = timeline.tracks.flatMap((t): TimelineTrack[] => {
+    const value = values[t.property];
+    if (!t.items?.includes(id) || (!value && t.property !== "orbit")) return [t];
+    changed = true;
+    const others = t.items.filter((i) => i !== id);
+    const own: TimelineTrack = {
+      ...t, items: [id],
+      ...(value && t.keys ? { keys: t.keys.map((k) => ({ ...k, value: value(k.value) })) } : {}),
+      ...(t.property === "orbit" && { center: point(t.center ?? center) as [number, number, number] }),
+    };
+    return others.length > 0 ? [{ ...t, items: others }, own] : [own];
+  });
+  return changed ? { ...timeline, tracks } : timeline;
 }

@@ -87,10 +87,10 @@ export class EmbeddedViewer {
     return done;
   }
 
-  removeItem(id: string): void {
+  removeItem(id: string, withChildren = false): void {
     const w = this.waiting.get(id);
     if (w) w.removing = true;
-    this.send({ type: "removeItem", id });
+    this.send({ type: "removeItem", id, withChildren });
   }
   /** Change the configuration: the fields given merge into the current one. */
   configure(config: ViewerConfig): void {
@@ -111,6 +111,15 @@ export class EmbeddedViewer {
   /** Place an item, or a named node in it, by a 4x4 matrix, row-major (scene frame). */
   setTransform(id: string, matrix: number[], node?: string): void {
     this.send({ type: "setTransform", id, matrix, node });
+  }
+  /** Attach an item to another (null: to none), to move, show and hide with it. It stays where it is, unless `keepPlace`
+   *  is false: its placement is then in the other's frame, by the same numbers. */
+  setParent(id: string, parent: string | null, keepPlace = true): void {
+    this.send({ type: "setParent", id, parent, keepPlace });
+  }
+  /** Add a group at the scene's origin, with these items in it. */
+  groupItems(id: string, items: string[] = [], label?: string): void {
+    this.send({ type: "groupItems", id, items, label });
   }
   setItemVisible(id: string, visible: boolean): void {
     this.send({ type: "setItemVisible", id, visible });

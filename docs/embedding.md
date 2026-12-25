@@ -13,7 +13,7 @@ message and event is listed here (a test fails if one is missing).
 ## Contents
 
 1. [Quick start](#quick-start): an iframe, the SDK, or the bundle in your own page
-2. [Concepts](#concepts): items and ids, the scene's frame, files and CORS, before `ready`, versions
+2. [Concepts](#concepts): items and ids, the scene's frame, attached items and groups, files and CORS, before `ready`, versions
 3. [embed.html URL parameters](#embedhtml-url-parameters)
 4. [The SDK (embed.js)](#the-sdk-embedjs)
 5. [Configuration](#configuration): how it looks, the UI, what a person may do
@@ -108,6 +108,22 @@ Positions, matrices and bounds in messages are in the **scene's frame**: COLMAP'
 upright (+y up on screen) by turning it 180° about x. That is a view setting (`upright` in the
 [Configuration](#configuration)) and never changes the numbers in messages. To place the camera, give
 `setView` a position and a target in the scene's frame.
+
+### Attached items and groups
+
+API 19. An item can be attached to another ([`setParent`](#setparent)): it then goes along with that one, by hand,
+[timeline](#settimeline) or [physics](#physics), and shows only where and while that one does. A camera on a car, a
+light on a head that moves, a sword in a hand. A **group** ([`groupItems`](#groupitems)) is an item with nothing of its own, for
+others to be attached to.
+
+- The place of an attached item, in [`setTransform`](#settransform), `items[].matrix` and the timeline, is in the frame of
+  what it is attached to. `items[].sceneMatrix` is its place in the scene's frame; `items[].bounds` are in that one too.
+- That frame has the other's place and rotation, **not its scale**: a mug on a table keeps its size when the table is made
+  wider. A group's scale, one number, does scale all that is in it, and what is attached to that.
+- Anything can be attached but an environment, and to anything but a text or an environment. Not to what is itself attached to it.
+- An item that is attached to another item, rather than to groups alone, is not in the physics: it goes where that one goes, and does not collide.
+- When an item is removed, what is attached to it stays where it is, now attached to what that one was attached to. Its
+  texts go with it. [`removeItem`](#removeitem)'s `withChildren` takes all.
 
 ### Files and CORS
 
@@ -257,6 +273,7 @@ holds messages until then for you.
 | 16 | 2.19 | [pictures and videos](#pictures-and-videos): item types `"image"` and `"video"`, [`setFacing`](#setfacing), `items[].facing`; `items[].duration` |
 | 17 | 2.20 | cameras: item type `"camera"`, [`addCamera`](#addcamera), [`setCamera`](#setcamera), [`lookThrough`](#lookthrough), `items[].camera`, `state.lookingThrough`; [`capture`](#capture): `camera`, `width`, `height`, `pane`; [`renderTimeline`](#rendertimeline): `camera` |
 | 18 | 2.21 | [`configure`](#configure): `exposure`, `toneMapping` `"agx"` and `"neutral"`; a camera's `blur`, `lookAt` and `autofocus` ([`addCamera`](#addcamera)), and as [timeline](#settimeline) properties `lookAt`, `focus`, `fov`, `blur`; the [timeline's `camera`](#settimeline); [`capture`](#capture), [`renderTimeline`](#rendertimeline): `samples` |
+| 19 | 2.22 | [attached items and groups](#attached-items-and-groups): [`setParent`](#setparent), [`groupItems`](#groupitems), item type `"group"`, `items[].parent`, `items[].sceneMatrix`; [`removeItem`](#removeitem): `withChildren` |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -335,12 +352,14 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | Member | Does |
 |--------|------|
 | `add(item) → Promise<id>` | adds an item; resolves once it is drawn. Rejects if it fails to load, or is removed first |
-| `removeItem(id)` | removes an item; one still loading stops downloading |
+| `removeItem(id, withChildren?)` | removes an item; one still loading stops downloading. `withChildren` (API 19): with all that is attached to it |
 | `configure(config)` | changes the configuration; the fields given merge in |
 | `setView(position, target, once?)` | moves the camera; also the home view, unless `once` (API 11) |
 | `setStandardView(view)` | looks along an axis: `"front"`, `"top"`, ... (API 3) |
 | `resetView(id?)` | back to the home view, or frames an item (API 3) |
 | `setTransform(id, matrix, node?)` | places an item (or a named node of a glTF) |
+| `setParent(id, parent, keepPlace?)` | attaches an item to another, or to none ([`setParent`](#setparent), API 19) |
+| `groupItems(id, items?, label?)` | adds a group with items in it ([`groupItems`](#groupitems), API 19) |
 | `setItemVisible(id, visible)` | shows / hides an item |
 | `closePane(pane)` | closes one pane of a split view ([`closePane`](#closepane), API 4) |
 | `setItemPanes(id, panes)` | which panes of a split view an item is in ([`setItemPanes`](#setitempanes), API 3) |
@@ -502,7 +521,36 @@ messages, put in natural order by label.
 { "type": "removeItem", "id": "mug" }
 ```
 
-Answered by `removed`. An item still loading is removed too: it never appears.
+Answered by `removed`. An item still loading is removed too: it never appears. What is [attached](#attached-items-and-groups)
+to it stays where it is; `"withChildren": true` (API 19) removes that too, with a `removed` for each.
+
+#### `setParent`
+
+API 19. Attach an item to [another](#attached-items-and-groups), or with `null` to none.
+
+```json
+{ "type": "setParent", "id": "camera-1", "parent": "car" }
+```
+
+| Field | Default | |
+|-------|---------|-|
+| `parent` | | the `id` of the item to go along with, or `null` |
+| `keepPlace` | `true` | the item stays where it is, and its placement becomes the one in the other's frame that is there. `false`: its placement stays the same numbers, which now count in that frame |
+
+It waits for both items to load, and joins the other where that was when you asked. The keys that a timeline has for the item are not changed: they count in the new frame. It
+does nothing where the item cannot be attached to that one.
+
+#### `groupItems`
+
+API 19. Add a group, at the origin of the scene, and attach `items` to it, which stay where they are.
+
+```json
+{ "type": "groupItems", "id": "table", "label": "Table", "items": ["mug", "plate"] }
+```
+
+`itemAdded` and `itemLoaded` come at once. Both `label` and `items` are optional. A group of that `id` that is there already takes the items in.
+[`setTransform`](#settransform) places, turns and scales it, with all in it; an uneven scale is made even. A group is no part of the scene's
+extent, but what is in it is, and its `bounds` are the box of that.
 
 #### `setItemVisible`
 
@@ -665,13 +713,12 @@ its size on screen. It is drawn in the scene, so captures and videos have it.
 | `text` | `"Text 1"`, ... | what it says, over several lines with `\n`. It is the item's `label` too |
 | `size` | `20` | the height of its letters in pixels of the view (4–400); in a capture or a video, the same share of the picture |
 | `color` | `"#ffffff"` | any CSS colour. An outline, dark or light, keeps it readable on anything |
-| `item` | `null` | the `id` of the item it belongs to: it is placed in that item's own frame and follows it, by hand, [timeline](#settimeline) or [physics](#physics); shows only where and while that one does; and is removed with it. `null`: it is placed in the scene. An environment or another text cannot have one |
+| `item` | `null` | the `id` of the item it belongs to: it is placed in that item's own frame and follows it, by hand, [timeline](#settimeline) or [physics](#physics); shows only where and while that one does; and is removed with it. `null`: it is placed in the scene. An environment or another text cannot have one. [`setParent`](#setparent) changes it too (API 19) |
 | `occluded` | `false` | meshes, points and lines in front of it hide it. Splats never do. `false`: it is drawn over everything |
 | `position` | just above the item, or the scene | its middle, in the frame of its `item`, or in the [scene's](#the-scenes-frame) |
 
 `itemAdded` and `itemLoaded` come at once. [`setTransform`](#settransform) moves it, in the same frame; a rotation or
-a scale changes nothing. Its `position` and `visible` can be [animated](#settimeline), and its `orbit` while it belongs to
-no item. While content is loading, one without a `position` waits for it. A text is no part of the
+a scale changes nothing. Its `position`, `orbit` and `visible` can be [animated](#settimeline). While content is loading, one without a `position` waits for it. A text is no part of the
 scene's extent: the view is not fitted to it.
 
 To name the panes of a [split view](#configuration), give each text the `panes` it is for.
@@ -962,7 +1009,7 @@ when the selection changes.
 ```
 
 Places an item by a 4x4 matrix (rotation, translation, scale), **row-major**, in the
-[scene's frame](#the-scenes-frame). `node`, optional, names a node inside a glTF item to place
+[scene's frame](#the-scenes-frame), or, of an [attached](#attached-items-and-groups) item, in that of what it is attached to. `node`, optional, names a node inside a glTF item to place
 instead. Cheap to resend: an unchanged matrix costs nothing, so a page may stream poses. A GNM head or body is stood
 up as it loads, unless you place it: the identity matrix leaves it in GNM's own frame.
 
@@ -1061,10 +1108,10 @@ A track has `keys`, a `pattern`, or both.
 
 | `property` | Of | Value |
 |------------|----|-------|
-| `position` | any item but an environment | `[x, y, z]`, in the frame the item is placed in, as [`setTransform`](#settransform)'s: the [scene's](#the-scenes-frame) |
+| `position` | any item but an environment | `[x, y, z]`, in the frame the item is placed in, as [`setTransform`](#settransform)'s: the [scene's](#the-scenes-frame), or that of what it is [attached](#attached-items-and-groups) to |
 | `rotation` | the same | `[x, y, z]`: Euler XYZ degrees; between keys, the short way round |
-| `scale` | the same, but lights | `[x, y, z]` |
-| `orbit` | the same | degrees about a vertical axis, from where the item is, clockwise seen from above; the track's `center` is a point on the axis, in the frame of `position` (default: the scene's centre) |
+| `scale` | the same, but lights, texts and cameras | `[x, y, z]`; a group's is made even |
+| `orbit` | the same | degrees about a vertical axis, from where the item is, clockwise seen from above; the track's `center` is a point on the axis, in the frame of `position` (default: the scene's centre; the origin of what the item is [attached](#attached-items-and-groups) to) |
 | `visible` | the same | `true` or `false`; an item that is hidden (`setItemVisible`) stays hidden |
 | `intensity` | lights, strings of lights | a number, as in [`addLight`](#addlight) and [`addLightString`](#addlightstring) |
 | `color` | the same | a CSS colour |
@@ -1140,7 +1187,7 @@ The physics is experimental. Items are not in it by default, except breakable `.
 - `"dynamic"`: it falls, collides and can be hit.
 
 `getState()` lists the modes each item can take: reconstructions are `off` / `static`, breakable
-objects `off` / `dynamic`, and sequences, tracks, GNM heads and bodies none. A floor sits at the scene's bottom; the
+objects `off` / `dynamic`, and sequences, tracks, GNM heads and bodies, and what is [attached](#attached-items-and-groups) to an item other than a group none. A floor sits at the scene's bottom; the
 person can turn it off in the Physics panel.
 
 #### `physics`
@@ -1343,7 +1390,7 @@ By a click in a [split view](#setitempanes), it also has the `pane` clicked, fro
 
 The reply to `getState`.
 - `items[].type`: `reconstruction`, `sequence`, `mesh`, `splats`, `points`, `tracks`, `physics` (a breakable
-  object), `light`, `environment`, `head` (a GNM head, API 8), `body` (a GNM body, API 10), `lightString` (API 12), `text` (API 14), `voxels` (API 15), `image` or `video` (API 16), `camera` (API 17).
+  object), `light`, `environment`, `head` (a GNM head, API 8), `body` (a GNM body, API 10), `lightString` (API 12), `text` (API 14), `voxels` (API 15), `image` or `video` (API 16), `camera` (API 17), `group` (API 19).
 - `items[].head`: a GNM head's [`setHead`](#sethead) fields that differ from the neutral head (API 8).
 - `items[].body`: a GNM body's [`setBody`](#setbody) fields, likewise (API 10).
 - `items[].lightString`: a string of lights' [`addLightString`](#addlightstring) fields that are not at their default (API 12).
@@ -1354,6 +1401,7 @@ The reply to `getState`.
 - `items[].facing`: which way a picture or a video faces, as [`setFacing`](#setfacing) takes it (API 16).
 - `items[].panes`: the panes it is in, as [`setItemPanes`](#setitempanes) takes them (API 3).
 - `items[].matrix`: row-major, as `setTransform` takes it.
+- `items[].parent`: the item it is [attached](#attached-items-and-groups) to; absent: none. `items[].sceneMatrix`: then its place in the scene's frame (API 19).
 - `items[].appearance`: how the item is drawn, the [`setAppearance`](#setappearance) fields that apply to it (API 3).
 - `items[].physics`: `null` for an item that cannot take part.
 - `lookingThrough`: the camera the view looks through, as [`lookThrough`](#lookthrough) names it; `null` also once a person has turned the view (API 17).

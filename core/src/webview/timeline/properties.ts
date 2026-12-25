@@ -5,7 +5,8 @@ import type { TimelineProperty } from "../../shared/messages";
 import { AssetLayer } from "../assetLayer";
 import { LightLayer } from "../lightLayer";
 import { MAX_BLUR, SHOT_FOV, ShotLayer } from "../shotLayer";
-import { TextLayer } from "../textLayer";
+import { evenScale } from "../groupLayer";
+import { Mount } from "../mount";
 import { cssColor, isPoint } from "../config";
 import type { SceneLayer } from "../sceneLayer";
 
@@ -70,7 +71,7 @@ const look = ({ camera, target, roll }: Stage) => {
   camera.rotateZ(roll);
 };
 
-const UP = new THREE.Vector3(0, 1, 0);
+const UP = new THREE.Vector3(0, 1, 0), ORIGIN = new THREE.Vector3();
 const _turn = new THREE.Quaternion();
 
 /** Turn `position` and `quaternion` by `degrees` about the vertical axis through `center`. */
@@ -85,16 +86,17 @@ const worldQuaternion = (o: THREE.Object3D) => o.getWorldQuaternion(new THREE.Qu
 function keepPlace(l: SceneLayer): () => void {
   const { object } = l;
   const position = object.position.clone(), quaternion = object.quaternion.clone(), scale = object.scale.clone();
+  const home = l instanceof LightLayer ? l.home : undefined;
   if (l instanceof LightLayer) {
     object.updateWorldMatrix(true, false);
-    l.home = new THREE.Vector3().setFromMatrixPosition(object.matrixWorld); // its reach goes by where it was put
+    l.home ??= new THREE.Vector3().setFromMatrixPosition(object.matrixWorld); // its reach goes by where it was put
   }
   return () => {
     object.position.copy(position);
     object.quaternion.copy(quaternion);
     object.scale.copy(scale);
     object.updateMatrix(); // the scene's bounds read it
-    if (l instanceof LightLayer) l.home = undefined;
+    if (l instanceof LightLayer) l.home = home;
   };
 }
 
@@ -141,12 +143,14 @@ export const PROPERTIES = {
   }),
   scale: item<"vector">({
     type: "vector", has: (l) => !l.aside, keep: keepPlace,
-    read: (l) => l.object.scale.clone(), apply: (l, v) => void l.object.scale.copy(v),
+    read: (l) => l.object.scale.clone(), apply: (l, v) => void (l.kind === "group" ? l.object.scale.setScalar(evenScale(v.toArray())) : l.object.scale.copy(v)),
   }),
   orbit: item<"number">({
     type: "number", keep: keepPlace, read: () => 0,
-    has: (l) => placed(l) && !(l instanceof TextLayer && l.settings.item !== null), // its centre is in the scene's frame
-    apply: (l, degrees, stage, center) => orbit(l.object.position, l.object.quaternion, center ?? stage.center, degrees),
+    has: placed,
+    // One attached to another goes round that, both in the frame it is placed in.
+    apply: (l, degrees, stage, center) =>
+      orbit(l.object.position, l.object.quaternion, center ?? (l.object.parent instanceof Mount ? ORIGIN : stage.center), degrees),
   }),
   intensity: item<"number">({
     type: "number", has: glows, keep: keepLamp, read: (l) => lamp(l).settings.intensity,

@@ -32,9 +32,9 @@ export const DEMO_EXAMPLES: readonly DemoExample[] = [
   {
     id: "street",
     title: "Voxel Street",
-    tag: "Voxel grids · Colors | classes · Physics",
+    tag: "Voxel grids · Colors | classes · Camera on a taxi · Physics",
     size: "1 MB",
-    manifest: `${BUCKET}/street/scene.json`,
+    manifest: `${BUCKET}/street/scene-2.22.json`,
   },
   {
     id: "garden",

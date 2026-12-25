@@ -104,6 +104,8 @@ export const MANIFEST_MESSAGE_TYPES = new Set([
   "setFacing",
   "setAppearance",
   "setTransform",
+  "groupItems",
+  "setParent",
   "setItemVisible",
   "setItemPanes",
   "setItemLabel",

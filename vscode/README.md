@@ -34,6 +34,7 @@ Like it? **[Star 3DView on GitHub](https://github.com/s-esposito/3DView)**. Some
 - **Drag & drop** works from your OS file manager or from VS Code's Explorer (**hold Shift** while dropping from Explorer so VS Code routes the drop to the viewer).
 - **Open Asset Folder** opens every asset directly inside a directory in one go — ideal for 4D sequences and Remote-SSH windows.
 - **Split view** (**V**): up to four panes under one camera. The numbers beside each item in the Scene list say which panes show it. **A slice**: the panes are parts of one full-window view, with lines you can drag.
+- **Attached items and groups**: *Attached to* in an item's Inspector has it go along with another; a group moves, resizes and hides all that is in it.
 - **Text labels**: the Scene panel's **+** → *Text* puts one on the selected item, or in the scene; captures and videos have it.
 - **Cameras**: **+** → *Camera* keeps the current view as a shot, with its own lens and picture size.
 - **Timeline** (experimental): its button on the rail begins one; unfold the bar to add, drag and ease keys for items, lights and the camera. It is saved in `scene.json`.

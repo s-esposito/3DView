@@ -403,10 +403,15 @@ export function showColmapChooser(
  * URLs of content it will now never load. Promise-based, unlike the callback-style
  * chooser above, because callers chain it between a pick and an awaited load.
  */
-export function askTemporalGrouping(
-  count: number,
-  label: string
-): Promise<"temporal" | "separate" | "cancel"> {
+export function askTemporalGrouping(count: number, label: string): Promise<"temporal" | "separate" | "cancel"> {
+  return ask(`${count} items — ${label}`, "They arrived together. Load them as frames of one item you can scrub through, or as separate items?", [
+    { value: "temporal", label: "One temporal item", title: "The files are frames of one sequence, with a timeline" },
+    { value: "separate", label: `${count} separate items`, title: "Each file is an item of its own, all shown at once" },
+  ]);
+}
+
+/** Ask what to do of a few things, the first of them on Enter. */
+export function ask<T extends string>(title: string, text: string, answers: { value: T; label: string; title: string }[]): Promise<T | "cancel"> {
   return new Promise((resolve) => {
     document.getElementById("viewer-modal")?.remove();
 
@@ -416,29 +421,17 @@ export function askTemporalGrouping(
     const box = document.createElement("div");
     box.className = "viewer-modal";
 
-    const { head, close } = popupHead(`${count} items — ${label}`, "Cancel");
+    const { head, close } = popupHead(title, "Cancel");
 
     const body = document.createElement("div");
     body.className = "viewer-modal-list";
-    body.append(
-      hint(
-        "They arrived together. Load them as frames of one item you can scrub through, or as separate items?"
-      )
-    );
+    body.append(hint(text));
 
     const foot = document.createElement("div");
     foot.className = "viewer-modal-foot";
-    const temporal = document.createElement("button");
-    temporal.className = "viewer-btn";
-    temporal.textContent = "One temporal item";
-    temporal.title = "The files are frames of one sequence, with a timeline";
-    const separate = document.createElement("button");
-    separate.className = "viewer-btn";
-    separate.textContent = `${count} separate items`;
-    separate.title = "Each file is an item of its own, all shown at once";
-    foot.append(temporal, separate);
+    foot.append(...answers.map((a) => button(a.label, a.title, () => dismiss(a.value))));
 
-    const dismiss = (answer: "temporal" | "separate" | "cancel") => {
+    const dismiss = (answer: T | "cancel") => {
       document.removeEventListener("keydown", onKey);
       backdrop.remove();
       resolve(answer);
@@ -449,12 +442,10 @@ export function askTemporalGrouping(
         dismiss("cancel");
       } else if (e.key === "Enter") {
         e.preventDefault();
-        dismiss("temporal");
+        dismiss(answers[0].value);
       }
     }
 
-    temporal.addEventListener("click", () => dismiss("temporal"));
-    separate.addEventListener("click", () => dismiss("separate"));
     close.addEventListener("click", () => dismiss("cancel"));
     backdrop.addEventListener("click", (e) => {
       if (e.target === backdrop) {

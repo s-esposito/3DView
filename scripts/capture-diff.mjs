@@ -8,10 +8,11 @@
 // Usage:
 //   node scripts/capture-diff.mjs record [--out scripts/baseline] [--dist demo] [--only a,b] [--gpu webgpu-gl]
 //   node scripts/capture-diff.mjs diff   [--ref scripts/baseline] [--dist demo] [--only a,b] [--max-diff 0] [--out /tmp/actual]
-//   node scripts/capture-diff.mjs verify-embed          the embedding API, in the browser
+//   node scripts/capture-diff.mjs verify-embed          the embedding API, in the browser [--only basics|items|timeline|panel]
 //   node scripts/capture-diff.mjs verify-material       its last part alone, the Material section
 //   node scripts/capture-diff.mjs verify-photography    what a camera does to a picture (blur, focus, smooth edges,
 //                                                        exposure, tone mappings), for each kind of asset [--only a,b]
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -1093,14 +1094,14 @@ window.runMaterialPanel = async (base, gpu) => {
   return { cut, later };
 };
 // The API 3 additions through the SDK (dist/embed.js), then the same scene again from its manifest.
-window.runApi3 = (base, gpu) => {
+window.runApi3 = (base, gpu, part) => {
   let step = "start";
   return Promise.race([
-    api3(base, gpu, (name) => (step = name)),
+    api3(base, gpu, part, (name) => (step = name)),
     new Promise((_, reject) => setTimeout(() => reject(new Error("API 3 timeout at: " + step)), 60000)),
   ]);
 };
-const api3 = async (base, gpu, at) => {
+const api3 = async (base, gpu, part, at) => {
   document.querySelector("iframe")?.remove();
   await loadSdk(base);
   const box = document.body.appendChild(document.createElement("div"));
@@ -1116,6 +1117,8 @@ const api3 = async (base, gpu, at) => {
     const left = new Set(ids);
     viewer.on("itemLoaded", (e) => { left.delete(e.id); if (left.size === 0) resolve(); });
   });
+  const item = (state, id) => state.items.find((i) => i.id === id);
+  if (part === "timeline") return timelinePart({ base, src, expect, fails, loaded, item, at });
 
   const look = {
     adaptivePointSize: false, camera: { fov: 40, roll: 10 },
@@ -1128,7 +1131,7 @@ const api3 = async (base, gpu, at) => {
   };
   const lookOf = (state) => Object.fromEntries(Object.keys(want).map((k) => [k, state.config[k]]));
   const viewer = await ThreeDView.mount(box, { src, config: look });
-  expect("apiVersion", viewer.apiVersion, 18);
+  expect("apiVersion", viewer.apiVersion, 19);
   expect("config at startup", lookOf(await viewer.getState()), want);
 
   at("load");
@@ -1144,7 +1147,6 @@ const api3 = async (base, gpu, at) => {
   viewer.setPhysicsMode("ball", "dynamic");
   viewer.setPhysics("ball", { shape: true });
   await there;
-  const item = (state, id) => state.items.find((i) => i.id === id);
   const check = (what, state) => {
     expect(what + " config", lookOf(state), want);
     expect(what + " transform", item(state, "model").matrix, moved);
@@ -1387,6 +1389,93 @@ const api3 = async (base, gpu, at) => {
   expect("an animated mesh can take part in the physics", anim2.physics?.modes, ["off", "static", "dynamic"]);
   viewer.removeItem("anim2");
 
+  // A split view: an item may start in some panes; an environment there leaves the others theirs.
+  at("split");
+  const panesIn = (state) => state.items.filter((i) => i.visible).map((i) => [i.id, i.panes]).sort();
+  const panes = async () => panesIn(await viewer.getState());
+  viewer.configure({ split: 2, linkTimelines: true });
+  viewer.addEnvironment("dusk", { source: "sunset", panes: [2] });
+  viewer.setItemPanes("ball", [1]);
+  const split = [["ball", [1]], ["dusk", [2]], ["model", [1, 2, 3, 4]], ["sky", [1, 3, 4]]];
+  expect("panes", await panes(), split);
+  expect("added to a pane", await viewer.add({ url: base + "/fixtures/sphere.gltf", id: "extra", panes: [2] }), "extra");
+  expect("its panes", (await panes()).find(([id]) => id === "extra"), ["extra", [2]]);
+  viewer.removeItem("extra");
+
+  viewer.addEnvironment("none", { source: "outdoor", panes: [] });
+  expect("an environment in no pane", await panes(), split);
+  viewer.removeItem("none");
+  // Slices: the lines are kept in order, and saved.
+  viewer.configure({ splitMode: "slices", splitAt: [0.3] });
+
+  // What is asked of a sequence while it loads; of two selections, the later one counts.
+  const sequence = viewer.add({ sequence: [base + "/fixtures/sphere.gltf", base + "/fixtures/sphere.gltf"], id: "frames" });
+  viewer.setPlaying("frames", true);
+  viewer.selectItem("frames");
+  viewer.selectItem("ball");
+  await sequence;
+  const then = await viewer.getState();
+  expect("played once loaded", [item(then, "frames").playing, then.selected], [true, "ball"]);
+  viewer.removeItem("frames");
+
+  // Saved while running, and opened again.
+  viewer.physics("play");
+  const manifest = await viewer.exportManifest();
+  const url = URL.createObjectURL(new Blob([JSON.stringify(manifest)], { type: "application/json" }));
+  const again = document.body.appendChild(document.createElement("div"));
+  const copy = await ThreeDView.mount(again, { src, manifest: url });
+  await loaded(copy, ["model", "ball", "sky"]);
+  const second = await copy.getState();
+  expect("reopened environments", second.items.filter((i) => i.environment).map((i) => [i.id, i.visible]), [["sky", true], ["day", false], ["dusk", true]]);
+  expect("reopened split", [second.config.split, second.config.linkTimelines, panesIn(second)], [2, true, split]);
+  expect("reopened slices", [second.config.splitMode, second.config.splitAt], ["slices", [0.3]]);
+  check("reopened", second);
+  expect("reopened camera", second.camera.position.map((v) => v.toFixed(3)), first.camera.position.map((v) => v.toFixed(3)));
+  // Closed, the first pane leaves the second, and what only that one showed (API 4).
+  copy.closePane(1);
+  const left = await copy.getState();
+  expect("a pane closed", [left.config.split, panesIn(left).map(([id]) => id)], [1, ["dusk", "model"]]);
+  copy.destroy();
+
+  at("view");
+  // The view.
+  viewer.setStandardView("top");
+  const top = (await viewer.getState()).camera;
+  const d = top.position.map((v, i) => v - top.target[i]);
+  if (!(Math.abs(d[0]) < 1e-2 * Math.abs(d[1]) && Math.abs(d[2]) < 1e-2 * Math.abs(d[1]) && d[1] < 0)) throw new Error("top view: " + d);
+  viewer.resetView("ball");
+  const near = (await viewer.getState()).camera;
+  viewer.resetView();
+  const home = (await viewer.getState()).camera;
+  if (JSON.stringify(near) === JSON.stringify(home)) throw new Error("resetView(id) is the home view");
+  viewer.physics("restoreAll");
+  viewer.setAppearance("model", { frustumScale: null });
+  expect("measured frustums", item(await viewer.getState(), "model").appearance.frustumScale, null);
+
+  at("physics");
+  // Physics on one item.
+  viewer.physics("drop", { id: "ball", height: 1 });
+  await new Promise((r) => setTimeout(r, 1500));
+  expect("dropped", (await viewer.getState()).physics, { running: true });
+  viewer.physics("reset", { id: "ball" });
+  viewer.physics("pause");
+
+  at("video");
+  // The video: rendered, refused, cancelled.
+  let seen = 0;
+  const options = { framesPerCamera: 2, scale: 0.25 };
+  const video = await viewer.renderVideo("model", options, (frame) => (seen = frame));
+  if (!video.data.startsWith("data:video/") || !video.extension || seen < 2) throw new Error("video: " + video.extension + ", " + seen + " frames");
+  at("refused and cancelled videos");
+  await fails("video of a mesh", viewer.renderVideo("ball"), "not a reconstruction");
+  const stopped = viewer.renderVideo("model", { framesPerCamera: 50 }, (frame) => { if (frame === 1) viewer.cancelVideo(); });
+  await fails("second video at once", viewer.renderVideo("model"), "already rendering");
+  await fails("cancelled video", stopped, "cancelled");
+  viewer.destroy();
+  return { frames: seen, extension: video.extension, sources: manifest.sources.length };
+};
+// Its part that plays: the timeline and its editor, texts, attached items, cameras. In a viewer of its own.
+const timelinePart = async ({ base, src, expect, fails, loaded, item, at }) => {
   // The scene's timeline (API 12): it changes what is drawn, never the items.
   at("timeline");
   const film = await ThreeDView.mount(document.body.appendChild(document.createElement("div")), { src, config: { show: { shaded: true, grid: false, axes: false } } });
@@ -1645,6 +1734,41 @@ const api3 = async (base, gpu, at) => {
   expect("saved", (await film.exportManifest()).sources.filter((m) => m.type === "addText"), [{ type: "addText", id: "word", ...word, text: " ", position: [0, -0.55, 0] }]);
   film.removeItem("mug");
   expect("removed with it", (await film.getState()).items.some((i) => i.id === "word" || i.id === "mug"), false);
+
+  // Attached items and groups (API 19): sent before what they are attached to is loaded; drawn, hidden, saved and removed with it.
+  at("attached items");
+  const along3 = (x) => [1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const attachedNow = async () => (await film.getState()).items.filter((i) => ["set", "host", "rider"].includes(i.id))
+    .map((i) => [i.id, i.parent ?? null, i.matrix[3], i.sceneMatrix?.[3] ?? null, i.sceneMatrix?.[0] ?? null]);
+  film.addPrimitive("rider", "box");
+  film.setTransform("rider", along3(1));
+  const hostIn = film.add({ url: base + "/fixtures/sphere.gltf", id: "host" });
+  film.setTransform("host", along3(0.5));
+  film.setParent("rider", "host");
+  film.groupItems("set", ["host"]);
+  film.setTransform("set", [2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1]);
+  await hostIn;
+  const attachedAs = [["rider", "host", 0.5, 2, 2], ["host", "set", 0.5, 1, 2], ["set", null, 0, null, null]];
+  expect("attached once loaded, scaled by the group", await attachedNow(), attachedAs);
+  const riding = await film.capture();
+  const hiding = async (...ids) => {
+    ids.forEach((id) => film.setItemVisible(id, false));
+    const picture = await film.capture();
+    ids.forEach((id) => film.setItemVisible(id, true));
+    return picture;
+  };
+  const noneOfIt = await hiding("host", "rider");
+  expect("hidden with the group", [riding !== noneOfIt, await hiding("set") === noneOfIt], [true, true]);
+  const saysOf = (await film.exportManifest()).sources.filter((m) => ["set", "host", "rider"].includes(m.id));
+  film.removeItem("set", true);
+  expect("removed with it all", await attachedNow(), []);
+  const hostBack = film.wait("host");
+  saysOf.forEach((m) => film.send(m));
+  await hostBack;
+  expect("saved, and the same again", [(await attachedNow()).sort(), await film.capture() === riding], [[...attachedAs].sort(), true]);
+  film.removeItem("host");
+  expect("what is left stays there", await attachedNow(), [["set", null, 0, null, null], ["rider", "set", 1, 2, 2]]);
+  film.removeItem("set", true);
 
   // A camera: the view as it is, or placed; no part of the scene or of a capture; saved, and the same again.
   const plain = await film.capture(), viewBefore = (await film.getState()).camera;
@@ -1907,91 +2031,6 @@ const api3 = async (base, gpu, at) => {
   expect("fitted to the content", along.camera, alone.camera);
   const [asIs, edited] = [await fitted((v) => v.addLightString("string")), await fitted((v) => (v.addLightString("string"), v.setLightString("string", { count: 30 })))];
   expect("placed under it", [edited.string, asIs.string[0] !== 1], [asIs.string, true]);
-
-  // A split view: an item may start in some panes; an environment there leaves the others theirs.
-  at("split");
-  const panesIn = (state) => state.items.filter((i) => i.visible).map((i) => [i.id, i.panes]).sort();
-  const panes = async () => panesIn(await viewer.getState());
-  viewer.configure({ split: 2, linkTimelines: true });
-  viewer.addEnvironment("dusk", { source: "sunset", panes: [2] });
-  viewer.setItemPanes("ball", [1]);
-  const split = [["ball", [1]], ["dusk", [2]], ["model", [1, 2, 3, 4]], ["sky", [1, 3, 4]]];
-  expect("panes", await panes(), split);
-  expect("added to a pane", await viewer.add({ url: base + "/fixtures/sphere.gltf", id: "extra", panes: [2] }), "extra");
-  expect("its panes", (await panes()).find(([id]) => id === "extra"), ["extra", [2]]);
-  viewer.removeItem("extra");
-
-  viewer.addEnvironment("none", { source: "outdoor", panes: [] });
-  expect("an environment in no pane", await panes(), split);
-  viewer.removeItem("none");
-  // Slices: the lines are kept in order, and saved.
-  viewer.configure({ splitMode: "slices", splitAt: [0.3] });
-
-  // What is asked of a sequence while it loads; of two selections, the later one counts.
-  const sequence = viewer.add({ sequence: [base + "/fixtures/sphere.gltf", base + "/fixtures/sphere.gltf"], id: "frames" });
-  viewer.setPlaying("frames", true);
-  viewer.selectItem("frames");
-  viewer.selectItem("ball");
-  await sequence;
-  const then = await viewer.getState();
-  expect("played once loaded", [item(then, "frames").playing, then.selected], [true, "ball"]);
-  viewer.removeItem("frames");
-
-  // Saved while running, and opened again.
-  viewer.physics("play");
-  const manifest = await viewer.exportManifest();
-  const url = URL.createObjectURL(new Blob([JSON.stringify(manifest)], { type: "application/json" }));
-  const again = document.body.appendChild(document.createElement("div"));
-  const copy = await ThreeDView.mount(again, { src, manifest: url });
-  await loaded(copy, ["model", "ball", "sky"]);
-  const second = await copy.getState();
-  expect("reopened environments", second.items.filter((i) => i.environment).map((i) => [i.id, i.visible]), [["sky", true], ["day", false], ["dusk", true]]);
-  expect("reopened split", [second.config.split, second.config.linkTimelines, panesIn(second)], [2, true, split]);
-  expect("reopened slices", [second.config.splitMode, second.config.splitAt], ["slices", [0.3]]);
-  check("reopened", second);
-  expect("reopened camera", second.camera.position.map((v) => v.toFixed(3)), first.camera.position.map((v) => v.toFixed(3)));
-  // Closed, the first pane leaves the second, and what only that one showed (API 4).
-  copy.closePane(1);
-  const left = await copy.getState();
-  expect("a pane closed", [left.config.split, panesIn(left).map(([id]) => id)], [1, ["dusk", "model"]]);
-  copy.destroy();
-
-  at("view");
-  // The view.
-  viewer.setStandardView("top");
-  const top = (await viewer.getState()).camera;
-  const d = top.position.map((v, i) => v - top.target[i]);
-  if (!(Math.abs(d[0]) < 1e-2 * Math.abs(d[1]) && Math.abs(d[2]) < 1e-2 * Math.abs(d[1]) && d[1] < 0)) throw new Error("top view: " + d);
-  viewer.resetView("ball");
-  const near = (await viewer.getState()).camera;
-  viewer.resetView();
-  const home = (await viewer.getState()).camera;
-  if (JSON.stringify(near) === JSON.stringify(home)) throw new Error("resetView(id) is the home view");
-  viewer.physics("restoreAll");
-  viewer.setAppearance("model", { frustumScale: null });
-  expect("measured frustums", item(await viewer.getState(), "model").appearance.frustumScale, null);
-
-  at("physics");
-  // Physics on one item.
-  viewer.physics("drop", { id: "ball", height: 1 });
-  await new Promise((r) => setTimeout(r, 1500));
-  expect("dropped", (await viewer.getState()).physics, { running: true });
-  viewer.physics("reset", { id: "ball" });
-  viewer.physics("pause");
-
-  at("video");
-  // The video: rendered, refused, cancelled.
-  let seen = 0;
-  const options = { framesPerCamera: 2, scale: 0.25 };
-  const video = await viewer.renderVideo("model", options, (frame) => (seen = frame));
-  if (!video.data.startsWith("data:video/") || !video.extension || seen < 2) throw new Error("video: " + video.extension + ", " + seen + " frames");
-  at("refused and cancelled videos");
-  await fails("video of a mesh", viewer.renderVideo("ball"), "not a reconstruction");
-  const stopped = viewer.renderVideo("model", { framesPerCamera: 50 }, (frame) => { if (frame === 1) viewer.cancelVideo(); });
-  await fails("second video at once", viewer.renderVideo("model"), "already rendering");
-  await fails("cancelled video", stopped, "cancelled");
-  viewer.destroy();
-  return { frames: seen, extension: video.extension, sources: manifest.sources.length };
 };
 </script>
 </body>
@@ -2184,8 +2223,17 @@ function parseArgs(argv) {
   return opts;
 }
 
+/** The parts of verify-embed, at once, each in a browser of its own. */
+async function allParts() {
+  const codes = await Promise.all(["basics", "items", "timeline", "panel"].map((part) => new Promise((resolve) => {
+    spawn(process.execPath, [...process.argv.slice(1), "--only", part], { stdio: "inherit" }).on("exit", (code) => resolve(code ?? 1));
+  })));
+  process.exitCode = Math.max(...codes);
+}
+
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
+  if (opts.mode === "verify-embed" && !opts.only) return allParts();
   const { server, baseUrl, fixtures } = await startServer(opts.dist);
   const chrome = await launchChrome({
     ...VIEWPORT,
@@ -2199,7 +2247,8 @@ async function main() {
     await chrome.send("Page.navigate", { url: `${baseUrl}/harness.html` });
     await new Promise((r) => setTimeout(r, 300));
 
-    if (opts.mode === "verify-embed") {
+    const part = opts.only?.[0];
+    if (part === "basics") {
       // 1. Valid manifest with relative URI, setMaterial, addLight, toneMapping, ambient
       const goodSrc = `${baseUrl}/embed.html?gpu=${opts.gpu}&manifest=${encodeURIComponent(`${baseUrl}/fixtures/scene.json`)}`;
       const goodRes = await chrome.send("Runtime.evaluate", {
@@ -2248,18 +2297,22 @@ async function main() {
         throw new Error("Expected progress bar to hide after load completed");
       }
       console.log(`PASS progress bar (${prog.seen.length} samples, e.g. "${determinate[0].text}", hidden after load)`);
+      return;
 
+    }
+    if (part === "items" || part === "timeline") {
       // 4. API 3: settings, messages sent while items load, physics, video and manifest, through the SDK
       const apiRes = await chrome.send("Runtime.evaluate", {
-        expression: `window.runApi3(${JSON.stringify(baseUrl)}, ${JSON.stringify(opts.gpu)})`,
+        expression: `window.runApi3(${JSON.stringify(baseUrl)}, ${JSON.stringify(opts.gpu)}, "${part}")`,
         awaitPromise: true,
         returnByValue: true,
       });
       if (apiRes.exceptionDetails) throw new Error(apiRes.exceptionDetails.exception?.description || "API 3 test failed");
       const api = apiRes.result.value;
-      console.log(`PASS API 3 through the SDK, environments (${api.sources} manifest messages reopened, ${api.frames}-frame ${api.extension})`);
+      console.log(part === "timeline" ? "PASS timeline, texts, attached items and cameras through the SDK" : `PASS API 3 through the SDK, environments (${api.sources} manifest messages reopened, ${api.frames}-frame ${api.extension})`);
+      return;
     }
-    if (opts.mode === "verify-embed" || opts.mode === "verify-material") {
+    if (part === "panel" || opts.mode === "verify-material") {
       // 5. The Material section: sliders, presets, the textures switch, Reset, undo and redo
       const panelRes = await chrome.send("Runtime.evaluate", {
         expression: `window.runMaterialPanel(${JSON.stringify(baseUrl)}, ${JSON.stringify(opts.gpu)})`,
