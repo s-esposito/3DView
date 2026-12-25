@@ -37,6 +37,7 @@ export const FULL_INTERACTION: InteractionConfig = { select: true, edit: true, p
 /** What a number in the configuration (or setPhysics) may be, so a page cannot ask for a view that
  *  cannot be drawn; at least what the panel's sliders offer. */
 const RANGES = {
+  exposure: [-10, 10],
   split: [1, MAX_PANES],
   pointSize: [0.1, 50],
   frustumScale: [0, Infinity],

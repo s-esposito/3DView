@@ -249,7 +249,7 @@ export function isEnvironmentPreset(value: string): value is EnvironmentPreset {
 export type ShowName = "grid" | "axes" | "box" | "points" | "frustums" | "images" | "shaded" | "wireframe" | "studio" | "lightMarkers" | "skybox";
 
 /** Scene-wide tone mapping applied identically to meshes and material splats. */
-export type ToneMappingMode = "none" | "aces";
+export type ToneMappingMode = "none" | "aces" | "agx" | "neutral";
 
 /** Temporal sequence playback direction: wrap back to frame 0 ("loop") or reverse at ends ("bounce"). */
 export type PlaybackMode = "loop" | "bounce";
@@ -273,8 +273,10 @@ export interface ViewerConfig {
   show?: Partial<Record<ShowName, boolean>>;
   /** Scene-wide ambient lighting strength (mesh environment intensity & material splat ambient; default 0.6). */
   ambient?: number;
-  /** Scene-wide tone mapping ("none" default for v2.0.2 parity, or "aces"). */
+  /** Scene-wide tone mapping ("none" default for v2.0.2 parity, or "aces"; API 18: "agx", "neutral"). */
   toneMapping?: ToneMappingMode;
+  /** How much brighter the whole picture is, in stops (API 18): 1 twice as bright, -1 half, 0 (the default) as it is. */
+  exposure?: number;
   /** The environment in use: a built-in preset ("room" by default) or a `.hdr` / `.exr` URL. The
    *  short form of an environment item: it changes the one in use, or adds one called
    *  "environment" (and takes it away again at "room", unrotated). */

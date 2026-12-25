@@ -233,9 +233,9 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          rig (world-space HemisphereLight + key DirectionalLight, toggled
                          by show.studio), scene-wide Ambient (configure.ambient, default
                          0.6, driving both mesh environmentIntensity and material-splat
-                         PMREM IBL), scene-wide tone mapping (configure.toneMapping:
-                         "none" default for v2.0.2 parity or "aces", applied via
-                         renderer.toneMapping), per-object wrap, roughness and metalness bound in generator.bind()
+                         PMREM IBL), scene-wide tone mapping and exposure (configure.toneMapping:
+                         "none" default for v2.0.2 parity, "aces", "agx", "neutral"; configure.exposure,
+                         in stops; `tone(renderer)` sets both, the background is mapped too), per-object wrap, roughness and metalness bound in generator.bind()
                          (bindObject: uniforms, never a new program),
                          both `generator` (material PLYs) and `packedGenerator` (opt-in
                          plain 3DGS relighting via `GpuSplats.normalOf` flipped toward

@@ -256,7 +256,7 @@ holds messages until then for you.
 | 15 | 2.18 | [voxel grids](#voxel-grids): item type `"voxels"`; [`setMaterial`](#setmaterial)'s `opacity` |
 | 16 | 2.19 | [pictures and videos](#pictures-and-videos): item types `"image"` and `"video"`, [`setFacing`](#setfacing), `items[].facing`; `items[].duration` |
 | 17 | 2.20 | cameras: item type `"camera"`, [`addCamera`](#addcamera), [`setCamera`](#setcamera), [`lookThrough`](#lookthrough), `items[].camera`, `state.lookingThrough`; [`capture`](#capture): `camera`, `width`, `height`, `pane`; [`renderTimeline`](#rendertimeline): `camera` |
-| 18 | 2.21 | a camera's `blur`, `lookAt` and `autofocus` ([`addCamera`](#addcamera)), and as [timeline](#settimeline) properties `lookAt`, `focus`, `fov`, `blur`; [`capture`](#capture), [`renderTimeline`](#rendertimeline): `samples` |
+| 18 | 2.21 | [`configure`](#configure): `exposure`, `toneMapping` `"agx"` and `"neutral"`; a camera's `blur`, `lookAt` and `autofocus` ([`addCamera`](#addcamera)), and as [timeline](#settimeline) properties `lookAt`, `focus`, `fov`, `blur`; [`capture`](#capture), [`renderTimeline`](#rendertimeline): `samples` |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -394,7 +394,8 @@ its range is brought to the nearest end of it.
 | `background` | CSS colour \| `null` | `null` | the viewport's background; `null` = the theme's |
 | `show` | `{ grid, axes, box, points, frustums, images, shaded, wireframe, studio, lightMarkers, skybox }`, each boolean | the helpers and contents on (`grid`, `axes`, `box`, `points`, `frustums`, `images`); `wireframe` and the lighting switches off (`shaded`, `studio`, `lightMarkers`, `skybox`) | helpers and display switches. Lights, the environment and shadows show only with `shaded` on |
 | `ambient` | number | `0.6` | scene-wide ambient lighting strength (mesh environment intensity & material splat ambient) |
-| `toneMapping` | `"none"` \| `"aces"` | `"none"` | scene-wide tone mapping applied identically to meshes and material splats |
+| `toneMapping` | `"none"` \| `"aces"` \| `"agx"` \| `"neutral"` (the last two: API 18) | `"none"` | scene-wide tone mapping, applied to all that is drawn |
+| `exposure` | `-10` – `10` | `0` | API 18. How much brighter the whole picture is, in stops: `1` twice as bright, `-1` half. 3D Gaussians have their light baked in: they too only get brighter or darker |
 | `environment` | `"room"` \| `"studio"` \| `"outdoor"` \| `"sunset"` \| `.hdr`/`.exr` URL | `"room"` | the environment map in use: a built-in preset or an equirectangular file (relative URLs in manifests resolve against the manifest URL). The short form of an [environment item](#addenvironment): it changes the one in use, or adds one with the id `environment` |
 | `envRotation` | number (`0`–`360` degrees) | `0` | its turn about the vertical axis |
 | `split` | number (`1`–`4`) | `1` | splits the view into that many panes under one camera: columns for 2 and 3 (rows where the view is taller than wide), 2 x 2 for 4. Every item is in all of them until [`setItemPanes`](#setitempanes); everything else in this table holds for all of them (API 3) |

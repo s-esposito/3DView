@@ -587,15 +587,21 @@ export class ControlPanel {
     const tmCopy: Record<ToneMappingMode, { label: string; title: string }> = {
       none: { label: "None", title: "No tone mapping — linear radiance clips directly at 1.0" },
       aces: { label: "ACES", title: "ACES filmic tone mapping — rolls off bright HDR highlights smoothly" },
+      agx: { label: "AgX", title: "AgX: bright colors fade to white, softly, as on film" },
+      neutral: { label: "Neutral", title: "Khronos PBR Neutral: colors stay as they are, but for the brightest" },
     };
     const tmRow = actionRow(
       "Tone mapping",
       choiceRow(TONE_MAPPING_MODES.map((value) => ({ value, ...tmCopy[value] })), s.toneMapping, (m) =>
         this.viewer.setToneMapping(m)
       ),
-      "Maps bright HDR lighting into screen colors. None clips directly at 1.0; ACES rolls off highlights smoothly."
+      "Maps bright HDR lighting into screen colors. None clips directly at 1.0; the others roll off highlights smoothly."
     );
-    body.append(section("Lighting", [lighting, ambientSlider, tmRow]));
+    const exposure = slider("Exposure", -4, 4, 0.1, s.exposure, (v) => this.viewer.setExposure(v), {
+      reset: 0, format: (v) => `${v > 0 ? "+" : ""}${+v.toFixed(1)}`,
+      info: "How bright the whole picture is, in stops: +1 is twice as bright, -1 half.",
+    });
+    body.append(section("Lighting", [lighting, ambientSlider, exposure, tmRow]));
 
     // Gaussians — how 3DGS assets are drawn; only when the scene holds one.
     if (s.hasSplat) {

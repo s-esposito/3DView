@@ -18,6 +18,7 @@ const API: Record<string, string> = {
   toggleGlobal: "configure.show",
   setAmbient: "configure.ambient",
   setToneMapping: "configure.toneMapping",
+  setExposure: "configure.exposure",
   setOrientation: "configure.upright",
   toggleOrientation: "configure.upright",
   setSplatMode: "configure.splatMode",

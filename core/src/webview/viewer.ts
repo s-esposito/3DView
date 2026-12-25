@@ -53,7 +53,7 @@ import { SplatDrawer, splatsIn } from "./splatDrawer";
 import { ALL_PANES, gridOf, layout, paneAt, paneNumbers, paneSet, slices, splitLines, withoutPane, type PaneRect, type PaneSet } from "./split";
 import { PaneEnvironments, SKY_BLUR } from "./paneEnvironments";
 import { fetchBytesWithProgress, type ProgressUpdate } from "./loadingTracker";
-import { MAX_LIGHTS, SceneLighting, threeToneMapping } from "./lighting";
+import { MAX_LIGHTS, SceneLighting } from "./lighting";
 import { animate, deleteKey, keyAt, keyValue, setKey, sorted, stateAt, tick, trackOf, type KeyValue } from "./timeline/edit";
 import { STEPS, TimelinePaths, type Way } from "./timeline/paths";
 import { TimelinePlayer } from "./timeline/player";
@@ -301,6 +301,7 @@ export interface ViewerState {
   skybox: boolean;
   ambient: number;
   toneMapping: ToneMappingMode;
+  exposure: number;
   splatMode: SplatRenderMode;
   orientation: Orientation;
   theme: ThemeName;
@@ -867,7 +868,7 @@ export class Viewer {
     const renderer = await createRenderer({ canvas, antialias: true, directCanvas: false });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
     renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.toneMapping = threeToneMapping(this.lighting.toneMapping);
+    this.lighting.tone(renderer);
     this.renderer = renderer;
     registerLightNodes(renderer);
     this.lighting.webgpu = this.onWebGPU;
@@ -896,6 +897,7 @@ export class Viewer {
       lightMarkers: this.lightMarkers,
       skybox: this.showSkybox,
       ambient: this.lighting.ambient,
+      exposure: this.lighting.exposure,
       toneMapping: this.lighting.toneMapping,
       splatMode: this.splatMode,
       orientation: this.orientation,
@@ -3821,6 +3823,7 @@ export class Viewer {
     }
     if (c.ambient !== undefined) this.setAmbient(c.ambient);
     if (c.toneMapping !== undefined) this.setToneMapping(c.toneMapping);
+    whenNumber("exposure", c.exposure, (v) => this.setExposure(v));
     if (c.environment !== undefined || c.envRotation !== undefined) this.configureEnvironment(c.environment, c.envRotation);
     whenNumber("split", c.split, (n) => this.setSplit(Math.round(n), false));
     if (c.splitMode !== undefined) this.setSplitMode(c.splitMode);
@@ -4026,9 +4029,17 @@ export class Viewer {
 
   /** Scene-wide tone mapping applied identically to meshes and material splats. */
   setToneMapping(mode: ToneMappingMode): void {
-    this.lighting.setToneMapping(mode, this.renderer);
+    this.lighting.setToneMapping(mode);
+    if (this.renderer) this.lighting.tone(this.renderer);
     this.requestRender();
     this.onChange?.();
+  }
+
+  /** How bright the whole picture is, in stops (skips onChange, as setAmbient). */
+  setExposure(stops: number): void {
+    this.lighting.exposure = stops;
+    if (this.renderer) this.lighting.tone(this.renderer);
+    this.requestRender();
   }
 
   /** Change a light's parameters: the fields given merge in. Not a light: nothing.
@@ -4404,6 +4415,7 @@ export class Viewer {
         },
         ambient: this.lighting.ambient,
         toneMapping: this.lighting.toneMapping,
+        exposure: this.lighting.exposure,
         environment: environment?.source ?? "room",
         envRotation: environment?.rotation ?? 0,
         split: this.split,

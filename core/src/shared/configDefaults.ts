@@ -4,6 +4,7 @@
 import type { AppearanceParams, VideoOptions, ViewerConfig } from "./messages";
 
 export const CONFIG_DEFAULTS = {
+  exposure: 0,
   split: 1,
   splitMode: "panes" as const,
   linkTimelines: false,

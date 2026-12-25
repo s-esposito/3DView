@@ -36,12 +36,15 @@ export const STUDIO_KEY_POSITION = [1, 2, 1] as const;
 export const DEFAULT_AMBIENT = 0.6;
 
 /** Available scene tone-mapping modes, in Display UI order. */
-export const TONE_MAPPING_MODES: readonly ToneMappingMode[] = ["none", "aces"];
+export const TONE_MAPPING_MODES: readonly ToneMappingMode[] = ["none", "aces", "agx", "neutral"];
 export const DEFAULT_TONE_MAPPING: ToneMappingMode = "none";
 
 /** Map our public ToneMappingMode string to three.js's ToneMapping enum. */
-export function threeToneMapping(mode: ToneMappingMode): THREE.ToneMapping {
-  return mode === "aces" ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+export function threeToneMapping(mode: ToneMappingMode, exposure = 0): THREE.ToneMapping {
+  return {
+    none: exposure === 0 ? THREE.NoToneMapping : THREE.LinearToneMapping, // the first knows no exposure
+    aces: THREE.ACESFilmicToneMapping, agx: THREE.AgXToneMapping, neutral: THREE.NeutralToneMapping,
+  }[mode];
 }
 
 /** CubeUV dimensions matching Three.js PMREMGenerator (`_generateCubeUVSize`). */
@@ -293,11 +296,17 @@ export class SceneLighting {
     return this._toneMapping;
   }
 
-  setToneMapping(mode: ToneMappingMode, renderer?: { toneMapping: THREE.ToneMapping }): void {
-    this._toneMapping = mode;
-    if (renderer) {
-      renderer.toneMapping = threeToneMapping(mode);
-    }
+  /** In stops: 0 as it is. */
+  exposure = 0;
+
+  setToneMapping(mode: ToneMappingMode): void {
+    if (TONE_MAPPING_MODES.includes(mode)) this._toneMapping = mode;
+  }
+
+  /** Have `renderer` map what is lit to colours of the screen so. */
+  tone(renderer: { toneMapping: THREE.ToneMapping; toneMappingExposure: number }): void {
+    renderer.toneMapping = threeToneMapping(this._toneMapping, this.exposure);
+    renderer.toneMappingExposure = 2 ** this.exposure;
   }
 
   /** Set the environment yaw rotation in radians (matches Three's `scene.environmentRotation.y`). */
