@@ -4,6 +4,7 @@
 import * as THREE from "three";
 import type { Bounds, CameraParams, ProjectionMode } from "../shared/messages";
 import { orthoHalfHeight } from "./blenderCamera";
+import { isPoint } from "./config";
 import { buildFatLines, disposeObject } from "./builders";
 import type { SceneLayer } from "./sceneLayer";
 
@@ -14,6 +15,8 @@ export const DEFAULT_SHOT_SIZE: [number, number] = [1920, 1080];
 export const SHOT_FOV = [1, 150] as const;
 export const MAX_SHOT_SIDE = 16384;
 export const MAX_BLUR = 0.2;
+/** Of one that is all sharp, and turned by hand. */
+export const PLAIN_SHOT = { blur: 0, lookAt: null, autofocus: false } as const;
 const MARKER_COLOR = 0x00b8ff;
 const PROJECTIONS: readonly ProjectionMode[] = ["perspective", "orthographic"];
 
@@ -22,7 +25,8 @@ const tanHalf = (fov: number) => Math.tan(THREE.MathUtils.degToRad(fov / 2));
 
 /** `params` over `base`; what cannot be used of them is left out. Turned orthographic, it sees as much at its focus as
  *  before, unless told otherwise. */
-export function mergeShot(base: ShotSettings, { projection, fov, orthoHeight, size, focus, blur }: CameraParams): ShotSettings {
+export function mergeShot(base: ShotSettings, { projection, fov, orthoHeight, size, focus, blur, lookAt, autofocus }: CameraParams): ShotSettings {
+  const at = lookAt === null || isPoint(lookAt) || typeof (lookAt as { item?: unknown })?.item === "string" ? lookAt! : base.lookAt;
   const merged: ShotSettings = {
     projection: projection && PROJECTIONS.includes(projection) ? projection : base.projection,
     fov: THREE.MathUtils.clamp(positive(fov, base.fov), ...SHOT_FOV),
@@ -32,6 +36,8 @@ export function mergeShot(base: ShotSettings, { projection, fov, orthoHeight, si
       : base.size,
     focus: positive(focus, base.focus),
     blur: blur === 0 ? 0 : Math.min(positive(blur, base.blur), MAX_BLUR),
+    lookAt: at,
+    autofocus: at !== null && (typeof autofocus === "boolean" ? autofocus : !positive(focus, 0) && (!!lookAt || base.autofocus)),
   };
   if (merged.projection === "orthographic" && base.projection === "perspective" && orthoHeight === undefined) {
     merged.orthoHeight = heightAt(merged.focus, merged.fov);
@@ -84,17 +90,14 @@ export class ShotLayer implements SceneLayer, Shot {
 
   private marker = new THREE.Object3D();
 
-  /** `reach`: how far its marker goes, in the scene's units; it is picked by it. */
-  constructor(readonly id: string, public label: string, private current: ShotSettings, private reach: number) {
+  /** `settings`: replaced, never written into, for a draw too (the timeline, aim.ts); its marker is of those `set`.
+   *  `reach`: how far that goes, in the scene's units; it is picked by it. */
+  constructor(readonly id: string, public label: string, public settings: ShotSettings, private reach: number) {
     this.build();
   }
 
-  get settings(): ShotSettings {
-    return this.current;
-  }
-
   set(params: CameraParams): void {
-    this.current = mergeShot(this.current, params);
+    this.settings = mergeShot(this.settings, params);
     this.build();
   }
 
@@ -111,7 +114,7 @@ export class ShotLayer implements SceneLayer, Shot {
 
   /** The corners of its marker's picture, from the top left, clockwise: as long as wide, whatever its lens. */
   private corners(): [number, number, number][] {
-    const { projection, fov, size: [width, height] } = this.current, aspect = width / height;
+    const { projection, fov, size: [width, height] } = this.settings, aspect = width / height;
     const slope = projection === "orthographic" ? 0.5 : tanHalf(fov);
     const depth = this.reach / Math.hypot(1, slope, slope * aspect), y = slope * depth, x = y * aspect;
     return [[-x, -y, depth], [x, -y, depth], [x, y, depth], [-x, y, depth]];
@@ -121,7 +124,7 @@ export class ShotLayer implements SceneLayer, Shot {
     const { visible } = this.marker;
     disposeObject(this.marker);
     const corners = this.corners(), [left, right] = corners;
-    const flat = this.current.projection === "orthographic";
+    const flat = this.settings.projection === "orthographic";
     const top = [0, left[1] - (right[0] - left[0]) * 0.25, left[2]]; // over the picture, a triangle: this way up
     this.marker = buildFatLines([
       ...corners.map((c) => [flat ? [c[0], c[1], 0] : [0, 0, 0], c]),

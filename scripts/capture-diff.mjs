@@ -1593,7 +1593,7 @@ const api3 = async (base, gpu, at) => {
     near3([m[3], m[7], m[11]], viewBefore.position), near3([3, 7, 11].map((k) => m[k] + m[k - 1] * about), viewBefore.target)], ["camera", viewBefore.fov, [1920, 1080], true, true]);
   const { camera: placedAs, matrix: placedAt } = await cameraNow("placed");
   expect("one placed: it looks along its +z, y down", [placedAs, placedAt.map((v) => Math.round(v * 1e6) / 1e6 + 0)],
-    [{ projection: "perspective", fov: 30, orthoHeight: placedAs.orthoHeight, size: [300, 200], focus: 4, blur: 0 }, [1,0,0,0, 0,1,0,0, 0,0,1,-4, 0,0,0,1]]);
+    [{ projection: "perspective", fov: 30, orthoHeight: placedAs.orthoHeight, size: [300, 200], focus: 4, blur: 0, lookAt: null, autofocus: false }, [1,0,0,0, 0,1,0,0, 0,0,1,-4, 0,0,0,1]]);
   expect("not in a capture", await film.capture() === plain, true);
   // A picture with it: at its own size, the same whatever the window's; and a video, where the timeline has it.
   const sized = async (data) => (({ width, height }) => [width, height])(await createImageBitmap(await (await fetch(data)).blob()));
@@ -1637,6 +1637,59 @@ const api3 = async (base, gpu, at) => {
   expect("blurred by how far it is from the focus " + by, [by[0] < 1.5, by[1] < by[2] / 2, by[2] > 3], [true, true, true]);
   film.setCamera("placed", { blur: 0, focus: 4 });
   expect("sharp again", await film.capture({ camera: "placed" }) === own, true);
+  // It keeps looking at an item, while both move, and that is sharp; the camera itself stays as it was set.
+  film.addPrimitive("ball", "sphere", { color: "#ff00ff" });
+  film.setTransform("ball", [0.8,0,0,2, 0,0.8,0,0, 0,0,0.8,0, 0,0,0,1]);
+  film.setItemVisible("cube", false); // in the way
+  film.addCamera("eye", { position: [0, -1, -4], size: [300, 200], lookAt: { item: "ball" } });
+  const middle = async () => {
+    const bitmap = await createImageBitmap(await (await fetch(await film.capture({ camera: "eye" }))).blob());
+    const context = Object.assign(document.createElement("canvas"), { width: 300, height: 200 }).getContext("2d");
+    context.drawImage(bitmap, 0, 0);
+    const { data } = context.getImageData(0, 0, 300, 200);
+    let n = 0, x = 0, y = 0;
+    for (let i = 0; i < data.length; i += 4) if (Math.min(data[i], data[i + 2]) > data[i + 1] + 25) { n++; x += (i / 4) % 300; y += Math.floor(i / 4 / 300); }
+    const off = Math.hypot(x / n - 149.5, y / n - 99.5);
+    return n > 20 && off < 3 ? true : n + " pixels of it, off by " + off + " at " + data.slice(4 * (100 * 300 + 150), 4 * (100 * 300 + 150) + 4);
+  };
+  const eye = await cameraNow("eye");
+  expect("it looks at the ball", [eye.camera.lookAt, eye.camera.autofocus, await middle()], [{ item: "ball" }, true, true]);
+  film.setTimeline({ duration: 1, tracks: [
+    { property: "position", items: ["ball"], keys: [{ t: 0, value: [2, 0, 0] }, { t: 1, value: [-2, -1, 1] }] },
+    { property: "orbit", items: ["eye"], keys: [{ t: 0, value: 0 }, { t: 1, value: 300 }] },
+  ] });
+  for (const t of [0.3, 0.6, 1]) {
+    film.timeline(undefined, t);
+    expect("still in the middle at " + t, await middle(), true);
+  }
+  expect("as it was set", (await cameraNow("eye")).matrix, eye.matrix);
+  const savedEye = (await film.exportManifest()).sources.find((m) => m.type === "addCamera" && m.id === "eye");
+  expect("saved", [savedEye.lookAt, savedEye.autofocus], [{ item: "ball" }, true]);
+  film.setTimeline(null);
+  film.addPrimitive("ball", "sphere", { color: "#ff00ff" }); // in its place
+  film.setTransform("ball", [0.8,0,0,-1, 0,0.8,0,0, 0,0,0.8,0, 0,0,0,1]);
+  expect("another ball of that id", [(await cameraNow("eye")).camera.lookAt, await middle()], [{ item: "ball" }, true]);
+  film.setItemVisible("cube", true);
+  const seenLast = await film.capture({ camera: "eye", transparent: false });
+  film.setCamera("eye", { lookAt: null });
+  const stays = await film.capture({ camera: "eye", transparent: false });
+  expect("no more, it stays as it is " + await differ(seenLast, stays), await differ(seenLast, stays) < 0.5, true);
+  film.setCamera("eye", { lookAt: { item: "ball" } });
+  film.removeItem("ball");
+  expect("the ball is gone", (await cameraNow("eye")).camera.lookAt, null);
+  film.setCamera("eye", { lookAt: [0, 0, 0] });
+  film.setTimeline({ duration: 1, tracks: [
+    { property: "lookAt", items: ["eye"], keys: [{ t: 0, value: [0, 0, 0] }, { t: 1, value: [5, 0, 0] }] },
+    { property: "fov", items: ["eye"], keys: [{ t: 0, value: 60 }, { t: 1, value: 20 }] },
+    { property: "blur", items: ["eye"], keys: [{ t: 0, value: 0 }, { t: 1, value: 0.1 }] },
+  ] });
+  const atStart = await film.capture({ camera: "eye" });
+  film.timeline(undefined, 0.5);
+  expect("its lens and its point move", await differ(atStart, await film.capture({ camera: "eye" })) > 1, true);
+  film.timeline(undefined, 0);
+  expect("and are back", await film.capture({ camera: "eye" }) === atStart, true);
+  film.setTimeline(null);
+  film.removeItem("eye");
   // Looking through it: framed, saved, over when a page sets the view or the person turns it; then the view from before.
   const through = async () => { const { lookingThrough, camera } = await film.getState(); return [lookingThrough, camera.position.map((v) => Math.round(v * 1e3) / 1e3 + 0)]; };
   const outside = await through(), doc3 = film.iframe.contentDocument;

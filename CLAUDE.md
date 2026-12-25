@@ -324,6 +324,11 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          nothing changes; any drawn frame resets it), stills and videos (`renderSettled`'s `samples`). One order
                          of the splats for all of a picture's drawings (`SplatDrawer.holdOrder`). So `draw` may go into a render
                          target: it has a viewport of its own (`intoTarget`), WebGPU clears it whole whatever the pane, WebGL2 only the pane's part
+    aim.ts               a camera that looks at something (`CameraParams.lookAt`: a point or an item's middle): `aim` turns it there and
+                         (`autofocus`) sets its focus, for a draw: a step of its own after the timeline's tracks (`Viewer.showTimeline`),
+                         as it needs where both ended up, taken back like them. So its own rotation and focus stay as they were set, and
+                         whoever wants a camera as it is drawn (pose and lens: the timeline animates that too) asks `Viewer.drawnShot`,
+                         never `shot.settings`. `hold` reads the drawn place without it (`asDrawn(…, false)`): it is no turn of the hand
     pick.ts              surfaceAt(): the point that a ray meets first in what is drawn, whatever it is: meshes by triangle, points by
                          reach, 3DGS by what the ray takes from each Gaussian (packed data; 20 ms a million). Where half of all it
                          shows is in front, so no floater counts. `Viewer.surfaceAt` gives it a pane's items, as drawn; the
@@ -549,7 +554,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          sss decode), lights.test.ts (light param merge + defaults),
                          tracks.test.ts (NumPy reader + track polylines),
                          split.test.ts, naming.test.ts, uriList.test.ts, temporal.test.ts,
-                         cameraPath.test.ts, sideFiles.test.ts, shadows.test.ts, primitives.test.ts, surface.test.ts, text.test.ts, shot.test.ts, lens.test.ts, pick.test.ts, zip.test.ts, picture.test.ts (pictures and the video reader), voxels.test.ts (fixtures/voxels: as NumPy saves them), config.test.ts, embed.test.ts,
+                         cameraPath.test.ts, sideFiles.test.ts, shadows.test.ts, primitives.test.ts, surface.test.ts, text.test.ts, shot.test.ts, lens.test.ts, pick.test.ts, aim.test.ts, zip.test.ts, picture.test.ts (pictures and the video reader), voxels.test.ts (fixtures/voxels: as NumPy saves them), config.test.ts, embed.test.ts,
                          embeddingDocs.test.ts, apiCoverage.test.ts (everything the panel and the keys
                          call on the Viewer has an API counterpart, or a reason), physics.test.ts, voxelize.test.ts,
                          rigid.test.ts, chunkedObject.test.ts, gnm.test.ts (GNM Head and its decoder vs

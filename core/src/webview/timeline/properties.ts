@@ -4,6 +4,7 @@ import * as THREE from "three";
 import type { TimelineProperty } from "../../shared/messages";
 import { AssetLayer } from "../assetLayer";
 import { LightLayer } from "../lightLayer";
+import { MAX_BLUR, SHOT_FOV, ShotLayer } from "../shotLayer";
 import { TextLayer } from "../textLayer";
 import { cssColor, isPoint } from "../config";
 import type { SceneLayer } from "../sceneLayer";
@@ -59,7 +60,9 @@ const glows = (l: SceneLayer) => isLight(l) || !!stringOf(l);
 /** What a light and a string of lights share: settings, replaced (never written into) for the draw. */
 const lamp = (l: SceneLayer) => (l instanceof LightLayer ? l : stringOf(l)!) as { settings: { intensity: number } };
 const patch = <S extends object>(on: { settings: S }, part: Partial<S>) => void (on.settings = { ...on.settings, ...part });
-const turns = (l: SceneLayer) => placed(l) && l.kind !== "text"; // always faces the view, at its own size
+const turns = (l: SceneLayer) => placed(l) && l.kind !== "text" // always faces the view, at its own size
+  && !(l instanceof ShotLayer && l.settings.lookAt); // turns to that
+const isLens = (l: SceneLayer): l is ShotLayer => l instanceof ShotLayer && l.settings.projection === "perspective";
 const placed = (l: SceneLayer) => l.kind !== "environment"; // an environment has no place, and is in use, not visible
 
 const look = ({ camera, target, roll }: Stage) => {
@@ -101,6 +104,11 @@ function keepLamp(l: SceneLayer): () => void {
     on.settings = settings;
     if (string) string.factors = null;
   };
+}
+
+function keepShot(l: ShotLayer): () => void {
+  const { settings } = l;
+  return () => void (l.settings = settings);
 }
 
 function keepShown(l: SceneLayer): () => void {
@@ -179,6 +187,24 @@ export const PROPERTIES = {
       if (l instanceof LightLayer) patch(l, { intensity: 0 });
       else l.visible = l.object.visible = false;
     },
+  }),
+  // A camera's (shotLayer.ts); it turns to what it looks at once all is in its place (Viewer.showTimeline).
+  lookAt: item<"vector", ShotLayer>({
+    type: "vector", has: (l) => l instanceof ShotLayer && isPoint(l.settings.lookAt), keep: keepShot,
+    read: (l) => new THREE.Vector3(...(l.settings.lookAt as [number, number, number])),
+    apply: (l, v) => patch(l, { lookAt: v.toArray() }),
+  }),
+  focus: item<"number", ShotLayer>({
+    type: "number", has: (l) => isLens(l) && !l.settings.autofocus, keep: keepShot,
+    read: (l) => l.settings.focus, apply: (l, v) => patch(l, { focus: Math.max(1e-6, v) }),
+  }),
+  fov: item<"number", ShotLayer>({
+    type: "number", has: isLens, keep: keepShot,
+    read: (l) => l.settings.fov, apply: (l, v) => patch(l, { fov: THREE.MathUtils.clamp(v, ...SHOT_FOV) }),
+  }),
+  blur: item<"number", ShotLayer>({
+    type: "number", has: isLens, keep: keepShot,
+    read: (l) => l.settings.blur, apply: (l, v) => patch(l, { blur: THREE.MathUtils.clamp(v, 0, MAX_BLUR) }),
   }),
   ambient: scene<"number">({
     type: "number", read: (s) => s.ambient, apply: (s, v) => void (s.ambient = Math.max(0, v)),

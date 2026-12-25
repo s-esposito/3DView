@@ -256,7 +256,7 @@ holds messages until then for you.
 | 15 | 2.18 | [voxel grids](#voxel-grids): item type `"voxels"`; [`setMaterial`](#setmaterial)'s `opacity` |
 | 16 | 2.19 | [pictures and videos](#pictures-and-videos): item types `"image"` and `"video"`, [`setFacing`](#setfacing), `items[].facing`; `items[].duration` |
 | 17 | 2.20 | cameras: item type `"camera"`, [`addCamera`](#addcamera), [`setCamera`](#setcamera), [`lookThrough`](#lookthrough), `items[].camera`, `state.lookingThrough`; [`capture`](#capture): `camera`, `width`, `height`, `pane`; [`renderTimeline`](#rendertimeline): `camera` |
-| 18 | 2.21 | a camera's `blur` ([`addCamera`](#addcamera)); [`capture`](#capture), [`renderTimeline`](#rendertimeline): `samples` |
+| 18 | 2.21 | a camera's `blur`, `lookAt` and `autofocus` ([`addCamera`](#addcamera)), and as [timeline](#settimeline) properties `lookAt`, `focus`, `fov`, `blur`; [`capture`](#capture), [`renderTimeline`](#rendertimeline): `samples` |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -705,6 +705,8 @@ its picture. The view shows a marker of it, which captures and videos leave out.
 | `size` | `[1920, 1080]` | its picture's width and height, in pixels (1–16384 each) |
 | `focus` | the distance to `target` | how far away is what it is about, in scene units |
 | `blur` | `0` | API 18. How blurred is what is nearer or farther than `focus`: how wide a far-off point of light is in the picture, as a share of its height (0–0.2; perspective). `0`: all of it is sharp; `0.02` is strong |
+| `lookAt` | `null` | API 18. What it keeps looking at, however either of them moves: `[x, y, z]` in the scene's frame, or `{ item }`, the middle of that item (of all its frames; without a size, where it is). Its picture is then upright, and its own rotation does not count, but is what `getState` gives as `matrix`. An item that is not there (yet) counts as `null`. Back to `null`, or once the item is removed, it stays turned as it is |
+| `autofocus` | see right | API 18. Whether what it looks at is sharp: `focus` then follows the distance to it, and `getState`'s `focus` is the one set before. `true` once `lookAt` is given, until `focus` is |
 
 `itemAdded` and `itemLoaded` come at once. [`setTransform`](#settransform) moves it: its frame is a COLMAP camera's,
 which looks along its +z with y down; a scale changes nothing. Its `position` and `rotation` can be
@@ -1063,6 +1065,8 @@ A track has `keys`, a `pattern`, or both.
 | `color` | the same | a CSS colour |
 | `reveal`, `shift` | strings of lights | a number, as in [`addLightString`](#addlightstring) |
 | `progress` | what has frames of its own: a sequence, an animated head, body or glTF, a video | `0` its first frame, `1` its last. The item then follows the scene's timeline alone: `setPlaying` and `linkTimelines` do nothing to it |
+| `lookAt` | cameras that look at a point | `[x, y, z]` (API 18), as in [`addCamera`](#addcamera) |
+| `focus`, `fov`, `blur` | perspective cameras (`focus`: without `autofocus`) | a number (API 18), as in [`addCamera`](#addcamera) |
 | `ambient` | the scene (no `items`) | a number, as `configure`'s |
 | `cameraPosition`, `cameraTarget` | the scene | `[x, y, z]`, as in [`setView`](#setview) |
 | `cameraOrbit` | the scene | degrees around what the camera looks at, from where it is |

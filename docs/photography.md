@@ -15,9 +15,11 @@ same figure can be made again next month, at another resolution, or after the da
 | **Projection** | *Persp*, or *Ortho*: no perspective, for plans and comparisons |
 | **Focal length** | in mm, as on a full-frame camera: 24 is wide, 50 normal, 85 for portraits |
 | **Blur**, **Focus distance** | what is nearer or farther than the focus gets blurred, as with a wide lens; 0 is all sharp. The view through the camera shows it once it stands still. **Focus on…**, then a click in the view, puts the focus on what is there |
+| **Look at** | a point, or an item: the camera keeps turned to it, wherever either of them moves, with its picture upright. **Autofocus** keeps that sharp |
 | **Picture**, **Width**, **Height** | the size of its picture in pixels, whatever the size of your window |
 
-A camera can be moved and turned with the gizmo (**G**, **R**), and animated on the [timeline](embedding.md#the-scenes-timeline).
+A camera can be moved and turned with the gizmo (**G**, **R**), and animated on the [timeline](embedding.md#the-scenes-timeline):
+its place, the point it looks at, its focal length, blur and focus distance.
 **Ctrl+Z** undoes any of it.
 
 ## The photos of a COLMAP model

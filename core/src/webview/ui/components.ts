@@ -609,7 +609,7 @@ export function vectorRow(
 export function numberRow(
   label: string, value: number, onInput: (value: number) => number | void,
   { step, min = -Infinity, max = Infinity, unit }: { step: number; min?: number; max?: number; unit?: string }
-): HTMLElement {
+): Showing<number> {
   const row = document.createElement("label");
   row.className = "viewer-number";
   const held = (v: number) => Math.min(max, Math.max(min, v));
@@ -631,7 +631,12 @@ export function numberRow(
   });
   input.addEventListener("change", () => (input.value = fmtField(taken))); // once typed, or left empty
   row.append(caption, withStepper(input));
-  return row;
+  return Object.assign(row, {
+    show: (to: number) => {
+      taken = to;
+      if (document.activeElement !== input) input.value = fmtField(to);
+    },
+  });
 }
 
 const STEP_DELAY_MS = 400;

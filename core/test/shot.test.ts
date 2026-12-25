@@ -4,7 +4,7 @@ import { buildSceneManifest } from "../src/shared/manifest";
 import type { ViewerSnapshot } from "../src/shared/messages";
 import { focalLength, fovOf, frameIn, heightAt, mergeShot, sizeOf, type ShotSettings } from "../src/webview/shotLayer";
 
-const BASE: ShotSettings = { projection: "perspective", fov: 60, orthoHeight: 2, size: [1920, 1080], focus: 5, blur: 0 };
+const BASE: ShotSettings = { projection: "perspective", fov: 60, orthoHeight: 2, size: [1920, 1080], focus: 5, blur: 0, lookAt: null, autofocus: false };
 const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9, `${a} ${b}`);
 
 test("a camera's parameters: what can be used of them", () => {

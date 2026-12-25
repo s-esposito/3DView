@@ -680,7 +680,15 @@ export interface CameraParams {
   /** How blurred is what is not at the focus (API 18; perspective): how wide a far-off point of light is in the picture, as a
    *  share of its height (0 to 0.2). 0, the default: all of it is sharp; 0.02 is strong. */
   blur?: number;
+  /** What it keeps looking at, however either of them moves (API 18): a point in the scene's frame, or an item (the
+   *  middle of it). Its rotation then does not count, and its picture is upright. Null, the default: nothing. */
+  lookAt?: LookAt | null;
+  /** Whether `focus` follows the distance to what it looks at (API 18). Default: true once `lookAt` is given, until
+   *  `focus` is. */
+  autofocus?: boolean;
 }
+
+export type LookAt = [number, number, number] | { item: string };
 
 /** Add a camera, at `position`, looking at `target`, in the scene's frame. Without a `position` it is the current view,
  *  its lens included. */
@@ -945,7 +953,7 @@ export interface ExportManifestMsg {
  *  (degrees around what it looks at). */
 export type TimelineProperty =
   | "visible" | "position" | "rotation" | "scale" | "orbit" | "intensity" | "color" | "reveal" | "shift" | "progress"
-  | "ambient" | "cameraPosition" | "cameraTarget" | "cameraOrbit";
+  | "lookAt" | "focus" | "fov" | "blur" | "ambient" | "cameraPosition" | "cameraTarget" | "cameraOrbit";
 
 export const TIMELINE_EASES = ["linear", "smooth", "in", "out", "hold", "through"] as const;
 
