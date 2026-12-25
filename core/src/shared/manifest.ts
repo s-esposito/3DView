@@ -61,10 +61,12 @@ export interface ManifestItemSource {
   source?: string;
   /** The URL its file was read from, also one that means nothing later (blob:). */
   uri?: string;
+  /** What that file is called, which its URL may not say. */
+  name?: string;
   /** How a COLMAP model was asked for. */
   model?: ColmapModelRef;
   /** For temporal sequences: each frame's label and source URI/filename. */
-  frames?: Array<{ id: string; label: string; source?: string; uri?: string; model?: ColmapModelRef }>;
+  frames?: Array<{ id: string; label: string; source?: string; uri?: string; name?: string; model?: ColmapModelRef }>;
 }
 
 /** The message that fetches a model again from where it came. */
@@ -103,7 +105,7 @@ function portableUri(source: string | undefined, fallbackName: string): { uri: s
     const clean = source.split("?")[0];
     return { uri: source, name: basename(clean) || fallbackName };
   }
-  const name = source && !source.startsWith("blob:") ? basename(source) || fallbackName : fallbackName;
+  const name = source && !/^(blob|data):/.test(source) ? basename(source) || fallbackName : fallbackName;
   return { uri: name, name };
 }
 
@@ -133,8 +135,9 @@ export function buildSceneManifest(
   sourcesById: ReadonlyMap<string, ManifestItemSource> = new Map(),
   asRead = false
 ): SceneManifest {
-  const fileUri = (source: string | undefined, name: string, uri = source) => {
-    const file = portableUri(source, name);
+  const fileUri = (of: Pick<ManifestItemSource, "source" | "uri" | "name"> | undefined, fallback: string) => {
+    const file = portableUri(of?.source, of?.name ?? fallback), uri = of?.uri ?? of?.source;
+    if (of?.name) file.name = of.name;
     return asRead && uri ? { ...file, uri } : file;
   };
   const modelOf = (meta?: { model?: ColmapModelRef }) => (meta?.model && (asRead || lasting(meta.model)) ? meta.model : undefined);
@@ -241,7 +244,7 @@ export function buildSceneManifest(
         type: "addEnvironment",
         id: item.id,
         label: item.label,
-        source: isEnvironmentPreset(source) ? source : fileUri(source, name ?? "environment.hdr").uri,
+        source: isEnvironmentPreset(source) ? source : fileUri({ source }, name ?? "environment.hdr").uri,
         ...(asRead && name ? { name } : {}),
         ...(rotation ? { rotation: round(rotation) } : {}),
       });
@@ -284,13 +287,13 @@ export function buildSceneManifest(
         members: frames.map((f, idx): AddItem => {
           const model = modelOf(f);
           if (model) return modelMessage(model, f.id, f.label);
-          const { uri, name } = fileUri(f.source, f.label || `frame_${idx}.ply`, f.uri);
+          const { uri, name } = fileUri(f, f.label || `frame_${idx}.ply`);
           return { type: "addAsset", id: f.id, label: f.label, asset: { uri, name } };
         }),
       });
       timeline(item);
     } else {
-      const { uri, name } = fileUri(meta?.source, item.label, meta?.uri);
+      const { uri, name } = fileUri(meta, item.label);
       out.push({
         type: "addAsset",
         id: item.id,
@@ -323,9 +326,9 @@ export function buildSceneManifest(
       const { animation, animationName, textures, textureNames, ...shape } = figure;
       out.push({
         type: item.head ? "setHead" : "setBody", id: item.id, ...roundDeep(shape),
-        ...(animation && { animation: fileUri(animation, animationName ?? "animation.npz").uri, ...(asRead && { animationName }) }),
+        ...(animation && { animation: fileUri({ source: animation }, animationName ?? "animation.npz").uri, ...(asRead && { animationName }) }),
         ...(textures && { textures: Object.fromEntries(Object.entries(textures).map(([tile, uri]) =>
-          [tile, fileUri(uri, textureNames?.[tile] ?? `${tile}.png`).uri])), ...(asRead && { textureNames }) }),
+          [tile, fileUri({ source: uri }, textureNames?.[tile] ?? `${tile}.png`).uri])), ...(asRead && { textureNames }) }),
       });
       timeline(item); // its animation's
     }

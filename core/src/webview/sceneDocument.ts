@@ -126,8 +126,8 @@ export class SceneDocument {
   }
 
   /** Files a person gives: a scene, by itself or in a .zip, or anything else there is to add. `file`: where it can be saved again. */
-  async take(files: Files, add?: boolean, file: FileSystemFileHandle | null = null): Promise<string[]> {
-    const [first] = files.keys(), person = add === undefined;
+  async take(files: Files, add?: boolean, file: FileSystemFileHandle | null = null, person = add === undefined): Promise<string[]> {
+    const [first] = files.keys();
     files = await unpacked(files);
     const path = sceneIn(files);
     if (path === undefined) {
@@ -150,10 +150,10 @@ export class SceneDocument {
   }
 
   /** `openScene`; gives what it lacks. */
-  async open({ url, manifest, name, add = false }: OpenSceneMsg): Promise<string[]> {
+  async open({ url, manifest, name, add = false }: OpenSceneMsg, person = false): Promise<string[]> {
     const at = new URL(url ?? "", location.href).href;
     if (manifest) {
-      this.put(parseManifest(manifest, at), name ?? "", add);
+      this.put(parseManifest(manifest, at), name ?? "", add, person);
       return [];
     }
     if (url === undefined) throw new Error("openScene needs a url or a manifest");
@@ -161,11 +161,11 @@ export class SceneDocument {
     try {
       const bytes = await fetchBytesWithProgress(at, (u) => this.ways.progress(label, u));
       if (bytes[0] === 0x50 && bytes[1] === 0x4b) { // PK: a .zip
-        const missing = await this.take(new Map([[file.replace(/(\.zip)?$/i, ".zip"), async () => new Blob([bytes])]]), add);
+        const missing = await this.take(new Map([[file.replace(/(\.zip)?$/i, ".zip"), async () => new Blob([bytes])]]), add, null, person);
         if (!add) this.name = label;
         return missing;
       }
-      this.put(parseManifest(JSON.parse(new TextDecoder().decode(bytes)), at), label, add);
+      this.put(parseManifest(JSON.parse(new TextDecoder().decode(bytes)), at), label, add, person);
       return [];
     } finally {
       this.ways.progress(label, null);

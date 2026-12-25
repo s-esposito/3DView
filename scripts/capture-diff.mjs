@@ -1643,12 +1643,41 @@ const editingPart = async ({ src, expect, at }) => {
   copy.orderItem("third", "left");
   expect("in another order", (await copy.getState()).items.map((i) => i.id), ["third", "left", "right"]);
   copy.orderItem("third", null);
+  await scene();
+  // The page selects another in the middle of a drag: that ends it, and moves neither.
+  click("left");
+  await drawn();
+  copy.setView([-1, 0, -9], [-1, 0, 0]);
+  await copy.getState();
+  await drawn();
+  await point("pointermove", 0.045 * height);
+  await point("pointerdown", 0.045 * height);
+  await point("pointermove", 0.08 * height);
+  copy.selectItem("third");
+  await copy.getState();
+  await point("pointermove", 0.14 * height);
+  await point("pointerup", 0.14 * height);
+  await same("neither moved", apart);
+  copy.selectItem(["right", "left"]);
+  await copy.getState();
   press("Delete");
   key(false);
   await same("both back", apart);
   expect("and selected", (await copy.getState()).selection, ["right", "left"]);
 
   at("undo of adding");
+  await copy.openScene({ version: 2, sources: [] });
+  // A file whose URL does not say what it is, removed while it loads and back; what is said of a copy waits for that.
+  copy.send({ type: "addAsset", id: "ball", label: "Ball", asset: { uri: URL.createObjectURL(await (await fetch(frame.src.split("/embed.html")[0] + "/fixtures/sphere.gltf")).blob()), name: "ball.gltf" } });
+  copy.duplicateItem("ball", "twin");
+  copy.setItemLabel("twin", "Twin");
+  for (let i = 0; i < 100 && !(await copy.getState()).items[1]?.bounds; i++) await still(50);
+  expect("the copy's name", (await copy.getState()).items.map((i) => i.label), ["Ball", "Twin"]);
+  row("Ball").click();
+  press("Delete");
+  key(false);
+  for (let i = 0; i < 100 && !(await copy.getState()).items[0]?.bounds; i++) await still(50);
+  expect("read again by its name", (await copy.getState()).items.map((i) => [i.id, !!i.bounds]), [["ball", true], ["twin", true]]);
   await copy.openScene({ version: 2, sources: [] });
   const bytes = await (await fetch(frame.src.split("/embed.html")[0] + "/fixtures/sphere.gltf")).blob();
   const drop = new doc.defaultView.DataTransfer();

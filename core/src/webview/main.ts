@@ -13,7 +13,7 @@ import { API_VERSION, isVideo, MAX_PANES } from "../shared/messages";
 import { VIDEO_DEFAULTS } from "../shared/configDefaults";
 import { toDataUrl, type EncodedVideo } from "./videoEncoder";
 import { getHostBridge } from "../shared/hostBridge";
-import { Viewer, GlobalToggle, SENT_AGAIN } from "./viewer";
+import { Viewer, GlobalToggle } from "./viewer";
 import type { TemporalFrame } from "./viewer";
 import { compareNatural, sharedFolderName } from "../shared/naming";
 import { ControlPanel } from "./ui/controlPanel";
@@ -636,9 +636,11 @@ function waitsForItem(msg: HostToWebview): boolean {
   }
   const waits = viewer.whenLoaded(other ?? about, content, run, other !== undefined);
   if (waits && msg.type === "addCamera") waitsWith.set(item, about);
+  if (waits && msg.type === "duplicateItem" && msg.as && !viewer.takenIds().has(msg.as)) waitsWith.set(msg.as, about); // what is about the copy
   if (!waits) {
     waitsWith.delete(item);
-    if (msg.type === "setParent" && other !== undefined) return waitsForItem(msg); // of what it is attached to next
+    waitsWith.delete(about);
+    if (other !== undefined) return waitsForItem(msg); // it may be on its way itself, or what it is attached to next
   }
   if (waits && msg.type === "setPhysicsMode" && msg.mode !== "off") viewer.willJoin(msg.id);
   return waits;
@@ -937,7 +939,7 @@ function act(msg: HostToWebview) {
     case "openScene":
       loading.done("host");
       waiting = [];
-      scene.open(msg).then(
+      scene.open(msg, byPerson).then(
         (missing) => {
           if (missing.length > 0) showError(lacks(missing));
           host.postMessage({ type: "sceneOpened", requestId: msg.requestId, missing });
@@ -1053,11 +1055,15 @@ async function addTogether(groupId: string, label: string, ordered: AddItem[], a
     return;
   }
   const signal = viewer.expectItem(groupId); // removable while its members are fetched
+  for (const m of ordered) { // theirs from now on: they go with the item, or with the last step that could bring it back
+    if (m.type === "addAsset") viewer.rememberFiles(m.id, m.asset.uri, groupId, m.asset.name);
+    else if (m.type === "loadColmap") viewer.rememberFiles(m.id, m, groupId);
+  }
   viewer.noteSent({ type: "addGroup", id: groupId, label, members: ordered, grouping: "temporal" });
   const frames: TemporalFrame[] = [], problems: string[] = [];
   for (const m of ordered) {
     const frame = await toFrame(m, groupId, signal, problems);
-    if (signal.aborted) return signal.reason === SENT_AGAIN ? undefined : ordered.forEach(release);
+    if (signal.aborted) return;
     if (frame) {
       frames.push(frame);
     }
@@ -1155,7 +1161,7 @@ const ASKS = /^(get|ask|read|export|capture|render|cancel|loading|error|sceneFil
 
 function receive(msg: HostToWebview): void {
   if (waiting) return void waiting.push(msg);
-  const person = asked && /^(add|load|choose)/.test(msg.type) && msg.type !== "loading";
+  const person = asked && (/^(add|load|choose)/.test(msg.type) ? msg.type !== "loading" : msg.type === "openScene" && !!msg.add);
   if (person) asked = false;
   else if ((!asked || scene.empty) && !ASKS.test(msg.type)) scene.notMine();
   asPerson(() => handleHostMessage(msg), person);

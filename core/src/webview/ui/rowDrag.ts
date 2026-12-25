@@ -74,6 +74,7 @@ export function dragRows(body: HTMLElement, { rows, parentOf, dragged, can, star
       if (m.pointerId !== e.pointerId) return;
       if (!ids) {
         if (Math.abs(m.clientY - from) < SLOP) return;
+        if (!body.isConnected) return stop.abort(); // the list was built again since the press
         ids = dragged(id);
         body.setPointerCapture(e.pointerId); // from here on it is no click on a row
         body.classList.add("dragging");

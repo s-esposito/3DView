@@ -1282,7 +1282,7 @@ export class ControlPanel {
       },
       end: (drop) => {
         this.dragging = false;
-        if (drop) this.viewer.placeInList(drop.ids, drop.parent, drop.before);
+        if (drop && this.viewer.settings.interaction.edit) this.viewer.placeInList(drop.ids, drop.parent, drop.before);
         if (this.stale) this.render();
       },
     });

@@ -922,7 +922,7 @@ routinely carries `dense/fused.ply` and friends.
 - **The selection is a list** (`Viewer.picked`, changed by `select`); `selectedId`, its last one, is what the Inspector, L, 0 and keys for one item
   are about. An action on the selection takes ids and is one step (`discardItems`, `duplicateItems`, `groupItems`, `showItems`), and acts on the
   `topmost` of them, as what is attached to one goes along. The gizmo is on the one item's object, or for several on `pivot`, a node in their
-  middle as drawn: `hold` keeps where each was, `movePicked` turns and scales them (evenly) about it, `letGo` writes keys or places.
+  middle as drawn: `hold` (one item too) keeps where each was, `movePicked` turns and scales them (evenly) about it, `letGo` writes keys or places.
 - **The list's order is `Viewer.order`** (ids, given when asked for: `enters`), not the one downloads end in; `layers` follows it. Only `orderItems` changes it (`placeInList`: a dragged row, attached too). An
   uncoloured cloud's colour is its id's (`colorFor`). Both survive undo and a reload.
 - **A dropped file stays readable while its item, or a step that could bring it back (`heldFiles`), is there** (`Viewer.rememberFiles` / `forgetFiles`, by item, frames
