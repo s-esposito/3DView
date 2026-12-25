@@ -104,6 +104,7 @@ const API: Record<string, string> = {
   capture: "capture",
   still: "capture",
   saveViewpoint: "capture",
+  renderCameras: "capture",
   encodeCameraPath: "renderVideo",
   encodeTimeline: "renderTimeline",
   renderCameraPath: "renderVideo",

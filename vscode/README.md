@@ -37,7 +37,7 @@ Like it? **[Star 3DView on GitHub](https://github.com/s-esposito/3DView)**. Some
 - **Text labels**: the Scene panel's **+** → *Text* puts one on the selected item, or in the scene; captures and videos have it.
 - **Cameras**: **+** → *Camera* keeps the current view as a shot, with its own lens and picture size.
 - **Timeline** (experimental): its button on the rail begins one; unfold the bar to add, drag and ease keys for items, lights and the camera. It is saved in `scene.json`.
-- **Capture** saves transparent **1× / 2× / 4× PNGs**, **Camera fly-through** and **Timeline** videos (MP4 / WebM), and replayable **`scene.json`** manifests.
+- **Capture** saves transparent **1× / 2× / 4× PNGs** of the view or with every camera you kept, **Camera fly-through** and **Timeline** videos (MP4 / WebM), and replayable **`scene.json`** manifests.
 
 ## Controls & Shortcuts
 

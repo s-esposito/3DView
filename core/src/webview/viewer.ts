@@ -95,7 +95,9 @@ import {
   type StandardView,
 } from "./blenderCamera";
 import { cameraPose, orderCameras, samplePath } from "./cameraPath";
-import { encodeVideo, type EncodedVideo } from "./videoEncoder";
+import { encodeVideo, toDataUrl, type EncodedVideo } from "./videoEncoder";
+import { fileNames, zip } from "./zip";
+import { yieldToPaint } from "./loadingTracker";
 import { CONFIG_DEFAULTS, TIMELINE_VIDEO_DEFAULTS } from "../shared/configDefaults";
 
 // Cap render resolution: above this, HiDPI fill/memory cost (∝ ratio²) isn't
@@ -103,6 +105,8 @@ import { CONFIG_DEFAULTS, TIMELINE_VIDEO_DEFAULTS } from "../shared/configDefaul
 const MAX_PIXEL_RATIO = 1.5;
 /** Between the panes of a split view, in CSS pixels. */
 const PANE_GAP = 2;
+/** Pictures taken at once, in bytes: they are handed over as one text, which has a largest size. */
+const MAX_ZIP = 300e6;
 
 /** Scene-wide toggles the control panel exposes (the configuration's `show`). */
 export type GlobalToggle = ShowName;
@@ -267,6 +271,8 @@ interface OffWindow {
   timed?: boolean;
   /** A text's size is in its pixels, not the window's. */
   ownPixels?: boolean;
+  /** Slices as panes: each whole. */
+  whole?: boolean;
 }
 
 /** Read-only snapshot of view state, for the UI to render controls from. */
@@ -613,13 +619,15 @@ export class Viewer {
   private needsRender = true;
   /** The timeline has shown another frame of a sequence, whose images are read once it stands still. */
   private staleTextures = false;
-  /** How much of the view something covers from the bottom, in pixels (coverBottom). */
+  /** How much of the view something covers from the bottom, in pixels (`cover`). */
   private covered = { bottom: 0, right: 0 };
   /** What makes an orthographic view's sideways pan follow the pointer (fitAspect). */
   private orthoPanX = 1;
   // The camera-path video being rendered, if any; while set, the live render loop
   // stands down (the canvas is the video's frame buffer, and shows its frames).
   private videoRender?: { cancelled: boolean; split: number; wide: boolean; sliced: boolean; at: number[]; timed?: THREE.Camera; ownPixels: boolean };
+  /** The pictures being taken one after another (renderCameras). */
+  private pictures?: { cancelled: boolean };
   // Renders size points by each cloud's spacing (see adaptPoints); the spacing is
   // measured once per geometry, on its first render.
   private adaptivePointSize: boolean = CONFIG_DEFAULTS.adaptivePointSize;
@@ -4825,15 +4833,23 @@ export class Viewer {
    * camera nothing of it depends on the window: what has a size in pixels has it in the picture's, at scale 1.
    * Without one, the view is as tall in it as in the window. In a split view each pane has the camera's size.
    */
-  async still({ camera: id, width, height, scale = 1, transparent = true }: Omit<CaptureMsg, "type" | "requestId">): Promise<string> {
+  async still({ pane, ...options }: Omit<CaptureMsg, "type" | "requestId">): Promise<string> {
+    if (pane === undefined) return (await this.stills(options))[0];
+    if (options.camera === undefined) throw new Error("A pane is captured with a camera.");
+    if (!Number.isInteger(pane) || pane < 1 || pane > this.split) throw new Error(`No pane ${pane}.`);
+    return (await this.stills(options, true))[pane - 1];
+  }
+
+  /** `apart`: each pane's picture, whole; else the one of all. */
+  private async stills({ camera: id, width, height, scale = 1, transparent = true }: Omit<CaptureMsg, "type" | "requestId" | "pane">, apart = false): Promise<string[]> {
     const shot = id === undefined ? undefined : this.shotOf(id);
     const [w, h] = sizeOf(shot?.settings.size ?? [window.innerWidth, window.innerHeight], width, height).map(Math.round);
     if (![w, h, scale].every((v) => Number.isFinite(v) && v > 0) || Math.min(w, h) * scale < 1) {
       throw new Error("A picture needs a width, a height and a scale.");
     }
     const camera = shot ? this.shotCamera(shot, w / h) : this.timelineCamera();
-    const size = shot ? this.sheet(w, h, true) : { width: w, height: h, wide: w >= h };
-    return this.offWindow({ ...size, ratio: scale, camera, timed: !shot, ownPixels: !!shot }, async (renderer) => {
+    const size = shot ? this.sheet(w, h, true, apart) : { width: w, height: h, wide: w >= h };
+    return this.offWindow({ ...size, ratio: scale, camera, timed: !shot, ownPixels: !!shot, whole: apart }, async (renderer) => {
       const { background } = this.scene;
       const points = this.readyPoints(camera, size, !!shot);
       if (transparent) {
@@ -4842,12 +4858,48 @@ export class Viewer {
       }
       try {
         await this.renderSettled(camera);
-        return renderer.domElement.toDataURL("image/png"); // in the task that drew it: the canvas still has it
+        // In the task that drew it: the canvas still has it.
+        const canvas = renderer.domElement;
+        return apart && this.paneCount > 1
+          ? this.rectsIn(size.width, size.height).map((r) => cutOut(canvas, [r.x, r.y, r.width, r.height].map((v) => Math.round(v * scale))))
+          : [canvas.toDataURL("image/png")];
       } finally {
         points.restore();
         this.scene.background = background;
       }
     });
+  }
+
+  /** Take a picture with each of these cameras (each pane one of its own: `apart`), and hand them to `onSaveFile`: one
+   *  as a .png, more as a .zip, as a host asks where to save each file, and a browser stops many downloads. */
+  async renderCameras(ids: readonly string[], { scale, transparent, apart }: { scale: number; transparent: boolean; apart: boolean }): Promise<void> {
+    if (this.isRenderingVideo) return;
+    const pictures = (this.pictures = { cancelled: false });
+    const names = fileNames(ids.map((id) => this.byId.get(id)?.label ?? id)), files: { name: string; data: string }[] = [];
+    try {
+      let size = 0;
+      for (const [i, camera] of ids.entries()) {
+        this.onProgress?.("video", "Taking pictures", { phase: `${i + 1}/${ids.length}`, fraction: (i + 1) / ids.length });
+        await yieldToPaint();
+        const taken = await this.stills({ camera, scale, transparent }, apart);
+        if (pictures.cancelled) return;
+        files.push(...taken.map((data, k) => ({ name: `${names[i]}${taken.length > 1 ? `-${k + 1}` : ""}.png`, data })));
+        size += taken.reduce((sum, data) => sum + data.length * 0.75, 0);
+        if (size > MAX_ZIP) throw new Error(`These pictures are over ${MAX_ZIP / 1e6} MB together: choose fewer cameras, or a smaller size.`);
+      }
+      if (files.length === 1) this.onSaveFile?.(files[0].data, files[0].name);
+      else if (files.length > 1) {
+        const bytes = files.map(({ name, data }) => ({ name, data: Uint8Array.from(atob(data.slice(data.indexOf(",") + 1)), (c) => c.charCodeAt(0)) }));
+        this.onSaveFile?.(await toDataUrl(zip(bytes), "application/zip"), "cameras.zip");
+      }
+    } catch (err) {
+      this.onProgress?.("video", "Taking pictures", null); // before the message, which it would hide
+      this.onError?.((err as Error).message);
+    } finally {
+      this.pictures = undefined;
+      this.onProgress?.("video", "Taking pictures", null);
+      this.onChange?.();
+    }
   }
 
   private shotOf(id: string): ShotLayer {
@@ -4885,8 +4937,8 @@ export class Viewer {
   }
 
   /** The size of a drawing whose panes have this size each (slices: they share it), and how they lie. */
-  private sheet(w: number, h: number, wide: boolean): { width: number; height: number; wide: boolean } {
-    const [columns, rows] = this.sliced ? [1, 1] : gridOf(this.split, wide);
+  private sheet(w: number, h: number, wide: boolean, whole = false): { width: number; height: number; wide: boolean } {
+    const [columns, rows] = this.sliced && !whole ? [1, 1] : gridOf(this.split, wide);
     return { width: w * columns + PANE_GAP * (columns - 1), height: h * rows + PANE_GAP * (rows - 1), wide };
   }
 
@@ -4903,13 +4955,14 @@ export class Viewer {
     return points;
   }
 
-  /** Whether a camera-path video is being rendered (see encodeCameraPath). */
+  /** Whether a video, or a camera's picture, is being rendered. */
   get isRenderingVideo(): boolean {
-    return this.videoRender !== undefined;
+    return (this.videoRender ?? this.pictures) !== undefined;
   }
 
-  /** Stop the camera-path video being rendered; nothing is saved. */
+  /** Stop what is being rendered; nothing is saved. */
   cancelVideo(): void {
+    if (this.pictures) this.pictures.cancelled = true;
     if (this.videoRender) {
       this.videoRender.cancelled = true;
     }
@@ -5062,7 +5115,7 @@ export class Viewer {
 
   /** Have the canvas for `shoot`, at a size of its own: until it is done, the window is not drawn. */
   private async offWindow<T>(
-    { width, height, wide, camera, ratio = 1, timed = false, ownPixels = false }: OffWindow,
+    { width, height, wide, camera, ratio = 1, timed = false, ownPixels = false, whole = false }: OffWindow,
     shoot: (renderer: WebGPURenderer, render: { cancelled: boolean }) => Promise<T>
   ): Promise<T> {
     const renderer = this.filmRenderer();
@@ -5071,7 +5124,7 @@ export class Viewer {
       throw new Error(`Too large (${w}×${h}px); max ${maxDim}px per side — try a smaller size or scale.`);
     }
     const render = (this.videoRender = {
-      cancelled: false, split: this.split, wide, sliced: this.sliced, at: this.splitAt, timed: timed ? camera : undefined, ownPixels,
+      cancelled: false, split: this.split, wide, sliced: this.sliced && !whole, at: this.splitAt, timed: timed ? camera : undefined, ownPixels,
     });
     renderer.setPixelRatio(ratio);
     renderer.setSize(width, height, false);
@@ -5511,6 +5564,13 @@ export class Viewer {
       this.fpsSince = now;
     }
   };
+}
+
+/** A part of a canvas (x, y, width, height) as a PNG data URL. */
+function cutOut(canvas: HTMLCanvasElement, [x, y, width, height]: number[]): string {
+  const part = Object.assign(document.createElement("canvas"), { width, height });
+  part.getContext("2d")!.drawImage(canvas, -x, -y);
+  return part.toDataURL("image/png");
 }
 
 /** The layer an item draws: itself, or a temporal item's frame on screen. */

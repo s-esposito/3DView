@@ -17,6 +17,7 @@ const HELP = `Render a scene to a picture or a video.
 
   -o, --output <file>    .png: a picture. .mp4, .webm: a video of the scene's timeline, or with --cameras
       --camera <id>      the camera of the scene that it is taken or filmed with; the view
+      --camera all       a picture with each of them: -o is then a folder, and they are its <id>.png
       --size <WxH>       in pixels; the camera's, or 1280x720, a video 1920x1080
       --scale <n>        a picture at n times --size, with all in it as large as before; 1
       --transparent      a picture without its background
@@ -61,7 +62,8 @@ function readArguments() {
   if (values.help) return null;
   if (inputs.length === 0) throw new Problem("Which scene? (--help)");
   if (!values.output) throw new Problem("Where to? (-o out.png)");
-  const kind = path.extname(values.output).toLowerCase().slice(1);
+  const extension = path.extname(values.output).toLowerCase().slice(1);
+  const all = values.camera === "all" && !["png", "mp4", "webm"].includes(extension), kind = all ? "png" : extension;
   if (!["png", "mp4", "webm"].includes(kind)) throw new Problem(`-o is a .png, .mp4 or .webm, not ${values.output}`);
   const video = kind !== "png";
   const numbers = (name, pattern, like) => {
@@ -76,7 +78,7 @@ function readArguments() {
     return value;
   };
   const options = {
-    ...values, inputs, kind, video,
+    ...values, inputs, kind, video, all,
     size: numbers("size", /^[1-9]\d*x[1-9]\d*$/, "1280x720") ?? (values.camera !== undefined ? undefined : video ? [1920, 1080] : [1280, 720]),
     view: numbers("view", /^[^,]+(,[^,]+){5}$/, "0,-1,-4,0,0,0"),
     time: numbers("time", /^[\d.]+$/, "2.5")?.[0],
@@ -140,8 +142,7 @@ const decode = (url) => {
 /** Serve the viewer at /, and under /files/ the scene (as `sources` have it) and its folder; and take what was rendered
  *  at /result. `missing` collects the files asked for that are not there. */
 async function serve({ sources, root, base }, missing) {
-  let take;
-  const result = new Promise((resolve) => (take = resolve));
+  const results = [];
   const scene = `/files/${toUrl(path.relative(root, base))}`;
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, "http://localhost").pathname;
@@ -149,7 +150,7 @@ async function serve({ sources, root, base }, missing) {
     if (req.method === "POST" && url === "/result") {
       const parts = [];
       req.on("data", (part) => parts.push(part)).on("end", () => {
-        take(Buffer.concat(parts));
+        results.push(Buffer.concat(parts));
         res.end();
       });
       return;
@@ -167,7 +168,7 @@ async function serve({ sources, root, base }, missing) {
     fs.createReadStream(file).on("error", () => res.destroy()).pipe(res);
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  return { server, result, url: `http://127.0.0.1:${server.address().port}`, scene };
+  return { server, results, url: `http://127.0.0.1:${server.address().port}`, scene };
 }
 
 /** The page around the viewer. `say` sends it a message, `ask` waits for the reply, `events` are what it said. */
@@ -223,7 +224,7 @@ async function render(options) {
   const scene = readScene(options);
   if (!fs.existsSync(path.join(VIEWER, "dist/webview.js"))) throw new Problem("The viewer is not built: npm install && npm run build");
   const missing = [];
-  const { server, result, url, scene: sceneUrl } = await serve(scene, missing);
+  const { server, results, url, scene: sceneUrl } = await serve(scene, missing);
   const [width, height] = options.size ?? [1280, 720]; // the window's
   const starting = launchChrome({
     width, height, noSandbox: process.getuid?.() === 0 || !!process.env.CI,
@@ -261,13 +262,31 @@ async function render(options) {
   const state = (await call("ask", { type: "getState" })).state;
   if (options.view && state.timeline?.view === "camera") await call("say", { type: "timeline", view: "free" });
   await toStart(call, state, scene.sources, options);
-  const { error, extension } = await run(`(async () => deliver(await ${options.video ? video(options, state) : picture(options, state)}))()`);
-  if (error) throw new Problem(error);
+  const take = async (expression) => {
+    const { error, extension } = await run(`(async () => deliver(await ${expression}))()`);
+    if (error) throw new Problem(error);
+    return { data: results.pop(), extension };
+  };
   const { output, kind } = options;
+  if (options.all) {
+    const ids = camerasOf(state);
+    if (ids.length === 0) throw new Problem("--camera all: the scene has no camera");
+    const files = ids.map((id) => `${id.replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/^\.+/, "") || "camera"}.png`);
+    const twice = files.find((file, i) => files.findIndex((f) => f.toLowerCase() === file.toLowerCase()) !== i);
+    if (twice) throw new Problem(`Two cameras would both be ${twice}: give them other ids`);
+    fs.mkdirSync(path.resolve(output), { recursive: true });
+    for (const [i, camera] of ids.entries()) {
+      const file = path.join(output, files[i]);
+      fs.writeFileSync(file, (await take(picture({ ...options, camera }, state))).data);
+      console.log(file);
+    }
+    return;
+  }
+  const { data, extension } = await take(options.video ? video(options, state) : picture(options, state));
   const file = extension && extension !== kind ? output.replace(/\.\w+$/, `.${extension}`) : output;
   if (file !== output) console.error(`This Chrome makes no .${kind}, so it is a .${extension}`);
   fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
-  fs.writeFileSync(file, await result);
+  fs.writeFileSync(file, data);
   console.log(file);
 }
 
@@ -304,8 +323,10 @@ function picture({ camera, size, scale = 1, transparent = false }, state) {
   return `picture(${JSON.stringify({ camera, width: size?.[0], height: size?.[1], scale, transparent })})`;
 }
 
+const camerasOf = (state) => state.items.filter((i) => i.type === "camera").map((i) => i.id);
+
 function knownCamera(id, state) {
-  const ids = state.items.filter((i) => i.type === "camera").map((i) => i.id);
+  const ids = camerasOf(state);
   if (!ids.includes(id)) throw new Problem(`--camera: no camera "${id}" (${ids.join(", ") || "the scene has none"})`);
 }
 

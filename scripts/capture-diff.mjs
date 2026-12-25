@@ -1626,7 +1626,12 @@ const api3 = async (base, gpu, at) => {
   expect("saved with the scene", (await film.exportManifest()).sources.at(-1), { type: "lookThrough", id: "placed" });
   film.configure({ split: 2 });
   expect("a frame in each pane", [(await film.getState()).config.split, frames()], [2, 2]);
-  film.configure({ split: 1 });
+  const [bothPanes, pane1, pane2] = await Promise.all([{}, { pane: 1 }, { pane: 2 }].map((o) => film.capture({ camera: "placed", ...o })));
+  expect("both panes, and each", [await Promise.all([bothPanes, pane1, pane2].map(sized)), pane1 === pane2], [[[602, 200], [300, 200], [300, 200]], true]);
+  film.configure({ splitMode: "slices" });
+  expect("a slice, whole", await film.capture({ camera: "placed", pane: 2 }) === pane2, true);
+  expect("no such pane", await film.capture({ camera: "placed", pane: 3 }).catch((e) => e.message), "No pane 3.");
+  film.configure({ split: 1, splitMode: "panes" });
   const key3 = (code) => film.iframe.contentWindow.dispatchEvent(new KeyboardEvent("keydown", { key: code.at(-1), code }));
   key3("Digit4");
   expect("turned, the frame stays", [(await through())[0], frames()], [null, 1]);

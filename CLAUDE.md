@@ -314,6 +314,8 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          timeline's camera. What sets the view or its lens ends it (`stopLooking`; `stay`: the view stays where
                          it is); what saves the view reads it through `notLooking`. A `photo`'s camera is only added from
                          COLMAP's: it is a camera like any other after; the photo's own frustum is not drawn there (`hideAt`)
+    zip.ts               several pictures as one .zip (stored), and file names safe on every system: Capture > Cameras
+                         (`Viewer.renderCameras`: a still per camera; a file per pane is cut out of one drawing). Pure
     primitives.ts        Primitive: a plane / box / sphere / cylinder / cone (addPrimitive), one unit,
                          sized by the item's scale, held by an AssetLayer (adoptPrimitive: no file, no
                          shading pairs; its own lit / unlit materials follow Shaded and Wireframe).
@@ -532,7 +534,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          sss decode), lights.test.ts (light param merge + defaults),
                          tracks.test.ts (NumPy reader + track polylines),
                          split.test.ts, naming.test.ts, uriList.test.ts, temporal.test.ts,
-                         cameraPath.test.ts, sideFiles.test.ts, shadows.test.ts, primitives.test.ts, surface.test.ts, text.test.ts, shot.test.ts, picture.test.ts (pictures and the video reader), voxels.test.ts (fixtures/voxels: as NumPy saves them), config.test.ts, embed.test.ts,
+                         cameraPath.test.ts, sideFiles.test.ts, shadows.test.ts, primitives.test.ts, surface.test.ts, text.test.ts, shot.test.ts, zip.test.ts, picture.test.ts (pictures and the video reader), voxels.test.ts (fixtures/voxels: as NumPy saves them), config.test.ts, embed.test.ts,
                          embeddingDocs.test.ts, apiCoverage.test.ts (everything the panel and the keys
                          call on the Viewer has an API counterpart, or a reason), physics.test.ts, voxelize.test.ts,
                          rigid.test.ts, chunkedObject.test.ts, gnm.test.ts (GNM Head and its decoder vs

@@ -255,7 +255,7 @@ holds messages until then for you.
 | 14 | 2.17 | texts: item type `"text"`, [`addText`](#addtext), [`setText`](#settext), `items[].text` |
 | 15 | 2.18 | [voxel grids](#voxel-grids): item type `"voxels"`; [`setMaterial`](#setmaterial)'s `opacity` |
 | 16 | 2.19 | [pictures and videos](#pictures-and-videos): item types `"image"` and `"video"`, [`setFacing`](#setfacing), `items[].facing`; `items[].duration` |
-| 17 | 2.20 | cameras: item type `"camera"`, [`addCamera`](#addcamera), [`setCamera`](#setcamera), [`lookThrough`](#lookthrough), `items[].camera`, `state.lookingThrough`; [`capture`](#capture): `camera`, `width`, `height`; [`renderTimeline`](#rendertimeline): `camera` |
+| 17 | 2.20 | cameras: item type `"camera"`, [`addCamera`](#addcamera), [`setCamera`](#setcamera), [`lookThrough`](#lookthrough), `items[].camera`, `state.lookingThrough`; [`capture`](#capture): `camera`, `width`, `height`, `pane`; [`renderTimeline`](#rendertimeline): `camera` |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -366,7 +366,7 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `setTimeline(timeline \| null)` | give the scene a timeline, or none ([`setTimeline`](#settimeline), API 12) |
 | `timeline(action?, time?, view?)` | `"play"` or `"pause"` it, go to a time in it, free the view from its camera or go back to it ([`timeline`](#timeline), API 12; `view`: API 13) |
 | `getState() → Promise<ViewerSnapshot>` | the viewer's state |
-| `capture(options?) → Promise<dataURL>` | a PNG of the view; `{ scale?, transparent? }` |
+| `capture(options?) → Promise<dataURL>` | a PNG of the view, or of a camera; `{ scale?, transparent?, camera?, width?, height?, pane? }` ([`capture`](#capture)) |
 | `renderVideo(id, options?, onProgress?) → Promise<{ data, extension }>` | a video through a reconstruction's cameras ([`renderVideo`](#rendervideo)); `onProgress(frame, frames)` (API 3) |
 | `renderTimeline(options?, onProgress?) → Promise<{ data, extension }>` | the timeline as a video ([`renderTimeline`](#rendertimeline), API 12) |
 | `cancelVideo()` | stops it: the promise rejects (API 3) |
@@ -1198,6 +1198,7 @@ From API 17 also:
   `size`, times `scale`. In a split view each pane has that size.
 - `width`, `height`: its size at `scale` 1, in pixels; default: the camera's `size`, or the view's. One alone keeps
   the proportions. Without a `camera` the view is as tall in it as in the window.
+- `pane`: with a `camera`, only this pane of the split view (`1` to `4`), at that size, and whole where the panes are slices.
 
 #### `renderVideo`
 

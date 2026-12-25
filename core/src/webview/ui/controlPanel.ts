@@ -190,7 +190,9 @@ export class ControlPanel {
    *  on every render, so a running simulation updates the lines instead of rebuilding the panel. */
   private readonly physicsLines = new Map<string, (status: string) => void>();
   /** Which Capture sub-menus are open, kept across panel re-renders. */
-  private readonly captureOpen = { image: true, video: true, timeline: true, manifest: false };
+  private readonly captureOpen = { image: true, cameras: true, video: true, timeline: true, manifest: false };
+  /** Capture > Cameras: those left out, by item id, and how the pictures are. */
+  private readonly stills = { without: new Set<string>(), transparent: true, apart: false };
   private timelineFps: number = TIMELINE_VIDEO_DEFAULTS.fps;
   /** How to move each temporal item's playhead, by item id — repopulated on every
    *  render, so playback updates the live slider instead of rebuilding the panel. */
@@ -899,6 +901,9 @@ export class ControlPanel {
       subsection("Image", open.image, (o) => (open.image = o), [...fill(), actionRow("Save PNG at", scales)])
     );
 
+    const shots = s.items.filter((i) => i.type === "camera");
+    if (shots.length > 0) body.append(subsection("Cameras", open.cameras, (o) => (open.cameras = o), [...fill(), ...this.buildCamerasRows(shots, s.split)]));
+
     // Camera fly-through — only a reconstruction with a camera path to fly; otherwise say so.
     const withPath = s.items.filter((i) => i.cameraCount > 1);
     const rows = withPath.length > 0
@@ -933,6 +938,25 @@ export class ControlPanel {
       ])
     );
     return body;
+  }
+
+  /** A picture with each camera item that is ticked. */
+  private buildCamerasRows(shots: SceneItem[], split: number): HTMLElement[] {
+    const { stills } = this, ticked = () => shots.map((i) => i.id).filter((id) => !stills.without.has(id));
+    const scales = scaleButtons([1, 2, 4], (sc) => `Save a PNG with each of these cameras, at ${sc}× the size of its picture; several come as one .zip`,
+      (sc) => void this.viewer.renderCameras(ticked(), { scale: sc, transparent: stills.transparent, apart: stills.apart }));
+    const ready = () => scales.querySelectorAll("button").forEach((b) => (b.disabled = ticked().length === 0));
+    ready();
+    return [
+      ...shots.map(({ id, label }) => checkbox(label, !stills.without.has(id), (on) => {
+        if (on) stills.without.delete(id);
+        else stills.without.add(id);
+        ready();
+      })),
+      checkbox("Transparent background", stills.transparent, (on) => (stills.transparent = on)),
+      ...(split > 1 ? [checkbox("A file per pane", stills.apart, (on) => (stills.apart = on), "Each pane's picture on its own, whole; else one picture of them all.")] : []),
+      actionRow("Save PNG at", scales),
+    ];
   }
 
   /**

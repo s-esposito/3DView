@@ -59,6 +59,14 @@ test("a camera of the scene: at its own size, or another", async () => {
   assert.match(other, /no camera "front" \(side\)/);
 });
 
+test("each camera of the scene, into a folder", async () => {
+  const cameras = [["side", [300, 200]], ["from above", [90, 120]]];
+  const from = scene("shots.json", [asset("grid%201.npy"), ...cameras.map(([id, size], i) => ({ type: "addCamera", id, position: [9, -3 - 9 * i, -9], size }))]);
+  const run = (out) => new Promise((resolve) => execFile(process.execPath, [path.join(here, "render.mjs"), from, "--camera", "all", "-o", file(out)], (err, _, stderr) => resolve(stderr)));
+  assert.equal(await run("figures"), "");
+  assert.deepEqual(["side.png", "from-above.png"].map((out) => sizeOf(fs.readFileSync(file(`figures/${out}`)))), [[300, 200], [90, 120]]);
+});
+
 test("what cannot be loaded is said, with exit code 1 and no output", async () => {
   const cases = [
     [scene("missing.json", [asset("nope.npy")]), /nope\.npy.*404[\s\S]*--root/],

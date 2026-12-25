@@ -871,6 +871,8 @@ export interface CaptureMsg {
    *  proportions. */
   width?: number;
   height?: number;
+  /** With `camera`: only this pane of the split view (1 to 4), whole, at that size. */
+  pane?: number;
 }
 
 /** How a camera-path video is rendered. */
