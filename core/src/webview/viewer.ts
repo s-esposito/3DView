@@ -1071,7 +1071,8 @@ export class Viewer {
     const gone = [...this.readFrom].filter(([, file]) => file.item === item);
     for (const [id] of gone) this.readFrom.delete(id);
     const used = new Set([...this.readFrom.values()].flatMap(urls)); // two items may be of one file
-    for (const url of gone.flatMap(([, file]) => urls(file)).filter((url) => !used.has(url))) {
+    for (const url of gone.flatMap(([, file]) => urls(file))) {
+      if (used.has(url)) continue;
       URL.revokeObjectURL(url);
       forgetSideFiles(url);
     }

@@ -78,11 +78,11 @@ function syncLightsToHost() {
     host.postMessage({ type: "syncLights", ...saved });
   }
 }
-/** Tell the document, and a host that keeps the scene (syncsScene), what it is now, at most once a second. */
 let lastSyncedScene = "";
 let sceneSync: ReturnType<typeof setTimeout> | undefined;
 /** Whether some of the scene is still on its way in. */
 const isPartial = () => loading.summary() !== null || viewer.isReading;
+/** Tell the document, and a host that keeps the scene (syncsScene), what it is now, at most once a second. */
 function syncScene(wait = 1000) {
   if (sceneSync !== undefined || !(host.syncsScene || viewer.settings.ui.panels.includes("scene"))) return;
   sceneSync = setTimeout(() => {
@@ -871,16 +871,12 @@ function handleHostMessage(msg: HostToWebview) {
     case "cancelVideo":
       viewer.cancelVideo();
       break;
-    case "exportManifest":
-      if (!msg.files) host.postMessage({ type: "manifest", requestId: msg.requestId, manifest: viewer.manifest() });
-      else {
-        const manifest = viewer.manifest();
-        scene.pack().then(
-          (packed) => host.postMessage({ type: "manifest", requestId: msg.requestId, manifest, ...packed }),
-          (err: Error) => host.postMessage({ type: "manifest", requestId: msg.requestId, manifest, error: err.message })
-        );
-      }
+    case "exportManifest": {
+      const reply = { type: "manifest", requestId: msg.requestId, manifest: viewer.manifest() } as const;
+      if (!msg.files) host.postMessage(reply);
+      else scene.pack().then((packed) => host.postMessage({ ...reply, ...packed }), (err: Error) => host.postMessage({ ...reply, error: err.message }));
       break;
+    }
     case "askScene":
       clearTimeout(sceneSync);
       sceneSync = undefined;

@@ -87,13 +87,13 @@ export async function openSceneFile(file: string, unpack?: boolean) {
     const { files, scene } = await readArchive(file);
     if (scene === undefined) throw new Error("there is no 3DView scene in it (a scene.json)");
     const there = path.join(dir, scene), open = () => openInTab(vscode.Uri.file(there));
-    if (fs.existsSync(dir)) {
-      const again = fs.existsSync(there) && (await vscode.window.showInformationMessage(`${name} is unpacked already.`,
-        { modal: true, detail: `Its scene is in the folder "${path.basename(dir)}" beside it.` }, "Open That One"));
-      if (again) return open();
-      if (fs.existsSync(there)) return;
-      throw new Error(`there is something else called "${path.basename(dir)}" beside it, where it would be unpacked`);
+    if (fs.existsSync(there)) {
+      const again = await vscode.window.showInformationMessage(`${name} is unpacked already.`,
+        { modal: true, detail: `Its scene is in the folder "${path.basename(dir)}" beside it.` }, "Open That One");
+      if (again) open();
+      return;
     }
+    if (fs.existsSync(dir)) throw new Error(`there is something else called "${path.basename(dir)}" beside it, where it would be unpacked`);
     unpack ??= (await vscode.window.showInformationMessage(`Unpack ${name} to open its scene?`,
       { modal: true, detail: `Its ${files.size} files go to a new folder "${path.basename(dir)}" beside it, where the scene can be changed and saved.` }, "Unpack")) !== undefined;
     if (!unpack) return;
