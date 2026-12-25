@@ -9,8 +9,8 @@ export interface HistoryEntry {
    *  collapse into one entry (keeping the original `undo` and the latest `redo`),
    *  so dragging a slider or spinning a number field produces a single undo step. */
   key?: string;
-  /** What `drop` finds it by. */
-  of?: string;
+  /** What `drop` finds it by: any of them. */
+  of?: string | string[];
   undo: () => void;
   redo: () => void;
 }
@@ -96,7 +96,7 @@ export class HistoryStack {
     }
     if (steps.length === 0) return;
     this.push({
-      label, of: steps[0].of,
+      label, of: steps.flatMap((s) => s.of ?? []),
       undo: () => [...steps].reverse().forEach((s) => s.undo()),
       redo: () => steps.forEach((s) => s.redo()),
     });
@@ -133,7 +133,7 @@ export class HistoryStack {
   /** Forget the edits `of` something that is another now: undoing them would bring the old one back. */
   drop(of: string): void {
     for (const stack of [this.undoStack, this.redoStack]) {
-      stack.splice(0, stack.length, ...stack.filter((e) => e.of !== of));
+      stack.splice(0, stack.length, ...stack.filter((e) => ![e.of].flat().includes(of)));
     }
   }
 

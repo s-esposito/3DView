@@ -12,7 +12,7 @@ import { compileTrack, DEFAULT_PATTERN } from "../timeline/player";
 import { entryOf } from "../timeline/properties";
 import { curveOf, patterned, valueOfKeys } from "../timeline/sources";
 import type { SceneItem, Viewer, ViewerState } from "../viewer";
-import { button, checkbox, choiceRow, colorRow, hexToNum, hint, ICON_KEY, ICON_PAUSE, ICON_PLAY, iconButton, isTouchOnly, isTyping, menuButton, numberRow, vectorRow } from "./components";
+import { actionRow, button, checkbox, choiceRow, colorRow, hexToNum, hint, ICON_KEY, ICON_PAUSE, ICON_PLAY, iconButton, isTouchOnly, isTyping, menuButton, numberRow, selectBox, vectorRow } from "./components";
 import { showTimelineHelp } from "./overlays";
 
 /** What a new timeline is, in seconds. */
@@ -215,7 +215,8 @@ export class TimelineEditor {
 
   private keyView(): void {
     this.viewer.keyView();
-    const track = trackOf(this.timeline, "cameraPosition", null);
+    const { camera } = this.timeline;
+    const track = this.viewer.tracksCamera || camera === undefined ? trackOf(this.timeline, "cameraPosition", null) : trackOf(this.timeline, "position", camera);
     const key = track < 0 ? -1 : keyAt(this.timeline.tracks[track], this.time);
     if (key >= 0) this.select({ track, key });
   }
@@ -427,7 +428,7 @@ export class TimelineEditor {
   keyHere(): void {
     const { tracks } = this.timeline;
     const its = this.selected ? [this.selected.track] : tracks.flatMap((t, i) =>
-      (this.item === null ? this.groupOf(i).id === CAMERA : t.items?.includes(this.item)) && t.keys?.length ? [i] : []);
+      (this.item === null && this.viewer.tracksCamera ? this.groupOf(i).id === CAMERA : t.items?.includes(this.item ?? this.timeline.camera!)) && t.keys?.length ? [i] : []);
     const open = its.filter((i) => !blockOf(tracks[i]));
     if (open.length === 0) return;
     this.time = this.viewer.pauseForKey();
@@ -509,7 +510,8 @@ export class TimelineEditor {
       groups.set(id, { label, tracks: [...(groups.get(id)?.tracks ?? []), i] });
     });
     // The camera's and the scene's first, the items' as they came.
-    const order = [...groups].sort(([a], [b]) => Number(ofScene(b)) - Number(ofScene(a))), shown = this.shownKeys();
+    const first = (id: string) => Number(ofScene(id) || id === this.timeline.camera);
+    const order = [...groups].sort(([a], [b]) => first(b) - first(a)), shown = this.shownKeys();
     this.rows.replaceChildren(this.buildRuler());
     for (const [id, group] of order) {
       if (group.tracks.length === 1) {
@@ -1169,10 +1171,28 @@ export class TimelineEditor {
         this.stretch = on;
         from = this.timeline;
       }),
+      ...this.cameraRow(),
       checkbox("Loop", loop !== false, (on) => this.edit({ ...this.timeline, loop: on }, "Loop the timeline")),
       ...(late > 0 ? [hint(`${late} ${late === 1 ? "key is" : "keys are"} after the end, and back when it is longer.`)] : []),
       div("viewer-tl-actions", button("Remove timeline", "Take the timeline away: the scene stays as it was set", () => this.viewer.editTimeline(null, "Remove the timeline"), true)),
     ];
+  }
+
+  /** Which camera the view goes with. */
+  private cameraRow(): HTMLElement[] {
+    const { camera, ...without } = this.timeline;
+    if (this.viewer.tracksCamera) {
+      return !this.viewer.canItemCamera ? [] : [
+        button("Make the camera an item", "The camera's tracks become those of a camera in the scene, with a lens, a focus and a picture size of its own. The film stays the same", () => this.viewer.itemCamera(), true),
+      ];
+    }
+    const cameras = this.items.filter((i) => i.kind === "camera");
+    if (cameras.length === 0 && camera === undefined) return [];
+    const at = cameras.findIndex((i) => i.id === camera), gone = camera !== undefined && at < 0;
+    return [actionRow("Camera", selectBox("The camera that the view goes with",
+      ["None", ...cameras.map((i) => i.label), ...(gone ? [`${camera} (not here)`] : [])], gone ? cameras.length + 1 : at + 1,
+      (to) => this.edit({ ...without, ...(cameras[to - 1] && { camera: cameras[to - 1].id }) }, "Change the timeline's camera")),
+    "The view goes with it while the timeline plays, until you turn it.")];
   }
 
   private buildAnimateMenu(): HTMLElement {
@@ -1199,7 +1219,7 @@ export class TimelineEditor {
           } else {
             const added = animate(this.timeline, property, id, this.time, value);
             // Round the middle of the scene as it is now: it moves when anything does.
-            timeline = property === "orbit" && !animated ? changeTrack(added.timeline, added.ref.track, { center: this.viewer.sceneCenter() }) : added.timeline;
+            timeline = property === "orbit" && !animated ? changeTrack(added.timeline, added.ref.track, { center: id === null ? this.viewer.sceneCenter() : this.viewer.orbitCenter(id) }) : added.timeline;
             this.selected = added.ref;
           }
           this.folded.delete(id ?? (property === "ambient" ? SCENE : CAMERA));
@@ -1208,11 +1228,15 @@ export class TimelineEditor {
         },
       };
     };
-    const own = this.item === null ? [] : this.viewer.animatable(this.item).map(entry(this.item));
+    const { item } = this, own = item === null ? [] : this.viewer.animatable(item).map(entry(item));
+    const { camera } = this.timeline, there = camera !== undefined && this.labels.has(camera);
+    const film = this.viewer.tracksCamera || (there && camera === item) ? [] // among the scene's, or its own
+      : there ? this.viewer.animatable(camera).map(entry(camera)).map((e) => ({ ...e, label: `${this.labels.get(camera)}: ${e.label.toLowerCase()}` }))
+        : [{ label: "Camera", title: "Adds a camera where the view is, with a first key: turn the view, and key it again at another time", onClick: () => this.keyView() }];
     const menu = menuButton("+ Animate", this.item === null
       ? "Animate the camera or the ambient light; select an item first to animate that"
       : `Animate a setting of ${this.labels.get(this.item)}, the camera or the ambient light`,
-    [...own, ...this.viewer.animatable(null).map(entry(null))]);
+    [...own, ...film, ...this.viewer.animatable(null).map(entry(null))]);
     menu.classList.add("viewer-tl-animate");
     return menu;
   }

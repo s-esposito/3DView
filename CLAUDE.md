@@ -311,7 +311,8 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          Looking through one (`Viewer.look`, 0) really moves the view (`followShot`, before each draw), with a
                          lens wide enough for its picture's frame (`frameIn`; DOM, `placeShotFrame`). `held` until a person
                          turns it (`takeView`): the frame then stays, for Set to this view / Back to camera. It wins over the
-                         timeline's camera. What sets the view or its lens ends it (`stopLooking`; `stay`: the view stays where
+                         timeline's camera. That one (`SceneTimeline.camera`, `Viewer.star`) is a look too, but not `framed`: it fills
+                         the view (`ride`, taken up again before each draw unless a person has the view: `roams`). What sets the view or its lens ends it (`stopLooking`; `stay`: the view stays where
                          it is); what saves the view reads it through `notLooking`. One kind of camera: a `Shot` is a
                          ShotLayer or a reconstruction's photo (`photoShot`; `CameraRef` names either in the API), and whatever
                          takes a camera goes through `shotFor` / `shotOf`. A photo's `pose()` looks it up by name each time: in
@@ -871,7 +872,9 @@ routinely carries `dense/fused.ply` and friends.
   What ends such a drag without its release (blur, removal, another timeline) goes through `dropHeld`; what reads or changes the
   item's own place meanwhile through `atOwn`.
   A view that the timeline's camera has goes free when a person turns it: `Viewer.away` is then the view's own pose from before.
-  A new way for a person to move the view calls `takeView` first (a page's messages do not: `person` false); what saves or films the view uses that own pose, not the free one. A `ViewPose` has an orthographic view's `zoom` and height too. What a standard view or a walk takes off the free view (roll, projection) stays with the own pose (`keepShot`). A new way to refit the whole scene (U, the first item) sets both (`fitCamera(true)`).
+  That is for its camera tracks (`tracksCamera`, only in scenes from before 2.21: the editor makes a camera item, and
+  `asCameraItem` turns such tracks into one's); from a camera item the view goes free with `roams`, its lens too, and what a person
+  changes of the view's lens goes through `takeLens`. A new way for a person to move the view calls `takeView` first (a page's messages do not: `person` false); what saves or films the view uses that own pose, not the free one. A `ViewPose` has an orthographic view's `zoom` and height too. What a standard view or a walk takes off the free view (roll, projection) stays with the own pose (`keepShot`). A new way to refit the whole scene (U, the first item) sets both (`fitCamera(true)`).
   Unfolded, the editor covers the bottom of the view: `Viewer.cover` has the camera fit and centre what is above
   it (`fitAspect`'s view offset); captures and videos are of the whole view, so a new one must leave it out too.
   A timeline that a page or another example sets (`setTimeline`) drops the edits of the one before from undo.

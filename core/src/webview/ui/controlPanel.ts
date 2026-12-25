@@ -43,9 +43,10 @@ import {
   choiceRow,
   vectorRow,
   iconButton,
+  actionRow,
   menuButton,
   numberRow,
-  infoTip,
+  selectBox,
   hideTooltip,
   isTouchOnly,
   hexToNum,
@@ -683,22 +684,23 @@ export class ControlPanel {
     if (isOrtho) {
       fovSlider.title = "Applies in Perspective mode (press 5 to switch)";
     }
-    body.append(
-      section("Camera", [
-        projRow,
-        fovSlider,
-        slider("Roll", -180, 180, 1, s.roll, (v) => this.viewer.setRoll(v), { format: (v) => `${v}°`, reset: 0 }),
-        button(
-          "Default lens",
-          "Field of view and roll back to their defaults",
-          () => {
-            this.viewer.resetCamera();
-            this.render(); // a click, not a keystroke — re-reading the sliders is safe
-          },
-          true
-        ),
-      ])
-    );
+    const lens = section("Camera", [
+      projRow,
+      fovSlider,
+      slider("Roll", -180, 180, 1, s.roll, (v) => this.viewer.setRoll(v), { format: (v) => `${v}°`, reset: 0 }),
+      button(
+        "Default lens",
+        "Field of view and roll back to their defaults",
+        () => {
+          this.viewer.resetCamera();
+          this.render(); // a click, not a keystroke — re-reading the sliders is safe
+        },
+        true
+      ),
+    ]);
+    // A slider has taken the view from the timeline's camera: once it is let go, the way back is shown.
+    if (s.timeline?.view === "camera") lens.addEventListener("change", () => this.render());
+    body.append(lens);
 
     return body;
   }
@@ -1559,13 +1561,9 @@ export class ControlPanel {
     words.addEventListener("keydown", (e) => {
       if (e.key === "Escape") words.blur();
     });
-    const on = document.createElement("select");
-    on.className = "viewer-select";
-    on.setAttribute("aria-label", "Belongs to");
-    on.append(new Option("The scene", ""), ...items.filter(canHaveText).map((i) => new Option(i.label, i.id)));
-    on.value = t.item ?? "";
-    on.addEventListener("change", () => {
-      this.viewer.setText(id, { item: on.value || null }, true, true);
+    const hosts = items.filter(canHaveText);
+    const on = selectBox("Belongs to", ["The scene", ...hosts.map((i) => i.label)], 1 + hosts.findIndex((i) => i.id === t.item), (at) => {
+      this.viewer.setText(id, { item: at === 0 ? null : hosts[at - 1].id }, true, true);
       this.render();
     });
     return section("Text", [
@@ -1601,18 +1599,11 @@ export class ControlPanel {
         })
       : numberRow("Height shown", shot.orthoHeight, (orthoHeight) => set({ orthoHeight }), { step: 0.1, min: 0.0001 });
     let lens = lensRow();
-    const target = document.createElement("select");
-    target.className = "viewer-select";
-    target.setAttribute("aria-label", "Look at");
-    // An id may be anything: which of these it is goes by the place in the list.
     const others = items.filter((i) => i.id !== id && !i.environment);
-    target.append(new Option("Nothing"), new Option("A point"), ...others.map((i) => new Option(i.label)));
     const { lookAt } = shot;
-    target.selectedIndex = !lookAt ? 0 : Array.isArray(lookAt) ? 1 : 2 + others.findIndex((i) => i.id === lookAt.item);
-    target.addEventListener("change", () => {
-      const at = target.selectedIndex;
-      change({ lookAt: at === 0 ? null : at === 1 ? this.viewer.pointAtFocus(id) : { item: others[at - 2].id } });
-    });
+    const target = selectBox("Look at", ["Nothing", "A point", ...others.map((i) => i.label)],
+      !lookAt ? 0 : Array.isArray(lookAt) ? 1 : 2 + others.findIndex((i) => i.id === lookAt.item),
+      (at) => change({ lookAt: at === 0 ? null : at === 1 ? this.viewer.pointAtFocus(id) : { item: others[at - 2].id } }));
     const aim = [actionRow("Look at", target, "It keeps turned to it, wherever either of them moves.")];
     if (Array.isArray(lookAt)) {
       aim.push(this.keyable(id, "lookAt", lookAt, (at) => set({ lookAt: at, autofocus: shot.autofocus }), (now, input) => vectorRow("Point", now, step, input)));
@@ -2040,21 +2031,6 @@ function scaleButtons(
     b.addEventListener("click", () => onClick(sc));
     row.append(b);
   }
-  return row;
-}
-
-/** A caption (with optional ⓘ tooltip) + the buttons it names, aligned with slider labels. */
-function actionRow(label: string, buttons: HTMLElement, info?: string): HTMLElement {
-  const row = document.createElement("div");
-  row.className = "viewer-action";
-  const caption = document.createElement("span");
-  caption.className = "viewer-action-label";
-  const text = document.createElement("span");
-  text.className = "viewer-slider-label-text";
-  text.textContent = label;
-  caption.append(text);
-  if (info) caption.append(infoTip(info));
-  row.append(caption, buttons);
   return row;
 }
 

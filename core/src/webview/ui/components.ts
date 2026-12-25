@@ -498,6 +498,32 @@ export function iconButton(
   return el;
 }
 
+/** A caption (with optional ⓘ tooltip) + the buttons it names, aligned with slider labels. */
+export function actionRow(label: string, buttons: HTMLElement, info?: string): HTMLElement {
+  const row = document.createElement("div");
+  row.className = "viewer-action";
+  const caption = document.createElement("span");
+  caption.className = "viewer-action-label";
+  const text = document.createElement("span");
+  text.className = "viewer-slider-label-text";
+  text.textContent = label;
+  caption.append(text);
+  if (info) caption.append(infoTip(info));
+  row.append(caption, buttons);
+  return row;
+}
+
+/** One of `options`, by its place among them: what they stand for may have any name. */
+export function selectBox(label: string, options: readonly string[], index: number, onPick: (index: number) => void): HTMLSelectElement {
+  const box = document.createElement("select");
+  box.className = "viewer-select";
+  box.setAttribute("aria-label", label);
+  box.append(...options.map((o) => new Option(o)));
+  box.selectedIndex = index;
+  box.addEventListener("change", () => onPick(box.selectedIndex));
+  return box;
+}
+
 /** An icon button that opens a small popup menu; closes on outside click. */
 export function menuButton(
   symbol: string,

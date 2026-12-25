@@ -1005,6 +1005,10 @@ export interface SceneTimeline {
   duration: number;
   /** Whether it starts again at its end (default true). */
   loop?: boolean;
+  /** The camera item that the view goes with (its place, what it looks at and its lens): filled by it, not framed as by
+   *  `lookThrough`. `renderTimeline` films with it unless told another. The way to move the
+   *  view: the `camera…` tracks, which it stands in for, are of before (API 18). */
+  camera?: string;
   /** Of two on one property of an item, the later one counts, but patterns multiply. */
   tracks: TimelineTrack[];
 }

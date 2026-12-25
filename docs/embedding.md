@@ -256,7 +256,7 @@ holds messages until then for you.
 | 15 | 2.18 | [voxel grids](#voxel-grids): item type `"voxels"`; [`setMaterial`](#setmaterial)'s `opacity` |
 | 16 | 2.19 | [pictures and videos](#pictures-and-videos): item types `"image"` and `"video"`, [`setFacing`](#setfacing), `items[].facing`; `items[].duration` |
 | 17 | 2.20 | cameras: item type `"camera"`, [`addCamera`](#addcamera), [`setCamera`](#setcamera), [`lookThrough`](#lookthrough), `items[].camera`, `state.lookingThrough`; [`capture`](#capture): `camera`, `width`, `height`, `pane`; [`renderTimeline`](#rendertimeline): `camera` |
-| 18 | 2.21 | [`configure`](#configure): `exposure`, `toneMapping` `"agx"` and `"neutral"`; a camera's `blur`, `lookAt` and `autofocus` ([`addCamera`](#addcamera)), and as [timeline](#settimeline) properties `lookAt`, `focus`, `fov`, `blur`; [`capture`](#capture), [`renderTimeline`](#rendertimeline): `samples` |
+| 18 | 2.21 | [`configure`](#configure): `exposure`, `toneMapping` `"agx"` and `"neutral"`; a camera's `blur`, `lookAt` and `autofocus` ([`addCamera`](#addcamera)), and as [timeline](#settimeline) properties `lookAt`, `focus`, `fov`, `blur`; the [timeline's `camera`](#settimeline); [`capture`](#capture), [`renderTimeline`](#rendertimeline): `samples` |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -1036,11 +1036,12 @@ So does the physics: things collide with an item where it was set, not where the
 ```json
 { "type": "setTimeline", "timeline": {
   "duration": 12,
+  "camera": "film",
   "tracks": [
     { "property": "reveal", "items": ["garland"], "keys": [{ "t": 0, "value": 0 }, { "t": 3, "value": 1 }] },
     { "property": "intensity", "items": ["garland"], "pattern": { "kind": "pulse", "period": 2, "spread": 1 } },
     { "property": "visible", "items": ["gift"], "keys": [{ "t": 0, "value": false }, { "t": 4, "value": true }] },
-    { "property": "cameraOrbit", "keys": [{ "t": 0, "value": 0, "ease": "linear" }, { "t": 12, "value": 360 }] }
+    { "property": "orbit", "items": ["film"], "center": [0, 0, 0], "keys": [{ "t": 0, "value": 0, "ease": "linear" }, { "t": 12, "value": 360 }] }
   ] } }
 ```
 
@@ -1050,6 +1051,9 @@ one it had.
 
 - `duration`: seconds. `loop` (default `true`): start again at the end; let the last keys give what the first
   ones do, and there is no seam.
+- `camera` (API 18): the id of a [camera](#addcamera) that the view goes with: its place, what it looks at, its lens and
+  blur, moved by the tracks that name it in `items`. Its picture fills the view, by its height (looked through with
+  [`lookThrough`](#lookthrough), it is framed whole instead). An id that is not in the scene (yet) counts as none.
 - `tracks`: each animates one `property`, of all the `items` named. An id that is not in the scene (yet) is
   skipped, and so is an item without that property.
 
@@ -1069,7 +1073,7 @@ A track has `keys`, a `pattern`, or both.
 | `lookAt` | cameras that look at a point | `[x, y, z]` (API 18), as in [`addCamera`](#addcamera) |
 | `focus`, `fov`, `blur` | perspective cameras (`focus`: without `autofocus`) | a number (API 18), as in [`addCamera`](#addcamera) |
 | `ambient` | the scene (no `items`) | a number, as `configure`'s |
-| `cameraPosition`, `cameraTarget` | the scene | `[x, y, z]`, as in [`setView`](#setview) |
+| `cameraPosition`, `cameraTarget` | the scene | `[x, y, z]`, as in [`setView`](#setview). These and `cameraOrbit` move the view itself, for scenes without a `camera` for their timeline: rather give it one |
 | `cameraOrbit` | the scene | degrees around what the camera looks at, from where it is |
 
 **Keys** give the value at a time. The value holds before the first key and after the last.
@@ -1238,8 +1242,8 @@ It needs a browser with WebCodecs, and renders one video at a time. Reported by
 
 API 12, experimental. A video of the scene's [timeline](#the-scenes-timeline), once from start to end; that of a looping one
 repeats without a stop. `width` and `height` are in pixels, `fps` in frames per second; the values above are the
-defaults. The view is the current one, as tall in the video as in the window, moved by the timeline's camera
-tracks if it has any. With `camera` (API 17) it is filmed with that [camera](#addcamera) instead, which the timeline may
+defaults. It is filmed with the timeline's [`camera`](#settimeline) (API 18), at that one's `size` unless given another. Without one, the
+view is the current one, as tall in the video as in the window, moved by the timeline's camera tracks if it has any. With `camera` (API 17) it is filmed with that [camera](#addcamera) instead, which the timeline may
 move, at its `size` unless given another. `samples` (API 18) is as in [`capture`](#capture), for each frame; default `1`, or `16` with
 a camera that blurs. The physics stands still in it. Like `renderVideo`, it needs WebCodecs, runs one at a time,
 is reported by [`videoProgress`](#videoprogress) and answered by [`videoRendered`](#videorendered).

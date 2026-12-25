@@ -20,6 +20,14 @@ same figure can be made again next month, at another resolution, or after the da
 
 A camera can be moved and turned with the gizmo (**G**, **R**), and animated on the [timeline](embedding.md#the-scenes-timeline):
 its place, the point it looks at, its focal length, blur and focus distance.
+
+## Film with it
+
+In the timeline's editor, **Key this view** gives the timeline a camera, with a first key: turn the view, move the playhead,
+and press it again. The view then goes with that camera while the timeline plays; turn it at any time, and **Back to
+camera** returns. It is a camera like the others: select it to change its lens, let it look at an item, or blur what is out of
+focus. In the timeline's settings you can choose another camera, or, in a scene from before 2.21, turn its camera's tracks into an item.
+
 **Ctrl+Z** undoes any of it.
 
 ## The photos of a COLMAP model

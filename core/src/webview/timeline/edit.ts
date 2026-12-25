@@ -234,6 +234,21 @@ export function blockKeys({ start, length, times, from, to }: Block): TimelineKe
   ]).flat();
 }
 
+/** `timeline` with what its camera tracks have the view do given to the camera item `id`, for the same film; null when
+ *  that cannot be: one that orbits round a target that moves, as an item's orbit has one centre. `target`: what the
+ *  view looks at where no key says it. */
+export function asCameraItem(timeline: SceneTimeline, id: string, target: [number, number, number]): SceneTimeline | null {
+  const targets = timeline.tracks.filter((t) => t.property === "cameraTarget").flatMap((t) => t.keys ?? []).map((k) => k.value as typeof target);
+  const center = targets[0] ?? target, orbits = timeline.tracks.some((t) => t.property === "cameraOrbit");
+  if (orbits && targets.some((v) => String(v) !== String(center))) return null;
+  const items = [id];
+  const tracks = timeline.tracks.map((t): TimelineTrack =>
+    t.property === "cameraPosition" ? { ...t, property: "position", items }
+      : t.property === "cameraTarget" ? { ...t, property: "lookAt", items }
+        : t.property === "cameraOrbit" ? { ...t, property: "orbit", items, center } : t);
+  return { ...timeline, camera: id, tracks };
+}
+
 /** Another length. The keys keep their times, those past the end too (a longer one has them again), or
  *  `stretch` with it, the patterns' periods too. */
 export function setDuration(timeline: SceneTimeline, duration: number, stretch: boolean): SceneTimeline {

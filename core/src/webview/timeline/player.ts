@@ -79,9 +79,10 @@ export function compileTrack(track: TimelineTrack, { duration, loop }: SceneTime
 
 /** The tracks of `timeline` ready to play, in the order they apply; throws on one that says something wrong. */
 export function compileTimeline(timeline: SceneTimeline): Track[] {
-  const { duration, tracks } = timeline;
+  const { duration, tracks, camera } = timeline;
   if (!(Number.isFinite(duration) && duration > 0)) throw new Error("timeline: duration must be a number of seconds above 0");
   if (!Array.isArray(tracks)) throw new Error("timeline: tracks must be a list");
+  if (camera !== undefined && typeof camera !== "string") throw new Error("timeline: camera must be the id of a camera item");
   return tracks.map((track, n): Track => {
     try {
       return compileTrack(track, timeline);
@@ -167,7 +168,7 @@ export class TimelinePlayer {
     if (on && !this.loops && this.time >= this.spec.duration) this.time = 0; // again
   }
 
-  /** Whether it has the camera. */
+  /** Whether its tracks move the view's own camera. */
   get camera(): boolean {
     return this.tracks.some((t) => entryOf(t.property).camera);
   }

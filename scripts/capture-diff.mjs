@@ -1466,6 +1466,47 @@ const api3 = async (base, gpu, at) => {
     film.iframe.contentWindow.dispatchEvent(new KeyboardEvent("keydown", { key: "z", code: "KeyZ", ctrlKey: true }));
     expect("in one step", (await film.getState()).timeline.tracks.length, 4);
   }
+  // The timeline's camera as an item (API 18): the view goes with it, its lens too, and comes back to its own.
+  {
+    film.configure({ camera: { fov: 50 } });
+    film.addCamera("film", { position: [0, -1, -6], fov: 30, size: [320, 240], lookAt: [0, 0, 0] });
+    const round = { duration: 8, camera: "film", tracks: [
+      { property: "orbit", items: ["film"], center: [0, 0, 0], keys: [{ t: 0, value: 0, ease: "linear" }, { t: 8, value: 360 }] }] };
+    film.setTimeline(round);
+    film.timeline(undefined, 2); // a quarter round
+    const seen = async () => {
+      await film.capture();
+      const { camera, timeline, config, lookingThrough } = await film.getState();
+      return [timeline?.view, camera.position.map((v) => Math.round(v * 100) / 100 + 0), Math.round(camera.fov), config.camera.fov, lookingThrough];
+    };
+    const there = ["camera", [6, 1, 0], 30, 50, null];
+    const at2 = await seen();
+    expect("seen with it, its own lens kept", [at2[0], at2[1].map(Math.abs), ...at2.slice(2)], there);
+    expect("kept in the state", (await film.getState()).timeline.camera, "film");
+    film.configure({ camera: { fov: 55 } });
+    film.setView([0, -3, -9], [0, 0, 0]);
+    expect("a page's view and lens are for after", (await seen()).slice(0, 4), [...at2.slice(0, 3), 55]);
+    const wide = await film.capture({ width: 200, height: 150 });
+    film.timeline(undefined, undefined, "free");
+    film.setView([0, -3, -9], [0, 0, 0]);
+    expect("free, the view is a page's to set", (await seen()).slice(0, 2), ["free", [0, -3, -9]]);
+    expect("and what a picture of the view shows", await film.capture({ width: 200, height: 150 }) !== wide, true);
+    film.timeline(undefined, undefined, "camera");
+    expect("back with it", (await seen()).slice(0, 3), at2.slice(0, 3));
+    film.lookThrough("film");
+    expect("looked through, it is framed", (await seen()).at(-1), "film");
+    film.lookThrough(null);
+    expect("then the timeline's again", (await seen()).slice(0, 3), at2.slice(0, 3));
+    const saved = (await film.exportManifest()).sources.filter((m) => m.type === "setTimeline")[0];
+    expect("saved with the scene", saved.timeline.camera, "film");
+    film.removeItem("film");
+    expect("removed: the view stays there", (await seen()).slice(0, 3), [undefined, ...at2.slice(1, 3)]);
+    film.setTimeline(tale);
+    film.timeline(undefined, 2);
+    film.setView(base0.camera.position, base0.camera.target, true);
+    film.configure({ camera: { fov: base0.camera.fov } });
+    await film.getState();
+  }
   // Several keys at once, by the keyboard, wherever in the viewer it is.
   {
     const press = async (key, more = {}) => {

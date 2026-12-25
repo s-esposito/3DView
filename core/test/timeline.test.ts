@@ -6,8 +6,10 @@ import * as THREE from "three";
 import type { SceneTimeline, TimelineEase, TimelineTrack } from "../src/shared/messages";
 import { DEFAULT_LIGHT, LightLayer } from "../src/webview/lightLayer";
 import { bulbValues, DEFAULT_LIGHT_STRING, lightStringFields, mergeLightString } from "../src/webview/lightString";
+import { aim } from "../src/webview/aim";
 import type { SceneLayer } from "../src/webview/sceneLayer";
-import { addKey, animate, blockKeys, blockOf, changeKey, changeTrack, copyKeys, deleteKey, deleteKeys, keyValue, moveKey, moveKeys, pasteKeys, retime, setDuration, setKey, sorted, stateAt, trackOf, valueAt, type Block } from "../src/webview/timeline/edit";
+import { mergeShot, ShotLayer, type ShotSettings } from "../src/webview/shotLayer";
+import { addKey, animate, asCameraItem, blockKeys, blockOf, changeKey, changeTrack, copyKeys, deleteKey, deleteKeys, keyValue, moveKey, moveKeys, pasteKeys, retime, setDuration, setKey, sorted, stateAt, trackOf, valueAt, type Block } from "../src/webview/timeline/edit";
 import { compileTimeline, TimelinePlayer } from "../src/webview/timeline/player";
 import { parseValue } from "../src/webview/timeline/properties";
 import { curveOf, eased, keyed, patterned, type Key, type Pattern } from "../src/webview/timeline/sources";
@@ -427,4 +429,44 @@ test("two orbits round different places are two tracks: a key is pasted on its o
   const { timeline, refs } = pasteKeys(both, copyKeys(both, [{ track: 1, key: 1 }]), 4);
   assert.deepEqual(refs, [{ track: 1, key: 1 }]);
   assert.deepEqual(timeline.tracks.map((t) => t.keys!.length), [2, 3]);
+});
+
+test("the camera's tracks as a camera item's: the same film", () => {
+  const target: [number, number, number] = [1, -1, 0.5];
+  const moves: TimelineTrack = { property: "cameraPosition", keys: [{ t: 0, value: [0, -1, -5], ease: "through" }, { t: 4, value: [4, -3, -2], ease: "through" }, { t: 10, value: [0, -1, -5] }] };
+  const looks: TimelineTrack = { property: "cameraTarget", keys: [{ t: 0, value: [0, 0, 0] }, { t: 10, value: [2, -1, 1] }] };
+  const turns: TimelineTrack = { property: "cameraOrbit", keys: [{ t: 0, value: 0, ease: "linear" }, { t: 10, value: 360 }] };
+  const base: ShotSettings = { projection: "perspective", fov: 60, orthoHeight: 2, size: [16, 9], focus: 5, blur: 0, lookAt: null, autofocus: false };
+  for (const tracks of [[moves], [moves, looks], [turns], [moves, turns]]) {
+    const old: SceneTimeline = { duration: 10, tracks }, timeline = asCameraItem(old, "shot", target)!;
+    assert.equal(timeline.camera, "shot");
+    const { stage, items, player, show } = scene(tracks);
+    stage.root.rotation.x = Math.PI; // as COLMAP's scenes are shown
+    stage.root.updateMatrixWorld(true);
+    const start = new THREE.Vector3(0, -1, -5), eye = stage.camera;
+    stage.target.copy(stage.root.localToWorld(new THREE.Vector3(...target)));
+    eye.position.copy(stage.root.localToWorld(start.clone()));
+    eye.lookAt(stage.target);
+    const shot = new ShotLayer("shot", "Shot", mergeShot(base, { lookAt: target }), 1);
+    shot.object.position.copy(start);
+    stage.root.add(shot.object);
+    items.shot = shot;
+    for (let t = 0; t <= 10; t += 0.7) {
+      player.set(old);
+      const own = stage.target.clone();
+      let back = show(t);
+      const position = eye.position.clone(), quaternion = eye.quaternion.clone();
+      back();
+      stage.target.copy(own); // a draw has its own stage
+      player.set(timeline);
+      back = show(t);
+      aim(shot, new THREE.Vector3(...(shot.settings.lookAt as [number, number, number])), new THREE.Vector3(0, -1, 0));
+      const pose = shot.pose();
+      assert.ok(pose.position.distanceTo(position) < 1e-6, `at ${t}`);
+      assert.ok(pose.quaternion.angleTo(quaternion) < 1e-5, `turned at ${t}: ${pose.quaternion.angleTo(quaternion)}`);
+      back();
+    }
+  }
+  assert.equal(asCameraItem({ duration: 10, tracks: [looks, turns] }, "shot", target), null, "an orbit has one centre");
+  assert.throws(() => compileTimeline({ duration: 1, tracks: [], camera: 3 as unknown as string }), /camera/);
 });
