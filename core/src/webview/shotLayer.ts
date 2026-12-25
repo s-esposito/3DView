@@ -61,12 +61,17 @@ export function frameIn([width, height]: readonly [number, number], area: { widt
   return { width: width * scale, height: height * scale };
 }
 
+export interface Pose {
+  position: THREE.Vector3;
+  quaternion: THREE.Quaternion;
+}
+
 /** A camera to look through and to take pictures with: a camera item, or a reconstruction's photo. */
 export interface Shot {
   readonly label: string;
   readonly settings: ShotSettings;
   /** Where it is in the world, as a three.js camera (it looks along -z, y up). */
-  pose(): { position: THREE.Vector3; quaternion: THREE.Quaternion };
+  pose(): Pose;
 }
 
 export class ShotLayer implements SceneLayer, Shot {
@@ -125,7 +130,7 @@ export class ShotLayer implements SceneLayer, Shot {
     this.object.add(this.marker);
   }
 
-  pose(): { position: THREE.Vector3; quaternion: THREE.Quaternion } {
+  pose(): Pose {
     const position = new THREE.Vector3(), quaternion = new THREE.Quaternion();
     this.object.updateWorldMatrix(true, false);
     this.object.matrixWorld.decompose(position, quaternion, new THREE.Vector3());

@@ -329,7 +329,8 @@ const camerasOf = (state) => state.items.filter((i) => i.type === "camera").map(
 function knownCamera(id, state) {
   const ids = camerasOf(state);
   if (ids.includes(id)) return id;
-  const model = state.items.find((i) => i.type === "reconstruction" && id.startsWith(`${i.id}/`));
+  const models = state.items.filter((i) => ["reconstruction", "sequence"].includes(i.type) && id.startsWith(`${i.id}/`));
+  const model = models.sort((a, b) => b.id.length - a.id.length)[0]; // ids may hold a / too
   if (model) return { item: model.id, image: id.slice(model.id.length + 1) };
   throw new Problem(`--camera: no camera "${id}" (${ids.join(", ") || "the scene has none"})`);
 }

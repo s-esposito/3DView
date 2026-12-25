@@ -93,6 +93,19 @@ export class CameraInteraction {
     this.deps.requestRender();
   }
 
+  /** A sequence shows another frame: the photo of the same name is the one selected there. */
+  handleFrame(from: ReconstructionLayer, to: ReconstructionLayer): void {
+    const image = this.selected?.layerId === from.id ? from.cameraView(this.selected.index)?.name : undefined;
+    const index = image === undefined ? -1 : to.data.cameras.findIndex((c) => c.name === image);
+    from.cameras.clearSelection();
+    if (index >= 0) {
+      to.cameras.select(index);
+      this.selected = { layerId: to.id, index };
+      this.deps.onSelect(to.cameraView(index)!);
+    }
+    this.handleRemoved(from.id);
+  }
+
   /** Drop hover/selection that referenced a layer being removed. */
   handleRemoved(layerId: string): void {
     if (this.selected?.layerId === layerId) {

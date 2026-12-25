@@ -366,6 +366,7 @@ body{--tl-h:min(440px,55vh)}
 .viewer-btn.quiet{color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-button-secondaryBackground,#3a3d41) 70%,transparent);box-shadow:var(--glass-shadow-sm);font-weight:400}
 .viewer-btn.quiet:hover{background:var(--vscode-button-secondaryHoverBackground,rgba(255,255,255,.16));box-shadow:var(--glass-shadow-sm)}
 .viewer-scale-row{display:flex;flex-wrap:wrap;gap:6px}
+.viewer-scale-row>.viewer-btn{flex:1 1 0;width:auto;margin-top:0;white-space:nowrap}
 .viewer-scale-btn{flex:1 1 auto;min-width:0;max-width:100%;padding:6px 4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;border:none;color:var(--vscode-foreground,#ddd);background:color-mix(in srgb,var(--vscode-button-secondaryBackground,#3a3d41) 70%,transparent);box-shadow:var(--glass-shadow-sm);border-radius:8px;font:inherit;font-variant-numeric:tabular-nums;transition:background .15s ease,transform .1s ease}
 .viewer-scale-btn:hover{background:var(--vscode-button-secondaryHoverBackground,var(--vscode-toolbar-hoverBackground,rgba(255,255,255,0.16)))}
 .viewer-scale-btn:active{transform:scale(.96)}

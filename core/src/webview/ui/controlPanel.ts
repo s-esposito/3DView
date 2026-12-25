@@ -314,7 +314,8 @@ export class ControlPanel {
     if (chrome) bar.append(name);
     if (!held && chrome && s.interaction.edit && typeof camera === "string") bar.append(button("Set to this view", "Move the camera to where the view is now", () => this.viewer.setShotToView(), true));
     if (!held) bar.append(button("Back to camera", "See what the camera sees again (0)", () => this.viewer.lookThrough(camera), true));
-    if (chrome) bar.append(iconButton("✕", "Stop looking through it", () => this.viewer.lookThrough(null)));
+    // A visitor gets to a photo with a click, so there is always a way out of it.
+    if (chrome || typeof camera !== "string") bar.append(iconButton("✕", "Stop looking through it", () => this.viewer.lookThrough(null)));
     if (bar.childElementCount > 0) shot.append(bar);
     this.placeShotFrame(shot);
     return shot;

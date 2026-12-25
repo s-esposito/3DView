@@ -1692,6 +1692,31 @@ const api3 = async (base, gpu, at) => {
   expect("no such photo", await refused, ['No photo "no.jpg" in "model".']);
   for (const id of ["photo0", "photo1", "model"]) film.removeItem(id);
   expect("gone with its reconstruction", [await through(), frames()], [outside, 0]);
+  // A sequence's photo: where each frame has it, and where it was last in one without it. Loaded anew, it is still looked through.
+  const step = (x, names) => ({ format: "txt", urls: Object.fromEntries(Object.entries({
+    cameras: "1 PINHOLE 320 240 250 250 160 120", points3d: "1 0 0 0 9 9 9 0",
+    images: names.map((name, i) => i + 1 + " 1 0 0 0 " + -x + " 0 4 1 " + name + "\\n\\n").join(""),
+  }).map(([k, text]) => [k, "data:text/plain," + encodeURIComponent(text)])) });
+  const load = async () => {
+    const there = settled("steps");
+    film.send({ type: "addGroup", id: "steps", label: "steps", grouping: "temporal", members: [step(0, ["a.jpg"]), step(1, ["b.jpg", "a.jpg"]), step(2, ["b.jpg"])]
+      .map((frame, i) => ({ type: "loadColmap", id: "step" + i, label: "step", ...frame })) });
+    await there;
+  };
+  await load();
+  const inSteps = { item: "steps", image: "a.jpg" };
+  film.lookThrough(inSteps);
+  const seenAt = [];
+  for (const frame of [0, 1, 2, 0]) {
+    film.setFrame("steps", frame);
+    await new Promise((r) => setTimeout(r, 100)); // the view follows as it is drawn
+    seenAt.push(await through());
+  }
+  expect("a sequence's photo", seenAt, [0, 1, 1, 0].map((x) => [inSteps, [x, 0, -4]]));
+  await load();
+  expect("after a reload", await through(), [inSteps, [0, 0, -4]]);
+  film.removeItem("steps");
+  expect("and gone with it", await through(), outside);
   film.setItemVisible("cube", true);
 
   // An item's own animation: the timeline has it, not its own playback.

@@ -314,10 +314,12 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          timeline's camera. What sets the view or its lens ends it (`stopLooking`; `stay`: the view stays where
                          it is); what saves the view reads it through `notLooking`. One kind of camera: a `Shot` is a
                          ShotLayer or a reconstruction's photo (`photoShot`; `CameraRef` names either in the API), and whatever
-                         takes a camera goes through `shotFor` / `shotOf`. A photo's own frustum is not drawn there (`hideAt`);
+                         takes a camera goes through `shotFor` / `shotOf`. A photo's `pose()` looks it up by name each time: in
+                         the frame a sequence shows, or after a reload, else where it was last. A photo's own frustum is not drawn there (`hideAt`);
                          its popup (InfoPopup) lays the photo over the frame. Only a copy (`addCamera.photo`) can be moved
     zip.ts               several pictures as one .zip (stored), and file names safe on every system: Capture > Cameras
-                         (`Viewer.renderCameras`: a still per camera; a file per pane is cut out of one drawing). Pure
+                         (`Viewer.renderCameras`: a still per camera; a file per pane is cut out of one drawing;
+                         nothing plays meanwhile, and a page's captures and videos wait for `picturesTaken`). Pure
     primitives.ts        Primitive: a plane / box / sphere / cylinder / cone (addPrimitive), one unit,
                          sized by the item's scale, held by an AssetLayer (adoptPrimitive: no file, no
                          shading pairs; its own lit / unlit materials follow Shaded and Wireframe).

@@ -544,19 +544,22 @@ const LAST_COUNTS: Partial<Record<HostToWebview["type"], "selection" | "view">> 
 };
 const lastSent: { selection?: HostToWebview; view?: HostToWebview } = {};
 
-/** Cameras to be added as a photo's, which waits for its reconstruction: what is about them waits with them. */
+/** Cameras that wait to be added, as a photo's reconstruction does not have it yet: what is about them waits with them. */
 const photoCameras = new Map<string, string>();
 
 function waitsForItem(msg: HostToWebview): boolean {
   const sets = LAST_COUNTS[msg.type];
   if (sets) lastSent[sets] = msg;
   const camera = msg.type === "lookThrough" ? msg.camera : msg.type === "addCamera" ? msg.photo : undefined;
-  if (msg.type === "addCamera" && msg.photo) photoCameras.set(msg.id, msg.photo.item);
   const about = camera ? (typeof camera === "string" ? camera : camera.item) : ITEM_MESSAGES.has(msg.type) && "id" in msg && msg.id;
   if (!about) return false;
-  const waits = viewer.whenLoaded(photoCameras.get(about) ?? about, CONTENT_MESSAGES.has(msg.type), () => {
+  // A photo may be of any frame of a sequence: all of them are to be there.
+  const content = CONTENT_MESSAGES.has(msg.type) || (!!camera && typeof camera !== "string");
+  const waits = viewer.whenLoaded(photoCameras.get(about) ?? about, content, () => {
     if (!sets || lastSent[sets] === msg) handleHostMessage(msg);
   });
+  if (msg.type === "addCamera" && waits) photoCameras.set(msg.id, about);
+  else if (!waits) photoCameras.delete(msg.type === "addCamera" ? msg.id : about);
   if (waits && msg.type === "setPhysicsMode" && msg.mode !== "off") viewer.willJoin(msg.id);
   return waits;
 }
@@ -778,7 +781,8 @@ function handleHostMessage(msg: HostToWebview) {
       // `ready` comes before the renderer is up: a capture asked at once waits for it. One at a time.
       captures = Promise.all([captures, viewer.rendererUp]).then(async () => {
         try {
-          const own = [msg.camera, msg.width, msg.height].some((v) => v !== undefined);
+          await viewer.picturesTaken;
+          const own = [msg.camera, msg.width, msg.height, msg.pane].some((v) => v !== undefined);
           if (!own) await viewer.framesReady();
           const data = own ? await viewer.still(msg) : viewer.capture(msg.scale ?? 1, msg.transparent ?? true);
           host.postMessage({ type: "captured", requestId: msg.requestId, data });
@@ -852,6 +856,7 @@ async function answerVideo(
   encode: (onFrame: (frame: number, frames: number) => void) => Promise<EncodedVideo | null>
 ) {
   await Promise.all([captures, viewer.rendererUp]);
+  await viewer.picturesTaken;
   try {
     const video = await encode((frame, frames) => host.postMessage({ type: "videoProgress", requestId, frame, frames }));
     if (!video) throw new Error("The video was cancelled.");
