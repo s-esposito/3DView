@@ -6,7 +6,7 @@
 // the Viewer: they read `getState()` to render and call Viewer setters on interaction; the
 // Viewer owns all state.
 import type { Viewer, ViewerState, SceneItem, ShownAppearance, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
-import type { AppearanceParams, CameraParams, Facing, EnvironmentParams, EnvironmentPreset, BodyParams, LightKind, LightParams, LightStringParams, MaterialParams, TextParams, PanelName, PlaybackMode, SplitMode, TimelineProperty, ToneMappingMode } from "../../shared/messages";
+import type { AppearanceParams, CameraParams, CameraRef, Facing, EnvironmentParams, EnvironmentPreset, BodyParams, LightKind, LightParams, LightStringParams, MaterialParams, TextParams, PanelName, PlaybackMode, SplitMode, TimelineProperty, ToneMappingMode } from "../../shared/messages";
 import { ENVIRONMENT_PRESETS, HEAD_EXPRESSIONS, isEnvironmentPreset, MAX_PANES, PRIMITIVE_SHAPES } from "../../shared/messages";
 import { NEUTRAL, fullFigure, type FigureState } from "../gnm/params";
 import { BODY_POSES, TORSO_CONTROLS, controlValue, limbControls, withControl, type PoseControl } from "../gnm/pose";
@@ -24,7 +24,7 @@ import { DEFAULT_AMBIENT, TONE_MAPPING_MODES } from "../lighting";
 import type { ShownSurface } from "../surface";
 import type { PhysicsPreset } from "../physics/run";
 import { EARTH_GRAVITY } from "../physics/sim";
-import { DEFAULT_FOV } from "../cameraInteraction";
+import { DEFAULT_FOV } from "../blenderCamera";
 import type { ProjectionMode } from "../blenderCamera";
 import { SPLAT_RENDER_MODES } from "../splats";
 import type { SplatRenderMode } from "../splats";
@@ -173,6 +173,8 @@ function finishSliders(
   ];
 }
 
+type CameraChoice = { camera: CameraRef; label: string };
+
 export class ControlPanel {
   /** The panel the rail has open (one at a time; none = the rail alone). Scene to begin with:
    *  its "+" is what a first visit needs. */
@@ -191,7 +193,7 @@ export class ControlPanel {
   private readonly physicsLines = new Map<string, (status: string) => void>();
   /** Which Capture sub-menus are open, kept across panel re-renders. */
   private readonly captureOpen = { image: true, cameras: true, video: true, timeline: true, manifest: false };
-  /** Capture > Cameras: those left out, by item id, and how the pictures are. */
+  /** Capture > Cameras: those left out, and how the pictures are. */
   private readonly stills = { without: new Set<string>(), transparent: true, apart: false };
   private timelineFps: number = TIMELINE_VIDEO_DEFAULTS.fps;
   /** How to move each temporal item's playhead, by item id — repopulated on every
@@ -302,15 +304,16 @@ export class ControlPanel {
   }
 
   /** Around the picture of the camera looked through, the rest dimmed; over it, what to do with it. */
-  private buildShotFrame({ label, held }: NonNullable<ViewerState["look"]>, s: ViewerState): HTMLElement {
+  private buildShotFrame({ camera, label, held }: NonNullable<ViewerState["look"]>, s: ViewerState): HTMLElement {
     const shot = document.createElement("div"), bar = document.createElement("div"), name = document.createElement("span");
     shot.id = "viewer-shot";
+    shot.classList.toggle("held", held);
     bar.className = "viewer-shot-bar";
     name.textContent = label;
     const chrome = s.ui.panels.length > 0;
     if (chrome) bar.append(name);
-    if (!held && chrome && s.interaction.edit) bar.append(button("Set to this view", "Move the camera to where the view is now", () => this.viewer.setShotToView(), true));
-    if (!held) bar.append(button("Back to camera", "See what the camera sees again (0)", () => this.viewer.lookThrough(s.look!.id), true));
+    if (!held && chrome && s.interaction.edit && typeof camera === "string") bar.append(button("Set to this view", "Move the camera to where the view is now", () => this.viewer.setShotToView(), true));
+    if (!held) bar.append(button("Back to camera", "See what the camera sees again (0)", () => this.viewer.lookThrough(camera), true));
     if (chrome) bar.append(iconButton("✕", "Stop looking through it", () => this.viewer.lookThrough(null)));
     if (bar.childElementCount > 0) shot.append(bar);
     this.placeShotFrame(shot);
@@ -901,7 +904,9 @@ export class ControlPanel {
       subsection("Image", open.image, (o) => (open.image = o), [...fill(), actionRow("Save PNG at", scales)])
     );
 
-    const shots = s.items.filter((i) => i.type === "camera");
+    // A reconstruction's photo is one of them while the view looks through it.
+    const shots: CameraChoice[] = s.items.filter((i) => i.type === "camera").map(({ id, label }) => ({ camera: id, label }));
+    if (s.look && typeof s.look.camera !== "string") shots.push(s.look);
     if (shots.length > 0) body.append(subsection("Cameras", open.cameras, (o) => (open.cameras = o), [...fill(), ...this.buildCamerasRows(shots, s.split)]));
 
     // Camera fly-through — only a reconstruction with a camera path to fly; otherwise say so.
@@ -940,17 +945,18 @@ export class ControlPanel {
     return body;
   }
 
-  /** A picture with each camera item that is ticked. */
-  private buildCamerasRows(shots: SceneItem[], split: number): HTMLElement[] {
-    const { stills } = this, ticked = () => shots.map((i) => i.id).filter((id) => !stills.without.has(id));
+  /** A picture with each camera that is ticked. */
+  private buildCamerasRows(shots: CameraChoice[], split: number): HTMLElement[] {
+    const { stills } = this, key = (camera: CameraRef) => JSON.stringify(camera);
+    const ticked = () => shots.map((s) => s.camera).filter((camera) => !stills.without.has(key(camera)));
     const scales = scaleButtons([1, 2, 4], (sc) => `Save a PNG with each of these cameras, at ${sc}× the size of its picture; several come as one .zip`,
       (sc) => void this.viewer.renderCameras(ticked(), { scale: sc, transparent: stills.transparent, apart: stills.apart }));
     const ready = () => scales.querySelectorAll("button").forEach((b) => (b.disabled = ticked().length === 0));
     ready();
     return [
-      ...shots.map(({ id, label }) => checkbox(label, !stills.without.has(id), (on) => {
-        if (on) stills.without.delete(id);
-        else stills.without.add(id);
+      ...shots.map(({ camera, label }) => checkbox(label, !stills.without.has(key(camera)), (on) => {
+        if (on) stills.without.delete(key(camera));
+        else stills.without.add(key(camera));
         ready();
       })),
       checkbox("Transparent background", stills.transparent, (on) => (stills.transparent = on)),
@@ -1603,7 +1609,7 @@ export class ControlPanel {
       old.replaceWith((lens = lensRow()));
       return size[i];
     }, { step: 1, min: 1, max: MAX_SHOT_SIDE, unit: "px" });
-    const looks = this.viewer.getState().look, through = looks?.id === id && looks.held;
+    const looks = this.viewer.getState().look, through = looks?.camera === id && looks.held;
     const look = through
       ? button("Stop looking through it", "Back to the view from before (0)", () => this.viewer.lookThrough(null))
       : button("Look through it", "See what it sees, in a frame as large as its picture (0)", () => this.viewer.lookThrough(id));

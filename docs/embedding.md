@@ -350,7 +350,7 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `addLightString(id, string?)`, `setLightString(id, params)` | add a string of lights, change it ([`addLightString`](#addlightstring), API 12) |
 | `addText(id, text, params?)`, `setText(id, params)` | add a text label, change it ([`addText`](#addtext), API 14) |
 | `addCamera(id, camera?)`, `setCamera(id, params)` | keep a shot as a camera, change it ([`addCamera`](#addcamera), API 17) |
-| `lookThrough(id \| null)` | look through a camera, or no longer ([`lookThrough`](#lookthrough), API 17) |
+| `lookThrough(camera \| null)` | look through a camera, or no longer ([`lookThrough`](#lookthrough), API 17) |
 | `setMaterial(id, params)` | change an item's material: a splat's (`wrap`, `relight`; API 2; more in API 9), a primitive's (API 7) or a mesh's (API 9) |
 | `setAppearance(id, params)` | change how an item is drawn: points, frustums, tracks ([`setAppearance`](#setappearance), API 3) |
 | `setHead(id, params)` | shape and pose a GNM head ([`setHead`](#sethead), API 8) |
@@ -697,7 +697,7 @@ its picture. The view shows a marker of it, which captures and videos leave out.
 | Field | Default | |
 |-------|---------|-|
 | `position`, `target` | the current view | where it is and what it looks at, in the [scene's frame](#the-scenes-frame). Without a `position` it is the current view, its lens included; with a `position` alone it looks at the middle of the scene |
-| `photo` | | `{ "item": "garden", "image": "DSC07956.JPG" }`: as that photo of a reconstruction was taken: its place, field of view and size, for a picture to put beside it. Waits for the reconstruction. Lens distortion, a principal point off the middle and different `fx` and `fy` are left out |
+| `photo` | | `{ "item": "garden", "image": "DSC07956.JPG" }`: a copy of that photo of a reconstruction, to move or to give another lens ([to look through it](#lookthrough) or [take a picture](#capture) needs none): its place, field of view and size. Waits for the reconstruction. Lens distortion, a principal point off the middle and different `fx` and `fy` are left out |
 | `projection` | `"perspective"` | or `"orthographic"` |
 | `fov` | `60` | the vertical field of view of its picture, in degrees (1–150; perspective) |
 | `orthoHeight` | what the lens sees at `focus` | how much of the scene its picture shows from top to bottom, in scene units (orthographic) |
@@ -724,14 +724,18 @@ API 17. Change a camera: the fields of [`addCamera`](#addcamera) given merge in,
 API 17. Look through a [camera](#addcamera), at what its picture shows: that is framed, whole, and the rest of the view is dimmed.
 
 ```json
-{ "type": "lookThrough", "id": "front" }
+{ "type": "lookThrough", "camera": "front" }
+{ "type": "lookThrough", "camera": { "item": "garden", "image": "DSC07956.JPG" } }
 ```
+
+The `id` of a camera, or a photo of a reconstruction, by its image's name in the model: that is a camera too, at the photo's place, with
+its field of view and size. [`capture`](#capture) and [`renderTimeline`](#rendertimeline) take either as well.
 
 The view follows the camera, also where the [timeline](#the-scenes-timeline) moves it, and rather than the timeline's own camera.
 When a person turns the view it goes free: the camera stays where it is, and the frame, with buttons to
-move the camera to this view, to go back to it, and to close the frame. `id` `null` goes back to the view from before, as do
-[`setView`](#setview), [`resetView`](#resetview) and a [configuration](#configuration)'s `camera`. An unknown `id` is ignored.
-A person does it with the camera's button in the Scene panel, or **0**.
+move the camera to this view (not a photo's), to go back to it, and to close the frame. `camera` `null` goes back to the view from before, as do
+[`setView`](#setview), [`resetView`](#resetview) and a [configuration](#configuration)'s `camera`. An unknown one is ignored.
+A person does it with the camera's button in the Scene panel, a click on a photo's frustum, or **0**.
 
 #### `addEnvironment`
 
@@ -1193,7 +1197,7 @@ From API 17 also:
 { "type": "capture", "requestId": "front", "camera": "front", "scale": 2 }
 ```
 
-- `camera`: the `id` of a [camera](#addcamera) it is taken with, where the [timeline](#the-scenes-timeline) has it now. It is
+- `camera`: the [camera](#addcamera) it is taken with, by its `id`, or a [photo of a reconstruction](#lookthrough), where the [timeline](#the-scenes-timeline) has it now. It is
   the same picture whatever the window's size: points, lines and texts have their sizes in pixels of the camera's
   `size`, times `scale`. In a split view each pane has that size.
 - `width`, `height`: its size at `scale` 1, in pixels; default: the camera's `size`, or the view's. One alone keeps
@@ -1338,7 +1342,7 @@ The reply to `getState`.
 - `items[].matrix`: row-major, as `setTransform` takes it.
 - `items[].appearance`: how the item is drawn, the [`setAppearance`](#setappearance) fields that apply to it (API 3).
 - `items[].physics`: `null` for an item that cannot take part.
-- `lookingThrough`: the camera the view looks through; `null` also once a person has turned the view (API 17).
+- `lookingThrough`: the camera the view looks through, as [`lookThrough`](#lookthrough) names it; `null` also once a person has turned the view (API 17).
 - `camera`: in the [scene's frame](#the-scenes-frame), as `setView` takes it.
 - `physics`: `{ "running": boolean }`, or `null` while no item is in the physics.
 - `timeline`: the scene's, as [`setTimeline`](#settimeline) takes it, with the `time` it is at and whether it is

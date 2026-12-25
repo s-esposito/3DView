@@ -1,14 +1,12 @@
-// Camera-frustum interaction: hover highlighting, click-to-select, and flying
-// the viewer camera into a selected camera's point of view. Picking spans all
+// Camera-frustum interaction: hover highlighting and click-to-select; the Viewer then
+// looks through the photo's camera. Picking spans all
 // reconstruction layers (each frustum group is stamped with its layer id). Kept
 // separate from the Viewer so scene composition and interaction evolve apart.
 import * as THREE from "three";
-import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { CameraView } from "../shared/messages";
 import type { ReconstructionLayer } from "./sceneLayer";
 import type { CameraHit } from "./cameraLayer";
 
-export const DEFAULT_FOV = 60;
 const CLICK_DRAG_TOLERANCE_PX = 5;
 // A fingertip wobbles more than a mouse between touching down and lifting off.
 const TAP_DRAG_TOLERANCE_PX = 12;
@@ -28,21 +26,14 @@ export interface InteractionDeps {
   getCamera: () => THREE.PerspectiveCamera | THREE.OrthographicCamera;
   /** Read the scene with everything where it is drawn: the timeline shows it elsewhere than it is set. */
   asDrawn: <T>(read: () => T) => T;
-  /** Perspective camera, used when entering/exiting a COLMAP camera's POV. */
-  perspCamera: THREE.PerspectiveCamera;
-  controls: OrbitControls;
-  root: THREE.Group;
   /** Current reconstruction layers (cameras live in these): all, or those a pane shows. */
   reconstructions: (pane?: number) => ReconstructionLayer[];
   /** Where a point of the window is in the view: in which pane of a split, and there in normalized
    *  device coordinates. Null between panes. */
   locate: (clientX: number, clientY: number) => PanePoint | null;
-  /** World-space diagonal of the scene, for the POV pivot distance. */
-  boundsDiagonal: () => number;
-  /** Called right before flying into a reconstruction camera (switches back to perspective); false: stay
-   *  where the view is, and only select the camera. */
-  onEnterPov?: () => boolean;
-  /** Notified with the selected camera on POV entry, and null on exit. */
+  /** Notified with the photo's camera a click selected, by its reconstruction's layer, to look through it. */
+  onPick: (layerId: string, image: string) => void;
+  /** Notified with the selected camera, and null once there is none. */
   onSelect: (cam: CameraView | null) => void;
   /** Request a redraw (hover/selection change colors without moving the camera). */
   requestRender: () => void;
@@ -60,9 +51,6 @@ export class CameraInteraction {
   private readonly activePointers = new Set<number>();
   private hovered?: CameraHit;
   private selected?: CameraHit;
-  private povActive = false;
-  /** The field of view before the POV, to go back to. */
-  private freeFov = DEFAULT_FOV;
 
   constructor(private readonly deps: InteractionDeps) {
     this.raycaster.params.Line2 = { threshold: FRUSTUM_PICK_MARGIN_PX };
@@ -90,40 +78,17 @@ export class CameraInteraction {
     el.addEventListener("pointermove", (e) => this.onPointerMove(e));
   }
 
-  /** Leave point-of-view mode, if in it (the Viewer then moves the camera). */
-  exitPov(): void {
-    this.deselect();
-  }
-
   /** The photo selected: its reconstruction's layer, and its image's name. */
-  get photo(): { item: string; image: string } | undefined {
+  get photo(): { layerId: string; image: string } | undefined {
     const { selected } = this, cam = selected && this.layer(selected.layerId)?.cameraView(selected.index);
-    return cam && { item: selected.layerId, image: cam.name };
+    return cam && { layerId: selected.layerId, image: cam.name };
   }
 
-  /** Run `read` with the lens and the up the view has outside a POV. */
-  withOwnLens<T>(read: () => T): T {
-    const { perspCamera: camera } = this.deps, { fov } = camera, up = camera.up.clone();
-    if (!this.povActive) return read();
-    camera.fov = this.freeFov;
-    camera.up.set(0, 1, 0);
-    camera.updateProjectionMatrix();
-    try {
-      return read();
-    } finally {
-      camera.fov = fov;
-      camera.up.copy(up);
-      camera.updateProjectionMatrix();
-    }
-  }
-
-  /** Clear the selection highlight (frustum back to its normal color) but keep
-   * the current view — used when the info popup is closed. */
+  /** Clear the selection highlight (frustum back to its normal color); the view stays. */
   clearSelection(): void {
-    if (this.selected) {
-      this.layer(this.selected.layerId)?.cameras.clearSelection();
-      this.selected = undefined;
-    }
+    if (!this.selected) return;
+    this.layer(this.selected.layerId)?.cameras.clearSelection();
+    this.selected = undefined;
     this.deps.onSelect(null);
     this.deps.requestRender();
   }
@@ -131,7 +96,7 @@ export class CameraInteraction {
   /** Drop hover/selection that referenced a layer being removed. */
   handleRemoved(layerId: string): void {
     if (this.selected?.layerId === layerId) {
-      this.deselect();
+      this.clearSelection();
     }
     if (this.hovered?.layerId === layerId) {
       this.hovered = undefined;
@@ -180,6 +145,7 @@ export class CameraInteraction {
     }
     this.raycaster.setFromCamera(at.ndc, this.deps.getCamera());
     for (const hit of this.raycaster.intersectObjects(objects, true)) {
+      if (!isShown(hit.object)) continue; // the photo looked through
       let obj: THREE.Object3D | null = hit.object;
       while (obj && obj.userData.cameraIndex === undefined) {
         obj = obj.parent;
@@ -211,67 +177,24 @@ export class CameraInteraction {
     this.deps.requestRender();
   }
 
+  /** Select a photo, as a click on its frustum does. */
+  selectPhoto(layerId: string, image: string): void {
+    const index = this.layer(layerId)?.data.cameras.findIndex((c) => c.name === image) ?? -1;
+    if (index >= 0) this.select({ layerId, index });
+  }
+
   private select(hit: CameraHit): void {
     const layer = this.layer(hit.layerId);
     const cam = layer?.cameraView(hit.index);
     if (!layer || !cam) {
       return;
     }
-    this.deselect();
+    this.clearSelection();
     layer.cameras.select(hit.index);
     this.selected = hit;
-    if (this.deps.onEnterPov?.() !== false) {
-      this.flyTo(cam, layer.object);
-      this.povActive = true;
-    }
+    this.deps.onPick(hit.layerId, cam.name);
     this.deps.onSelect(cam);
     this.deps.requestRender();
-  }
-
-  private deselect(): void {
-    this.clearSelection(); // clear highlight + selection, hide popup, request render
-    if (this.povActive) {
-      this.deps.perspCamera.fov = this.freeFov;
-      this.deps.perspCamera.up.set(0, 1, 0);
-      this.deps.getCamera().up.set(0, 1, 0); // orthographic since
-      this.deps.perspCamera.updateProjectionMatrix();
-      this.povActive = false;
-    }
-  }
-
-  /** Position the viewer camera at a reconstruction camera, looking where it did.
-   *  Poses are layer-local, so they go through the layer's own world matrix — which
-   *  carries both the root's upright flip and the item's placement. */
-  private flyTo(cam: CameraView, layerObject: THREE.Object3D): void {
-    const { perspCamera: camera, controls, root } = this.deps;
-    const toWorld = this.deps.asDrawn(() => {
-      root.updateMatrixWorld(true); // also refreshes layerObject.matrixWorld
-      return layerObject.matrixWorld.clone();
-    });
-    const m = cam.worldFromCamera; // row-major, maps camera dir -> world (local)
-    const center = new THREE.Vector3(cam.center[0], cam.center[1], cam.center[2]).applyMatrix4(
-      toWorld
-    );
-    // COLMAP camera looks down +z; image +y is down, so view-up is -y axis.
-    const forward = new THREE.Vector3(m[2], m[5], m[8]).transformDirection(toWorld).normalize();
-    const up = new THREE.Vector3(-m[1], -m[4], -m[7]).transformDirection(toWorld).normalize();
-    const diag = this.deps.boundsDiagonal();
-    const back = diag * 0.1; // sit a bit behind the lens so the frustum is in view
-    const targetDist = diag * 0.15;
-
-    this.freeFov = camera.fov;
-    camera.up.copy(up);
-    // Behind the camera center, looking along its view direction.
-    camera.position.copy(center).addScaledVector(forward, -back);
-    controls.target.copy(center.clone().addScaledVector(forward, targetDist));
-    if (cam.fy > 0) {
-      const fovY = THREE.MathUtils.radToDeg(2 * Math.atan(cam.height / 2 / cam.fy));
-      if (Number.isFinite(fovY) && fovY > 1 && fovY < 170) {
-        camera.fov = fovY;
-      }
-    }
-    camera.updateProjectionMatrix();
-    controls.update();
   }
 }
 

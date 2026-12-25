@@ -10,7 +10,7 @@ Like it? **[Star 3DView on GitHub](https://github.com/s-esposito/3DView)**. Some
 
 | Type | Formats | Highlights |
 |---|---|---|
-| **COLMAP reconstructions** | `.bin`, `.txt` | Sparse point cloud + textured camera frustums; click a frustum to fly to its POV. |
+| **COLMAP reconstructions** | `.bin`, `.txt` | Sparse point cloud + textured camera frustums; click a frustum to look through that photo's camera, the photo laid over the view. |
 | **3D / 4D Gaussian Splats** | `.ply`, `.splat`, `.spz`, `.ksplat` | Per-view-sorted splats, solid ellipsoids, or bare centers (`E`); supports material relighting (`roughness`/`metallic`/`sss`) and opt-in **Relight** for plain 3DGS. |
 | **Meshes** | `.glb`, `.gltf`, `.obj`, `.ply` | Unlit albedo by default (incl. embedded textures, and an `.obj`'s `.mtl` textures), lit PBR (`Shift+S`), and wireframe (`W`); a glTF's animations play on its timeline. |
 | **GNM Head** | `.npz` | [GNM](https://github.com/google/GNM)'s parametric head: expression, pose, identity, animations and UDIM textures in the Inspector ([guide](https://github.com/s-esposito/3DView/blob/main/docs/gnm.md)). |
@@ -52,7 +52,7 @@ Press **`?`** in the viewer for the live shortcut sheet.
 | Step-orbit 15° / Roll ±15° / Zoom step | **2** · **4** · **6** · **8** / **Shift+4** · **6** / **+** · **−** |
 | Perspective ↔ Orthographic / Frame selected / Fit all | **5** / **.** / **Home** |
 | View pie menu / Walk & Fly mode (WASD + Q/E) | **`** / **Shift+`** |
-| Fly to camera POV / Exit POV or cancel render | click frustum / **Esc** |
+| Look through a photo's camera / Back, or cancel render | click frustum / **Esc** |
 | Move / Rotate / Scale selected item (gizmo) | **G** / **R** / **S** |
 | Timeline: play / pause · step · next / previous key · add a key | **Space** · **←** / **→** · **↑** / **↓** · **K** |
 | Undo / Redo scene edits | **Ctrl+Z** / **Ctrl+Shift+Z** |

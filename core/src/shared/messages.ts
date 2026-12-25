@@ -204,7 +204,7 @@ export interface AddGroupMsg extends AddOptions {
  * and assets are loaded in (COLMAP's, +y down) — so the Upright toggle turns them
  * with the content. It becomes the scene's home view: the viewer moves there now
  * and goes back there wherever it would otherwise fit the camera to the scene (the
- * first item landing, Reset view, the Upright toggle, leaving a camera's POV). It
+ * first item landing, Reset view, the Upright toggle, Escape). It
  * may arrive before the content does. With `once` (API 11) it is where the camera
  * starts, for a host bringing a scene back: Reset view then fits the scene again.
  */
@@ -433,8 +433,8 @@ export interface ViewerSnapshot {
   camera: { position: [number, number, number]; target: [number, number, number]; fov: number };
   /** The configuration in force, every field filled: a `configure` with it restores this look. */
   config: ViewerConfig;
-  /** The camera item the view looks through; null: none, or a person has turned the view since (API 17). */
-  lookingThrough?: string | null;
+  /** The camera the view looks through; null: none, or a person has turned the view since (API 17). */
+  lookingThrough?: CameraRef | null;
   /** The simulation; null while no item takes part in it. */
   physics: { running: boolean } | null;
   /** The scene's timeline (setTimeline), where it is, in seconds, and whether it plays; null without one (API 12). */
@@ -687,17 +687,27 @@ export type AddCameraMsg = {
   label?: string;
   position?: [number, number, number];
   target?: [number, number, number];
-  /** As a photo of a reconstruction was taken (by its image's name): its place, field of view and size. */
-  photo?: { item: string; image: string };
+  /** A copy of a reconstruction's photo: its place, field of view and size. */
+  photo?: PhotoRef;
 } & CameraParams & AddOptions;
 
 /** Change a camera: the fields given merge in. An unknown id is ignored. */
 export type SetCameraMsg = { type: "setCamera"; id: string } & CameraParams;
 
-/** Look through a camera item, whose picture is then shown whole and framed (null: no longer). An unknown id is ignored. */
+/** A photo of a reconstruction, by its item and its image's name in the model: a camera like a camera item, but for
+ *  its place and lens, which are the model's (API 17). */
+export interface PhotoRef {
+  item: string;
+  image: string;
+}
+
+/** A camera: a camera item, by its id, or a reconstruction's photo (API 17). */
+export type CameraRef = string | PhotoRef;
+
+/** Look through a camera, whose picture is then shown whole and framed (null: no longer). An unknown one is ignored. */
 export interface LookThroughMsg {
   type: "lookThrough";
-  id: string | null;
+  camera: CameraRef | null;
 }
 
 /** Change a light's parameters: the fields given merge in. An unknown id is ignored. */
@@ -865,8 +875,8 @@ export interface CaptureMsg {
   requestId?: string | number;
   scale?: number;
   transparent?: boolean;
-  /** The camera item it is taken with (API 17): the same picture whatever the window's size. */
-  camera?: string;
+  /** The camera it is taken with (API 17): the same picture whatever the window's size. */
+  camera?: CameraRef;
   /** Its size in pixels at scale 1 (API 17; default: the camera's `size`, or the view's). One alone keeps that one's
    *  proportions. */
   width?: number;
@@ -894,8 +904,8 @@ export interface VideoOptions {
 export type RenderVideoMsg = { type: "renderVideo"; requestId?: string | number; id: string } & VideoOptions;
 
 export interface TimelineVideoOptions {
-  /** The camera item it is filmed with, where the timeline has it (API 17; default: the view). */
-  camera?: string;
+  /** The camera it is filmed with, where the timeline has it (API 17; default: the view). */
+  camera?: CameraRef;
   /** Size in pixels (default: the camera's, or 1080 x 1920). */
   width?: number;
   height?: number;

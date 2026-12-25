@@ -74,7 +74,7 @@ Or drive the viewer programmatically with the JS SDK (`/v2/dist/embed.js`: `Thre
 
 | Type | Formats | Notes |
 |---|---|---|
-| **COLMAP reconstructions** | `.bin`, `.txt`, `.zip` (web) | Colored sparse cloud + textured camera frustums; click any frustum to fly to its POV. Multi-model folders (`sparse/0`, `sparse/1`, …) offer a picker or 4D grouping. |
+| **COLMAP reconstructions** | `.bin`, `.txt`, `.zip` (web) | Colored sparse cloud + textured camera frustums; click any frustum to look through that photo's camera, the photo laid over the view. Multi-model folders (`sparse/0`, `sparse/1`, …) offer a picker or 4D grouping. |
 | **3D Gaussian Splats** | `.ply`, `.splat`, `.spz`, `.ksplat` | Decoded via [Spark](https://sparkjs.dev), rendered via [Radix](https://sparkjs.dev/radix/) (incl. SuperSplat compressed `.ply`). Switch between **Splats**, **Ellipsoids**, and **Points** (`E`). |
 | **Material 3DGS (Relightable)** | `.ply` (`roughness` / `metallic` + `nx ny nz`, optional `sss`) | Full PBR shading (GGX specular, wrapped diffuse, subsurface scattering, PMREM IBL) synced with scene lights and tone mapping. |
 | **3D Meshes** | `.glb`, `.gltf`, `.obj`, `.ply` | Unlit albedo by default (incl. embedded textures, and an `.obj`'s `.mtl` textures), with lit PBR (`Shift+S`) and wireframe (`W`) modes. A glTF's animations (skinned, morph-target or node) play on its timeline; pick one in the Inspector. |
@@ -123,7 +123,7 @@ Press **`?`** anywhere in the viewer (or click **`?`** in the footer) for the li
 | Step-orbit 15° / Roll ±15° / Zoom step | **2** · **4** · **6** · **8** / **Shift+4** · **6** / **+** · **−** |
 | Perspective ↔ Orthographic / Frame selected / Fit all | **5** / **.** / **Home** |
 | View pie menu / Walk & Fly mode (WASD + Q/E) | **`** / **Shift+`** |
-| Fly to COLMAP camera POV / Exit POV or cancel render | click frustum / **Esc** |
+| Look through a COLMAP photo's camera / Back, or cancel render | click frustum / **Esc** |
 
 ### Scene, Editing & Display
 

@@ -312,8 +312,10 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          lens wide enough for its picture's frame (`frameIn`; DOM, `placeShotFrame`). `held` until a person
                          turns it (`takeView`): the frame then stays, for Set to this view / Back to camera. It wins over the
                          timeline's camera. What sets the view or its lens ends it (`stopLooking`; `stay`: the view stays where
-                         it is); what saves the view reads it through `notLooking`. A `photo`'s camera is only added from
-                         COLMAP's: it is a camera like any other after; the photo's own frustum is not drawn there (`hideAt`)
+                         it is); what saves the view reads it through `notLooking`. One kind of camera: a `Shot` is a
+                         ShotLayer or a reconstruction's photo (`photoShot`; `CameraRef` names either in the API), and whatever
+                         takes a camera goes through `shotFor` / `shotOf`. A photo's own frustum is not drawn there (`hideAt`);
+                         its popup (InfoPopup) lays the photo over the frame. Only a copy (`addCamera.photo`) can be moved
     zip.ts               several pictures as one .zip (stored), and file names safe on every system: Capture > Cameras
                          (`Viewer.renderCameras`: a still per camera; a file per pane is cut out of one drawing). Pure
     primitives.ts        Primitive: a plane / box / sphere / cylinder / cone (addPrimitive), one unit,
@@ -493,7 +495,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
     cameraLayer.ts       per-camera frustums (fat lines: LineSegments2/Line2NodeMaterial,
                          screen-px linewidth via setLineWidth) + image planes;
                          hover/select; lazy textures (cap)
-    cameraInteraction.ts pointer pick/hover/select across layers (LMB/touch only) + fly-to-POV
+    cameraInteraction.ts pointer pick/hover/select across layers (LMB/touch only); what a photo's click does is the Viewer's `lookThrough`
     blenderCamera.ts     pure Blender camera math (6 cardinal views, 15° step-orbit, Alt+orbit
                          cardinal snap, Perspective ↔ Orthographic frustum sync keeping Radix
                          splats in front of the eye) + WalkController (Shift+` WASD/Q/E +
@@ -693,7 +695,7 @@ API for what `setTransform` takes.
 rotation onto the layer's root group, so sources that don't share a coordinate frame
 can be lined up by hand. Anything that turns layer-local data into world space must
 therefore go through *that layer's* matrix, never the `root`'s: scene bounds
-(`transformBounds`), fit-to-view, click-to-fly POV, and the frustum-texture LOD all do.
+(`transformBounds`), fit-to-view, looking through a photo, and the frustum-texture LOD all do.
 
 **A message about an item still loading is held, not dropped** (`main.ts waitsForItem` →
 `Viewer.whenLoaded`): a COLMAP model or a sequence is in the scene only once fetched, and a body is
@@ -851,8 +853,7 @@ routinely carries `dense/fused.ply` and friends.
   What ends such a drag without its release (blur, removal, another timeline) goes through `dropHeld`; what reads or changes the
   item's own place meanwhile through `atOwn`.
   A view that the timeline's camera has goes free when a person turns it: `Viewer.away` is then the view's own pose from before.
-  A new way for a person to move the view calls `takeView` first (a page's messages do not: `person` false); what saves or films the view uses that own pose, not the free one. A `ViewPose` has an orthographic view's `zoom` and height too. What a standard view or a walk takes off the free view (roll, projection) stays with the own pose (`keepShot`). The own pose
-  goes with the lens the view has outside a POV (`withOwnLens`), and the timeline's camera never has a POV's (`exitPov` when it gets the view). A new way to refit the whole scene (U, the first item) sets both (`fitCamera(true)`).
+  A new way for a person to move the view calls `takeView` first (a page's messages do not: `person` false); what saves or films the view uses that own pose, not the free one. A `ViewPose` has an orthographic view's `zoom` and height too. What a standard view or a walk takes off the free view (roll, projection) stays with the own pose (`keepShot`). A new way to refit the whole scene (U, the first item) sets both (`fitCamera(true)`).
   Unfolded, the editor covers the bottom of the view: `Viewer.cover` has the camera fit and centre what is above
   it (`fitAspect`'s view offset); captures and videos are of the whole view, so a new one must leave it out too.
   A timeline that a page or another example sets (`setTimeline`) drops the edits of the one before from undo.
@@ -981,7 +982,7 @@ routinely carries `dense/fused.ply` and friends.
   camera only when the scene was empty; adding to an existing scene keeps the
   user's current view. `resetView()` (Home) is the explicit re-fit. A host may set a
   **home view** instead (`setView` message → `setHomeView`, in the scene's own
-  COLMAP frame): every fit — first item, R, Upright, leaving a POV — then goes
+  COLMAP frame): every fit — first item, R, Upright, Escape — then goes
   there rather than to the bounds' generic diagonal, so it can arrive before the
   content. No bundled host sends it; embedding pages do. Likewise a host may
   **place an item** (`setTransform` message → `setItemMatrix`): a full row-major

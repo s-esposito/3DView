@@ -134,7 +134,7 @@ const PANEL_ONLY: Record<string, string> = {
   setGizmoMode: "which handles the pointer drags; a page places items with setTransform",
   setPlacingLight: "aiming a light with the pointer; a page gives its position and rotation",
   enterWalkMode: "takes the pointer and keyboard, which only a person's key press may",
-  exitPov: "Escape out of a camera the person entered; a page calls resetView",
+  exitCamera: "Escape out of a camera the person entered; a page calls resetView",
   requestAdd: "asks the host for its file picker; a page adds items itself",
 };
 

@@ -3,7 +3,7 @@
 // over the same messages and events the IDE hosts use (messages.ts), nothing of its own. Each
 // method is named after the message it sends. A plain script that defines the global `ThreeDView`.
 import type {
-  AddCameraMsg, AddOptions, AddPrimitiveMsg, AppearanceParams, BodyParams, CameraParams, CaptureMsg, EnvironmentParams, Facing, HeadParams,
+  AddCameraMsg, AddOptions, AddPrimitiveMsg, AppearanceParams, BodyParams, CameraParams, CameraRef, CaptureMsg, EnvironmentParams, Facing, HeadParams,
   HostToWebview, LightParams, LightStringParams, MaterialParams, PhysicsMode, PhysicsMsg, PhysicsParams,
   SceneTimeline, TimelineVideoOptions, TimelineView,
   PrimitiveShape, SceneManifest, SetViewMsg, StandardView, TextParams, VideoOptions, ViewerConfig, ViewerSnapshot, WebviewToHost,
@@ -165,9 +165,9 @@ export class EmbeddedViewer {
   setCamera(id: string, params: CameraParams): void {
     this.send({ type: "setCamera", id, ...params });
   }
-  /** Look through a camera, whose picture is then framed; null: no longer (API 17). */
-  lookThrough(id: string | null): void {
-    this.send({ type: "lookThrough", id });
+  /** Look through a camera, an item or a reconstruction's photo, whose picture is then framed; null: no longer (API 17). */
+  lookThrough(camera: CameraRef | null): void {
+    this.send({ type: "lookThrough", camera });
   }
   /** Add an environment map (an item), and put it in use; a relative URL resolves against the page. */
   addEnvironment(id: string, environment: EnvironmentParams & AddOptions & { label?: string } = {}): void {

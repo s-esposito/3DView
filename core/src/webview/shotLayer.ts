@@ -61,7 +61,15 @@ export function frameIn([width, height]: readonly [number, number], area: { widt
   return { width: width * scale, height: height * scale };
 }
 
-export class ShotLayer implements SceneLayer {
+/** A camera to look through and to take pictures with: a camera item, or a reconstruction's photo. */
+export interface Shot {
+  readonly label: string;
+  readonly settings: ShotSettings;
+  /** Where it is in the world, as a three.js camera (it looks along -z, y up). */
+  pose(): { position: THREE.Vector3; quaternion: THREE.Quaternion };
+}
+
+export class ShotLayer implements SceneLayer, Shot {
   readonly kind = "camera" as const;
   readonly aside = true;
   readonly object = new THREE.Group();
@@ -115,6 +123,13 @@ export class ShotLayer implements SceneLayer {
     ].flat(2), MARKER_COLOR, 2);
     this.marker.visible = visible;
     this.object.add(this.marker);
+  }
+
+  pose(): { position: THREE.Vector3; quaternion: THREE.Quaternion } {
+    const position = new THREE.Vector3(), quaternion = new THREE.Quaternion();
+    this.object.updateWorldMatrix(true, false);
+    this.object.matrixWorld.decompose(position, quaternion, new THREE.Vector3());
+    return { position, quaternion: quaternion.multiply(TURNED) };
   }
 
   setVisible(visible: boolean): void {

@@ -3,7 +3,7 @@
 import type { CameraView } from "../../shared/messages";
 import type { ProjectionMode, StandardView } from "../blenderCamera";
 import type { ClickMark } from "../viewer";
-import { button, hint, isTouchOnly, keyValue } from "./components";
+import { button, hint, isTouchOnly, keyValue, slider } from "./components";
 
 /** Build the shared popup/modal header (title + ✕ close button); the caller wires
  *  the close click. Returns the header element and its close button. */
@@ -89,7 +89,7 @@ export function showShortcuts(): void {
         ["MMB / LMB drag", "Orbit (hold Alt to snap to nearest axis)"],
         ["Shift+MMB / RMB drag", "Pan"],
         ["Ctrl+MMB / Wheel", "Zoom"],
-        ["Click a frustum", "View from that camera"],
+        ["Click a frustum", "Look through that photo's camera"],
         ["Click an item", "Select it (Select mode)"],
         ["Click a piece", "Shoot: hit that spot. Blast: blow it up (buttons in the playback bar)"],
       ]);
@@ -233,9 +233,12 @@ export function showViewPieMenu(
   document.body.appendChild(backdrop);
 }
 
-/** Bottom-left popup describing the selected camera and its image. */
+/** Bottom-left popup describing the photo selected, whose camera the view looks through. */
 export class InfoPopup {
-  /** `keep`: have its shot as a camera item, where the person may add one. */
+  /** How much of the photo is laid over the view, to compare them. */
+  private over = 0.5;
+
+  /** `keep`: have a copy of it as a camera item, where the person may add one. */
   show(cam: CameraView, onClose: () => void, keep?: () => void): void {
     this.hide();
     const box = document.createElement("div");
@@ -250,14 +253,17 @@ export class InfoPopup {
       const img = document.createElement("img");
       img.src = cam.imageUri;
       box.appendChild(img);
+      document.body.style.setProperty("--shot-photo", `url(${JSON.stringify(cam.imageUri)})`);
     }
 
     const body = document.createElement("div");
     body.className = "viewer-popup-body";
     const f = (n: number) => n.toFixed(2);
-    if (!cam.imageUri) {
-      body.appendChild(keyValue("Image", "not found on disk"));
-    }
+    if (cam.imageUri) {
+      const lay = (over: number) => document.body.style.setProperty("--shot-photo-over", String((this.over = over)));
+      lay(this.over);
+      body.append(slider("Photo opacity", 0, 1, 0.05, this.over, lay, { format: (v) => `${Math.round(v * 100)}%` }));
+    } else body.appendChild(keyValue("Image", "not found on disk"));
     body.append(
       keyValue("Image ID", String(cam.imageId)),
       keyValue("Camera ID", `${cam.cameraId} (${cam.model})`),
@@ -269,13 +275,14 @@ export class InfoPopup {
         `${cam.center[0].toFixed(3)}, ${cam.center[1].toFixed(3)}, ${cam.center[2].toFixed(3)}`
       )
     );
-    if (keep) body.append(button("Add as a camera", "A camera with the place, lens and picture size of this one, to look through and to render with", keep, true));
+    if (keep) body.append(button("Add as a camera", "A copy of it that you can move, animate and give another lens", keep, true));
     box.appendChild(body);
     document.body.appendChild(box);
   }
 
   hide(): void {
     document.getElementById("popup")?.remove();
+    document.body.style.removeProperty("--shot-photo");
   }
 }
 

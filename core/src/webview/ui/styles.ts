@@ -103,6 +103,7 @@ body[data-viewer-theme="dim"]{--vscode-editor-background:#152433;--vscode-editor
 #viewer-shot{position:fixed;inset:0;z-index:1;overflow:hidden;pointer-events:none}
 .viewer-shot-pane{position:absolute;overflow:hidden}
 .viewer-shot-pane>div{position:absolute;box-sizing:border-box;outline:1px solid color-mix(in srgb,var(--vscode-foreground,#ddd) 70%,transparent);box-shadow:0 0 0 9999px color-mix(in srgb,var(--vscode-editor-background,#1e1e1e) 55%,transparent)}
+.held .viewer-shot-pane>div::before{content:"";position:absolute;inset:0;background:var(--shot-photo,none) center/100% 100% no-repeat;opacity:var(--shot-photo-over,0)}
 .viewer-shot-bar{position:absolute;box-sizing:border-box;width:max-content;max-width:calc(100vw - 16px);transform:translateX(-50%);display:flex;align-items:center;gap:6px;height:30px;padding:0 6px 0 10px;border-radius:8px;white-space:nowrap;pointer-events:auto;color:var(--vscode-foreground,#ddd);font:600 11px/20px var(--vscode-font-family,sans-serif);background:color-mix(in srgb,var(--vscode-editorWidget-background,#1e1e1e) 85%,transparent)}
 .viewer-shot-bar span{flex:0 1 auto;min-width:3ch;max-width:22ch;overflow:hidden;text-overflow:ellipsis}
 .viewer-shot-bar .viewer-btn{flex:none;width:auto;margin:0;padding:2px 8px;font-size:11px}
@@ -387,7 +388,8 @@ body{--tl-h:min(440px,55vh)}
 .viewer-popup-close{cursor:pointer;border:none;background:transparent;color:inherit;font-size:14px;line-height:1;padding:0 4px;border-radius:4px;transition:background .15s ease}
 .viewer-popup-close:hover{background:var(--vscode-toolbar-hoverBackground,rgba(255,255,255,0.12))}
 .viewer-popup img{display:block;width:100%;max-height:50vh;object-fit:contain}
-.viewer-popup-body{padding:8px 12px 12px}
+body:has(#viewer-shot.held) .viewer-popup img{display:none}
+.viewer-popup-body{--viewer-label-w:88px;padding:8px 12px 12px}
 .viewer-kv{display:flex;justify-content:space-between;gap:12px;margin-top:3px}
 .viewer-kv .k{color:var(--vscode-descriptionForeground,#999)}
 .viewer-kv .v{text-align:right;font-variant-numeric:tabular-nums}

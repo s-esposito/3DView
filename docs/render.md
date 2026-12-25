@@ -32,7 +32,7 @@ node scripts/render.mjs scene.json -o figures --camera all             # figures
 
 | Option | Default | |
 |--------|---------|-|
-| `--camera <id>` | the view | taken with this camera of the scene (**+** → *Camera* keeps the view as one); `all`: with each of them, into the folder `-o` |
+| `--camera <id>` | the view | taken with this camera of the scene (**+** → *Camera* keeps the view as one); `all`: with each of them, into the folder `-o`; `garden/DSC07956.JPG`: with the camera of that photo of the reconstruction `garden` |
 | `--size <WxH>` | the camera's, or `1280x720` | in pixels |
 | `--scale <n>` | `1` | `n` times `--size`, with points, lines and texts as large in it as before: for print |
 | `--transparent` | | no background |

@@ -1623,7 +1623,7 @@ const api3 = async (base, gpu, at) => {
   film.lookThrough("placed");
   await new Promise((r) => setTimeout(r, 100));
   expect("the view is where it is", [await through(), frames()], [["placed", [0, 0, -4]], 1]);
-  expect("saved with the scene", (await film.exportManifest()).sources.at(-1), { type: "lookThrough", id: "placed" });
+  expect("saved with the scene", (await film.exportManifest()).sources.at(-1), { type: "lookThrough", camera: "placed" });
   film.configure({ split: 2 });
   expect("a frame in each pane", [(await film.getState()).config.split, frames()], [2, 2]);
   const [bothPanes, pane1, pane2] = await Promise.all([{}, { pane: 1 }, { pane: 2 }].map((o) => film.capture({ camera: "placed", ...o })));
@@ -1654,7 +1654,16 @@ const api3 = async (base, gpu, at) => {
   })));
   const taken = settled("photo0", "photo1");
   for (const i of [0, 1]) film.addCamera("photo" + i, { photo: { item: "model", image: "img" + i + ".jpg" } });
+  film.lookThrough("photo0"); // it waits with them
   await taken;
+  expect("looked through once there", [await through(), frames()], [["photo0", [0, 0, -3]], 1]);
+  // The photo itself is a camera too.
+  const photo = { item: "model", image: "img1.jpg" };
+  film.lookThrough(photo);
+  expect("through the photo", [await through(), (await film.exportManifest()).sources.at(-1)], [[photo, [-3, 0, 0]], { type: "lookThrough", camera: photo }]);
+  expect("its picture is its copy's", await film.capture({ camera: photo }) === await film.capture({ camera: "photo1" }), true);
+  film.lookThrough({ item: "model", image: "no.jpg" });
+  expect("no other", [(await through())[0], await film.capture({ camera: { item: "model", image: "no.jpg" } }).catch((e) => e.message)], [photo, 'No photo "no.jpg" in "model".']);
   const pixels = async (camera) => {
     const bitmap = await createImageBitmap(await (await fetch(await film.capture({ camera }))).blob());
     const context = Object.assign(document.createElement("canvas"), { width: bitmap.width, height: bitmap.height }).getContext("2d");
@@ -1682,6 +1691,7 @@ const api3 = async (base, gpu, at) => {
   film.addCamera("photo2", { photo: { item: "model", image: "no.jpg" } });
   expect("no such photo", await refused, ['No photo "no.jpg" in "model".']);
   for (const id of ["photo0", "photo1", "model"]) film.removeItem(id);
+  expect("gone with its reconstruction", [await through(), frames()], [outside, 0]);
   film.setItemVisible("cube", true);
 
   // An item's own animation: the timeline has it, not its own playback.

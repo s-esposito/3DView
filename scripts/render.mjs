@@ -16,7 +16,8 @@ const HELP = `Render a scene to a picture or a video.
   node scripts/render.mjs <scene.json | files…> -o <out.png | out.mp4 | out.webm>
 
   -o, --output <file>    .png: a picture. .mp4, .webm: a video of the scene's timeline, or with --cameras
-      --camera <id>      the camera of the scene that it is taken or filmed with; the view
+      --camera <id>      the camera of the scene that it is taken or filmed with; the view.
+                         <reconstruction>/<image's name>: the camera of that photo
       --camera all       a picture with each of them: -o is then a folder, and they are its <id>.png
       --size <WxH>       in pixels; the camera's, or 1280x720, a video 1920x1080
       --scale <n>        a picture at n times --size, with all in it as large as before; 1
@@ -319,15 +320,18 @@ async function toStart(call, state, sources, { video, time }) {
 
 function picture({ camera, size, scale = 1, transparent = false }, state) {
   if (camera === undefined) return `picture(${JSON.stringify({ scale, transparent })})`;
-  knownCamera(camera, state);
-  return `picture(${JSON.stringify({ camera, width: size?.[0], height: size?.[1], scale, transparent })})`;
+  return `picture(${JSON.stringify({ camera: knownCamera(camera, state), width: size?.[0], height: size?.[1], scale, transparent })})`;
 }
 
 const camerasOf = (state) => state.items.filter((i) => i.type === "camera").map((i) => i.id);
 
+/** A camera as the viewer's messages name it: an item's id, or a photo of a reconstruction. */
 function knownCamera(id, state) {
   const ids = camerasOf(state);
-  if (!ids.includes(id)) throw new Problem(`--camera: no camera "${id}" (${ids.join(", ") || "the scene has none"})`);
+  if (ids.includes(id)) return id;
+  const model = state.items.find((i) => i.type === "reconstruction" && id.startsWith(`${i.id}/`));
+  if (model) return { item: model.id, image: id.slice(model.id.length + 1) };
+  throw new Problem(`--camera: no camera "${id}" (${ids.join(", ") || "the scene has none"})`);
 }
 
 function video({ camera, cameras, scale = 1, fps = 30, size: [width, height] = [] }, state) {
@@ -337,7 +341,7 @@ function video({ camera, cameras, scale = 1, fps = 30, size: [width, height] = [
     return `ask(${JSON.stringify({ type: "renderVideo", id: cameras, fps, scale })})`;
   }
   if (!state.timeline) throw new Problem("The scene has no timeline to make a video of (--cameras flies through a reconstruction's)");
-  if (camera !== undefined) knownCamera(camera, state);
+  if (camera !== undefined) camera = knownCamera(camera, state);
   return `ask(${JSON.stringify({ type: "renderTimeline", camera, width, height, fps })})`;
 }
 

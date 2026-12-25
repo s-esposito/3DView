@@ -53,8 +53,7 @@ if (host.config) {
 }
 const popup = new InfoPopup();
 
-// Selecting a camera shows its info popup; closing it (✕) clears the highlight
-// but keeps the view; deselecting (Esc / exit POV) hides it.
+// Clicking a photo's frustum looks through its camera and shows its popup; the two end together.
 viewer.onSelect = (cam) => {
   if (cam) {
     popup.show(cam, () => viewer.clearSelection(), viewer.settings.interaction.edit ? () => viewer.keepPhoto() : undefined);
@@ -373,7 +372,7 @@ window.addEventListener("keydown", (e) => {
   if (key === "escape") {
     // Out of Shoot / Blast first; then out of a camera's view.
     if (viewer.getState().clickMode !== "select") viewer.setClickMode("select");
-    else viewer.exitPov();
+    else viewer.exitCamera();
     return;
   }
   if (key === "u") {
@@ -545,11 +544,17 @@ const LAST_COUNTS: Partial<Record<HostToWebview["type"], "selection" | "view">> 
 };
 const lastSent: { selection?: HostToWebview; view?: HostToWebview } = {};
 
+/** Cameras to be added as a photo's, which waits for its reconstruction: what is about them waits with them. */
+const photoCameras = new Map<string, string>();
+
 function waitsForItem(msg: HostToWebview): boolean {
   const sets = LAST_COUNTS[msg.type];
   if (sets) lastSent[sets] = msg;
-  if (!ITEM_MESSAGES.has(msg.type) || !("id" in msg) || !msg.id) return false;
-  const waits = viewer.whenLoaded(msg.id, CONTENT_MESSAGES.has(msg.type), () => {
+  const camera = msg.type === "lookThrough" ? msg.camera : msg.type === "addCamera" ? msg.photo : undefined;
+  if (msg.type === "addCamera" && msg.photo) photoCameras.set(msg.id, msg.photo.item);
+  const about = camera ? (typeof camera === "string" ? camera : camera.item) : ITEM_MESSAGES.has(msg.type) && "id" in msg && msg.id;
+  if (!about) return false;
+  const waits = viewer.whenLoaded(photoCameras.get(about) ?? about, CONTENT_MESSAGES.has(msg.type), () => {
     if (!sets || lastSent[sets] === msg) handleHostMessage(msg);
   });
   if (waits && msg.type === "setPhysicsMode" && msg.mode !== "off") viewer.willJoin(msg.id);
@@ -681,8 +686,6 @@ function handleHostMessage(msg: HostToWebview) {
     case "addCamera": {
       loading.done("host");
       const { type: _type, panes: _panes, ...camera } = msg;
-      // A photo's waits for its reconstruction.
-      if (msg.photo && viewer.whenLoaded(msg.photo.item, false, () => handleHostMessage(msg))) break;
       viewer.addCamera(camera);
       break;
     }
@@ -693,7 +696,7 @@ function handleHostMessage(msg: HostToWebview) {
       break;
     }
     case "lookThrough":
-      viewer.lookThrough(msg.id);
+      viewer.lookThrough(msg.camera);
       break;
     case "setLight": {
       const { type: _type, id, ...params } = msg;
