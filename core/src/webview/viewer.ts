@@ -5544,6 +5544,11 @@ export class Viewer {
     return points;
   }
 
+  /** Whether a figure's animation or pictures are still being read: its item is there without them. */
+  get isReading(): boolean {
+    return this.loads.size > 0;
+  }
+
   /** Whether a video, or a camera's picture, is being rendered. */
   get isRenderingVideo(): boolean {
     return (this.videoRender ?? this.pictures) !== undefined;

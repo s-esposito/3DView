@@ -1266,8 +1266,8 @@ export type WebviewToHost =
   // The whole scene as a manifest (what `exportManifest` gives), at most once a second after it
   // changes and never while something loads: for a host that keeps it, to bring the scene back
   // (API 11). Sent only when the bridge advertises `HostBridge.syncsScene` (VS Code).
-  // `unsaved` (API 20): it has changes that are not in its file.
-  | { type: "syncScene"; manifest: SceneManifest; unsaved?: boolean }
+  // `name` (API 20): what the scene is called ("": nothing yet); `unsaved`: it has changes that are not in its file.
+  | { type: "syncScene"; manifest: SceneManifest; name?: string; unsaved?: boolean }
   // New, Open or Save in the Scene panel, for a host that does them (`HostBridge.savesScenes`), or that a person opened
   // another scene in this one's place by dropping it (API 20).
   | { type: "sceneAction"; action: SceneAction | "opened" }

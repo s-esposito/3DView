@@ -52,7 +52,7 @@ TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 
 ================================================================================
-fflate, in three.js and in the web demo (MIT)
+fflate, in three.js (MIT)
 https://github.com/101arrowz/fflate
 ================================================================================
 

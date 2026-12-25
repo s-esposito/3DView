@@ -42,16 +42,17 @@ export async function filesBeside(name: string, file: Blob): Promise<string[]> {
   return [...new Set(near.map((n) => n.replace(/\\/g, "/")))];
 }
 
-const encode = (path: string) => path.split("/").map(encodeURIComponent).join("/");
+/** A path as a manifest names it. */
+export const encodePath = (path: string) => path.split("/").map(encodeURIComponent).join("/");
 
 /** A manifest that names its files by the URLs they are read from (Viewer.manifest(true)), as the files of a .zip: each
  *  of them, read when it is asked for, then the scene.json. `left`, complete with the last one: what could not be read. That
- *  keeps its link. `onFile` hears of each before it is read; `there`: what is in its files folder already, not to be replaced. */
+ *  keeps its link. `onFile` hears of each before it is read; `there`: what is in its files folder already, not to be replaced.
+ *  `paths`: where the file of each URL is, once it was given (not a model's). */
 export function packScene(
   manifest: SceneManifest, read: ReadFile, onFile?: (name: string) => void, there: readonly string[] = []
-): { files: AsyncGenerator<ZipFile>; left: string[] } {
+): { files: AsyncGenerator<ZipFile>; left: string[]; paths: ReadonlyMap<string, string> } {
   const left: string[] = [], taken = new Set(there.map((name) => name.toLowerCase()));
-  /** Where each URL's file is in the .zip. */
   const paths = new Map<string, string>();
   const free = (name: string) => `files/${freeName(safeName(name, "file"), taken)}`;
   const get = (url: string, name: string, beside?: string) => {
@@ -70,7 +71,7 @@ export function packScene(
     const at = (href: string) => decodeURIComponent(new URL(href).pathname).split("/").slice(1);
     const seen = new Set<string>(), visit = async (names: string[], from: string) => {
       for (const file of names) {
-        const href = new URL(encode(file), from).href;
+        const href = new URL(encodePath(file), from).href;
         if (seen.has(href)) continue;
         seen.add(href);
         const bytes = await (dropped ? get(file, file, url) : get(href, file));
@@ -123,8 +124,8 @@ export function packScene(
     }
     if (found < wanted.length) left.push(`${wanted.length - found} photos of ${m.label}`);
     const { imageUrls: _urls, imageBaseUrl, source: _source, ...rest } = m;
-    const folder = found > 0 ? encode(`${root}/images/`) : imageBaseUrl;
-    return { ...rest, urls: { cameras: encode(cameras), images: encode(images), points3d: encode(points3d) }, ...(folder && { imageBaseUrl: folder }) };
+    const folder = found > 0 ? encodePath(`${root}/images/`) : imageBaseUrl;
+    return { ...rest, urls: { cameras: encodePath(cameras), images: encodePath(images), points3d: encodePath(points3d) }, ...(folder && { imageBaseUrl: folder }) };
   }
 
   async function* message(m: HostToWebview): AsyncGenerator<ZipFile, HostToWebview> {
@@ -137,7 +138,7 @@ export function packScene(
     const named = new Map<string, string>();
     mapManifestUris(m, (url, name) => (named.set(url, name), url));
     for (const [url, name] of named) yield* add(url, name);
-    const out = mapManifestUris(m, (url, name) => (paths.has(url) ? encode(paths.get(url)!) : url.startsWith("blob:") ? encode(name) : url));
+    const out = mapManifestUris(m, (url, name) => (paths.has(url) ? encodePath(paths.get(url)!) : url.startsWith("blob:") ? encodePath(name) : url));
     return out.type === "addAsset" ? { ...out, asset: { ...out.asset, name: (m as AddAssetMsg).asset.name } } : out;
   }
 
@@ -146,7 +147,7 @@ export function packScene(
     for (const m of manifest.sources) sources.push(yield* message(m));
     yield { name: SCENE_FILE, data: new Blob([JSON.stringify({ ...manifest, sources }, null, 2) + "\n"]) };
   }
-  return { files: files(), left };
+  return { files: files(), left, paths };
 }
 
 /** What of a scene stays its own when it is added to another. */
@@ -214,7 +215,7 @@ export async function openScene(
   } catch {
     throw new Error(`${basename(path)} is not valid JSON.`);
   }
-  const sources = parseManifest(json, HERE + encode(path)), missing: string[] = [];
+  const sources = parseManifest(json, HERE + encodePath(path)), missing: string[] = [];
   const byName = new Map([...files.keys()].map((p) => [basename(p), p])), urls = new Map<string, Promise<string>>();
   const pathOf = (url: string) => decodeURIComponent(new URL(url).pathname.slice(1));
   const find = (at: string) => (files.has(at) ? at : byName.get(basename(at)));
@@ -256,10 +257,10 @@ export async function openScene(
 
   /** The files that the asset at `path` names, and those that they do. */
   const nearby = async (path: string, url: string) => {
-    const sides = new Map<string, string>(), folder = HERE + encode(path);
+    const sides = new Map<string, string>(), folder = HERE + encodePath(path);
     const visit = async (from: string, at: string) => {
       for (const ref of await filesBeside(from, await files.get(from)!()).catch(() => [])) {
-        const href = new URL(encode(ref), at).href, found = find(pathOf(href));
+        const href = new URL(encodePath(ref), at).href, found = find(pathOf(href));
         if (!found || sides.has(ref)) continue;
         sides.set(ref, await urlOf(found));
         if (/\.mtl$/i.test(found)) await visit(found, href);

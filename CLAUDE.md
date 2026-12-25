@@ -68,7 +68,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
     messages.ts          host↔webview message contract + DTOs (HostToWebview/WebviewToHost)
     configDefaults.ts    the defaults of the settings `configure` gained with API 3, plus an
                          item's appearance, a video's and the glue's: the Viewer starts from
-                         them, a manifest leaves out what is still at them, the demo's RESET_CONFIG resets to them (config.test.ts holds them
+                         them, a manifest leaves out what is still at them, a scene that is opened resets to them (SCENE_DEFAULTS; config.test.ts holds them
                          equal to the modules' own constants)
     hostBridge.ts        getHostBridge(): the neutral window.__viewerHost channel
                          (+ opensUris: whether this host can open files by path;
@@ -620,8 +620,8 @@ demo/                  3dview-demo — GitHub Pages web host → dist/
                          in VS Code, PyCharm, or embed.html); auto-opens on desktop (>= 640px)
                          when landing empty; loads curated scenes from GCS with `?example=<id>`
   src/main.ts            entry: install the bridge before the bundle loads; registers sw.js
-  src/archive.ts         readZip(): a zipped COLMAP project's model files + images as
-                         {path, file} entries (fflate), fed to host.ts's sendColmap
+  src/lastScene.ts       LastScene: the last scene the visitor changed (`syncScene`'s `unsaved`), in IndexedDB with its dropped files
+                         (packScene; written again only when they change), offered at the top of the Examples menu
   esbuild.js (demo.js + copies core's webview.js, embed.js, embed-frame.js) · index.html ·
   embed.html (the iframe page; Pages serves it at /v<major>/embed.html) · deployed by
   .github/workflows/deploy-demo.yml, which publishes /v<major>/ from package.json's major: bump
@@ -880,7 +880,7 @@ routinely carries `dense/fused.ply` and friends.
   the Ambient slider and the environment would not touch them. `shadows.ts isLit` relies on it too.
 - **Every lighting switch is off by default** (Shaded, Studio, Light markers, Skybox, Relight, Cast
   shadows): a scene opens unlit. Set in `Viewer` / `SceneLighting` / `AssetLayer`, mirrored by the
-  demo's `RESET_CONFIG`; a lit demo example sets `show.shaded` in its `scene.json`.
+  `SCENE_DEFAULTS` (configDefaults.ts); a lit demo example sets `show.shaded` in its `scene.json`.
 - **The timeline is laid over the scene for a draw, and taken back** (`Viewer.draw` → `showTimeline`): undo,
   saving, getState and bounds see the items as they were set; whatever
   reads the scene for the pointer goes through `Viewer.asDrawn` (OrbitControls puts the camera back every frame). An entry's

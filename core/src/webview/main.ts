@@ -81,19 +81,21 @@ function syncLightsToHost() {
 /** Tell the document, and a host that keeps the scene (syncsScene), what it is now, at most once a second. */
 let lastSyncedScene = "";
 let sceneSync: ReturnType<typeof setTimeout> | undefined;
+/** Whether some of the scene is still on its way in. */
+const isPartial = () => loading.summary() !== null || viewer.isReading;
 function syncScene(wait = 1000) {
   if (sceneSync !== undefined || !(host.syncsScene || viewer.settings.ui.panels.includes("scene"))) return;
   sceneSync = setTimeout(() => {
     sceneSync = undefined;
     // Half a scene would replace the whole one the host has: what is in flight changes it when it lands.
-    if (loading.summary() || viewer.isRenderingVideo) {
+    if (isPartial() || viewer.isRenderingVideo) {
       syncScene();
       return;
     }
     const manifest = viewer.manifest();
     scene.is(manifest);
     if (!host.syncsScene) return;
-    const msg = { type: "syncScene", manifest: viewer.manifest(true), unsaved: scene.unsaved } as const, key = JSON.stringify(msg);
+    const msg = { type: "syncScene", manifest: viewer.manifest(true), name: scene.name, unsaved: scene.unsaved } as const, key = JSON.stringify(msg);
     if (key === lastSyncedScene) return;
     lastSyncedScene = key;
     host.postMessage(msg);
@@ -210,6 +212,7 @@ const sceneMenu = new SceneMenu(scene, {
     return false;
   },
   say: showError,
+  isPartial,
   may: () => ({ edit: viewer.settings.interaction.edit, panels: viewer.settings.ui.panels }),
 });
 panel.sceneMenu = sceneMenu;

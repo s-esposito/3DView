@@ -36,6 +36,8 @@ export class SceneMenu {
       host?: (action: SceneAction) => void;
       /** Gives a person a file; whether they have it: false where only the host will know, and say so (`sceneFile`). */
       give(file: Blob, name: string): Promise<boolean>;
+      /** Whether some of the scene is still on its way in. */
+      isPartial(): boolean;
       /** What went wrong, or is to be known. */
       say(message: string): void;
       /** What the page lets a person do. */
@@ -111,6 +113,7 @@ export class SceneMenu {
   /** `files`: with a copy of them. Not said: as it was saved last, but asked when there are new ones that are only here.
    *  Whether it was saved. */
   private async save(files?: boolean): Promise<boolean> {
+    if (this.ways.isPartial()) throw new Error("the scene is still loading: save it once it is all there");
     const { scene } = this, zipped = (file: FileSystemFileHandle) => /\.zip$/i.test(file.name);
     if (files === undefined && scene.file && zipped(scene.file)) files = true;
     if (files === undefined) {
