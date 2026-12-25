@@ -4882,7 +4882,7 @@ export class Viewer {
         // In the task that drew it: the canvas still has it.
         const canvas = renderer.domElement;
         return apart && this.paneCount > 1
-          ? this.rectsIn(size.width, size.height).map((r) => cutOut(canvas, [r.x, r.y, r.width, r.height].map((v) => Math.round(v * scale))))
+          ? await cutOut(canvas, this.rectsIn(size.width, size.height).map((r) => [r.x, r.y, r.width, r.height].map((v) => Math.round(v * scale))))
           : [canvas.toDataURL("image/png")];
       } finally {
         points.restore();
@@ -5591,11 +5591,17 @@ export class Viewer {
   };
 }
 
-/** A part of a canvas (x, y, width, height) as a PNG data URL. */
-function cutOut(canvas: HTMLCanvasElement, [x, y, width, height]: number[]): string {
-  const part = Object.assign(document.createElement("canvas"), { width, height });
-  part.getContext("2d")!.drawImage(canvas, -x, -y);
-  return part.toDataURL("image/png");
+/** Parts of a canvas (x, y, width, height) as PNG data URLs. Out of a picture of it: Chrome may draw a WebGPU canvas
+ *  into another one empty. */
+async function cutOut(canvas: HTMLCanvasElement, parts: number[][]): Promise<string[]> {
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve));
+  if (!blob) throw new Error("The picture could not be read.");
+  const picture = await createImageBitmap(blob);
+  return parts.map(([x, y, width, height]) => {
+    const part = Object.assign(document.createElement("canvas"), { width, height });
+    part.getContext("2d")!.drawImage(picture, -x, -y);
+    return part.toDataURL("image/png");
+  });
 }
 
 /** The layer an item draws: itself, or a temporal item's frame on screen. */
