@@ -4,7 +4,7 @@ import { buildSceneManifest } from "../src/shared/manifest";
 import type { ViewerSnapshot } from "../src/shared/messages";
 import { focalLength, fovOf, frameIn, heightAt, mergeShot, sizeOf, type ShotSettings } from "../src/webview/shotLayer";
 
-const BASE: ShotSettings = { projection: "perspective", fov: 60, orthoHeight: 2, size: [1920, 1080], focus: 5 };
+const BASE: ShotSettings = { projection: "perspective", fov: 60, orthoHeight: 2, size: [1920, 1080], focus: 5, blur: 0 };
 const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9, `${a} ${b}`);
 
 test("a camera's parameters: what can be used of them", () => {
@@ -12,6 +12,7 @@ test("a camera's parameters: what can be used of them", () => {
   assert.deepEqual(mergeShot(BASE, { fov: NaN, focus: -1, orthoHeight: 0, size: [0, 1e9] }), { ...BASE, size: [1920, 16384] });
   assert.deepEqual(mergeShot(BASE, { size: [800] as unknown as [number, number], projection: "fisheye" as "perspective" }), BASE);
   assert.equal(mergeShot(BASE, { fov: 500 }).fov, 150);
+  assert.deepEqual([0.02, 9, -1, NaN, 0].map((blur) => mergeShot({ ...BASE, blur: 0.01 }, { blur }).blur), [0.02, 0.2, 0.01, 0.01, 0]);
   assert.deepEqual(mergeShot(BASE, { size: [800.4, 599.6] }).size, [800, 600]);
 });
 

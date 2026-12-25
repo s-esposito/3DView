@@ -256,6 +256,7 @@ holds messages until then for you.
 | 15 | 2.18 | [voxel grids](#voxel-grids): item type `"voxels"`; [`setMaterial`](#setmaterial)'s `opacity` |
 | 16 | 2.19 | [pictures and videos](#pictures-and-videos): item types `"image"` and `"video"`, [`setFacing`](#setfacing), `items[].facing`; `items[].duration` |
 | 17 | 2.20 | cameras: item type `"camera"`, [`addCamera`](#addcamera), [`setCamera`](#setcamera), [`lookThrough`](#lookthrough), `items[].camera`, `state.lookingThrough`; [`capture`](#capture): `camera`, `width`, `height`, `pane`; [`renderTimeline`](#rendertimeline): `camera` |
+| 18 | 2.21 | a camera's `blur` ([`addCamera`](#addcamera)); [`capture`](#capture), [`renderTimeline`](#rendertimeline): `samples` |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -703,6 +704,7 @@ its picture. The view shows a marker of it, which captures and videos leave out.
 | `orthoHeight` | what the lens sees at `focus` | how much of the scene its picture shows from top to bottom, in scene units (orthographic) |
 | `size` | `[1920, 1080]` | its picture's width and height, in pixels (1–16384 each) |
 | `focus` | the distance to `target` | how far away is what it is about, in scene units |
+| `blur` | `0` | API 18. How blurred is what is nearer or farther than `focus`: how wide a far-off point of light is in the picture, as a share of its height (0–0.2; perspective). `0`: all of it is sharp; `0.02` is strong |
 
 `itemAdded` and `itemLoaded` come at once. [`setTransform`](#settransform) moves it: its frame is a COLMAP camera's,
 which looks along its +z with y down; a scale changes nothing. Its `position` and `rotation` can be
@@ -1203,6 +1205,8 @@ From API 17 also:
 - `width`, `height`: its size at `scale` 1, in pixels; default: the camera's `size`, or the view's. One alone keeps
   the proportions. Without a `camera` the view is as tall in it as in the window.
 - `pane`: with a `camera`, only this pane of the split view (`1` to `4`), at that size, and whole where the panes are slices.
+- `samples` (API 18): how many drawings the picture is the mean of (1–1024). More of them make its edges, and a camera's `blur`,
+  smoother, and take longer. Default `1`, or `64` with a camera that blurs.
 
 #### `renderVideo`
 
@@ -1231,7 +1235,8 @@ API 12, experimental. A video of the scene's [timeline](#the-scenes-timeline), o
 repeats without a stop. `width` and `height` are in pixels, `fps` in frames per second; the values above are the
 defaults. The view is the current one, as tall in the video as in the window, moved by the timeline's camera
 tracks if it has any. With `camera` (API 17) it is filmed with that [camera](#addcamera) instead, which the timeline may
-move, at its `size` unless given another. The physics stands still in it. Like `renderVideo`, it needs WebCodecs, runs one at a time,
+move, at its `size` unless given another. `samples` (API 18) is as in [`capture`](#capture), for each frame; default `1`, or `16` with
+a camera that blurs. The physics stands still in it. Like `renderVideo`, it needs WebCodecs, runs one at a time,
 is reported by [`videoProgress`](#videoprogress) and answered by [`videoRendered`](#videorendered).
 
 #### `cancelVideo`

@@ -38,6 +38,7 @@ class PaneSplatRenderer extends SplatRenderer {
       super.onBeforeRender(...args);
     } finally {
       delete (renderer as Partial<WebGPURenderer>).getRenderTarget; // back to the class's own
+      if (renderer.getRenderTarget() !== target) renderer.setRenderTarget(target); // Radix went back to the pane's
     }
   }
 }
@@ -61,6 +62,7 @@ export class SplatDrawer {
   private panes: Pane[] = [];
   private shown = 0;
   private shadows = false;
+  private autoSort: SplatRenderer["autoSort"];
 
   /** `onDirty` fires when a sort lands after the frame it was for (the WebGL2
    *  backend sorts on a worker) — exactly when the last frame went stale. */
@@ -76,6 +78,7 @@ export class SplatDrawer {
       viewKey: (camera) => this.panes[this.shown]?.view || camera,
       onInvalidate: onDirty,
     });
+    this.autoSort = this.mesh.autoSort;
   }
 
   /** Whether sorts land after the frame that asked (WebGL2's worker sort) rather
@@ -87,7 +90,12 @@ export class SplatDrawer {
   /** Set WebGL2 autoSort thresholds relative to scene radius to avoid readPixels stalls
    *  during sub-pixel damping glides while keeping sorting scale-invariant. */
   setSceneScale(radius: number): void {
-    this.mesh.autoSort = { distance: Math.max(radius * 0.002, 1e-6), angle: 0.005 };
+    this.mesh.autoSort = this.autoSort = { distance: Math.max(radius * 0.002, 1e-6), angle: 0.005 };
+  }
+
+  /** While `on`, a camera that moves keeps the order it has. */
+  holdOrder(on: boolean): void {
+    this.mesh.autoSort = on ? false : this.autoSort;
   }
 
   /** Sort what each pane shows as `camera` sees it, now, where sorts land later: the next draw has

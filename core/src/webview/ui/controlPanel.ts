@@ -1591,6 +1591,13 @@ export class ControlPanel {
         })
       : numberRow("Height shown", shot.orthoHeight, (orthoHeight) => set({ orthoHeight }), { step: 0.1, min: 0.0001 });
     let lens = lensRow();
+    const depth = shot.projection === "perspective" ? [
+      slider("Blur", 0, 0.1, 0.002, shot.blur, (blur) => set({ blur }), {
+        format: (v) => `${+(v * 100).toFixed(1)}%`, reset: 0,
+        info: "Of what is nearer or farther than the focus: how wide a far-off point of light gets, as a share of the picture's height. The view through the camera shows it once it stands still.",
+      }),
+      numberRow("Focus distance", shot.focus, (focus) => set({ focus }), { step: 0.1, min: 0.0001 }),
+    ] : [];
     const sizes = document.createElement("select");
     sizes.className = "viewer-select";
     sizes.setAttribute("aria-label", "Picture");
@@ -1614,7 +1621,7 @@ export class ControlPanel {
     const look = through
       ? button("Stop looking through it", "Back to the view from before (0)", () => this.viewer.lookThrough(null))
       : button("Look through it", "See what it sees, in a frame as large as its picture (0)", () => this.viewer.lookThrough(id));
-    return section("Camera", [look, projection, lens, actionRow("Picture", sizes, "The size of its picture: the same in every window."), side("Width", 0), side("Height", 1)]);
+    return section("Camera", [look, projection, lens, ...depth, actionRow("Picture", sizes, "The size of its picture: the same in every window."), side("Width", 0), side("Height", 1)]);
   }
 
   /** A light's own parameters (lightLayer.ts); hold L to place/aim it with the pointer. */

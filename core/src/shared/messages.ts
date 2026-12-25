@@ -443,7 +443,7 @@ export interface ViewerSnapshot {
 
 /** The embedding API's version, in `ready`: raised whenever a message, event or field is added
  *  (additions only; an embedder feature-detects with it). */
-export const API_VERSION = 17;
+export const API_VERSION = 18;
 
 /** Remove an item from the scene, or one still loading (it never appears); answered by `removed`. */
 export interface RemoveItemMsg {
@@ -677,6 +677,9 @@ export interface CameraParams {
   size?: [number, number];
   /** How far away is what it is about, in scene units: the point the view turns around when it looks through it. */
   focus?: number;
+  /** How blurred is what is not at the focus (API 18; perspective): how wide a far-off point of light is in the picture, as a
+   *  share of its height (0 to 0.2). 0, the default: all of it is sharp; 0.02 is strong. */
+  blur?: number;
 }
 
 /** Add a camera, at `position`, looking at `target`, in the scene's frame. Without a `position` it is the current view,
@@ -883,6 +886,9 @@ export interface CaptureMsg {
   height?: number;
   /** With `camera`: only this pane of the split view (1 to 4), whole, at that size. */
   pane?: number;
+  /** How many drawings the picture is the mean of (API 18; 1 to 1024): its edges are smoother with more. Default 1, or 64 with a
+   *  camera that blurs. */
+  samples?: number;
 }
 
 /** How a camera-path video is rendered. */
@@ -911,6 +917,8 @@ export interface TimelineVideoOptions {
   height?: number;
   /** Default 30. */
   fps?: number;
+  /** How many drawings each frame is the mean of (API 18; 1 to 1024). Default 1, or 16 with a camera that blurs. */
+  samples?: number;
 }
 
 /** Render the scene's timeline as a video, once from start to end (API 12, experimental): it loops without a stop.

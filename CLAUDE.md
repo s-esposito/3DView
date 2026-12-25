@@ -317,6 +317,13 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          takes a camera goes through `shotFor` / `shotOf`. A photo's `pose()` looks it up by name each time: in
                          the frame a sequence shows, or after a reload, else where it was last. A photo's own frustum is not drawn there (`hideAt`);
                          its popup (InfoPopup) lays the photo over the frame. Only a copy (`addCamera.photo`) can be moved
+    lens.ts              a camera's blur as many views: where on its lens each drawing is from (`lensPoint`, the first in its middle),
+                         `toLensPoint` (moves a camera there; what is at `focus` stays where it is in the picture), `samplesOf`. Pure
+    averager.ts          Averager: the mean of many drawings, in linear light, before tone mapping (blur and smooth edges).
+                         `Viewer.drawMean` is the one use of both, for the view (`refine`: a little sharper each frame while
+                         nothing changes; any drawn frame resets it), stills and videos (`renderSettled`'s `samples`). One order
+                         of the splats for all of a picture's drawings (`SplatDrawer.holdOrder`). So `draw` may go into a render
+                         target: it has a viewport of its own (`intoTarget`), WebGPU clears it whole whatever the pane, WebGL2 only the pane's part
     zip.ts               several pictures as one .zip (stored), and file names safe on every system: Capture > Cameras
                          (`Viewer.renderCameras`: a still per camera; a file per pane is cut out of one drawing;
                          nothing plays meanwhile, and a page's captures and videos wait for `picturesTaken`). Pure
@@ -538,7 +545,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          sss decode), lights.test.ts (light param merge + defaults),
                          tracks.test.ts (NumPy reader + track polylines),
                          split.test.ts, naming.test.ts, uriList.test.ts, temporal.test.ts,
-                         cameraPath.test.ts, sideFiles.test.ts, shadows.test.ts, primitives.test.ts, surface.test.ts, text.test.ts, shot.test.ts, zip.test.ts, picture.test.ts (pictures and the video reader), voxels.test.ts (fixtures/voxels: as NumPy saves them), config.test.ts, embed.test.ts,
+                         cameraPath.test.ts, sideFiles.test.ts, shadows.test.ts, primitives.test.ts, surface.test.ts, text.test.ts, shot.test.ts, lens.test.ts, zip.test.ts, picture.test.ts (pictures and the video reader), voxels.test.ts (fixtures/voxels: as NumPy saves them), config.test.ts, embed.test.ts,
                          embeddingDocs.test.ts, apiCoverage.test.ts (everything the panel and the keys
                          call on the Viewer has an API counterpart, or a reason), physics.test.ts, voxelize.test.ts,
                          rigid.test.ts, chunkedObject.test.ts, gnm.test.ts (GNM Head and its decoder vs

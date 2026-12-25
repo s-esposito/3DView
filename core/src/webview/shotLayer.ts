@@ -13,6 +13,7 @@ export type ShotSettings = Required<CameraParams>;
 export const DEFAULT_SHOT_SIZE: [number, number] = [1920, 1080];
 export const SHOT_FOV = [1, 150] as const;
 export const MAX_SHOT_SIDE = 16384;
+export const MAX_BLUR = 0.2;
 const MARKER_COLOR = 0x00b8ff;
 const PROJECTIONS: readonly ProjectionMode[] = ["perspective", "orthographic"];
 
@@ -21,7 +22,7 @@ const tanHalf = (fov: number) => Math.tan(THREE.MathUtils.degToRad(fov / 2));
 
 /** `params` over `base`; what cannot be used of them is left out. Turned orthographic, it sees as much at its focus as
  *  before, unless told otherwise. */
-export function mergeShot(base: ShotSettings, { projection, fov, orthoHeight, size, focus }: CameraParams): ShotSettings {
+export function mergeShot(base: ShotSettings, { projection, fov, orthoHeight, size, focus, blur }: CameraParams): ShotSettings {
   const merged: ShotSettings = {
     projection: projection && PROJECTIONS.includes(projection) ? projection : base.projection,
     fov: THREE.MathUtils.clamp(positive(fov, base.fov), ...SHOT_FOV),
@@ -30,6 +31,7 @@ export function mergeShot(base: ShotSettings, { projection, fov, orthoHeight, si
       ? [0, 1].map((i) => THREE.MathUtils.clamp(Math.round(positive(size[i], base.size[i])), 1, MAX_SHOT_SIDE)) as [number, number]
       : base.size,
     focus: positive(focus, base.focus),
+    blur: blur === 0 ? 0 : Math.min(positive(blur, base.blur), MAX_BLUR),
   };
   if (merged.projection === "orthographic" && base.projection === "perspective" && orthoHeight === undefined) {
     merged.orthoHeight = heightAt(merged.focus, merged.fov);

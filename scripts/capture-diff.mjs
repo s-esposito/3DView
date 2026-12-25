@@ -1125,7 +1125,7 @@ const api3 = async (base, gpu, at) => {
   };
   const lookOf = (state) => Object.fromEntries(Object.keys(want).map((k) => [k, state.config[k]]));
   const viewer = await ThreeDView.mount(box, { src, config: look });
-  expect("apiVersion", viewer.apiVersion, 17);
+  expect("apiVersion", viewer.apiVersion, 18);
   expect("config at startup", lookOf(await viewer.getState()), want);
 
   at("load");
@@ -1593,7 +1593,7 @@ const api3 = async (base, gpu, at) => {
     near3([m[3], m[7], m[11]], viewBefore.position), near3([3, 7, 11].map((k) => m[k] + m[k - 1] * about), viewBefore.target)], ["camera", viewBefore.fov, [1920, 1080], true, true]);
   const { camera: placedAs, matrix: placedAt } = await cameraNow("placed");
   expect("one placed: it looks along its +z, y down", [placedAs, placedAt.map((v) => Math.round(v * 1e6) / 1e6 + 0)],
-    [{ projection: "perspective", fov: 30, orthoHeight: placedAs.orthoHeight, size: [300, 200], focus: 4 }, [1,0,0,0, 0,1,0,0, 0,0,1,-4, 0,0,0,1]]);
+    [{ projection: "perspective", fov: 30, orthoHeight: placedAs.orthoHeight, size: [300, 200], focus: 4, blur: 0 }, [1,0,0,0, 0,1,0,0, 0,0,1,-4, 0,0,0,1]]);
   expect("not in a capture", await film.capture() === plain, true);
   // A picture with it: at its own size, the same whatever the window's; and a video, where the timeline has it.
   const sized = async (data) => (({ width, height }) => [width, height])(await createImageBitmap(await (await fetch(data)).blob()));
@@ -1616,6 +1616,27 @@ const api3 = async (base, gpu, at) => {
   await new Promise((r, no) => { byCamera.onloadedmetadata = r; byCamera.onerror = () => no(new Error("the video does not open")); byCamera.src = itsClip.data; });
   expect("a video of its size", [byCamera.videoWidth, byCamera.videoHeight], [300, 200]);
   film.setTimeline(null);
+  // Blurred away from its focus: a cube at the focus keeps its picture, but for its edges' smoothness; from afar it does not.
+  const differ = async (a, b) => {
+    const [one, other] = await Promise.all([a, b].map(async (data) => {
+      const bitmap = await createImageBitmap(await (await fetch(data)).blob());
+      const context = Object.assign(document.createElement("canvas"), { width: bitmap.width, height: bitmap.height }).getContext("2d");
+      context.drawImage(bitmap, 0, 0);
+      return context.getImageData(0, 0, bitmap.width, bitmap.height).data;
+    }));
+    return one.reduce((sum, v, i) => sum + Math.abs(v - other[i]), 0) / one.length;
+  };
+  expect("one sample is the picture as ever", await film.capture({ camera: "placed", samples: 1 }) === own, true);
+  await fails("no samples", film.capture({ camera: "placed", samples: 0 }), "samples");
+  const smooth = await film.capture({ camera: "placed", samples: 32 });
+  film.setCamera("placed", { blur: 0.1, focus: 4 });
+  const atFocus = await film.capture({ camera: "placed", samples: 32 });
+  film.setCamera("placed", { focus: 1 });
+  const nearer = await film.capture({ camera: "placed", samples: 32 });
+  const by = [await differ(own, smooth), await differ(smooth, atFocus), await differ(smooth, nearer)];
+  expect("blurred by how far it is from the focus " + by, [by[0] < 1.5, by[1] < by[2] / 2, by[2] > 3], [true, true, true]);
+  film.setCamera("placed", { blur: 0, focus: 4 });
+  expect("sharp again", await film.capture({ camera: "placed" }) === own, true);
   // Looking through it: framed, saved, over when a page sets the view or the person turns it; then the view from before.
   const through = async () => { const { lookingThrough, camera } = await film.getState(); return [lookingThrough, camera.position.map((v) => Math.round(v * 1e3) / 1e3 + 0)]; };
   const outside = await through(), doc3 = film.iframe.contentDocument;
@@ -1631,6 +1652,9 @@ const api3 = async (base, gpu, at) => {
   film.configure({ splitMode: "slices" });
   expect("a slice, whole", await film.capture({ camera: "placed", pane: 2 }) === pane2, true);
   expect("no such pane", await film.capture({ camera: "placed", pane: 3 }).catch((e) => e.message), "No pane 3.");
+  film.configure({ splitMode: "panes" });
+  const smoothPanes = await Promise.all([1, 2].map((pane) => film.capture({ camera: "placed", pane, samples: 8, transparent: true })));
+  expect("the same mean in each pane", await differ(...smoothPanes) < 0.5, true);
   film.configure({ split: 1, splitMode: "panes" });
   const key3 = (code) => film.iframe.contentWindow.dispatchEvent(new KeyboardEvent("keydown", { key: code.at(-1), code }));
   key3("Digit4");

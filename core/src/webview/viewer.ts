@@ -60,6 +60,8 @@ import { TimelinePlayer } from "./timeline/player";
 import { entryOf, parseValue, PROPERTY_NAMES, type Stage } from "./timeline/properties";
 import { DEFAULT_LIGHT_STRING, LightString, lightStringFields, mergeLightString, type LightStringSettings } from "./lightString";
 import { DEFAULT_TEXT, TextLayer, above, mergeText, textFields, type TextSettings } from "./textLayer";
+import { Averager } from "./averager";
+import { blurs, lensOf, lensPoint, SAMPLES, samplesOf, toLensPoint } from "./lens";
 import { DEFAULT_SHOT_SIZE, ShotLayer, TURNED, heightAt, frameIn, mergeShot, sizeOf, type Pose, type Shot, type ShotSettings } from "./shotLayer";
 import { DEFAULT_LIGHT, LightLayer, aimed, lightFields, mergeLight, registerLightNodes, type LightSettings } from "./lightLayer";
 import { HistoryStack } from "./history";
@@ -257,6 +259,12 @@ export interface CameraPathVideo {
   scale: number;
   /** Vertical field of view (degrees) for every frame, overriding the cameras' own. */
   fov?: number;
+}
+
+/** One drawing of those a picture is the mean of: the `index`-th, through the lens of `shot`, if it is a camera's. */
+interface Sample {
+  index: number;
+  shot?: Shot;
 }
 
 /** A drawing at a size of its own: a video's frames, a camera's picture. */
@@ -502,6 +510,8 @@ export class Viewer {
   private split: number = CONFIG_DEFAULTS.split;
   private readonly panes = new Map<string, PaneSet>();
   /** While the panes have different environments. */
+  /** While a picture is the mean of many drawings. */
+  private averager?: Averager;
   private paneEnvironments?: PaneEnvironments;
   private splatMode: SplatRenderMode = "splatting";
   /** How each item is drawn, by its id; one never changed is not in it. */
@@ -854,7 +864,7 @@ export class Viewer {
     renderer.toneMapping = threeToneMapping(this.lighting.toneMapping);
     this.renderer = renderer;
     registerLightNodes(renderer);
-    this.lighting.webgpu = (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend === true;
+    this.lighting.webgpu = this.onWebGPU;
     // Lighting for lit mesh materials (glTF PBR, PLY/OBJ) and material splats. The IBL
     // is load-bearing, not decoration: without it metalness/roughness maps render black.
     this.scene.environmentIntensity = this.lighting.ambient;
@@ -907,7 +917,7 @@ export class Viewer {
       splitMode: this.splitMode,
       splitAt: [...this.splitAt],
       backend: this.renderer
-        ? (this.renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend
+        ? this.onWebGPU
           ? "WebGPU"
           : "WebGL2"
         : null,
@@ -1780,6 +1790,7 @@ export class Viewer {
     const { look } = this;
     if (!look) return;
     this.look = null;
+    this.dropAverager();
     if (typeof look.camera !== "string") this.interaction.clearSelection();
     // While the timeline's camera has the view, its own pose is what that goes round from.
     if ((stay || !look.held) && !(this.timeline.camera && !this.away)) {
@@ -1908,7 +1919,7 @@ export class Viewer {
     const focus = Math.max(center.clone().sub(position).dot(ahead), radius / 10);
     return {
       label: urlName(image), pose: () => (last = find() ?? last!),
-      settings: { projection: "perspective", fov, orthoHeight: heightAt(focus, fov), size: [width, height], focus },
+      settings: { projection: "perspective", fov, orthoHeight: heightAt(focus, fov), size: [width, height], focus, blur: 0 },
     };
   }
 
@@ -3870,7 +3881,7 @@ export class Viewer {
       ...this.inScene({ position: at, quaternion: turn }),
       settings: {
         projection, fov: its?.fov ?? camera.fov, orthoHeight: orthoHeight || heightAt(focus, its?.fov ?? camera.fov),
-        size: its?.size ?? DEFAULT_SHOT_SIZE, focus,
+        size: its?.size ?? DEFAULT_SHOT_SIZE, focus, blur: its?.blur ?? 0,
       },
     };
   }
@@ -4862,7 +4873,7 @@ export class Viewer {
   }
 
   /** `apart`: each pane's picture, whole; else the one of all. */
-  private async stills({ camera: id, width, height, scale = 1, transparent = true }: Omit<CaptureMsg, "type" | "requestId" | "pane">, apart = false): Promise<string[]> {
+  private async stills({ camera: id, width, height, scale = 1, transparent = true, samples }: Omit<CaptureMsg, "type" | "requestId" | "pane">, apart = false): Promise<string[]> {
     const shot = id === undefined ? undefined : this.shotOf(id);
     const [w, h] = sizeOf(shot?.settings.size ?? [window.innerWidth, window.innerHeight], width, height).map(Math.round);
     if (![w, h, scale].every((v) => Number.isFinite(v) && v > 0) || Math.min(w, h) * scale < 1) {
@@ -4878,7 +4889,7 @@ export class Viewer {
         renderer.setClearColor(0x000000, 0);
       }
       try {
-        await this.renderSettled(camera);
+        await this.renderSettled(camera, samplesOf(shot, SAMPLES.picture, samples), shot);
         // In the task that drew it: the canvas still has it.
         const canvas = renderer.domElement;
         return apart && this.paneCount > 1
@@ -5068,7 +5079,7 @@ export class Viewer {
    * camera makes of it, or with `camera` that item's, which the timeline may move. The frame at the end is left out: it is the first one again, and a loop would stop on it.
    */
   async encodeTimeline(
-    { camera: id, width: givenWidth, height: givenHeight, fps = TIMELINE_VIDEO_DEFAULTS.fps }: TimelineVideoOptions,
+    { camera: id, width: givenWidth, height: givenHeight, fps = TIMELINE_VIDEO_DEFAULTS.fps, samples }: TimelineVideoOptions,
     onFrame?: (frame: number, frames: number) => void
   ): Promise<EncodedVideo | null> {
     const { timeline } = this.timeline;
@@ -5089,7 +5100,7 @@ export class Viewer {
     let points: ReturnType<Viewer["adaptPoints"]> | undefined;
     try {
       const frames = Math.max(1, Math.round(timeline.duration * fps));
-      return await this.film({ ...size, fps, frames, camera, onFrame, timed: !shot, ownPixels: !!shot }, (i) => {
+      return await this.film({ ...size, fps, frames, camera, onFrame, samples, shot, timed: !shot, ownPixels: !!shot }, (i) => {
         points ??= this.readyPoints(camera, size, !!shot);
         this.timeline.seek(i / fps);
         if (shot) this.placeShot(camera, shot); // where it is by now
@@ -5115,7 +5126,7 @@ export class Viewer {
 
   /** Draw `frames` frames, each once `place(i)` made the scene and the camera ready, into a video; null when cancelled. */
   private async film(
-    { fps, frames, onFrame, ...drawing }: OffWindow & { fps: number; frames: number; onFrame?: (frame: number, frames: number) => void },
+    { fps, frames, onFrame, samples, shot, ...drawing }: OffWindow & { fps: number; frames: number; samples?: number; shot?: Shot; onFrame?: (frame: number, frames: number) => void },
     place: (i: number) => void
   ): Promise<EncodedVideo | null> {
     try {
@@ -5127,7 +5138,7 @@ export class Viewer {
           this.onProgress?.("video", "Rendering video", { phase: `Frame ${i + 1}/${frames}`, fraction: (i + 1) / frames });
           onFrame?.(i + 1, frames);
           place(i);
-          await this.renderSettled(drawing.camera);
+          await this.renderSettled(drawing.camera, samplesOf(shot, SAMPLES.video, samples), shot);
         },
         () => render.cancelled
       ));
@@ -5156,6 +5167,7 @@ export class Viewer {
       return await shoot(renderer, render);
     } finally {
       this.splats?.endVideo(camera);
+      this.dropAverager();
       this.videoRender = undefined;
       this.onResize(); // the window's size again, whatever it and the split became meanwhile
     }
@@ -5220,22 +5232,58 @@ export class Viewer {
     }
   }
 
-  /** Render `camera`'s view, in each pane of a split, as the timeline has it. */
-  private draw(camera: THREE.Camera, live = false): void {
+  /** Render `camera`'s view, in each pane of a split, as the timeline has it; `sample`: as one drawing of many. */
+  private draw(camera: THREE.Camera, live = false, sample?: Sample): void {
     if (this.paths) {
       if (live) this.updatePaths();
       this.paths.group.visible = live;
     }
     const back = this.showTimeline(camera);
     for (const l of this.layers) if (l instanceof AssetLayer) l.lightString?.update();
+    const eye = camera.position.clone(); // not where on the lens it is drawn from
+    const toMiddle = sample && this.toLensPoint(camera, sample);
     try {
-      this.drawPanes(camera, live);
+      this.drawPanes(camera, live, eye);
     } finally {
+      toMiddle?.();
       back();
     }
   }
 
-  private drawPanes(camera: THREE.Camera, live: boolean): void {
+  private get onWebGPU(): boolean {
+    return (this.renderer?.backend as { isWebGPUBackend?: boolean } | undefined)?.isWebGPUBackend === true;
+  }
+
+  private toLensPoint(camera: THREE.Camera, { index, shot }: Sample): () => void {
+    const { x, y } = this.renderer!.getSize(new THREE.Vector2()), view = this.viewRects(x, y)[0], ratio = this.renderer!.getPixelRatio();
+    return toLensPoint(camera, lensPoint(index), shot && lensOf(shot.settings), { width: view.width * ratio, height: view.height * ratio });
+  }
+
+  /** Add `count` drawings of `camera`'s view, through the lens of `shot`, to the mean of them, and draw that. */
+  private drawMean(camera: THREE.Camera, count: number, shot: Shot | undefined, live = false): void {
+    const averager = (this.averager ??= new Averager(this.renderer!));
+    this.splats?.holdOrder(true); // from any point of the lens it is the one from its middle
+    try {
+      for (let i = 0; i < count; i++) averager.add(() => this.draw(camera, live, { index: averager.count, shot }));
+    } finally {
+      this.splats?.holdOrder(false);
+    }
+    averager.show();
+  }
+
+  /** While nothing changes, the view through a camera that blurs gets there over the next frames. */
+  private refine(): void {
+    const shot = this.lookedThrough;
+    if (!shot || !this.renderer || (this.averager?.count ?? 0) >= samplesOf(shot, SAMPLES.picture)) return;
+    if (blurs(shot.settings)) this.drawMean(this.activeCamera, 2, shot, true);
+  }
+
+  private dropAverager(): void {
+    this.averager?.dispose();
+    this.averager = undefined;
+  }
+
+  private drawPanes(camera: THREE.Camera, live: boolean, eye: THREE.Vector3): void {
     const renderer = this.renderer!;
     camera.updateMatrixWorld(); // the timeline or a video's path has moved it; what faces it reads where it is
     const count = this.paneCount;
@@ -5252,8 +5300,8 @@ export class Viewer {
     const casting = lights.some(casts);
 
     // A photo's own frustum would fill its picture.
-    const eye = this.videoRender?.ownPixels || (this.look?.held && camera === this.activeCamera) ? camera.position : null;
-    for (const l of this.reconstructionLayers()) l.cameras.hideAt(eye && l.object.worldToLocal(eye.clone()), 1e-4 * diagonalOf(this.bounds));
+    const through = this.videoRender?.ownPixels || (this.look?.held && camera === this.activeCamera);
+    for (const l of this.reconstructionLayers()) l.cameras.hideAt(through ? l.object.worldToLocal(eye.clone()) : null, 1e-4 * diagonalOf(this.bounds));
 
     const environments = panes.map((pane) => this.environmentInUse(pane));
     const mixed = this.mixEnvironments(environments);
@@ -5284,6 +5332,9 @@ export class Viewer {
         const view = views[pane];
         renderer.setViewport(view.x, view.y, view.width, view.height);
         renderer.setScissor(r.x, r.y, r.width, r.height);
+        intoTarget(renderer, view, r);
+        // Each pane clears its own part, but WebGPU a whole target: once.
+        renderer.autoClearColor = renderer.autoClearDepth = pane === 0 || !renderer.getRenderTarget() || !this.onWebGPU;
         enter(pane);
       }
       if (mixed) {
@@ -5315,6 +5366,8 @@ export class Viewer {
       if (apart) this.placePhysics(0);
       renderer.setScissorTest(false);
       renderer.setViewport(0, 0, width, height);
+      intoTarget(renderer, { x: 0, y: 0, width, height });
+      renderer.autoClearColor = renderer.autoClearDepth = true;
     }
   }
 
@@ -5336,8 +5389,9 @@ export class Viewer {
    * Draw `camera`'s view. On the WebGL2 backend splats are sorted per viewpoint on a
    * worker, so a first draw from a new viewpoint uses the previous order: sort every
    * pane's and draw again. WebGPU sorts within the frame, so its first draw is already settled.
+   * With more than one of `samples` it is the mean of so many, through the lens of `shot`.
    */
-  private async renderSettled(camera: THREE.Camera): Promise<void> {
+  private async renderSettled(camera: THREE.Camera, samples = 1, shot?: Shot): Promise<void> {
     await this.framesReady(camera);
     this.draw(camera);
     if (this.splats?.sortsLater) {
@@ -5355,8 +5409,11 @@ export class Viewer {
       }
       await sorted;
       if (this.physics.apart) this.placePhysics(0);
-      this.draw(camera);
+      if (samples === 1) this.draw(camera);
     }
+    if (samples === 1) return;
+    this.averager?.reset();
+    this.drawMean(camera, samples, shot);
   }
 
   private onResize(): void {
@@ -5574,6 +5631,7 @@ export class Viewer {
     }
     if (moving || this.needsRender) {
       this.draw(this.activeCamera, !this.walk.active);
+      this.averager?.reset();
       this.needsRender = false;
       this.fpsFrames++;
       this.onDrawn?.();
@@ -5582,7 +5640,7 @@ export class Viewer {
         this.staleTextures = false;
         this.refreshTextures();
       }
-    }
+    } else this.refine();
     if (now - this.fpsSince >= 500) {
       this.onFps?.(this.fpsFrames ? Math.round((1000 * this.fpsFrames) / (now - this.fpsSince)) : null);
       this.fpsFrames = 0;
@@ -5625,6 +5683,16 @@ const UNTURNED = new THREE.Quaternion();
 /** How far a camera's marker reaches, as a share of the scene's radius. */
 const SHOT_REACH = 0.15;
 const UNSCALED = new THREE.Vector3(1, 1, 1);
+
+/** The render target that is drawn into, if any, has a viewport of its own: the pane's too (without `cut`, all of it). */
+function intoTarget(renderer: WebGPURenderer, view: PaneRect, cut?: PaneRect): void {
+  const target = renderer.getRenderTarget(), ratio = renderer.getPixelRatio();
+  if (!target) return;
+  const put = (to: THREE.Vector4, r: PaneRect) => to.set(r.x, r.y, r.width, r.height).multiplyScalar(ratio).floor();
+  put(target.viewport, view);
+  put(target.scissor, cut ?? view);
+  target.scissorTest = cut !== undefined;
+}
 
 /** A URL's file name. */
 function urlName(url: string): string {

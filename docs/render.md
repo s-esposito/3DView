@@ -34,6 +34,7 @@ node scripts/render.mjs scene.json -o figures --camera all             # figures
 |--------|---------|-|
 | `--camera <id>` | the view | taken with this camera of the scene (**+** → *Camera* keeps the view as one); `all`: with each of them, into the folder `-o`; `garden/DSC07956.JPG`: with the camera of that photo of the reconstruction `garden` |
 | `--size <WxH>` | the camera's, or `1280x720` | in pixels |
+| `--samples <n>` | `1` | the mean of `n` drawings: smoother edges; `64` with a camera that blurs |
 | `--scale <n>` | `1` | `n` times `--size`, with points, lines and texts as large in it as before: for print |
 | `--transparent` | | no background |
 | `--background <css>` | the scene's | the background's colour |
@@ -53,6 +54,7 @@ node scripts/render.mjs scene.json -o fly.mp4 --cameras garden               # t
 | `--size <WxH>` | the camera's, or `1920x1080` | of a timeline's video |
 | `--fps <n>` | `30` | frames per second |
 | `--cameras <id>` | | fly through a COLMAP reconstruction's cameras instead, at the size of their images |
+| `--samples <n>` | `1` | of the timeline: each frame is the mean of `n` drawings; `16` with a camera that blurs |
 | `--scale <n>` | `1` | with `--cameras`: `n` times that size |
 
 Some builds of Chromium cannot write `.mp4`: the video is then a `.webm`, and the command says so.
