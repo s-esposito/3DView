@@ -4,7 +4,6 @@
 // plain URLs instead of a parsed model, so the host never re-implements parsing
 // and never serializes large typed arrays across its message bridge.
 import {
-  basename,
   parseCamerasBin,
   parseCamerasText,
   parseImagesBin,
@@ -14,6 +13,7 @@ import {
   imagesToPoses,
   modelName,
   computeBounds,
+  photoUrl,
 } from "../colmap";
 import type { CameraView, ModelData } from "../shared/messages";
 import { downloadProgress, readStreamBytes, yieldToPaint, type ProgressCallback } from "./loadingTracker";
@@ -102,7 +102,7 @@ export async function loadColmapFromUrls(
       cy: cam.cy,
       width: cam.width,
       height: cam.height,
-      imageUri: resolveImageUri(pose.name, imageUrls, imageBaseUrl),
+      imageUri: photoUrl(pose.name, imageUrls, imageBaseUrl),
     });
   }
 
@@ -153,30 +153,4 @@ async function fetchTracked(
   }
   emit();
   return out;
-}
-
-/**
- * Resolve a camera image's URL. Prefer an explicit `imageUrls` entry — matched
- * by full COLMAP name, then by basename (hosts with opaque blob: URLs key the
- * map by basename) — otherwise fall back to `<imageBaseUrl>/<name>`.
- */
-function resolveImageUri(
-  name: string,
-  imageUrls?: Record<string, string>,
-  imageBaseUrl?: string
-): string | undefined {
-  if (imageUrls) {
-    const direct = imageUrls[name];
-    if (direct) return direct;
-    const base = basename(name);
-    if (base && imageUrls[base]) return imageUrls[base];
-  }
-  return imageBaseUrl ? imageUrl(imageBaseUrl, name) : undefined;
-}
-
-/** Join an image name onto a base URL, encoding each path segment (keeps subdirs). */
-function imageUrl(baseUrl: string, name: string): string {
-  const base = baseUrl.replace(/\/+$/, "");
-  const segments = name.split("/").map(encodeURIComponent).join("/");
-  return `${base}/${segments}`;
 }

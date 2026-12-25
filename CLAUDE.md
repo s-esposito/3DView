@@ -89,9 +89,15 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          webview's drop zone and a host's own drop targets
     manifest.ts          buildSceneManifest(): pure serializer turning ViewerSnapshot
                          (+ per-item source hints) into a replayable `scene.json`
-                         manifest (parseManifest-compatible; Capture → Scene manifest),
-                         plus resolveDroppedManifest() for dropping a `scene.json`
-                         (with optional sibling files) back onto the viewport
+                         manifest (parseManifest-compatible). `asRead`: its files at the URLs they were
+                         read from (blob: too), for who reads them now; mapManifestUris: every file a message names
+    sceneFiles.ts        a scene's files, one list for all: packScene (a manifest `asRead` → the files of a .zip,
+                         read one at a time by the caller's `ReadFile`; what cannot be read keeps its link, `left`),
+                         openScene (a scene.json among files that came with it → messages; `missing`), joining (add
+                         a scene to another: its items only, taken ids renamed). filesBeside: what an .obj / .mtl /
+                         .gltf / .glb names. A new message that names a file goes into mapManifestUris
+    zip.ts               the one .zip reader and writer (NumPy's too), on Blobs: a stored file is a slice, never
+                         copied. No zip64: 4 GB
   src/colmap/            Pure COLMAP library: parsing + pose + bounds (byte buffers/strings)
     reader.ts            little-endian binary cursor
     cameras.ts/images.ts/points3d.ts   .bin + .txt parsers
@@ -123,13 +129,16 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          formatBytes, yieldToPaint; node-tested
     colmapLoader.ts      loadColmapFromUrls(): fetch model files (streaming combined byte
                          progress) → pure parsers → ModelData
-    sideFiles.ts         the files dropped beside an .obj (its .mtl, textures), by name: a
+    sideFiles.ts         the files that came with an .obj or a .gltf, by path or name: a
                          blob: URL has no folder for the loader to look in
-    dropZone.ts          drag-and-drop intake (all hosts): dropped files/folders → blob:
-                         URLs → host-shaped loadColmap/addAsset (or a dropped `scene.json`
-                         manifest resolved against sibling dropped files/remote URLs),
-                         fed to main.ts's handler; a drop carrying only URIs (a drag out
+    dropZone.ts          drag-and-drop (all hosts): dropped files/folders, by path, to
+                         SceneDocument.take; a drop carrying only URIs (a drag out
                          of the editor's file explorer) goes back to the host as openUris
+    intake.ts            files (dropped, or in a .zip) that are no scene → blob: URLs → host-shaped
+                         loadColmap / addAsset / addGroup messages
+    sceneDocument.ts     SceneDocument: the scene as something with a name that is opened, changed and saved (openScene,
+                         a dropped scene, pack, `unsaved`: contentKey differs from when it was opened or saved; looking
+                         around and playing are no change; what a page or host adds is none either, `notMine`)
     viewer.ts            Viewer: scene graph/camera/layers/global display — THE seam
     sceneLayer.ts        SceneLayer interface + ReconstructionLayer + DisplayOptions
                          (a reconstruction's) + AssetOptions (an asset's), both an item's
@@ -339,7 +348,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          and bulbs by reach, 3DGS by what the ray takes from each Gaussian (packed data; 20 ms a million). Where half of all it
                          shows is in front, so no floater counts. `Viewer.surfaceAt` gives it a pane's items, as drawn; the
                          Inspector's *Focus on…* uses it (`pickFocus`: the next click, `CameraInteraction.takesClick`)
-    zip.ts               several pictures as one .zip (stored), and file names safe on every system: Capture > Cameras
+    shared/zip.ts's fileNames     names safe on every system: Capture > Cameras
                          (`Viewer.renderCameras`: a still per camera; a file per pane is cut out of one drawing;
                          nothing plays meanwhile, and a page's captures and videos wait for `picturesTaken`). Pure
     primitives.ts        Primitive: a plane / box / sphere / cylinder / cone (addPrimitive), one unit,
@@ -561,7 +570,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          sss decode), lights.test.ts (light param merge + defaults),
                          tracks.test.ts (NumPy reader + track polylines),
                          split.test.ts, naming.test.ts, uriList.test.ts, temporal.test.ts,
-                         cameraPath.test.ts, sideFiles.test.ts, shadows.test.ts, primitives.test.ts, surface.test.ts, text.test.ts, shot.test.ts, lens.test.ts, pick.test.ts, aim.test.ts, zip.test.ts, picture.test.ts (pictures and the video reader), voxels.test.ts (fixtures/voxels: as NumPy saves them), config.test.ts, embed.test.ts,
+                         cameraPath.test.ts, sideFiles.test.ts, shadows.test.ts, primitives.test.ts, surface.test.ts, text.test.ts, shot.test.ts, lens.test.ts, pick.test.ts, aim.test.ts, zip.test.ts, sceneFiles.test.ts (a scene packed and opened again), picture.test.ts (pictures and the video reader), voxels.test.ts (fixtures/voxels: as NumPy saves them), config.test.ts, embed.test.ts,
                          embeddingDocs.test.ts, apiCoverage.test.ts (everything the panel and the keys
                          call on the Viewer has an API counterpart, or a reason), physics.test.ts, voxelize.test.ts,
                          rigid.test.ts, chunkedObject.test.ts, tree.test.ts (attached items), gnm.test.ts (GNM Head and its decoder vs
@@ -891,6 +900,9 @@ routinely carries `dense/fused.ply` and friends.
 - **Undo goes by item id** (edits that are one step: `history.together`): an entry about an item has `of: itemEdits(id)`, and removing the item drops them (another example's `sun`
   is another item); one that takes its place (`expectItem`) keeps them, and the selection. A new id is one that neither the scene
   nor a timeline's track has (`freeNumber`). A person removing the last item (`discardItem`) also drops the home view.
+- **A dropped file stays readable while its item is in the scene** (`Viewer.rememberFiles` / `forgetFiles`, by item, frames
+  included): saving reads it again. Its `blob:` URL is the file on disk, no copy; nothing else revokes it. Messages that come
+  while a scene is being opened wait (`main.ts receive`).
 - **Removing an item stops its downloads.** `Viewer.expectItem` gives each load an `AbortSignal` (`loading`, by id),
   which `removeItem` aborts: pass it to whatever fetches (`fetchBytesWithProgress`, `loadColmapFromUrls`,
   `AssetLayer.load`), and after any `await` check it before touching the scene or the progress bar, as an item of the same

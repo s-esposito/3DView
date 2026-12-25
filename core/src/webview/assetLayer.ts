@@ -895,7 +895,7 @@ async function loadGltf(uri: string, onProgress?: Progress, signal?: AbortSignal
   const bytes = await fetchBytesWithProgress(uri, onProgress, signal);
   onProgress?.({ phase: "Decoding", fraction: null });
   const file = bytes.byteLength === bytes.buffer.byteLength ? bytes.buffer : bytes.slice().buffer;
-  const gltf = await new GLTFLoader(abortable(signal)).parseAsync(file, THREE.LoaderUtils.extractUrlBase(uri));
+  const gltf = await new GLTFLoader(abortable(signal, (url) => sideFileUrl(uri, url))).parseAsync(file, THREE.LoaderUtils.extractUrlBase(uri));
   const clips = gltf.animations.length > 0 ? new GltfClips(gltf.scene, gltf.animations) : undefined;
   return { ...finalize(gltf.scene, clips?.extent), clips };
 }

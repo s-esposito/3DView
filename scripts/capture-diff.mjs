@@ -1131,7 +1131,7 @@ const api3 = async (base, gpu, part, at) => {
   };
   const lookOf = (state) => Object.fromEntries(Object.keys(want).map((k) => [k, state.config[k]]));
   const viewer = await ThreeDView.mount(box, { src, config: look });
-  expect("apiVersion", viewer.apiVersion, 19);
+  expect("apiVersion", viewer.apiVersion, 20);
   expect("config at startup", lookOf(await viewer.getState()), want);
 
   at("load");
@@ -1431,6 +1431,26 @@ const api3 = async (base, gpu, part, at) => {
   expect("reopened slices", [second.config.splitMode, second.config.splitAt], ["slices", [0.3]]);
   check("reopened", second);
   expect("reopened camera", second.camera.position.map((v) => v.toFixed(3)), first.camera.position.map((v) => v.toFixed(3)));
+  // With its files, in place of that one, then once more beside itself (API 20).
+  const packed = await viewer.exportScene(), zip = URL.createObjectURL(packed.archive);
+  expect("all its files in the .zip", packed.missing, []);
+  const names = (s) => s.items.map((i) => i.id).sort(), all = names(second);
+  const count = async (n) => { for (let i = 0; i < 200 && (await copy.getState()).items.filter((x) => x.bounds || x.environment).length < n; i++) await new Promise((r) => setTimeout(r, 50)); };
+  copy.addPrimitive("goes", { shape: "box" });
+  expect("opened", await copy.openScene(zip), { missing: [] });
+  await count(all.length);
+  const third = await copy.getState();
+  expect("the same scene", [names(third), panesIn(third), third.config.splitAt], [all, split, [0.3]]);
+  const shown = JSON.stringify(third.config);
+  await copy.openScene(zip, { add: true });
+  await count(2 * all.length);
+  const twice = await copy.getState();
+  expect("added to itself", names(twice), [...all, ...all.map((id) => id + "-2")].sort());
+  expect("its settings stay", JSON.stringify(twice.config), shown);
+  expect("not a scene", await copy.openScene(url + "no").then(() => "opened", () => "refused"), "refused");
+  expect("which leaves what there is", names(await copy.getState()), names(twice));
+  await copy.openScene(manifest);
+  await count(all.length);
   // Closed, the first pane leaves the second, and what only that one showed (API 4).
   copy.closePane(1);
   const left = await copy.getState();

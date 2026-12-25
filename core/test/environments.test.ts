@@ -6,7 +6,7 @@ import { ENVIRONMENT_PRESETS, isEnvironmentPreset } from "../src/shared/messages
 import { EnvironmentLayer, environmentName, mergeEnvironment } from "../src/webview/environmentLayer";
 import { buildPresetScene, sniffEnvironmentFormat } from "../src/webview/environments";
 import { parseManifest } from "../src/embed/items";
-import { resolveDroppedManifest } from "../src/shared/manifest";
+import { openScene } from "../src/shared/sceneFiles";
 
 test("isEnvironmentPreset recognizes built-in presets and rejects URLs", () => {
   for (const p of ENVIRONMENT_PRESETS) {
@@ -30,7 +30,7 @@ test("buildPresetScene produces a populated Three.js scene for every preset", ()
   }
 });
 
-test("parseManifest and resolveDroppedManifest resolve HDR/EXR URLs while keeping presets intact", () => {
+test("HDR/EXR URLs of a scene resolve, on the web and among dropped files, and presets stay", async () => {
   const manifest = {
     version: 2,
     sources: [
@@ -48,16 +48,11 @@ test("parseManifest and resolveDroppedManifest resolve HDR/EXR URLs while keepin
   assert.equal(parsed[2].type === "addEnvironment" && parsed[2].source, "https://example.org/scenes/demo/hdri/sunset.hdr");
   assert.equal(parsed[3].type === "addEnvironment" && parsed[3].source, "outdoor");
 
-  const dropped = resolveDroppedManifest(
-    manifest,
-    "scene.json",
-    (rel, name) => (rel === "hdri/sunset.hdr" || name === "sunset.hdr" ? "blob:hdri-1" : undefined)
-  );
-  assert.equal(dropped[0].type, "configure");
-  assert.equal(dropped[0].environment, "blob:hdri-1");
-  assert.equal(dropped[1].type, "configure");
-  assert.equal(dropped[1].environment, "studio");
-  assert.deepEqual(dropped[2], { type: "addEnvironment", id: "a", source: "blob:hdri-1", name: "sunset.hdr" });
+  const { messages: dropped } = await openScene("scene.json", new Map([
+    ["scene.json", async () => new Blob([JSON.stringify(manifest)])], ["sunset.hdr", async () => new Blob()],
+  ]), () => "blob:hdri-1", () => {});
+  assert.deepEqual(dropped.map((m) => (m.type === "configure" ? m.environment : m)).slice(0, 3),
+    ["blob:hdri-1", "studio", { type: "addEnvironment", id: "a", source: "blob:hdri-1", name: "sunset.hdr" }]);
 });
 
 test("an environment's settings merge, and a new source drops the old file's name", () => {

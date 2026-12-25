@@ -17,11 +17,12 @@ import { Viewer, GlobalToggle, SENT_AGAIN } from "./viewer";
 import type { TemporalFrame } from "./viewer";
 import { compareNatural, sharedFolderName } from "../shared/naming";
 import { ControlPanel } from "./ui/controlPanel";
-import { InfoPopup, dismissViewPieMenu, showClickMark, showColmapChooser, askTemporalGrouping, showShortcuts, showStarting, showViewPieMenu } from "./ui/overlays";
+import { InfoPopup, dismissViewPieMenu, showClickMark, showColmapChooser, ask, askTemporalGrouping, showShortcuts, showStarting, showViewPieMenu } from "./ui/overlays";
 import { ensureStyles } from "./ui/styles";
 import { iconButton, isTouchOnly, isTyping, showCutText } from "./ui/components";
 import { loadColmapFromUrls } from "./colmapLoader";
 import { installDropZone } from "./dropZone";
+import { SceneDocument } from "./sceneDocument";
 import { LoadingTracker, type ProgressCallback } from "./loadingTracker";
 
 // The host (VS Code or PyCharm/JCEF) installs `window.__viewerHost` before this
@@ -76,31 +77,33 @@ function syncLightsToHost() {
     host.postMessage({ type: "syncLights", ...saved });
   }
 }
-/** Tell a host that keeps the scene (syncsScene) what it is now, at most once a second. */
+/** Tell the document, and a host that keeps the scene (syncsScene), what it is now, at most once a second. */
 let lastSyncedScene = "";
 let sceneSync: ReturnType<typeof setTimeout> | undefined;
-function syncSceneToHost() {
-  if (!host.syncsScene || sceneSync !== undefined) return;
+function syncScene() {
+  if (sceneSync !== undefined || !(host.syncsScene || viewer.settings.ui.panels.includes("scene"))) return;
   sceneSync = setTimeout(() => {
     sceneSync = undefined;
     // Half a scene would replace the whole one the host has: what is in flight changes it when it lands.
     if (loading.summary() || viewer.isRenderingVideo) {
-      syncSceneToHost();
+      syncScene();
       return;
     }
     const manifest = viewer.manifest();
+    scene.is(manifest);
+    if (!host.syncsScene) return;
     const key = JSON.stringify(manifest);
     if (key === lastSyncedScene) return;
     lastSyncedScene = key;
     host.postMessage({ type: "syncScene", manifest });
   }, 1000);
 }
-viewer.onDrawn = syncSceneToHost;
+viewer.onDrawn = syncScene;
 viewer.onChange = () => {
   panel.render();
   updateStatus();
   syncLightsToHost();
-  syncSceneToHost();
+  syncScene();
 };
 viewer.onLightsChange = syncLightsToHost;
 viewer.onError = (message) => showError(message);
@@ -119,7 +122,7 @@ viewer.onProgress = (id, label, update) => {
 viewer.onFrame = (id, frame, frameCount) => panel.setPlayhead(id, frame, frameCount);
 viewer.onTimeline = (time, playing) => {
   panel.setTimelineTime(time, playing);
-  if (!playing) syncSceneToHost(); // where it stands is of the scene
+  if (!playing) syncScene(); // where it stands is of the scene
 };
 viewer.onPhysics = (id, status) => panel.setPhysicsStatus(id, status);
 viewer.onFps = (fps) => panel.setFps(fps);
@@ -127,7 +130,10 @@ viewer.onFrames = () => panel.placeShotFrame();
 
 // The Scene "+" asks the host to open a picker; what happens to the items (added, loaded,
 // failed, removed, selected) is the host's to hear.
-viewer.onRequestAdd = (kind) => host.postMessage({ type: "requestAdd", kind });
+viewer.onRequestAdd = (kind) => {
+  asked = !scene.empty;
+  host.postMessage({ type: "requestAdd", kind });
+};
 viewer.onEvent = (event) => host.postMessage(event);
 // A host with a save dialog of its own is handed the file; anywhere else (the demo,
 // a page embedding the bundle) a synthetic <a download> saves it, as a browser can
@@ -169,6 +175,23 @@ async function saveInBrowser(data: string, suggestedName: string): Promise<void>
 const EMPTY_HINT = isTouchOnly()
   ? "Open a reconstruction or asset — tap + in the Scene panel."
   : "Open a reconstruction or asset — drag & drop, or use + in the Scene panel.";
+
+const scene: SceneDocument = new SceneDocument(viewer, {
+  send: handleHostMessage,
+  progress: (label, update) => {
+    if (update) loading.update("scene", update, label);
+    else loading.done("scene");
+    updateStatus();
+  },
+  ask: (name) => ask(`Open ${name || "this scene"}`, `Open it in place of the scene that is here${scene.unsaved ? ", whose changes are not saved" : ""}, or add what is in it?`, [
+    { value: "open", label: "Open", title: "The scene that is here goes" },
+    { value: "add", label: "Add to this scene", title: "Its items join those here; the view and the settings stay" },
+  ]),
+  changed: () => panel.render(),
+});
+/** What to say when some of a scene's files did not come with it. */
+const lacks = (missing: string[]) =>
+  `Not found: ${missing.slice(0, 3).join(", ")}${missing.length > 3 ? ` and ${missing.length - 3} more` : ""}. The scene is without ${missing.length > 1 ? "them" : "it"}: open it with its files beside it, as a folder or a .zip.`;
 
 // Show the empty scene and its controls immediately, before any content loads.
 panel.render();
@@ -823,7 +846,32 @@ function handleHostMessage(msg: HostToWebview) {
       viewer.cancelVideo();
       break;
     case "exportManifest":
-      host.postMessage({ type: "manifest", requestId: msg.requestId, manifest: viewer.manifest() });
+      if (!msg.files) host.postMessage({ type: "manifest", requestId: msg.requestId, manifest: viewer.manifest() });
+      else {
+        const manifest = viewer.manifest();
+        scene.pack().then(
+          (packed) => host.postMessage({ type: "manifest", requestId: msg.requestId, manifest, ...packed }),
+          (err: Error) => host.postMessage({ type: "manifest", requestId: msg.requestId, manifest, error: err.message })
+        );
+      }
+      break;
+    case "openScene":
+      loading.done("host");
+      waiting = [];
+      scene.open(msg).then(
+        (missing) => {
+          if (missing.length > 0) showError(lacks(missing));
+          host.postMessage({ type: "sceneOpened", requestId: msg.requestId, missing });
+        },
+        (err: Error) => {
+          showError(`the scene could not be opened: ${err.message}`);
+          host.postMessage({ type: "sceneOpened", requestId: msg.requestId, missing: [], error: err.message });
+        }
+      ).finally(() => {
+        const held = waiting ?? [];
+        waiting = null;
+        held.forEach(receive);
+      });
       break;
     case "setStandardView":
       viewer.setStandardView(msg.view, false);
@@ -922,7 +970,7 @@ async function addItems(
   const signal = viewer.expectItem(groupId); // removable while its members are fetched
   const frames: TemporalFrame[] = [], problems: string[] = [];
   for (const m of ordered) {
-    const frame = await toFrame(m, signal, problems);
+    const frame = await toFrame(m, groupId, signal, problems);
     if (signal.aborted) return signal.reason === SENT_AGAIN ? undefined : ordered.forEach(release);
     if (frame) {
       frames.push(frame);
@@ -934,7 +982,7 @@ async function addItems(
 /** One group member as a frame the Viewer can build, fetching the model first for
  *  the URL-served kind. Undefined when that fetch failed — the sequence goes on
  *  without it, as it does for a frame the Viewer itself can't build. */
-async function toFrame(m: AddItem, signal: AbortSignal, problems: string[]): Promise<TemporalFrame | undefined> {
+async function toFrame(m: AddItem, item: string, signal: AbortSignal, problems: string[]): Promise<TemporalFrame | undefined> {
   const { id, label } = m;
   if (m.type === "addAsset") {
     return { kind: "asset", id, label, uri: m.asset.uri, name: m.asset.name };
@@ -952,7 +1000,7 @@ async function toFrame(m: AddItem, signal: AbortSignal, problems: string[]): Pro
       data: await loadColmapData(m, (u) => {
         loading.update(id, u, label);
         updateStatus();
-      }, signal),
+      }, signal, item),
       source: m.source,
     };
   } catch (err) {
@@ -980,19 +1028,10 @@ function nextGroupId(): string {
   return `web-group-${++groupCounter}`;
 }
 
-/**
- * Fetch + parse a URL-served COLMAP model. The trio is fetched exactly once, so the
- * URLs are freed either way: a dropped / demo blob: model (a large points3D
- * especially) must not stay pinned for the session. A no-op on non-blob host URLs
- * (VS Code / PyCharm). The per-image `imageUrls` are deliberately NOT revoked —
- * frustum textures load lazily and re-fetch after eviction (and the map is shared
- * across a chooser's models).
- */
-function loadColmapData(m: ColmapModelRef, onProgress: ProgressCallback, signal: AbortSignal) {
-  viewer.rememberModel(m);
-  return loadColmapFromUrls(m.urls, m.format, m.imageBaseUrl, m.imageUrls, onProgress, signal).finally(() =>
-    revokeColmapTrio(m.urls)
-  );
+/** Fetch + parse a URL-served COLMAP model, of the item or a frame of `item`. */
+function loadColmapData(m: ColmapModelRef, onProgress: ProgressCallback, signal: AbortSignal, item = m.id) {
+  viewer.rememberFiles(m.id, m, item);
+  return loadColmapFromUrls(m.urls, m.format, m.imageBaseUrl, m.imageUrls, onProgress, signal);
 }
 
 /** Fetch + parse a URL-served COLMAP model and add it to the scene. */
@@ -1020,17 +1059,30 @@ function revokeColmapTrio(urls: { cameras: string; images: string; points3d: str
   URL.revokeObjectURL(urls.points3d);
 }
 
-window.addEventListener("message", (event: MessageEvent<HostToWebview>) =>
-  handleHostMessage(event.data)
-);
+/** What came while a scene is being read: it is about that one. */
+let waiting: HostToWebview[] | null = null;
+/** Whether the next thing a host adds is what a person asked for with "+". */
+let asked = false;
+
+function receive(msg: HostToWebview): void {
+  if (waiting) return void waiting.push(msg);
+  if (asked && /^(add|load|choose)/.test(msg.type)) asked = false;
+  else if (!asked || scene.empty) scene.notMine();
+  handleHostMessage(msg);
+}
+
+window.addEventListener("message", (event: MessageEvent<HostToWebview>) => receive(event.data));
 
 // Drag-and-drop is host-agnostic: dropped files are read into blob: URLs and fed
 // through the same handler as host messages. A drop that carried only URIs (a drag
 // out of the editor's file explorer) goes back to the host, which owns paths — but
 // only where the host says it can open them (see dropZone.ts).
 installDropZone(
-  handleHostMessage,
-  (file) => viewer.placeEnvironment(file),
+  async (files) => {
+    const missing = await scene.take(files);
+    if (missing.length > 0) showError(lacks(missing));
+  },
+  (err) => showError((err as Error).message),
   host.opensUris ? (uris) => host.postMessage({ type: "openUris", uris }) : undefined,
   () => viewer.settings.interaction.edit // a drop adds to the scene: an edit
 );

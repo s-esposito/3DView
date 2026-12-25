@@ -28,7 +28,9 @@ async function fetchManifest(url: string): Promise<HostToWebview[]> {
 }
 
 // Start fetching the manifest immediately in parallel with webview.js loading.
-const manifestPromise = setup.manifest ? fetchManifest(setup.manifest) : null;
+// A .zip is for the viewer to read, whose later messages wait for it.
+const manifestPromise: Promise<HostToWebview[]> | null = !setup.manifest ? null
+  : /\.zip$/i.test(new URL(setup.manifest).pathname) ? Promise.resolve([{ type: "openScene", url: setup.manifest }]) : fetchManifest(setup.manifest);
 
 const send = (msg: HostToWebview) => window.postMessage(msg, "*");
 const bridge: HostBridge = {

@@ -450,7 +450,7 @@ export interface ViewerSnapshot {
 
 /** The embedding API's version, in `ready`: raised whenever a message, event or field is added
  *  (additions only; an embedder feature-detects with it). */
-export const API_VERSION = 19;
+export const API_VERSION = 20;
 
 /** Remove an item from the scene, or one still loading (it never appears); answered by `removed`. What is attached
  *  to it stays where it is (its texts go), or goes too: `withChildren` (API 19). */
@@ -966,11 +966,25 @@ export interface CancelVideoMsg {
   type: "cancelVideo";
 }
 
-/** Ask for the scene as a manifest (what Capture > Scene manifest saves); answered by `manifest`
- *  with the same `requestId`. */
+/** Ask for the scene as a manifest; answered by `manifest` with the same `requestId`. `files` (API 20): also as a .zip,
+ *  with a copy of every file that can be read. */
 export interface ExportManifestMsg {
   type: "exportManifest";
   requestId?: string | number;
+  files?: boolean;
+}
+
+/** Open a scene in place of the one there: a `scene.json` or a `.zip` at `url`, or a `manifest`, whose URLs count from `url`
+ *  (default: the viewer's page). An empty manifest gives an empty scene. `add`: its items join the scene instead, whose view and
+ *  settings stay; one whose id is taken gets another. Messages sent after it wait for it. Answered by `sceneOpened` (API 20). */
+export interface OpenSceneMsg {
+  type: "openScene";
+  requestId?: string | number;
+  url?: string;
+  manifest?: SceneManifest;
+  /** What it is called in the Scene panel (default: its file's name). */
+  name?: string;
+  add?: boolean;
 }
 
 /** What a timeline can animate. Of its `items`: `visible`, `position`, `rotation` (degrees), `scale`, `orbit`
@@ -1134,6 +1148,7 @@ export type HostToWebview =
   | RenderTimelineMsg
   | CancelVideoMsg
   | ExportManifestMsg
+  | OpenSceneMsg
   | { type: "error"; message: string };
 
 /**
@@ -1154,7 +1169,7 @@ export type ViewerEvent =
   /** The selection changed: by selectItem or a click; by a click in a split view, in which pane (1 to 4). */
   | { type: "selected"; id: string | null; pane?: number };
 
-/** The answers to `getState`, `capture`, `renderVideo` and `exportManifest`, carrying the request's `requestId`. */
+/** The answers to `getState`, `capture`, `renderVideo`, `exportManifest` and `openScene`, carrying the request's `requestId`. */
 export type ViewerReply =
   | { type: "state"; requestId?: string | number; state: ViewerSnapshot }
   // `data`: a PNG data URL; `error` instead when the view could not be drawn.
@@ -1162,7 +1177,11 @@ export type ViewerReply =
   | { type: "videoProgress"; requestId?: string | number; frame: number; frames: number }
   // `data`: the file as a data URL, `extension` "mp4" or "webm"; `error` instead when there is none.
   | { type: "videoRendered"; requestId?: string | number; data?: string; extension?: string; error?: string }
-  | { type: "manifest"; requestId?: string | number; manifest: SceneManifest };
+  // `archive`, asked for with `files` (API 20): the .zip, `missing` what could not be read for it; `error` instead when there is none.
+  | { type: "manifest"; requestId?: string | number; manifest: SceneManifest; archive?: Blob; missing?: string[]; error?: string }
+  // To `openScene` (API 20), once its items are on their way in (each has its events): `missing`, the files it names that did
+  // not come with it; `error` when it could not be read, and the scene stays as it was.
+  | { type: "sceneOpened"; requestId?: string | number; missing: string[]; error?: string };
 
 /** A scene as the messages that build it, in order: a `scene.json`. */
 export interface SceneManifest {
