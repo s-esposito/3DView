@@ -1079,7 +1079,7 @@ routinely carries `dense/fused.ply` and friends.
 
 Fast, complete, not redundant; their number does not grow without control. Before a new test, extend or replace the one that covers the
 area. One test per behaviour, at the cheapest level that catches it: unit, else a case in `capture-diff.mjs` or `verify-embed` (its parts
-run at once, `--only basics|items|timeline|panel`), never both. Small inputs: a test over half a second needs a reason. At each release, time the suites and merge what overlaps.
+run at once, `--only basics|items|timeline|panel`), never both. No more than two of the browser suites at a time: overloaded, they time out. Small inputs: a test over half a second needs a reason. At each release, time the suites and merge what overlaps.
 
 ## Embedding API rules
 
