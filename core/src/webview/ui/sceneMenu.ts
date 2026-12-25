@@ -34,8 +34,8 @@ export class SceneMenu {
     private readonly ways: {
       /** The host does it itself. */
       host?: (action: SceneAction) => void;
-      /** Gives a person a file. */
-      give(file: Blob, name: string): Promise<void>;
+      /** Gives a person a file; whether they have it: false where only the host will know, and say so (`sceneFile`). */
+      give(file: Blob, name: string): Promise<boolean>;
       /** What went wrong, or is to be known. */
       say(message: string): void;
       /** What the page lets a person do. */
@@ -54,14 +54,14 @@ export class SceneMenu {
     return [
       ...(this.ways.may().edit ? [
         entry("new", "New", "An empty scene"),
-        entry("open", "Open…", "A scene saved before: a scene.json, or a .zip with its files", "Ctrl+O"),
+        entry("open", "Open…", "A scene saved before: a scene.json, or a .zip with its files", this.ways.host ? undefined : "Ctrl+O"),
       ] : []),
       entry("save", "Save", "Everything in the scene, its files as links to where they are", "Ctrl+S"),
       entry("saveFiles", "Save with its files…", "One .zip with a copy of every file: to share it, move it, or keep it"),
     ];
   }
 
-  /** The keys, whatever has the focus; whether it was one of them. */
+  /** The keys, whatever has the focus; whether it was one of them. Not where the host has them. */
   onKey(e: KeyboardEvent): boolean {
     const action = !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey ? undefined : ({ s: "save", o: "open" } as const)[e.key.toLowerCase()];
     if (!action || this.ways.host || !this.offered || (action === "open" && !this.ways.may().edit)) return false;
@@ -134,7 +134,7 @@ export class SceneMenu {
       const out = await handle.createWritable();
       await out.write(file);
       await out.close();
-    } else await this.ways.give(file, suggestedName);
+    } else if (!(await this.ways.give(file, suggestedName))) return false;
     done(handle ?? null);
     if (missing.length > 0) this.ways.say(`Saved, but ${some(missing)} could not be read, and ${missing.length > 1 ? "stay links" : "stays a link"}.`);
     return true;

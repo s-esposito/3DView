@@ -152,18 +152,46 @@ async function first(dir) {
     equal(group(), 2);
     await vscode.commands.executeCommand("workbench.action.joinAllGroups");
   });
+  const sceneTab = () => tabs().find((t) => t.input.viewType === "3dview.scene");
   await check("a saved scene names its files by relative paths, and opens again in a tab", async () => {
     const v = V.shared;
-    const { manifest } = await ask(v, "exportManifest");
     fs.mkdirSync(path.join(dir, "saved"));
-    const text = v.sceneFile(Buffer.from(JSON.stringify(manifest)), path.join(dir, "saved")).toString();
+    v.file = path.join(dir, "saved", "scene.json"); // as picked in the dialog
+    await v.act("save");
+    const text = fs.readFileSync(v.file, "utf8");
     if (/vscode|file:/.test(text)) throw new Error(text);
-    fs.writeFileSync(path.join(dir, "saved", "scene.json"), text);
+    await until("its title", () => v.panel.title === "scene.json");
     await vscode.commands.executeCommand("3dview.openFromExplorer", uri("saved/scene.json"));
-    const opened = await until("the scene's viewer", () => [...V.all].find((x) => x.panel.title === "scene.json" || x.panel.viewType === "3dview.file" && x.scene.length > 3));
+    const opened = await until("the scene's viewer", () => [...V.all].find((x) => x.panel.viewType === "3dview.scene"));
     const s = await loaded(opened, 2);
     equal(s.items.map((i) => i.type).sort(), ["environment", "mesh", "reconstruction"]);
     equal(Math.round(s.items.find((i) => i.type === "mesh").matrix[3]), 5);
+    await sleep(1500);
+    equal(sceneTab().isDirty, false);
+  });
+  await check("a change marks its tab, Ctrl+S saves it there, and Revert goes back to the file", async () => {
+    const file = path.join(dir, "saved", "scene.json"), saved = () => JSON.parse(fs.readFileSync(file, "utf8")).sources;
+    const v = [...V.all].find((x) => x.panel.viewType === "3dview.scene");
+    v.post({ type: "addPrimitive", id: "crate", shape: "box" });
+    await until("the mark", () => sceneTab().isDirty);
+    await outside("shot", "scene-changed");
+    await outside("key", "s");
+    await until("saved", () => saved().some((m) => m.type === "addPrimitive" && m.id === "crate"));
+    await until("the mark gone", () => !sceneTab().isDirty);
+    v.post({ type: "removeItem", id: "crate" });
+    await until("the mark again", () => sceneTab().isDirty);
+    await vscode.commands.executeCommand("workbench.action.files.revert");
+    await until("the crate back", async () => (await state(v)).items.some((i) => i.id === "crate"));
+    equal([sceneTab().isDirty, saved().some((m) => m.id === "crate")], [false, true]);
+  });
+  await check("a scene saved with its files unpacks into a folder of its own, and opens there", async () => {
+    void V.shared.writeZip(path.join(dir, "street.zip"));
+    await until("the .zip", () => fs.existsSync(path.join(dir, "street.zip")));
+    await vscode.extensions.getExtension("sesposito.3dview").exports.openSceneFile(path.join(dir, "street.zip"), true);
+    const v = await until("its viewer", () => [...V.all].find((x) => x.file === path.join(dir, "street", "scene.json")));
+    equal((await loaded(v, 2)).items.length, 3);
+    if (!v.scene.some((m) => m.type === "addAsset" && m.asset.uri.includes("/street/files/"))) throw new Error(JSON.stringify(v.scene));
+    v.panel.dispose();
   });
   await check("both sides of a changed .glb show in a diff", async () => {
     const ext = vscode.extensions.getExtension("vscode.git");
@@ -182,7 +210,7 @@ async function first(dir) {
   await check("Recents lists each thing once", async () => {
     const recents = vscode.extensions.getExtension("sesposito.3dview").exports.recents;
     equal(recents.getChildren().map((t) => `${t.kind} ${path.basename(t.file ?? t.modelDir)}`).sort(),
-      ["asset cube.glb", "asset mesh.ply", "colmap model", "environment sky.hdr", "scene scene.json"]);
+      ["asset cube.glb", "asset mesh.ply", "colmap model", "environment sky.hdr", "scene scene.json", "scene scene.json"]);
     const n = (await state(V.shared)).items.length;
     await vscode.commands.executeCommand("3dview.openRecent", recents.getChildren().find((t) => t.kind === "colmap"));
     await sleep(1000);
@@ -199,8 +227,9 @@ async function first(dir) {
     v.post({ type: "setTimeline", timeline: { ...TIMELINE, tracks: [{ ...TIMELINE.tracks[0], items: [id] }] } });
     v.post({ type: "timeline", time: 1.5 });
     await synced(v, (s) => s.some((m) => m.type === "setTimeline") && s.some((m) => m.type === "timeline" && m.time === 1.5));
-    const { manifest } = await ask(v, "exportManifest");
-    const file = JSON.parse(v.sceneFile(Buffer.from(JSON.stringify(manifest)), dir));
+    v.file = path.join(dir, "timeline.json");
+    await v.act("save");
+    const file = JSON.parse(fs.readFileSync(v.file, "utf8"));
     equal(file.sources.find((m) => m.type === "setTimeline").timeline.tracks[0].keys, TIMELINE.tracks[0].keys);
   });
   await vscode.commands.executeCommand("vscode.openWith", uri("mesh.ply"), "3dview.file", { preview: false });
@@ -253,7 +282,7 @@ async function after(dir) {
     await vscode.commands.executeCommand("vscode.openWith", tab.input.uri, tab.input.viewType);
     await until("its viewer", () => [...V.all].some((v) => v !== V.shared));
     const v = [...V.all].find((x) => x !== V.shared);
-    await loaded(v, tab.input.uri.path.endsWith("scene.json") ? 2 : 1);
+    await loaded(v, tab.input.uri.path.endsWith("scene.json") ? 3 : 1);
   });
 }
 

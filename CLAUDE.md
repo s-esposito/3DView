@@ -81,7 +81,8 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          environment, the primitives, the split and the items' panes) via `syncLights`
                          messages — no bundled host sets it any more; syncsScene: whether the host keeps
                          the whole scene: the webview posts it as a manifest (`syncScene`, once a second
-                         at most, never while loading) — VS Code sets it)
+                         at most, never while loading) — VS Code sets it; savesScenes: whether it opens and saves
+                         scenes itself — VS Code: New / Open / Save go to it as `sceneAction`, it answers with `sceneFile`)
     naming.ts            compareNatural + sharedFolderName: how items opened together
                          are ordered and named, shared by the hosts and the webview
     uriList.ts           text/uri-list: the payload a drag that names files (rather
@@ -593,15 +594,19 @@ vscode/                3dview — VS Code extension (Node + vscode) → out/exte
                          gets no command, menu or setting here
     scene.ts             the one form a scene has in this host: manifest messages with file URLs (opening
                          and saving a scene.json, restoring, reloading an item). Pure, node-tested
+    saving.ts            a scene to and from the disk, on core's packScene: writeScene (scene.json; what was dropped into the
+                         viewer goes to `files/` beside it, never over what is there), writeArchive (.zip), extract. Node-tested
     editors.ts           custom editors: a file in a tab of its own. `3dview.binary` (glb, splat, spz,
-                         ksplat: the default) and `3dview.file` (the rest, scene.json: "Reopen With…"),
-                         as a view type has one priority; Set as Default Viewer for… writes
+                         ksplat: the default), `3dview.file` (the rest: "Reopen With…"), as a view type has one priority,
+                         and `3dview.scene` (scene.json), which is edited: dirty dot, Save, Revert, backup are VS Code's; Set as Default Viewer for… writes
                          `workbench.editorAssociations`
     colmapLoad.ts        fs discovery + load: detectFormat/findModelDirs/findImagesDir/loadModel (Node fs)
     panel.ts             ViewerPanel, one per viewer: the shared one (commands, Explorer, Recents; it
                          comes back after a restart by a WebviewPanelSerializer) and one per editor tab.
                          Webview lifecycle, CSP, URIs, the scene as last reported (`syncScene`), sent
-                         again when the webview starts over; watches the scene's files (`3dview.autoReload`)
+                         again when the webview starts over; saves it (`act`): the shared one asks where once and then has its `file`, one of
+                         a scene.json's editor (`tab`) goes through VS Code's Save. `whole` is the scene with dropped files, `scene`
+                         what can be read again. It always asks the webview for the scene as it is now first (`askScene`); watches the scene's files (`3dview.autoReload`)
                          and re-adds a changed item; injects the VS Code __viewerHost adapter
     modelData.ts         parsed model → render-ready ModelData DTO
     recents.ts           the Activity Bar view: a recents launcher (workspaceState)

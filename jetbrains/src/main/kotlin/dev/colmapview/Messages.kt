@@ -29,7 +29,7 @@ sealed interface WebviewToHost {
     data class Removed(val id: String) : WebviewToHost
 
     /** A rendered file to save (viewpoint PNG, camera-path video); `data` is a data URL. */
-    data class SaveFile(val data: String, val suggestedName: String) : WebviewToHost
+    data class SaveFile(val data: String, val suggestedName: String, val isScene: Boolean) : WebviewToHost
 
     companion object {
         fun parse(json: String): WebviewToHost? =
@@ -40,7 +40,7 @@ sealed interface WebviewToHost {
                 "saveFile" -> {
                     val data = field(json, "data")
                     val name = field(json, "suggestedName")
-                    if (data != null && name != null) SaveFile(data, name) else null
+                    if (data != null && name != null) SaveFile(data, name, field(json.take(200), "what") == "scene") else null
                 }
                 else -> null
             }
@@ -67,6 +67,10 @@ object HostMessages {
 
     fun error(message: String): String =
         obj("type" to str("error"), "message" to str(message))
+
+    /** The scene is in the file at `path` now, saved. */
+    fun sceneSaved(path: String): String =
+        obj("type" to str("sceneFile"), "path" to str(path), "state" to str("saved"))
 
     fun addAsset(id: String, label: String, uri: String, name: String): String =
         obj(

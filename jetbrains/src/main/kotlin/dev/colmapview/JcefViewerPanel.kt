@@ -22,7 +22,7 @@ class JcefViewerPanel(parent: Disposable) {
     var onError: (message: String) -> Unit = {}
 
     /** Called with a rendered file (data URL: viewpoint PNG, camera-path video) to save. */
-    var onSaveFile: (data: String, suggestedName: String) -> Unit = { _, _ -> }
+    var onSaveFile: (file: WebviewToHost.SaveFile) -> Unit = {}
 
     private val roots = ResourceRoots()
     private val browser: JBCefBrowser = JBCefBrowser.createBuilder()
@@ -89,6 +89,9 @@ class JcefViewerPanel(parent: Disposable) {
         queueOrRun { bridge.post(msg) }
     }
 
+    /** Tell the webview that its scene is in the file at `path`, so that its changes from here on are the unsaved ones. */
+    fun sceneSaved(path: Path) = bridge.post(HostMessages.sceneSaved(path.toString()))
+
     // --- internals ------------------------------------------------------------
 
     private fun reportError(message: String) {
@@ -112,7 +115,7 @@ class JcefViewerPanel(parent: Disposable) {
                 }
                 is WebviewToHost.RequestAdd -> onRequestAdd(msg.kind)
                 is WebviewToHost.Removed -> content.removeAll { it.id == msg.id }
-                is WebviewToHost.SaveFile -> onSaveFile(msg.data, msg.suggestedName)
+                is WebviewToHost.SaveFile -> onSaveFile(msg)
             }
         }
     }

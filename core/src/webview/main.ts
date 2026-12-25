@@ -23,7 +23,7 @@ import { ensureStyles } from "./ui/styles";
 import { iconButton, isTouchOnly, isTyping, showCutText } from "./ui/components";
 import { loadColmapFromUrls } from "./colmapLoader";
 import { installDropZone } from "./dropZone";
-import { SceneDocument } from "./sceneDocument";
+import { readFile, SceneDocument } from "./sceneDocument";
 import { LoadingTracker, type ProgressCallback } from "./loadingTracker";
 
 // The host (VS Code or PyCharm/JCEF) installs `window.__viewerHost` before this
@@ -81,7 +81,7 @@ function syncLightsToHost() {
 /** Tell the document, and a host that keeps the scene (syncsScene), what it is now, at most once a second. */
 let lastSyncedScene = "";
 let sceneSync: ReturnType<typeof setTimeout> | undefined;
-function syncScene() {
+function syncScene(wait = 1000) {
   if (sceneSync !== undefined || !(host.syncsScene || viewer.settings.ui.panels.includes("scene"))) return;
   sceneSync = setTimeout(() => {
     sceneSync = undefined;
@@ -93,13 +93,13 @@ function syncScene() {
     const manifest = viewer.manifest();
     scene.is(manifest);
     if (!host.syncsScene) return;
-    const key = JSON.stringify(manifest);
+    const msg = { type: "syncScene", manifest: viewer.manifest(true), unsaved: scene.unsaved } as const, key = JSON.stringify(msg);
     if (key === lastSyncedScene) return;
     lastSyncedScene = key;
-    host.postMessage({ type: "syncScene", manifest });
-  }, 1000);
+    host.postMessage(msg);
+  }, wait);
 }
-viewer.onDrawn = syncScene;
+viewer.onDrawn = () => syncScene();
 viewer.onChange = () => {
   panel.render();
   updateStatus();
@@ -191,18 +191,23 @@ const scene: SceneDocument = new SceneDocument(viewer, {
     { value: "add", label: "Add to this scene", title: "Its items join those here; the view and the settings stay" },
   ]),
   changed: () => panel.render(),
+  replaced: () => {
+    if (host.savesScenes) host.postMessage({ type: "sceneAction", action: "opened" });
+  },
   localPage: !!host.savesFiles,
 });
 const sceneMenu = new SceneMenu(scene, {
+  host: host.savesScenes ? (action) => host.postMessage({ type: "sceneAction", action }) : undefined,
   give: async (file, name) => {
     if (!host.savesFiles) {
       const url = URL.createObjectURL(file);
       await saveInBrowser(url, name);
       setTimeout(() => URL.revokeObjectURL(url), 60_000); // the browser reads it after the click
-      return;
+      return true;
     }
     if (file.size > MAX_MESSAGE) throw new Error(`the scene is over ${MAX_MESSAGE / 1e6} MB with its files, more than can be saved from here: save it without them`);
-    host.postMessage({ type: "saveFile", suggestedName: name, data: await toDataUrl([file], file.type) });
+    host.postMessage({ type: "saveFile", what: "scene", suggestedName: name, data: await toDataUrl([file], file.type) });
+    return false;
   },
   say: showError,
   may: () => ({ edit: viewer.settings.interaction.edit, panels: viewer.settings.ui.panels }),
@@ -873,6 +878,22 @@ function handleHostMessage(msg: HostToWebview) {
         );
       }
       break;
+    case "askScene":
+      clearTimeout(sceneSync);
+      sceneSync = undefined;
+      lastSyncedScene = "";
+      syncScene(0);
+      break;
+    case "sceneFile":
+      scene.isIn(msg.path, msg.state);
+      syncScene();
+      break;
+    case "readFile": {
+      const { requestId, url, beside } = msg;
+      void readFile(url, beside).then((file) => file.arrayBuffer()).catch(() => undefined)
+        .then((data) => host.postMessage({ type: "fileRead", requestId, data }));
+      break;
+    }
     case "openScene":
       loading.done("host");
       waiting = [];
@@ -1082,10 +1103,13 @@ let waiting: HostToWebview[] | null = null;
 /** Whether the next thing a host adds is what a person asked for with "+". */
 let asked = false;
 
+/** The messages that change nothing in the scene. */
+const ASKS = /^(get|ask|read|export|capture|render|cancel|loading|error|sceneFile)/;
+
 function receive(msg: HostToWebview): void {
   if (waiting) return void waiting.push(msg);
   if (asked && /^(add|load|choose)/.test(msg.type)) asked = false;
-  else if (!asked || scene.empty) scene.notMine();
+  else if ((!asked || scene.empty) && !ASKS.test(msg.type)) scene.notMine();
   handleHostMessage(msg);
 }
 

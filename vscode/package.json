@@ -92,9 +92,24 @@
       },
       {
         "command": "3dview.openScene",
-        "title": "Open Scene (scene.json)...",
+        "title": "Open Scene (scene.json or .zip)...",
         "category": "3DView",
         "icon": "$(symbol-structure)"
+      },
+      {
+        "command": "3dview.newScene",
+        "title": "New Scene",
+        "category": "3DView"
+      },
+      {
+        "command": "3dview.saveScene",
+        "title": "Save Scene",
+        "category": "3DView"
+      },
+      {
+        "command": "3dview.saveSceneFiles",
+        "title": "Save Scene with Its Files (.zip)...",
+        "category": "3DView"
       },
       {
         "command": "3dview.openViewer",
@@ -198,7 +213,7 @@
       "explorer/context": [
         {
           "command": "3dview.openFromExplorer",
-          "when": "explorerResourceIsFolder || resourceExtname =~ /\\.(glb|gltf|obj|ply|splat|spz|ksplat|npz|npy|png|jpe?g|webp|mp4|webm)$/i || resourceExtname =~ /\\.(hdr|exr)$/i || resourceFilename =~ /(^|\\.)scene\\.json$/i",
+          "when": "explorerResourceIsFolder || resourceExtname =~ /\\.(glb|gltf|obj|ply|splat|spz|ksplat|npz|npy|png|jpe?g|webp|mp4|webm)$/i || resourceExtname =~ /\\.(hdr|exr)$/i || resourceExtname == .zip || resourceFilename =~ /(^|\\.)scene\\.json$/i",
           "group": "navigation@100"
         }
       ],
@@ -221,6 +236,14 @@
         },
         {
           "command": "3dview.reload",
+          "when": "activeCustomEditorId =~ /^3dview\\./ || activeWebviewPanelId == 3dview.viewer"
+        },
+        {
+          "command": "3dview.saveScene",
+          "when": "activeCustomEditorId =~ /^3dview\\./ || activeWebviewPanelId == 3dview.viewer"
+        },
+        {
+          "command": "3dview.saveSceneFiles",
           "when": "activeCustomEditorId =~ /^3dview\\./ || activeWebviewPanelId == 3dview.viewer"
         }
       ]
@@ -282,7 +305,14 @@
           },
           {
             "filenamePattern": "*.webm"
-          },
+          }
+        ]
+      },
+      {
+        "viewType": "3dview.scene",
+        "displayName": "3DView",
+        "priority": "option",
+        "selector": [
           {
             "filenamePattern": "scene.json"
           },
@@ -310,6 +340,18 @@
       }
     ],
     "keybindings": [
+      {
+        "command": "3dview.saveScene",
+        "key": "ctrl+s",
+        "mac": "cmd+s",
+        "when": "!terminalFocus && !sideBarFocus && !panelFocus && !auxiliaryBarFocus && activeCustomEditorId =~ /^3dview\\./"
+      },
+      {
+        "command": "3dview.saveScene",
+        "key": "ctrl+s",
+        "mac": "cmd+s",
+        "when": "!terminalFocus && !sideBarFocus && !panelFocus && !auxiliaryBarFocus && activeWebviewPanelId == 3dview.viewer"
+      },
       {
         "command": "noop",
         "key": "ctrl+1",

@@ -27,6 +27,10 @@ export interface HostBridge {
   /** Whether this host keeps the scene, to bring it back after a reload (VS Code): it is sent
    *  `syncScene` messages. Absent means no. */
   readonly syncsScene?: boolean;
+  /** Whether this host opens and saves scenes itself (VS Code, whose files they are): New, Open and Save in the Scene
+   *  panel are sent to it as `sceneAction`, and it says which file the scene is in (`sceneFile`). Absent means no, and
+   *  the webview does it. */
+  readonly savesScenes?: boolean;
   /** The viewer's configuration at startup (messages.ts ViewerConfig), applied before anything
    *  is drawn; a `configure` message changes it later. */
   readonly config?: ViewerConfig;

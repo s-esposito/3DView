@@ -118,7 +118,7 @@ export function localize(
 /** What of a localized scene can be read again: a file dropped into the viewer from outside VS Code never
  *  said where it is, so its item is left out, with all that is about it. */
 export function restorable(messages: readonly HostToWebview[]): HostToWebview[] {
-  const lost = (m: HostToWebview) => urlsIn(m).some((u) => !/^[a-z][a-z0-9+.-]+:/i.test(u));
+  const lost = (m: HostToWebview) => urlsIn(m).some((u) => u.startsWith("blob:") || !/^[a-z][a-z0-9+.-]+:/i.test(u));
   const gone = new Set(addsIn(messages).filter(lost).map((m) => m.id));
   return messages.flatMap((m): HostToWebview[] => {
     if ("id" in m && m.id && gone.has(m.id)) return [];

@@ -89,7 +89,7 @@ async function run(phase) {
       if (!arg) continue;
       const window = await workbench(port);
       if (what === "key") {
-        const event = { modifiers: 2, key: arg, code: `Digit${arg}`, windowsVirtualKeyCode: arg.charCodeAt(0) };
+        const event = { modifiers: 2, key: arg, code: /\d/.test(arg) ? `Digit${arg}` : `Key${arg.toUpperCase()}`, windowsVirtualKeyCode: arg.toUpperCase().charCodeAt(0) };
         await window("Input.dispatchKeyEvent", { type: "rawKeyDown", ...event });
         await window("Input.dispatchKeyEvent", { type: "keyUp", ...event });
       } else {

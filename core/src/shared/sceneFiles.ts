@@ -46,9 +46,11 @@ const encode = (path: string) => path.split("/").map(encodeURIComponent).join("/
 
 /** A manifest that names its files by the URLs they are read from (Viewer.manifest(true)), as the files of a .zip: each
  *  of them, read when it is asked for, then the scene.json. `left`, complete with the last one: what could not be read. That
- *  keeps its link. `onFile` hears of each before it is read. */
-export function packScene(manifest: SceneManifest, read: ReadFile, onFile?: (name: string) => void): { files: AsyncGenerator<ZipFile>; left: string[] } {
-  const left: string[] = [], taken = new Set<string>();
+ *  keeps its link. `onFile` hears of each before it is read; `there`: what is in its files folder already, not to be replaced. */
+export function packScene(
+  manifest: SceneManifest, read: ReadFile, onFile?: (name: string) => void, there: readonly string[] = []
+): { files: AsyncGenerator<ZipFile>; left: string[] } {
+  const left: string[] = [], taken = new Set(there.map((name) => name.toLowerCase()));
   /** Where each URL's file is in the .zip. */
   const paths = new Map<string, string>();
   const free = (name: string) => `files/${freeName(safeName(name, "file"), taken)}`;

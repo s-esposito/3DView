@@ -1510,9 +1510,14 @@ the 3DView web app. A page embedding the viewer does not need them.
 | `chooseColmap` `{ models }` | to viewer | several COLMAP models found; the viewer lets the person pick |
 | `requestAdd` `{ kind }` | to host | the person chose "+" in the Scene panel; the host opens its file picker |
 | `openUris` `{ uris }` | to host | files dropped as paths; sent only when the bridge has `opensUris` |
-| `saveFile` `{ suggestedName, data }` | to host | a capture to save; sent only when the bridge has `savesFiles` |
+| `saveFile` `{ what?, suggestedName, data }` | to host | a capture to save, or (API 20) with `what: "scene"` the scene, a `.json` or a `.zip`: the host answers with `sceneFile` once it is saved; sent only when the bridge has `savesFiles` |
 | `syncLights` `{ lights, environment?, primitives?, split? }` | to host | current scene lights, the environment in use when it is a preset, the primitives as the `addPrimitive`, `setTransform` and `setItemVisible` messages that bring them back (API 7), and the split view as the `configure` and `setItemPanes` messages that bring it back (API 5), to replay on panel recreate; sent only when the bridge has `syncsLights` |
-| `syncScene` `{ manifest }` | to host | API 11. The whole scene, as [`exportManifest`](#exportmanifest) gives it, to bring it back later: at most once a second after it changes, never while something loads; sent only when the bridge has `syncsScene` |
+| `syncScene` `{ manifest, unsaved }` | to host | API 11. The whole scene, as [`exportManifest`](#exportmanifest) gives it but with every file named by the URL it was read from, to bring it back later: at most once a second after it changes, never while something loads; sent only when the bridge has `syncsScene`. `unsaved` (API 20): it has changes that are not in its file |
+| `askScene` | to viewer | API 20. Asks for `syncScene` now, or once what is loading is there |
+| `sceneAction` `{ action }` | to host | API 20. `"new"`, `"open"`, `"save"` or `"saveFiles"` was chosen in the Scene panel, or (`"opened"`) another scene was dropped in this one's place; sent only when the bridge has `savesScenes`. Without it the viewer does these itself |
+| `sceneFile` `{ path, state }` | to viewer | API 20. The file that the host has the scene in (`""`: none), which names it in the panel; `state`: just `"opened"`, `"saved"`, or `"changed"` since |
+| `readFile` `{ requestId, url, beside? }` | to viewer | API 20. Asks for a file that only the viewer has (dropped there), by its URL in `syncScene`, or by its name as one that came with the file at the URL `beside` |
+| `fileRead` `{ requestId, data? }` | to host | API 20. The answer, an `ArrayBuffer`; without `data` if it cannot be read |
 
 ## Recipes
 
