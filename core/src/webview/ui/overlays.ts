@@ -94,7 +94,7 @@ export function showShortcuts(): void {
         ["Shift+MMB / RMB drag", "Pan"],
         ["Ctrl+MMB / Wheel", "Zoom"],
         ["Click a frustum", "Look through that photo's camera"],
-        ["Click an item", "Select it (Select mode)"],
+        ["Click an item", "Select it (Select mode); with Shift, beside what is selected. In the list: Ctrl+click one more, Shift+click up to it"],
         ["Click a piece", "Shoot: hit that spot. Blast: blow it up (buttons in the playback bar)"],
       ]);
     if (!isTouchOnly()) {
@@ -109,9 +109,9 @@ export function showShortcuts(): void {
         ["` · Shift+`", "View pie menu · Walk / Fly mode (WASD + Q/E)"],
       ]);
       group("Scene & Display", [
-        ["G · R · S", "Move · rotate · scale the selected item (its gizmo)"],
+        ["G · R · S", "Move · rotate · scale what is selected (its gizmo)"],
         ["Ctrl+S · Ctrl+O", "Save the scene · open one"],
-        ["Ctrl+D · Delete", "Duplicate · remove the selected item, with what is in it"],
+        ["Ctrl+D · Delete", "Duplicate · remove what is selected, with what is in it"],
         ["Ctrl+Z · Ctrl+Shift+Z", "Undo · redo a change of the scene: items added, removed, moved or edited"],
         ["P · F · I", "Points · frustums · images"], ["B · Shift+G · A", "Box · grid · axes"],
         ["Shift+S · W", "Shaded (meshes & lit splats) · wireframe"], ["E", "Next Gaussian mode"], ["U", "Upright Y-up"],

@@ -8,7 +8,7 @@
 // Usage:
 //   node scripts/capture-diff.mjs record [--out scripts/baseline] [--dist demo] [--only a,b] [--gpu webgpu-gl]
 //   node scripts/capture-diff.mjs diff   [--ref scripts/baseline] [--dist demo] [--only a,b] [--max-diff 0] [--out /tmp/actual]
-//   node scripts/capture-diff.mjs verify-embed          the embedding API, in the browser [--only basics|items|timeline|panel]
+//   node scripts/capture-diff.mjs verify-embed          the embedding API, in the browser [--only basics|items|editing|timeline|panel]
 //   node scripts/capture-diff.mjs verify-material       its last part alone, the Material section
 //   node scripts/capture-diff.mjs verify-photography    what a camera does to a picture (blur, focus, smooth edges,
 //                                                        exposure, tone mappings), for each kind of asset [--only a,b]
@@ -1136,6 +1136,7 @@ const api3 = async (base, gpu, part, at) => {
     viewer.on("itemLoaded", (e) => { left.delete(e.id); if (left.size === 0) resolve(); });
   });
   const item = (state, id) => state.items.find((i) => i.id === id);
+  if (part === "editing") return editingPart({ src, expect, at });
   if (part === "timeline") return timelinePart({ base, src, expect, fails, loaded, item, at });
 
   const look = {
@@ -1515,9 +1516,8 @@ const api3 = async (base, gpu, part, at) => {
   viewer.destroy();
   return { frames: seen, extension: video.extension, sources: manifest.sources.length };
 };
-// A person removes each item there is, and undoes it: the scene is as it was. Then what they add, undone and done again.
-const removeAndUndo = async ({ copy, frame, expect, at }) => {
-  at("undo of removing");
+// What a person does in the Scene panel and with the keys, and the scene that comes of it.
+const byHand = (copy, frame, expect) => {
   const doc = frame.contentDocument, still = (ms) => new Promise((r) => setTimeout(r, ms));
   const rows = () => [...doc.querySelectorAll(".viewer-scene-item")], row = (name) => rows().find((r) => r.querySelector(".label").textContent === name);
   const cross = (r) => [...r.querySelectorAll("button")].find((b) => b.textContent === "✕");
@@ -1531,6 +1531,13 @@ const removeAndUndo = async ({ copy, frame, expect, at }) => {
     expect(what, got.filter(other(want)), want.filter(other(got)));
     expect(what + ", order", got.map((m) => [m.type, m.id]), want.map((m) => [m.type, m.id]));
   };
+  const press = (k, ctrlKey) => doc.defaultView.dispatchEvent(new KeyboardEvent("keydown", { key: k, ctrlKey, bubbles: true, cancelable: true }));
+  return { doc, still, rows, row, cross, key, press, scene, same };
+};
+// A person removes each item there is, and undoes it: the scene is as it was. Then what they add, undone and done again.
+const removeAndUndo = async ({ copy, frame, expect, at }) => {
+  at("undo of removing");
+  const { doc, still, rows, row, cross, key, press, scene, same } = byHand(copy, frame, expect);
   copy.addPrimitive("box", "box", { label: "Crate" });
   copy.setTransform("box", [0.36, 0.48, -0.8, 1, -0.8, 0.6, 0, 2, 0.48, 0.64, 0.6, 3, 0, 0, 0, 1]);
   copy.addText("on", "Fragile", { item: "box" });
@@ -1556,7 +1563,6 @@ const removeAndUndo = async ({ copy, frame, expect, at }) => {
   await same("all back", was);
   expect("selected again", (await copy.getState()).selected, "box");
   // A copy of the pallet, with what is on it: beside it, its keys with it, and nothing of the one it is of.
-  const press = (k, ctrlKey) => doc.defaultView.dispatchEvent(new KeyboardEvent("keydown", { key: k, ctrlKey, bubbles: true, cancelable: true }));
   row("Pallet").click();
   press("d", true);
   const { items, selected, timeline } = await copy.getState(), its = (id) => items.find((i) => i.id === id);
@@ -1582,6 +1588,50 @@ const removeAndUndo = async ({ copy, frame, expect, at }) => {
   key(false);
   if (row("Lamp")) throw new Error("undone after the page removed it");
 
+};
+// Its part that edits: several items at once, and a dropped file undone and done again. In a viewer of its own.
+const editingPart = async ({ src, expect, at }) => {
+  const copy = await ThreeDView.mount(document.body.appendChild(document.createElement("div")), { src }), frame = copy.iframe;
+  const { doc, still, row, key, press, scene, same } = byHand(copy, frame, expect);
+  at("several selected");
+  for (const [id, x] of [["left", -1], ["right", 1], ["third", 9]]) {
+    copy.addPrimitive(id, "box", { label: id });
+    copy.setTransform(id, [1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  }
+  copy.setTimeline({ duration: 2, tracks: [{ property: "position", items: ["right"], keys: [{ t: 0, value: [1, 0, 0] }, { t: 2, value: [1, -1, 0] }] }] });
+  copy.setView([0, 0, -9], [0, 0, 0]);
+  const click = (name, ctrlKey) => row(name).dispatchEvent(new doc.defaultView.MouseEvent("click", { ctrlKey, bubbles: true }));
+  await scene(); // all of it has come
+  click("left");
+  row("third").dispatchEvent(new doc.defaultView.MouseEvent("click", { shiftKey: true, bubbles: true }));
+  expect("a range", (await copy.getState()).selection, ["right", "third", "left"]);
+  click("third", true);
+  expect("without one of them", (await copy.getState()).selection, ["right", "left"]);
+  frame.style.height = "600px";
+  await still(200);
+  const apart = await scene(), canvas = doc.querySelector("canvas"), { x, y, width, height } = canvas.getBoundingClientRect();
+  canvas.setPointerCapture = () => {}; // there is no real pointer
+  const point = async (type, by) => {
+    canvas.dispatchEvent(new doc.defaultView.PointerEvent(type, { clientX: x + width / 2 + by, clientY: y + height / 2, pointerId: 1, pointerType: "mouse", button: type === "pointermove" ? -1 : 0, buttons: 1, bubbles: true }));
+    await drawn();
+  };
+  const drawn = async () => {
+    for (let i = 0; i < 3; i++) await new Promise((r) => doc.defaultView.requestAnimationFrame(r));
+  };
+  await copy.capture();
+  await drawn(); // the gizmo is in their middle
+  for (const [type, by] of [["pointermove", 0.045], ["pointerdown", 0.045], ["pointermove", 0.1], ["pointermove", 0.14], ["pointerup", 0.14]]) await point(type, by * height);
+  const dragged = await copy.getState(), went = dragged.items.map((i) => i.matrix[3]), [first] = dragged.timeline.tracks[0].keys;
+  if (!(went[0] > -0.95)) throw new Error("not dragged: " + went);
+  expect("one by its key, one not", [went[1], went[2], Math.abs(first.value[0] - 2 - went[0]) < 1e-3], [1, 9, true]);
+  key(false);
+  await same("one step", apart);
+  expect("its key too", (await copy.getState()).timeline.tracks[0].keys[0].value, [1, 0, 0]);
+  press("Delete");
+  key(false);
+  await same("both back", apart);
+  expect("and selected", (await copy.getState()).selection, ["right", "left"]);
+
   at("undo of adding");
   await copy.openScene({ version: 2, sources: [] });
   const bytes = await (await fetch(frame.src.split("/embed.html")[0] + "/fixtures/sphere.gltf")).blob();
@@ -1602,6 +1652,8 @@ const removeAndUndo = async ({ copy, frame, expect, at }) => {
   key(true);
   expect("dropped again", [await there(), (await copy.getState()).items[0].id], [true, id]);
   await same("the same", dropped);
+  copy.destroy();
+  return {};
 };
 // Its part that plays: the timeline and its editor, texts, attached items, cameras. In a viewer of its own.
 const timelinePart = async ({ base, src, expect, fails, loaded, item, at }) => {
@@ -2354,7 +2406,7 @@ function parseArgs(argv) {
 
 /** The parts of verify-embed, at once, each in a browser of its own. */
 async function allParts() {
-  const codes = await Promise.all(["basics", "items", "timeline", "panel"].map((part) => new Promise((resolve) => {
+  const codes = await Promise.all(["basics", "items", "editing", "timeline", "panel"].map((part) => new Promise((resolve) => {
     spawn(process.execPath, [...process.argv.slice(1), "--only", part], { stdio: "inherit" }).on("exit", (code) => resolve(code ?? 1));
   })));
   process.exitCode = Math.max(...codes);
@@ -2429,7 +2481,7 @@ async function main() {
       return;
 
     }
-    if (part === "items" || part === "timeline") {
+    if (["items", "editing", "timeline"].includes(part)) {
       // 4. API 3: settings, messages sent while items load, physics, video and manifest, through the SDK
       const apiRes = await chrome.send("Runtime.evaluate", {
         expression: `window.runApi3(${JSON.stringify(baseUrl)}, ${JSON.stringify(opts.gpu)}, "${part}")`,
@@ -2438,7 +2490,8 @@ async function main() {
       });
       if (apiRes.exceptionDetails) throw new Error(apiRes.exceptionDetails.exception?.description || "API 3 test failed");
       const api = apiRes.result.value;
-      console.log(part === "timeline" ? "PASS timeline, texts, attached items and cameras through the SDK" : `PASS API 3 through the SDK, environments (${api.sources} manifest messages reopened, ${api.frames}-frame ${api.extension})`);
+      console.log(part === "editing" ? "PASS several items selected, moved and removed; a dropped file undone"
+        : part === "timeline" ? "PASS timeline, texts, attached items and cameras through the SDK" : `PASS API 3 through the SDK, environments (${api.sources} manifest messages reopened, ${api.frames}-frame ${api.extension})`);
       return;
     }
     if (part === "panel" || opts.mode === "verify-material") {

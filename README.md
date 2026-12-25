@@ -132,10 +132,11 @@ Press **`?`** anywhere in the viewer (or click **`?`** in the footer) for the li
 | Action | Input |
 |---|---|
 | Select item / Shoot / Blast (physics bar) | click in viewport (**Esc** returns to Select) |
-| Move / Rotate / Scale gizmo on selected item | **G** / **R** / **S** |
+| Select several items: one more · up to one, in the Scene list · in the view | **Ctrl+click** · **Shift+click** · **Shift+click** |
+| Move / Rotate / Scale gizmo on what is selected | **G** / **R** / **S** |
 | Timeline: play / pause · step the playhead · next / previous key · add a key | **Space** · **←** / **→** (**Shift**: finer) · **↑** / **↓** · **K** |
 | Save the scene / Open one | **Ctrl+S** / **Ctrl+O** |
-| Duplicate the selected item, with what is attached to it · remove it | **Ctrl+D** · **Delete** |
+| Duplicate what is selected, with what is attached to it · remove it | **Ctrl+D** · **Delete** |
 | Undo / Redo any change of the scene: items added, removed, moved or edited, and the timeline | **Ctrl+Z** / **Ctrl+Shift+Z** |
 | Move point light (or aim sun light) to pointer | hold **L** |
 | Cycle Gaussians (Splats → Ellipsoids → Points) | **E** |

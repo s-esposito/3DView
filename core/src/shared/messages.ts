@@ -443,6 +443,8 @@ export interface ViewerSnapshot {
   apiVersion: number;
   items: ItemState[];
   selected: string | null;
+  /** All the selected items, `selected` last. */
+  selection: string[];
   camera: { position: [number, number, number]; target: [number, number, number]; fov: number };
   /** The configuration in force, every field filled: a `configure` with it restores this look. */
   config: ViewerConfig;
@@ -859,6 +861,8 @@ export interface SetItemLabelMsg {
 export interface SelectItemMsg {
   type: "selectItem";
   id: string | null;
+  /** Several: all of these, `id` as the last one, which the Inspector and the keys for one item are about. API 21. */
+  ids?: string[];
 }
 
 /** Show frame `frame` (0-based, clamped) of a sequence item. */
@@ -1188,8 +1192,9 @@ export type ViewerEvent =
   | { type: "itemLoaded"; id: string; bounds: Bounds | null }
   | { type: "itemFailed"; id: string; message: string }
   | { type: "removed"; id: string } // an item left the scene: the host can forget it
-  /** The selection changed: by selectItem or a click; by a click in a split view, in which pane (1 to 4). */
-  | { type: "selected"; id: string | null; pane?: number };
+  /** The selection changed: by selectItem or a click; by a click in a split view, in which pane (1 to 4). `ids`: all that are
+   *  selected, `id` last. */
+  | { type: "selected"; id: string | null; ids: string[]; pane?: number };
 
 /** The answers to `getState`, `capture`, `renderVideo`, `exportManifest` and `openScene`, carrying the request's `requestId`. */
 export type ViewerReply =

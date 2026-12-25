@@ -915,9 +915,13 @@ routinely carries `dense/fused.ply` and friends.
   (`messagesOf`, places exact; a model VS Code sent parsed, as its data), which `back` sends again through `onMessages`, with what of
   the others went with it (what was attached, cameras looking at it, keys, environments replaced, the timeline's camera, selection). So
   a new property of an item is undone with it once the manifest has it. Something new that a person can add goes through
-  `Viewer.adding` (`main.ts asPerson` for what comes as messages, also after a question); removing through `discardItem` (a group with
-  what is in it; `ungroup` without), which leaves earlier edits undoable (`undoable`). A copy (`duplicateItem`) is the same messages
+  `Viewer.adding` (`main.ts asPerson` for what comes as messages, also after a question); removing through `discardItems` (a group with
+  what is in it; `ungroup` without), which leaves earlier edits undoable (`undoable`). A copy (`duplicateItems`) is the same messages
   under free ids (`takenIds`, sceneFiles.ts `freeIds` / `renameItems`), its keys moved along. What a page, an opened scene or a reload does is no step.
+- **The selection is a list** (`Viewer.picked`, changed by `select`); `selectedId`, its last one, is what the Inspector, L, 0 and keys for one item
+  are about. An action on the selection takes ids and is one step (`discardItems`, `duplicateItems`, `groupItems`, `showItems`), and acts on the
+  `topmost` of them, as what is attached to one goes along. The gizmo is on the one item's object, or for several on `pivot`, a node in their
+  middle as drawn: `hold` keeps where each was, `movePicked` turns and scales them (evenly) about it, `letGo` writes keys or places.
 - **The list's order is `Viewer.order`** (ids, given when asked for: `enters`), not the one downloads end in; `layers` follows it. An
   uncoloured cloud's colour is its id's (`colorFor`). Both survive undo and a reload.
 - **A dropped file stays readable while its item, or a step that could bring it back (`heldFiles`), is there** (`Viewer.rememberFiles` / `forgetFiles`, by item, frames
@@ -1117,7 +1121,7 @@ routinely carries `dense/fused.ply` and friends.
 
 Fast, complete, not redundant; their number does not grow without control. Before a new test, extend or replace the one that covers the
 area. One test per behaviour, at the cheapest level that catches it: unit, else a case in `capture-diff.mjs` or `verify-embed` (its parts
-run at once, `--only basics|items|timeline|panel`), never both. No more than two of the browser suites at a time: overloaded, they time out. Small inputs: a test over half a second needs a reason. At each release, time the suites and merge what overlaps.
+run at once, `--only basics|items|editing|timeline|panel`), never both. No more than two of the browser suites at a time: overloaded, they time out. Small inputs: a test over half a second needs a reason. At each release, time the suites and merge what overlaps.
 
 ## Embedding API rules
 

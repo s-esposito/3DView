@@ -38,8 +38,8 @@ export interface InteractionDeps {
   /** Request a redraw (hover/selection change colors without moving the camera). */
   requestRender: () => void;
   /** A click that hit no camera, as a world-space ray from the eye in a pane (it selects an item, or
-   *  shoots / blasts a physics object, by the Viewer's click mode). */
-  onMiss?: (ray: THREE.Ray, pane: number) => void;
+   *  shoots / blasts a physics object, by the Viewer's click mode). `more`: with Shift, which selects it beside what is. */
+  onMiss?: (ray: THREE.Ray, pane: number, more: boolean) => void;
   /** Asked first about a click: true when it was for this (a surface to focus on), whatever is there. */
   takesClick?: (ray: THREE.Ray, pane: number) => boolean;
   /** True when this click belongs to something else (the gizmo): it neither picks nor misses. */
@@ -139,7 +139,7 @@ export class CameraInteraction {
     });
     if (this.deps.takesClick?.(ray, at.pane)) return;
     if (hit) this.select(hit);
-    else this.deps.onMiss?.(ray, at.pane);
+    else this.deps.onMiss?.(ray, at.pane, e.shiftKey);
   }
 
   private onPointerMove(e: PointerEvent): void {

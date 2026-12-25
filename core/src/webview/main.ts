@@ -272,10 +272,10 @@ window.addEventListener("keydown", (e) => {
   const removes = key === "delete" || key === "backspace";
   if (!e.altKey && !e.shiftKey && (ctrl ? key === "d" : removes) && viewer.settings.interaction.edit) {
     e.preventDefault(); // the browser's bookmark
-    const { selected } = viewer.getState();
-    if (selected === null || e.repeat) return;
-    if (removes) viewer.discardItem(selected);
-    else viewer.duplicateItem(selected);
+    if (e.repeat) return;
+    const { selection } = viewer.getState();
+    if (removes) viewer.discardItems(selection);
+    else viewer.duplicateItems(selection);
     return;
   }
   switch (e.code) {
@@ -618,6 +618,7 @@ function waitsForItem(msg: HostToWebview): boolean {
   const run = () => {
     if (!sets || lastSent[sets] === msg) handleHostMessage(msg);
   };
+  if (msg.type === "selectItem" && msg.ids) return [about, ...msg.ids].some((id) => viewer.whenLoaded(id, false, run, true)); // till all are there
   const other = waitsWith.get(about), item = msg.type === "addCamera" ? msg.id : about;
   if (msg.type === "setParent" && msg.parent !== null && other === undefined) {
     if (viewer.whenLoaded(msg.parent, true, run, true)) {
@@ -741,7 +742,7 @@ function act(msg: HostToWebview) {
       for (const id of msg.items ?? []) handleHostMessage({ type: "setParent", id, parent: msg.id });
       break;
     case "duplicateItem":
-      viewer.duplicateItem(msg.id, { as: msg.as, person: false });
+      viewer.duplicateItems([msg.id], { as: msg.as, person: false });
       break;
     case "setItemVisible":
       viewer.setItemVisible(msg.id, msg.visible);
@@ -852,7 +853,7 @@ function act(msg: HostToWebview) {
       break;
     }
     case "selectItem":
-      viewer.selectItem(msg.id);
+      viewer.select([...(msg.ids ?? []).filter((id) => id !== msg.id), ...(msg.id === null ? [] : [msg.id])]);
       break;
     case "setFrame": {
       const shown = viewer.setItemFrame(msg.id, msg.frame);

@@ -57,15 +57,16 @@ const API: Record<string, string> = {
   setShotToView: "setTransform", // and setCamera
   startInPanes: "setItemPanes", // `panes` on the add messages
   removeItem: "removeItem",
-  discardItem: "removeItem", // and the home view with the last one: a page sets its own again with setView
+  discardItems: "removeItem", // and the home view with the last one: a page sets its own again with setView
   removeTree: "removeItem", // withChildren
   ungroup: "removeItem",
-  duplicateItem: "duplicateItem",
+  duplicateItems: "duplicateItem",
   setParent: "setParent",
   addEmptyGroup: "groupItems",
-  groupItem: "groupItems",
+  groupItems: "groupItems",
   renameItem: "setItemLabel",
   setItemVisible: "setItemVisible",
+  showItems: "setItemVisible",
   setSplit: "configure.split",
   setSplitMode: "configure.splitMode",
   setSplitLines: "configure.splitAt",
@@ -84,6 +85,8 @@ const API: Record<string, string> = {
   setFacing: "setFacing",
   setAppearance: "setAppearance",
   selectItem: "selectItem",
+  select: "selectItem", // ids
+  toggleItem: "selectItem",
   clearSelection: "selectItem",
   setItemFrame: "setFrame",
   setItemPlaying: "setPlaying",

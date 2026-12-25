@@ -275,7 +275,7 @@ holds messages until then for you.
 | 18 | 2.21 | [`configure`](#configure): `exposure`, `toneMapping` `"agx"` and `"neutral"`; a camera's `blur`, `lookAt` and `autofocus` ([`addCamera`](#addcamera)), and as [timeline](#settimeline) properties `lookAt`, `focus`, `fov`, `blur`; the [timeline's `camera`](#settimeline); [`capture`](#capture), [`renderTimeline`](#rendertimeline): `samples` |
 | 19 | 2.22 | [attached items and groups](#attached-items-and-groups): [`setParent`](#setparent), [`groupItems`](#groupitems), item type `"group"`, `items[].parent`, `items[].sceneMatrix`; [`removeItem`](#removeitem): `withChildren` |
 | 20 | 2.23 | whole scenes: [`openScene`](#openscene), [`sceneOpened`](#sceneopened), and `files` on [`exportManifest`](#exportmanifest): a scene and its files as one `.zip`, which `manifest=` and the SDK's `manifest` option open too |
-| 21 | 2.24 | editing: [`duplicateItem`](#duplicateitem) |
+| 21 | 2.24 | editing: [`duplicateItem`](#duplicateitem), several items selected (`ids` of [`selectItem`](#selectitem) and [`selected`](#selected), `selection` in the [state](#state)) |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -380,7 +380,7 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `setBody(id, params)` | shape and pose a GNM body ([`setBody`](#setbody), API 10) |
 | `setClip(id, clip)` | put another of a glTF's animations on its timeline ([`setClip`](#setclip), API 8) |
 | `setFacing(id, facing)` | have a picture or a video face the camera ([`setFacing`](#setfacing), API 16) |
-| `selectItem(id \| null)` | selects an item, or nothing |
+| `selectItem(id \| ids \| null)` | selects an item, several, or nothing |
 | `setFrame(id, frame)` | shows a sequence's frame |
 | `setPlaying(id, playing)` | plays / pauses a sequence |
 | `setPhysicsMode(id, mode)` | an item's part in the physics |
@@ -1020,6 +1020,9 @@ scale stay the item's. One that turns takes no part in the physics. Ignored for 
 Selects an item and opens its Inspector; `"id": null` selects nothing. Answered by `selected`
 when the selection changes.
 
+API 21. With `ids` it selects several, which a person then moves, groups, copies or removes together; `id` is the last of
+them, the one that `getState` calls `selected`: `{ "type": "selectItem", "id": "mug", "ids": ["table", "mug"] }`.
+
 #### `setTransform`
 
 ```json
@@ -1406,11 +1409,12 @@ An item left the scene: removed by the page, by the person, or after failing to 
 #### `selected`
 
 ```json
-{ "type": "selected", "id": "mug" }
+{ "type": "selected", "id": "mug", "ids": ["mug"] }
 ```
 
 The selection changed: by a click, by `selectItem`, or to `null` when the selected item was removed.
-By a click in a [split view](#setitempanes), it also has the `pane` clicked, from 1 to 4 (API 3).
+By a click in a [split view](#setitempanes), it also has the `pane` clicked, from 1 to 4 (API 3). `ids` are all that are
+selected, `id` the last of them (API 21).
 
 #### `state`
 
@@ -1422,7 +1426,7 @@ By a click in a [split view](#setitempanes), it also has the `pane` clicked, fro
                "bounds": { "min": [-0.3, -0.2, -0.5], "max": [0.3, 0.2, 0.5] },
                "frameCount": 0, "frame": 0, "playing": false,
                "physics": { "mode": "off", "modes": ["off", "static", "dynamic"] } } ],
-  "selected": null,
+  "selected": null, "selection": [],
   "camera": { "position": [0, -1, -4], "target": [0, 0, 0], "fov": 60 },
   "config": { "theme": "dark", "background": null, "show": { "grid": true, "...": "every switch" },
               "upright": true, "splatMode": "splatting", "ui": { "panels": ["scene", "display", "physics", "capture"], "...": "every field but open" },

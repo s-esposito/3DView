@@ -13,6 +13,7 @@ function baseSnapshot(overrides: Partial<ViewerSnapshot> = {}): ViewerSnapshot {
     apiVersion: 2,
     items: [],
     selected: null,
+    selection: [],
     camera: { position: [1.234567, -2, 3], target: [0, 0, 0], fov: 60 },
     config: {
       theme: "dark",

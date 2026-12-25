@@ -222,8 +222,8 @@ export class EmbeddedViewer {
   setAppearance(id: string, params: AppearanceParams): void {
     this.send({ type: "setAppearance", id, ...params });
   }
-  selectItem(id: string | null): void {
-    this.send({ type: "selectItem", id });
+  selectItem(id: string | string[] | null): void {
+    this.send({ type: "selectItem", ...(Array.isArray(id) ? { id: id.at(-1) ?? null, ids: id } : { id }) });
   }
   setFrame(id: string, frame: number): void {
     this.send({ type: "setFrame", id, frame });
