@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import * as THREE from "three";
 import { ArrayData, Splats } from "@sparkjsdev/radix/core";
 import { depthOf, splatHits, surfaceAt } from "../src/webview/pick";
-import { PointCloud } from "../src/webview/builders";
+import { PointCloud, buildFatLines } from "../src/webview/builders";
+import { DEFAULT_LIGHT_STRING, LightString, mergeLightString } from "../src/webview/lightString";
 import { SplatObject } from "../src/webview/splats";
 
 type Gaussian = { at: [number, number, number]; scales?: [number, number, number]; opacity?: number; turn?: THREE.Quaternion };
@@ -64,6 +65,24 @@ test("meshes, points and splats under any transform; the nearest is met", () => 
   box.position.z = 4;
   close(met(box, cloud), 6);
   assert.equal(met(), null);
+});
+
+test("lines and bulbs: where they are drawn", () => {
+  const met = (o: THREE.Object3D, r = ray()) => surfaceAt([o], r, (t) => t / 1000)?.z ?? null;
+  const lines = buildFatLines([-1, 0, 2, 1, 0, 4, -1, 0, 1, 1, 0, 1], 0xffffff, 2); // one leans away, one is nearer
+  lines.position.z = 1;
+  lines.scale.setScalar(2);
+  close(met(lines), 3);
+  close(met(lines, ray(0, 0.01)), 3); // within 4 pixels
+  assert.equal(met(lines, ray(0, 0.1)), null);
+  assert.equal(met(lines, ray(3, 0)), null); // past its end
+  lines.geometry.instanceCount = 1; // as a track's trail
+  close(met(lines), 7);
+
+  const string = new LightString(mergeLightString(DEFAULT_LIGHT_STRING, { points: [[-1, 0, 5], [1, 0, 5]], count: 3, size: 0.2 }));
+  close(met(string.object), 5);
+  close(met(string.object, ray(1.08)), 5);
+  assert.equal(met(string.object, ray(0.5)), null); // between two
 });
 
 test("millions of splats take a moment", () => {

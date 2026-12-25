@@ -1600,9 +1600,9 @@ export class ControlPanel {
       : numberRow("Height shown", shot.orthoHeight, (orthoHeight) => set({ orthoHeight }), { step: 0.1, min: 0.0001 });
     let lens = lensRow();
     const others = items.filter((i) => i.id !== id && !i.environment);
-    const { lookAt } = shot;
+    const { lookAt } = shot, seen = lookAt && !Array.isArray(lookAt) ? others.findIndex((i) => i.id === lookAt.item) : -1;
     const target = selectBox("Look at", ["Nothing", "A point", ...others.map((i) => i.label)],
-      !lookAt ? 0 : Array.isArray(lookAt) ? 1 : 2 + others.findIndex((i) => i.id === lookAt.item),
+      seen >= 0 ? 2 + seen : Array.isArray(lookAt) ? 1 : 0,
       (at) => change({ lookAt: at === 0 ? null : at === 1 ? this.viewer.pointAtFocus(id) : { item: others[at - 2].id } }));
     const aim = [actionRow("Look at", target, "It keeps turned to it, wherever either of them moves.")];
     if (Array.isArray(lookAt)) {

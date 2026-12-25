@@ -59,6 +59,17 @@ test("a camera of the scene: at its own size, or another", async () => {
   assert.match(other, /no camera "front" \(side\)/);
 });
 
+test("--view, though the timeline has a camera: with the view's own lens", async () => {
+  const film = { type: "addCamera", id: "film", position: [9, -3, -9], target: [0, 0, 0], fov: 20 };
+  const timeline = (camera) => ({ type: "setTimeline", timeline: { duration: 1, tracks: [], ...camera } });
+  const scenes = [{ camera: "film" }, {}].map((camera, i) => scene(`view${i}.json`, [asset("grid%201.npy"), film, timeline(camera)]));
+  const outs = await Promise.all([...scenes, scenes[0]].map((from, i) => render(from, "-o", file(`view${i}.png`), ...(i < 2 ? ["--view", "0,-3,-12,0,0,0"] : []))));
+  for (const { code, stderr } of outs) assert.equal(code, 0, stderr);
+  const [viewed, plain, filmed] = [0, 1, 2].map((i) => fs.readFileSync(file(`view${i}.png`)));
+  assert.ok(viewed.equals(plain));
+  assert.ok(!viewed.equals(filmed));
+});
+
 test("the camera of a reconstruction's photo", async () => {
   for (const [name, text] of [["cameras", "1 PINHOLE 200 100 150 150 100 50"], ["images", "1 1 0 0 0 0 0 4 1 left/a.jpg\n"], ["points3D", "1 0 0 0 255 0 0 0"]]) fs.writeFileSync(file(`${name}.txt`), text);
   const from = scene("model.json", [{ type: "loadColmap", id: "m", label: "m", format: "txt", urls: { cameras: "cameras.txt", images: "images.txt", points3d: "points3D.txt" } }]);

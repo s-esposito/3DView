@@ -1,7 +1,8 @@
-// The surface that a ray meets, of whatever is drawn: meshes by their triangles, points by what they cover, 3DGS by how
-// much of each Gaussian the ray goes through, read from the packed data (nothing is unpacked). Pure.
+// The surface that a ray meets, of whatever is drawn: meshes by their triangles, points, lines and bulbs by what they
+// cover, 3DGS by how much of each Gaussian the ray goes through, read from the packed data (nothing is unpacked). Pure.
 import * as THREE from "three";
 import { Encoding, Splats, type ArrayData } from "@sparkjsdev/radix/core";
+import type { LineSegments2 } from "three/examples/jsm/lines/webgpu/LineSegments2.js";
 import { PointCloud } from "./builders";
 import { SplatObject } from "./splats";
 
@@ -13,8 +14,8 @@ export interface Hit {
 
 /** Together less than this is no surface. */
 const FAINT = 0.1;
-/** A point is met within so many pixels of its centre, however small it is drawn. */
-const POINT_REACH = 4;
+/** A point or a line is met within so many pixels of its middle, however thin it is drawn. */
+const LEAST_REACH = 4;
 /** Radix draws a Gaussian this far out, squared, in standard deviations. */
 const EDGE = 8;
 
@@ -35,10 +36,15 @@ export function surfaceAt(roots: THREE.Object3D[], ray: THREE.Ray, pixel: (t: nu
   for (const root of roots) {
     root.updateWorldMatrix(true, true);
     root.traverseVisible((o) => {
+      const bulbs = o.userData.bulbs as Bulbs | undefined;
+      if (bulbs) hits.push(...pointHit(bulbs.centers, inFrame(ray, o), (t) => Math.max((bulbs.size / 2) * o.matrixWorld.getMaxScaleOnAxis(), LEAST_REACH * pixel(t))));
       if (o.userData.overlay) return;
       if (o instanceof SplatObject) for (const hit of splatHits(o.data, inFrame(ray, o))) hits.push(hit);
-      else if (o instanceof PointCloud) hits.push(...pointHit(o, ray, pixel));
-      else if (o instanceof THREE.Mesh && !("isLineSegments2" in o)) {
+      else if (o instanceof PointCloud) {
+        const reach = Math.max(o.pointSize * Math.SQRT1_2, LEAST_REACH); // it is drawn as a square
+        hits.push(...pointHit(o.points.getAttribute("position"), inFrame(ray, o), (t) => reach * pixel(t)));
+      } else if ("isLineSegments2" in o) hits.push(...lineHit(o as LineSegments2, inFrame(ray, o), pixel));
+      else if (o instanceof THREE.Mesh) {
         const { opacity } = Array.isArray(o.material) ? o.material[0] : o.material;
         // Once, where the ray meets the edge of two triangles.
         const met = opacity > 0 ? raycaster.intersectObject(o, false).filter((h, i, all) => h.distance - (all[i - 1]?.distance ?? -1) > 1e-6) : [];
@@ -56,19 +62,42 @@ function inFrame(ray: THREE.Ray, object: THREE.Object3D): THREE.Ray {
   return new THREE.Ray(origin, ray.origin.clone().add(ray.direction).applyMatrix4(toLocal).sub(origin));
 }
 
-/** The nearest of its points on the ray. */
-function pointHit(cloud: PointCloud, ray: THREE.Ray, pixel: (t: number) => number): Hit[] {
-  const position = cloud.points.getAttribute("position"), { origin: o, direction: d } = inFrame(ray, cloud);
-  const reach = Math.max(cloud.pointSize / 2, POINT_REACH), length2 = d.lengthSq();
+/** Balls drawn as instances of one, as `userData.bulbs`: their centres, and how wide each is. */
+export interface Bulbs {
+  centers: THREE.BufferAttribute;
+  size: number;
+}
+
+/** The nearest of these points on the ray, which is in their frame; `reach`: how far off it one may be, in the world. */
+function pointHit(position: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, { origin: o, direction: d }: THREE.Ray, reach: (t: number) => number): Hit[] {
+  const length2 = d.lengthSq();
   let nearest = Infinity;
   for (let i = 0; i < position.count; i++) {
     const x = position.getX(i) - o.x, y = position.getY(i) - o.y, z = position.getZ(i) - o.z;
     const t = (x * d.x + y * d.y + z * d.z) / length2;
     if (!(t > 0 && t < nearest)) continue;
     const off2 = (x * x + y * y + z * z) / length2 - t * t; // in the world, as the frame's scale is d's
-    if (off2 <= (reach * pixel(t)) ** 2) nearest = t;
+    if (off2 <= reach(t) ** 2) nearest = t;
   }
   return nearest < Infinity ? [{ t: nearest, alpha: 1 }] : [];
+}
+
+/** The nearest of the lines that are drawn, on a ray in their frame. */
+function lineHit({ geometry, material }: LineSegments2, { origin: o, direction: d }: THREE.Ray, pixel: (t: number) => number): Hit[] {
+  const starts = geometry.getAttribute("instanceStart"), ends = geometry.getAttribute("instanceEnd");
+  const reach = Math.max(material.linewidth / 2, LEAST_REACH), length2 = d.lengthSq();
+  const from = new THREE.Vector3(), along = new THREE.Vector3();
+  let nearest = Infinity;
+  for (let i = 0; i < Math.min(geometry.instanceCount, starts.count); i++) {
+    from.fromBufferAttribute(starts, i).sub(o);
+    along.fromBufferAttribute(ends, i).sub(o).sub(from);
+    // Its point nearest to the ray.
+    const across = d.dot(along), flat = length2 * along.lengthSq() - across * across;
+    if (flat > 0) from.addScaledVector(along, THREE.MathUtils.clamp((across * d.dot(from) - length2 * along.dot(from)) / flat, 0, 1));
+    const t = from.dot(d) / length2;
+    if (t > 0 && t < nearest && from.lengthSq() / length2 - t * t <= (reach * pixel(t)) ** 2) nearest = t;
+  }
+  return nearest < Infinity ? [{ t: nearest, alpha: material.opacity }] : [];
 }
 
 /** What `ray`, in the frame of the splats, takes from each Gaussian. */

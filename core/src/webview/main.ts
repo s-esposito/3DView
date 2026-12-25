@@ -783,10 +783,7 @@ function handleHostMessage(msg: HostToWebview) {
       captures = Promise.all([captures, viewer.rendererUp]).then(async () => {
         try {
           await viewer.picturesTaken;
-          const own = [msg.camera, msg.width, msg.height, msg.pane, msg.samples].some((v) => v !== undefined);
-          if (!own) await viewer.framesReady();
-          const data = own ? await viewer.still(msg) : viewer.capture(msg.scale ?? 1, msg.transparent ?? true);
-          host.postMessage({ type: "captured", requestId: msg.requestId, data });
+          host.postMessage({ type: "captured", requestId: msg.requestId, data: await viewer.picture(msg) });
         } catch (err) {
           host.postMessage({ type: "captured", requestId: msg.requestId, error: (err as Error).message });
         }

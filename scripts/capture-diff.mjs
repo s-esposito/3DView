@@ -10,12 +10,15 @@
 //   node scripts/capture-diff.mjs diff   [--ref scripts/baseline] [--dist demo] [--only a,b] [--max-diff 0] [--out /tmp/actual]
 //   node scripts/capture-diff.mjs verify-embed          the embedding API, in the browser
 //   node scripts/capture-diff.mjs verify-material       its last part alone, the Material section
+//   node scripts/capture-diff.mjs verify-photography    what a camera does to a picture (blur, focus, smooth edges,
+//                                                        exposure, tone mappings), for each kind of asset [--only a,b]
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
-import { SOFTWARE_GL, launchChrome } from "./chrome.mjs";
+import { HARDWARE_WEBGPU, SOFTWARE_GL, launchChrome } from "./chrome.mjs";
+import { photographyFixtures } from "./photography-fixtures.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const VIEWPORT = { width: 512, height: 512 };
@@ -1497,6 +1500,27 @@ const api3 = async (base, gpu, at) => {
     expect("looked through, it is framed", (await seen()).at(-1), "film");
     film.lookThrough(null);
     expect("then the timeline's again", (await seen()).slice(0, 3), at2.slice(0, 3));
+    // Blurred, what the view shows is the same picture however it is asked for; one drawing alone has no blur.
+    film.setCamera("film", { blur: 0.1, focus: 2, lookAt: null });
+    const { innerWidth: width, innerHeight: height } = film.iframe.contentWindow;
+    const [asSeen, sized, sharp] = [await film.capture(), await film.capture({ width, height }), await film.capture({ samples: 1 })];
+    expect("a capture has the blur", [asSeen === sized, asSeen === sharp], [true, false]);
+    film.setCamera("film", { blur: 0, lookAt: [0, 0, 0] });
+    // A person turns away: the view's own is kept for after, and for the scene saved. Without the bar they cannot.
+    const typed = async (key, code) => {
+      await film.getState(); // after what was sent
+      film.iframe.contentWindow.dispatchEvent(new KeyboardEvent("keydown", { key, code }));
+      return (await seen()).slice(0, 3);
+    };
+    const ownView = async () => (await film.exportManifest()).sources.find((m) => m.type === "setView").position.map((v) => Math.round(v * 1e3));
+    const own = await ownView();
+    film.configure({ ui: { timeline: "hidden" } });
+    expect("no bar: neither turned nor flattened", [await typed("1", "Digit1"), await typed("5", "Digit5")], [at2.slice(0, 3), at2.slice(0, 3)]);
+    film.configure({ ui: { timeline: true } });
+    expect("turned away", (await typed("1", "Digit1"))[0], "free");
+    expect("the own view is saved", await ownView(), own);
+    film.timeline(undefined, undefined, "camera");
+    expect("and is back under the timeline's", [(await seen()).slice(0, 3), await ownView()], [at2.slice(0, 3), own]);
     const saved = (await film.exportManifest()).sources.filter((m) => m.type === "setTimeline")[0];
     expect("saved with the scene", saved.timeline.camera, "film");
     film.removeItem("film");
@@ -1988,6 +2012,11 @@ function startServer(distDir) {
       res.end(HARNESS_HTML);
       return;
     }
+    if (urlPath === "/photography.js") {
+      res.writeHead(200, { "Content-Type": "text/javascript" });
+      res.end(fs.readFileSync(path.join(ROOT, "scripts/photography-page.js")));
+      return;
+    }
     if (urlPath === "/fixtures/slow-material.ply") {
       // Stream the material PLY in 4 chunks over ~600ms with Content-Length so tests can observe
       // determinate download progress + non-hiding under concurrent onChange.
@@ -2025,7 +2054,7 @@ function startServer(distDir) {
   return new Promise((resolve) => {
     server.listen(0, "127.0.0.1", () => {
       const { port } = server.address();
-      resolve({ server, baseUrl: `http://127.0.0.1:${port}` });
+      resolve({ server, baseUrl: `http://127.0.0.1:${port}`, fixtures });
     });
   });
 }
@@ -2128,8 +2157,8 @@ function diffPngs(aBuf, bBuf) {
 
 function parseArgs(argv) {
   const mode = argv[0];
-  if (mode !== "record" && mode !== "diff" && mode !== "verify-embed" && mode !== "verify-material") {
-    console.error("Usage: node scripts/capture-diff.mjs <record|diff|verify-embed|verify-material> [--ref dir] [--out dir] [--dist dir] [--only a,b] [--gpu webgpu-gl] [--max-diff 0]");
+  if (mode !== "record" && mode !== "diff" && mode !== "verify-embed" && mode !== "verify-material" && mode !== "verify-photography") {
+    console.error("Usage: node scripts/capture-diff.mjs <record|diff|verify-embed|verify-material|verify-photography> [--ref dir] [--out dir] [--dist dir] [--only a,b] [--gpu webgpu-gl] [--max-diff 0]");
     process.exit(2);
   }
   const opts = {
@@ -2157,11 +2186,11 @@ function parseArgs(argv) {
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
-  const { server, baseUrl } = await startServer(opts.dist);
+  const { server, baseUrl, fixtures } = await startServer(opts.dist);
   const chrome = await launchChrome({
     ...VIEWPORT,
     noSandbox: true,
-    args: opts.gpu === "webgpu" ? ["--enable-unsafe-webgpu"] : SOFTWARE_GL,
+    args: opts.gpu === "webgpu" ? HARDWARE_WEBGPU : SOFTWARE_GL,
   });
   chrome.on("Log.entryAdded", ({ entry }) => {
     if (entry.level === "error" || process.env.DEBUG_CONSOLE) console.log(`  [log.${entry.level}] ${entry.text}`);
@@ -2240,6 +2269,33 @@ async function main() {
       if (panelRes.exceptionDetails) throw new Error(panelRes.exceptionDetails.exception?.description || "Material panel test failed");
       if (opts.out) for (const [name, url] of Object.entries(panelRes.result.value)) fs.writeFileSync(`${opts.out}/${name}.png`, Buffer.from(url.split(",")[1], "base64"));
       console.log("PASS Inspector: Material (sliders, presets, textures, Reset, undo / redo), a body's pose");
+      return;
+    }
+
+    if (opts.mode === "verify-photography") {
+      const run = async (expression) => {
+        const { result, exceptionDetails } = await chrome.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+        if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text);
+        return result.value;
+      };
+      for (const [name, body] of Object.entries(await photographyFixtures())) fixtures.set(`/fixtures/${name}`, { body, type: "application/octet-stream" });
+      const kinds = await run(`import("/photography.js").then((m) => (window.photography = m).start(${JSON.stringify(baseUrl)}, ${JSON.stringify(opts.gpu)}))`);
+      let failures = 0;
+      for (const { name: kind, needs } of kinds.filter(({ name }) => !opts.only || opts.only.includes(name))) {
+        if (needs && !process.env[needs]) {
+          console.log(`SKIP ${kind}: set ${needs}`);
+          continue;
+        }
+        const { wrong, says, pictures } = await run(`photography.check(${JSON.stringify(kind)})`).catch((err) => ({ wrong: [err.message.split("\n")[0]], says: "" }));
+        const errors = chrome.consoleErrors.splice(0);
+        console.log(`${wrong.length + errors.length ? "FAIL" : "PASS"} ${kind}: ${[...wrong, ...errors, says].join("; ")}`);
+        failures += wrong.length + errors.length;
+        if (opts.out) {
+          fs.mkdirSync(opts.out, { recursive: true });
+          for (const [what, url] of Object.entries(pictures ?? {})) fs.writeFileSync(path.join(opts.out, `${kind}-${what}.png`), Buffer.from(url.split(",")[1], "base64"));
+        }
+      }
+      if (failures) process.exitCode = 1;
       return;
     }
 

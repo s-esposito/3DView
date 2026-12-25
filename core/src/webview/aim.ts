@@ -6,7 +6,9 @@ import type { ShotLayer } from "./shotLayer";
 /** Turn `object` at a point of its parent's frame, as a camera item looks (along its +z, y down), with `up` upwards in
  *  its picture. Looking straight along that, it is as if it had only tilted there from the way it is turned. */
 export function turnTo(object: THREE.Object3D, at: THREE.Vector3, up: THREE.Vector3): void {
-  const ahead = at.clone().sub(object.position).normalize(), own = (y: number, z: number) => new THREE.Vector3(0, y, z).applyQuaternion(object.quaternion);
+  const ahead = at.clone().sub(object.position).normalize();
+  if (!ahead.lengthSq()) return; // it is there: any way will do
+  const own = (y: number, z: number) => new THREE.Vector3(0, y, z).applyQuaternion(object.quaternion);
   const usable = [up, own(-1, 0), own(0, -Math.sign(ahead.dot(up)))].find((v) => v.clone().cross(ahead).lengthSq() > 1e-6)!;
   object.quaternion.setFromRotationMatrix(new THREE.Matrix4().lookAt(at, object.position, usable.clone().negate()));
 }

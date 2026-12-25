@@ -282,6 +282,8 @@ interface OffWindow {
   timed?: boolean;
   /** A text's size is in its pixels, not the window's. */
   ownPixels?: boolean;
+  /** It is of what the window shows, with the camera that looks through. */
+  ofView?: boolean;
   /** Slices as panes: each whole. */
   whole?: boolean;
 }
@@ -616,8 +618,8 @@ export class Viewer {
   private taking: ViewPose | null = null;
   /** The camera the view looks through; null: none. */
   private look: Look | null = null;
-  /** A person has the view, which the timeline's camera item had. */
-  private roams = false;
+  /** The view's own as it was, while a person has the view, which the timeline's camera item had; else null. */
+  private roams: OwnView | null = null;
   /** The one it looked through last. */
   private lastShot?: CameraRef;
   /** Where its picture is in the window has changed (`shotFrames`). */
@@ -644,7 +646,7 @@ export class Viewer {
   private orthoPanX = 1;
   // The camera-path video being rendered, if any; while set, the live render loop
   // stands down (the canvas is the video's frame buffer, and shows its frames).
-  private videoRender?: { cancelled: boolean; split: number; wide: boolean; sliced: boolean; at: number[]; timed?: THREE.Camera; ownPixels: boolean };
+  private videoRender?: { cancelled: boolean; split: number; wide: boolean; sliced: boolean; at: number[]; timed?: THREE.Camera; ownPixels: boolean; ofView: boolean };
   /** The pictures being taken one after another (renderCameras). */
   private pictures?: { cancelled: boolean };
   /** Settles once they are: a page's capture waits for it. */
@@ -760,7 +762,7 @@ export class Viewer {
         this.controls.enabled = true;
         this.gizmo.enabled = true;
         if (saved.projection === "orthographic") {
-          this.setProjection("orthographic");
+          this.setProjection("orthographic", false);
         } else {
           this.controls.update();
           this.requestRender();
@@ -1608,7 +1610,7 @@ export class Viewer {
   /** `edit`: another version of the one it has, whose clock goes on. */
   private putTimeline(timeline: SceneTimeline | null, edit: boolean): void {
     this.dropHeld();
-    const camera = this.timeline.timeline?.camera, free = this.roams || !!this.away;
+    const camera = this.timeline.timeline?.camera, own = this.freed;
     const driven = this.layers.filter((l) => this.timeline.drives(l.id));
     if (edit && timeline && this.timeline.timeline) this.timeline.replace(timeline);
     else this.timeline.set(timeline);
@@ -1616,11 +1618,28 @@ export class Viewer {
     if (!edit || !this.tracksCamera) this.away = this.taking = null; // the view stays where it is
     if (!edit || timeline?.camera !== camera) {
       if (this.riding) this.stopLooking(false, true);
-      this.roams = edit && free && !!this.star;
+      this.roams = this.away = null;
+      if (edit && own) this.stayFree(own);
     }
     if (this.turning) this.startTurn();
     this.requestRender();
     this.tellTimeline();
+  }
+
+  /** The view's own, while a person has the view, which the timeline's camera had; else null. */
+  private get freed(): OwnView | null {
+    const { away } = this;
+    return this.roams ?? (away && { fov: (this.look?.before ?? this.camera).fov, ...away, roll: away.roll ?? this.rollDeg, projection: away.projection ?? this.projection });
+  }
+
+  /** The view, free with `own` as its own, stays so with the camera that the timeline has by now. */
+  private stayFree(own: OwnView): void {
+    if (this.star) this.roams = own;
+    else if (this.tracksCamera) { // they have no lens: it is the view's
+      this.away = own;
+      (this.look?.before ?? this.camera).fov = own.fov;
+      this.camera.updateProjectionMatrix();
+    }
   }
 
   private tellTimeline(): void {
@@ -1742,7 +1761,7 @@ export class Viewer {
   freeView(quiet = false): void {
     if (this.timelineView !== "camera") return;
     if (this.star) { // with its lens, too
-      this.roams = true;
+      this.roams = this.look?.before ?? this.ownView();
       this.look = null;
       this.dropAverager();
       this.requestRender();
@@ -1780,9 +1799,8 @@ export class Viewer {
   backToCamera(): void {
     if (!this.riding) this.stopLooking();
     if (this.timelineView) this.walk.cancel(); // a page may ask
-    if (this.star ? !this.roams : !this.away) return;
-    if (this.star) this.roams = false;
-    else this.returnToCamera();
+    if (!this.roams && !this.away) return;
+    this.returnToCamera();
     this.requestRender();
     if (this.turning) this.startTurn(); // still held: it is free again once it turns
     this.refreshTextures();
@@ -1790,6 +1808,11 @@ export class Viewer {
   }
 
   private returnToCamera(): void {
+    if (this.roams) {
+      this.restoreView(this.roams);
+      this.roams = null;
+      return;
+    }
     const { roll = this.rollDeg, projection = this.projection } = this.away!;
     this.putView(this.away!); // what an orbit of the camera, alone, goes round from
     this.away = this.taking = null;
@@ -1807,16 +1830,23 @@ export class Viewer {
     } else if (this.ui.timeline === true) this.freeView(quiet);
   }
 
-  /** The view's lens is about to change: it is the view's own again, where it is. `person`: see `resetView`. */
-  private takeLens(person: boolean, quiet = false): void {
-    if (person && this.riding) this.takeView(quiet);
+  /** The view's lens is about to change: it is the view's own again, where it is. `person`: see `resetView`; false if
+   *  they cannot, as the timeline's camera keeps the view (`takeView`). */
+  private takeLens(person: boolean, quiet = false): boolean {
+    if (person && this.star && !this.roams) {
+      if (this.ui.timeline !== true) return false;
+      if (this.look?.framed) this.roams = this.look.before;
+      else this.freeView(quiet);
+    }
     this.stopLooking(true, quiet);
+    return true;
   }
 
   /** See with the timeline's camera item, when nothing else has the view: before a draw. */
   private ride(): void {
     const { star } = this;
     if (this.look || !star || this.roams) return;
+    this.walk.cancel(); // a page has given the timeline a camera
     this.look = { camera: star.id, shot: star, framed: false, held: true, before: this.ownView(), seen: "", blurs: false };
     this.onChange?.();
   }
@@ -1865,8 +1895,7 @@ export class Viewer {
       this.setProjection(look.before.projection);
       this.away = away;
     } else {
-      this.useProjection(look.before.projection);
-      this.snapControls(() => this.putOwnView(look.before));
+      this.restoreView(look.before);
     }
     this.refreshTextures();
     this.onFrames?.();
@@ -1876,6 +1905,11 @@ export class Viewer {
 
   private ownView(): OwnView {
     return { ...this.pose(), fov: this.camera.fov, roll: this.rollDeg, projection: this.projection };
+  }
+
+  private restoreView(view: OwnView): void {
+    this.useProjection(view.projection);
+    this.snapControls(() => this.putOwnView(view));
   }
 
   private putOwnView(view: OwnView): void {
@@ -1890,11 +1924,14 @@ export class Viewer {
 
   /** What `read` gives of the view as it is when it looks through no camera. */
   private notLooking<T>(read: () => T): T {
-    const { look } = this;
-    if (!look) return read();
-    const now = this.ownView(), turn = this.activeCamera.quaternion.clone(); // in a walk, not to the target
+    return this.look ? this.withView(this.look.before, read) : read();
+  }
+
+  /** What `read` gives with `view` as the view, looking through no camera. */
+  private withView<T>(view: OwnView, read: () => T): T {
+    const { look } = this, now = this.ownView(), turn = this.activeCamera.quaternion.clone(); // in a walk, not to the target
     this.look = null;
-    this.putOwnView(look.before);
+    this.putOwnView(view);
     try {
       return read();
     } finally {
@@ -2227,11 +2264,13 @@ export class Viewer {
   /** The view as it is now, for a drawing off the window: its camera, whether the timeline's camera tracks move that
    *  one, and the camera item it goes with. */
   private viewNow(): { camera: ViewCamera; timed: boolean; through?: Shot } {
-    this.followShot();
-    if (this.look?.framed || !(this.look || this.away || this.star)) return { camera: this.timelineCamera(), timed: true };
-    const camera = this.activeCamera.clone();
+    const { covered } = this;
+    this.cover(0);
+    this.followShot(); // in the whole window
+    const timed = !this.look && !this.away, camera = timed ? this.timelineCamera() : this.activeCamera.clone();
     camera.clearViewOffset();
-    return { camera, timed: false, through: this.lookedThrough };
+    this.cover(covered.bottom, covered.right);
+    return { camera, timed, through: this.lookedThrough };
   }
 
   /** Whether the freed view is this far from where the timeline's camera is. */
@@ -2597,7 +2636,10 @@ export class Viewer {
     if (!focus || focus <= 0) return true; // nothing there, or behind it: another click may do
     this.focusing = undefined;
     this.showCursor();
-    if (!this.writeKeys(shot.id, { focus })) this.setCamera(shot.id, { focus });
+    this.history.together(`Focus ${shot.label}`, () => {
+      if (!this.writeKeys(shot.id, { focus })) this.setCamera(shot.id, { focus });
+      else if (shot.settings.autofocus) this.setCamera(shot.id, { autofocus: false }); // the keys have it
+    });
     const { x, y } = this.onScreen(point, pane);
     this.onClickMark?.({ mode: "focus", x, y, radius: 14 });
     this.onChange?.();
@@ -3480,7 +3522,7 @@ export class Viewer {
     layer.dispose();
     this.layers = this.layers.filter((l) => l !== layer);
     this.byId.delete(id);
-    if (star) this.roams = false; // of the next one of that id
+    if (star) this.roams = null; // of the next one of that id
     if (layer instanceof EnvironmentLayer) this.applyEnvironment();
     this.looks.delete(id);
     this.panes.delete(id);
@@ -3675,7 +3717,7 @@ export class Viewer {
 
   /** Set the perspective field of view, in degrees. */
   setFov(deg: number, person = true): void {
-    this.takeLens(person, true);
+    if (!this.takeLens(person, true)) return;
     this.camera.fov = deg;
     this.camera.updateProjectionMatrix();
     this.requestRender();
@@ -3684,7 +3726,7 @@ export class Viewer {
   /** Roll (tilt) the camera about its view axis, in degrees. Applied each frame in
    *  `animate` on top of OrbitControls' orientation, so orbit/pan/zoom are unaffected. */
   setRoll(deg: number, person = true): void {
-    this.takeLens(person, true);
+    if (!this.takeLens(person, true)) return;
     this.rollDeg = deg;
     delete this.away?.roll; // the timeline's camera takes it too
     this.requestRender();
@@ -4141,6 +4183,11 @@ export class Viewer {
     this.requestRender();
     if (!record || JSON.stringify(before) === JSON.stringify(after)) return;
     const put = (settings: ShotSettings, turn: THREE.Quaternion) => {
+      const { lookAt, autofocus } = settings;
+      if (lookAt && !isPoint(lookAt) && !this.byId.has(lookAt.item)) { // it is gone: the camera stays as that left it
+        this.setCamera(id, { ...settings, lookAt: null, focus: autofocus ? layer.settings.focus : settings.focus }, false);
+        return;
+      }
       this.setCamera(id, settings, false);
       object.quaternion.copy(turn);
       object.updateMatrix();
@@ -4634,7 +4681,7 @@ export class Viewer {
 
   /** Switch between Perspective and Orthographic projection without jumping the framing (Numpad 5). */
   setProjection(mode: ProjectionMode, person = true): void {
-    this.takeLens(person);
+    if (!this.takeLens(person)) return;
     delete this.away?.projection; // the timeline's camera takes it too
     if (mode === this.projection) return;
     const swap = (pose: ViewPose) => {
@@ -4687,6 +4734,7 @@ export class Viewer {
   setStandardView(view: StandardView, person = true): void {
     if (person) this.takeView();
     else this.stopLooking();
+    if (person && this.riding) return; // the timeline keeps it
     const cam = this.activeCamera;
     const dir = standardViewDirection(view);
     const wasRolled = this.rollDeg !== 0;
@@ -4768,7 +4816,7 @@ export class Viewer {
 
   /** Frame an item, preserving the viewing direction; falls back to framing the entire scene. */
   frameItem(id: string | null, person = true): void {
-    this.takeLens(person);
+    if (!this.takeLens(person)) return;
     if (person) this.takeView();
     const layer = id ? this.byId.get(id) : undefined;
     const local = layer ? this.asDrawn(() => itemBounds(layer)) : undefined;
@@ -4807,7 +4855,7 @@ export class Viewer {
   /** Enter Blender-style first-person Walk / Fly mode (Shift+~). */
   enterWalkMode(): void {
     if (this.walk.active || this.videoRender) return;
-    if (this.projection === "orthographic") this.takeLens(true); // a walk is in perspective
+    if (this.projection === "orthographic" && !this.takeLens(true)) return; // a walk is in perspective
     this.takeView();
     if (this.riding) return; // the timeline keeps it
     const prevProjection = this.projection;
@@ -5009,7 +5057,7 @@ export class Viewer {
         syncOrthoFromPerspective(this.orthoCamera, this.camera, this.controls.target, diag);
       }
     });
-    if (own && this.away) Object.assign(this.away, this.pose());
+    if (own) Object.assign(this.roams ?? this.away ?? {}, this.pose());
     if (photo && through) this.interaction.selectPhoto(photo.layerId, photo.image);
     else if (through) this.lookThrough(through);
     this.requestRender();
@@ -5045,16 +5093,7 @@ export class Viewer {
     }
     // Saved, it opens with the timeline's camera, going from where it did.
     const save = () => buildSceneManifest(this.snapshot(), meta);
-    if (!this.away) return save();
-    const seen = this.pose(), { rollDeg } = this;
-    this.takePose(this.away);
-    this.rollDeg = this.away.roll ?? rollDeg;
-    try {
-      return save();
-    } finally {
-      this.takePose(seen);
-      this.rollDeg = rollDeg;
-    }
+    return this.freed ? this.withView(this.freed, save) : save();
   }
 
   /**
@@ -5069,8 +5108,7 @@ export class Viewer {
     }
     let png: string;
     try {
-      await this.framesReady();
-      png = this.capture(scale);
+      png = await this.picture({ scale });
     } catch (err) {
       this.onError?.((err as Error).message);
       return;
@@ -5078,10 +5116,21 @@ export class Viewer {
     this.onSaveFile?.(png, `viewpoint-${scale}x.png`);
   }
 
+  /** What `capture` asks for, as a PNG data URL. */
+  async picture(options: Omit<CaptureMsg, "type" | "requestId">): Promise<string> {
+    const { camera, width, height, pane, samples, scale, transparent } = options;
+    if ([camera, width, height, pane, samples].every((v) => v === undefined)) {
+      await this.framesReady();
+      this.followShot();
+      if (!this.look?.blurs) return this.capture(scale, transparent);
+    }
+    return this.still(options); // the mean of many drawings, perhaps
+  }
+
   /** The current view as a PNG data URL, ``scale`` times the view's size, on a transparent
    *  background (``transparent`` false: the viewport's). Throws when it cannot be drawn: no
    *  renderer yet, a camera-path video rendering, or too large for the GPU. */
-  capture(scale = 1, transparent = true): string {
+  private capture(scale = 1, transparent = true): string {
     const renderer = this.renderer;
     if (!renderer) {
       throw new Error("The renderer is not up yet.");
@@ -5131,7 +5180,7 @@ export class Viewer {
    * camera nothing of it depends on the window: what has a size in pixels has it in the picture's, at scale 1.
    * Without one, the view is as tall in it as in the window. In a split view each pane has the camera's size.
    */
-  async still({ pane, ...options }: Omit<CaptureMsg, "type" | "requestId">): Promise<string> {
+  private async still({ pane, ...options }: Omit<CaptureMsg, "type" | "requestId">): Promise<string> {
     if (pane === undefined) return (await this.stills(options))[0];
     if (options.camera === undefined) throw new Error("A pane is captured with a camera.");
     if (!Number.isInteger(pane) || pane < 1 || pane > this.split) throw new Error(`No pane ${pane}.`);
@@ -5147,7 +5196,7 @@ export class Viewer {
     }
     const seen = shot ? { camera: this.shotCamera(shot, w / h), timed: false, through: shot } : this.viewNow(), { camera, through } = seen;
     const size = shot ? this.sheet(w, h, true, apart) : { width: w, height: h, wide: w >= h };
-    return this.offWindow({ ...size, ratio: scale, camera, timed: seen.timed, ownPixels: !!shot, whole: apart }, async (renderer) => {
+    return this.offWindow({ ...size, ratio: scale, camera, timed: seen.timed, ownPixels: !!shot, ofView: !shot, whole: apart }, async (renderer) => {
       const { background } = this.scene;
       const points = this.readyPoints(camera, size, !!shot);
       if (transparent) {
@@ -5433,7 +5482,7 @@ export class Viewer {
 
   /** Have the canvas for `shoot`, at a size of its own: until it is done, the window is not drawn. */
   private async offWindow<T>(
-    { width, height, wide, camera, ratio = 1, timed = false, ownPixels = false, whole = false }: OffWindow,
+    { width, height, wide, camera, ratio = 1, timed = false, ownPixels = false, ofView = false, whole = false }: OffWindow,
     shoot: (renderer: WebGPURenderer, render: { cancelled: boolean }) => Promise<T>
   ): Promise<T> {
     const renderer = this.filmRenderer();
@@ -5442,7 +5491,7 @@ export class Viewer {
       throw new Error(`Too large (${w}×${h}px); max ${maxDim}px per side — try a smaller size or scale.`);
     }
     const render = (this.videoRender = {
-      cancelled: false, split: this.split, wide, sliced: this.sliced && !whole, at: this.splitAt, timed: timed ? camera : undefined, ownPixels,
+      cancelled: false, split: this.split, wide, sliced: this.sliced && !whole, at: this.splitAt, timed: timed ? camera : undefined, ownPixels, ofView,
     });
     renderer.setPixelRatio(ratio);
     renderer.setSize(width, height, false);
@@ -5583,7 +5632,8 @@ export class Viewer {
     const casting = lights.some(casts);
 
     // A photo's own frustum would fill its picture.
-    const through = this.videoRender?.ownPixels || (this.look?.held && camera === this.activeCamera);
+    const { videoRender } = this, ofView = !videoRender || videoRender.ofView;
+    const through = videoRender?.ownPixels || (this.look?.held && ofView);
     for (const l of this.reconstructionLayers()) l.cameras.hideAt(through ? l.object.worldToLocal(eye.clone()) : null, 1e-4 * diagonalOf(this.bounds));
 
     const environments = panes.map((pane) => this.environmentInUse(pane));
@@ -5598,7 +5648,7 @@ export class Viewer {
     const selected = this.byId.get(this.selectedId ?? "");
 
     // A text keeps its size on screen, so in any other picture its share of it; in a camera item's, its size there.
-    const tall = this.videoRender?.ownPixels ? views[0].height : camera === this.activeCamera || this.riding ? this.textHeight() : this.viewRects()[0].height;
+    const tall = videoRender?.ownPixels ? views[0].height : ofView ? this.textHeight() : this.viewRects()[0].height;
     const ratio = (views[0].height * renderer.getPixelRatio()) / tall;
 
     if (count > 1 && !live && this.scene.background !== null) {

@@ -1215,7 +1215,7 @@ From API 17 also:
   the proportions. Without a `camera` the view is as tall in it as in the window.
 - `pane`: with a `camera`, only this pane of the split view (`1` to `4`), at that size, and whole where the panes are slices.
 - `samples` (API 18): how many drawings the picture is the mean of (1–1024). More of them make its edges, and a camera's `blur`,
-  smoother, and take longer. Default `1`, or `64` with a camera that blurs.
+  smoother, and take longer. Default `1`, or `64` with a camera that blurs, also where the view goes with one.
 
 #### `renderVideo`
 

@@ -102,8 +102,7 @@ const API: Record<string, string> = {
   setClickMode: "physics",
 
   snapshot: "getState",
-  capture: "capture",
-  still: "capture",
+  picture: "capture",
   saveViewpoint: "capture",
   renderCameras: "capture",
   encodeCameraPath: "renderVideo",
@@ -144,7 +143,7 @@ const PANEL_ONLY: Record<string, string> = {
 /** Plumbing between the modules: nothing a person does. */
 const INTERNAL = new Set([
   "getState", "settings", "isRenderingVideo", "isWalking", "projectionMode", "pointerScreen", "rendererUp",
-  "pointAtFocus", "animatable", "animated", "hasKeys", "pauseForKey", "sceneCenter", "orbitCenter", "tracksCamera", "canItemCamera", "sceneTimeline", "cover", "shotFrames", "shotPanes", "showTimelinePaths", "expectItem", "whenLoaded", "willJoin", "framesReady", "picturesTaken", "rememberModel", "fail", "figureKind", "savedLights", "savedEnvironment", "savedSplit", "savedPrimitives",
+  "pointAtFocus", "animatable", "animated", "hasKeys", "pauseForKey", "sceneCenter", "orbitCenter", "tracksCamera", "canItemCamera", "sceneTimeline", "cover", "shotFrames", "shotPanes", "showTimelinePaths", "expectItem", "whenLoaded", "willJoin", "picturesTaken", "rememberModel", "fail", "figureKind", "savedLights", "savedEnvironment", "savedSplit", "savedPrimitives",
 ]);
 
 const used = new Set(

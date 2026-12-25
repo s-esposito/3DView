@@ -264,7 +264,11 @@ async function render(options) {
   if (missing.length > 0) console.error(`Not found, so left out: ${missing.join(", ")}\n${hint}`); // no item failed for want of them
 
   const state = (await call("ask", { type: "getState" })).state;
-  if (options.view && state.timeline?.view === "camera") await call("say", { type: "timeline", view: "free" });
+  if (options.view && state.timeline?.view === "camera") { // which is where that camera is, with its lens
+    await call("say", { type: "timeline", view: "free" });
+    await call("say", { type: "configure", camera: state.config.camera });
+    await call("say", scene.sources.findLast((m) => m.type === "setView"));
+  }
   await toStart(call, state, scene.sources, options);
   const take = async (expression) => {
     const { error, extension } = await run(`(async () => deliver(await ${expression}))()`);

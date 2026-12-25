@@ -14,7 +14,7 @@ same figure can be made again next month, at another resolution, or after the da
 |---|---|
 | **Projection** | *Persp*, or *Ortho*: no perspective, for plans and comparisons |
 | **Focal length** | in mm, as on a full-frame camera: 24 is wide, 50 normal, 85 for portraits |
-| **Blur**, **Focus distance** | what is nearer or farther than the focus gets blurred, as with a wide lens; 0 is all sharp. The view through the camera shows it once it stands still. **Focus on…**, then a click in the view, puts the focus on what is there |
+| **Blur**, **Focus distance** | what is nearer or farther than the focus gets blurred, as with a wide lens; 0 is all sharp. The view through the camera shows it once it stands still. **Focus on…**, then a click in the view, puts the focus on what is there: a mesh, a splat, a point, a track or a bulb |
 | **Look at** | a point, or an item: the camera keeps turned to it, wherever either of them moves, with its picture upright. **Autofocus** keeps that sharp |
 | **Picture**, **Width**, **Height** | the size of its picture in pixels, whatever the size of your window |
 

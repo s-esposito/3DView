@@ -22,6 +22,12 @@ test("turned to a point, its picture is upright", () => {
   assert.ok(Math.abs(V(1, 0, 0).applyQuaternion(o.quaternion).y) < 1e-9 && down(o).y > 0);
 });
 
+test("at the point itself, it stays turned as it is", () => {
+  const o = new THREE.Object3D();
+  turnTo(o, V(0, 0, 0), UP);
+  near(ahead(o), V(0, 0, 1));
+});
+
 test("straight down, its own way up stays", () => {
   const o = new THREE.Object3D();
   turnTo(o, V(1, 0, 0), UP);

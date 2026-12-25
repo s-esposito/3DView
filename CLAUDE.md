@@ -330,8 +330,8 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          as it needs where both ended up, taken back like them. So its own rotation and focus stay as they were set, and
                          whoever wants a camera as it is drawn (pose and lens: the timeline animates that too) asks `Viewer.drawnShot`,
                          never `shot.settings`. `hold` reads the drawn place without it (`asDrawn(…, false)`): it is no turn of the hand
-    pick.ts              surfaceAt(): the point that a ray meets first in what is drawn, whatever it is: meshes by triangle, points by
-                         reach, 3DGS by what the ray takes from each Gaussian (packed data; 20 ms a million). Where half of all it
+    pick.ts              surfaceAt(): the point that a ray meets first in what is drawn, whatever it is: meshes by triangle, points, lines
+                         and bulbs by reach, 3DGS by what the ray takes from each Gaussian (packed data; 20 ms a million). Where half of all it
                          shows is in front, so no floater counts. `Viewer.surfaceAt` gives it a pane's items, as drawn; the
                          Inspector's *Focus on…* uses it (`pickFocus`: the next click, `CameraInteraction.takesClick`)
     zip.ts               several pictures as one .zip (stored), and file names safe on every system: Capture > Cameras
@@ -563,7 +563,8 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
   scripts/check-boundaries.mjs   boundary guard (run by core's build)
 scripts/               render.mjs (a scene → a picture or video, from the command line: docs/render.md; speaks to embed.html
                        by the public messages alone; `npm run test:render`, in CI) · chrome.mjs (the headless Chrome of
-                       both) · capture-diff.mjs (captures, verify-embed) + what makes the gallery's own content:
+                       both) · capture-diff.mjs (captures, verify-embed, verify-photography: every photographic effect
+                       on every kind of asset, by photography-page.js and photography-fixtures.mjs; a new kind or effect goes there) + what makes the gallery's own content:
                        make-body-performance.py, make-christmas.py (tree, snowfall, scene.json with its timeline),
                        make-street.py (voxel grids by colour and by class, crates in the physics, scene.json),
                        track-gnm-head.py (a video → a GNM Head animation + its camera, by GNM's own tracker; for anyone's clip)
@@ -873,8 +874,8 @@ routinely carries `dense/fused.ply` and friends.
   item's own place meanwhile through `atOwn`.
   A view that the timeline's camera has goes free when a person turns it: `Viewer.away` is then the view's own pose from before.
   That is for its camera tracks (`tracksCamera`, only in scenes from before 2.21: the editor makes a camera item, and
-  `asCameraItem` turns such tracks into one's); from a camera item the view goes free with `roams`, its lens too, and what a person
-  changes of the view's lens goes through `takeLens`. A new way for a person to move the view calls `takeView` first (a page's messages do not: `person` false); what saves or films the view uses that own pose, not the free one. A `ViewPose` has an orthographic view's `zoom` and height too. What a standard view or a walk takes off the free view (roll, projection) stays with the own pose (`keepShot`). A new way to refit the whole scene (U, the first item) sets both (`fitCamera(true)`).
+  `asCameraItem` turns such tracks into one's); from a camera item the view goes free with `roams` (the view's own from before, lens and all;
+  `freed` is that or `away`), and what a person changes of the view's lens goes through `takeLens`: false where the timeline keeps the view, and nothing changes then. A new way for a person to move the view calls `takeView` first (a page's messages do not: `person` false); what saves or films the view uses that own pose, not the free one. A `ViewPose` has an orthographic view's `zoom` and height too. What a standard view or a walk takes off the free view (roll, projection) stays with the own pose (`keepShot`). A new way to refit the whole scene (U, the first item) sets both (`fitCamera(true)`).
   Unfolded, the editor covers the bottom of the view: `Viewer.cover` has the camera fit and centre what is above
   it (`fitAspect`'s view offset); captures and videos are of the whole view, so a new one must leave it out too.
   A timeline that a page or another example sets (`setTimeline`) drops the edits of the one before from undo.
@@ -1199,6 +1200,7 @@ Step-by-step playbook for cutting a release `vX.Y.Z` from `dev` to `main`.
    npm run lint && npm run check && npm run build && npm test && npm run test:render
    node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,spot-shadows,room-shadows,light-string,texts,voxels,see-through,pictures,environment,environment-hdr,split,primitives,shadow-catcher,materials,splat-materials,gnm-head,gnm-head-textured,gnm-body,gltf-anim --max-diff 1
    node scripts/capture-diff.mjs verify-embed
+   node scripts/capture-diff.mjs verify-photography        # and with --gpu webgpu; GNM_HEAD and GNM_BODY as below
    ```
    (`gnm-head` and `gnm-head-textured` need `GNM_HEAD=<path to GNM's gnm_head.npz>`, 53 MB, from huggingface.co/google/gnm-v3
    `v3_0/`; without it the scene says SKIP. `gnm-body` likewise needs `GNM_BODY`, gnm-v4's `v4_0/gnm_body.npz`, 79 MB.)
