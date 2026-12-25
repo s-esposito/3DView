@@ -76,5 +76,6 @@ export function toLensPoint(
     camera.position.copy(position);
     camera.projectionMatrix.copy(projection);
     camera.projectionMatrixInverse.copy(projection).invert();
+    camera.updateMatrixWorld(); // a click's ray starts from it
   };
 }

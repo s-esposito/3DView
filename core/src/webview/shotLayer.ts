@@ -139,6 +139,12 @@ export class ShotLayer implements SceneLayer, Shot {
     return { position, quaternion: quaternion.multiply(TURNED) };
   }
 
+  /** How far in front of it a point of the world is, along where it looks. */
+  distanceTo(point: THREE.Vector3): number {
+    const { position, quaternion } = this.pose();
+    return point.clone().sub(position).dot(new THREE.Vector3(0, 0, -1).applyQuaternion(quaternion));
+  }
+
   setVisible(visible: boolean): void {
     this.visible = this.object.visible = visible;
   }

@@ -45,9 +45,11 @@ test("what is at the focus stays, a far-off point is as wide as the blur", () =>
 });
 
 test("the camera is put back", () => {
-  const c = camera(), before = [...c.position.toArray(), ...c.projectionMatrix.elements];
+  const c = camera();
+  c.updateMatrixWorld();
+  const state = () => [...c.position.toArray(), ...c.projectionMatrix.elements, ...c.matrixWorld.elements], before = state();
   at(c, 3, 7);
-  assert.deepEqual([...c.position.toArray(), ...c.projectionMatrix.elements], before);
+  assert.deepEqual(state(), before);
 });
 
 test("how many drawings a picture is of", () => {

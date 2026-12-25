@@ -1583,6 +1583,7 @@ export class ControlPanel {
       { value: "perspective", label: "Persp", title: "Perspective, as a lens sees" },
       { value: "orthographic", label: "Ortho", title: "Orthographic, no foreshortening" },
     ], shot.projection, (to: ProjectionMode) => change({ projection: to })));
+    const { look: looks, focusing } = this.viewer.getState();
     let { size, fov } = shot;
     const lensRow = () => shot.projection === "perspective"
       ? slider("Focal length", 8, 300, 1, focalLength(fov, size), (mm) => set({ fov: (fov = fovOf(mm, size)) }), {
@@ -1597,6 +1598,8 @@ export class ControlPanel {
         info: "Of what is nearer or farther than the focus: how wide a far-off point of light gets, as a share of the picture's height. The view through the camera shows it once it stands still.",
       }),
       numberRow("Focus distance", shot.focus, (focus) => set({ focus }), { step: 0.1, min: 0.0001 }),
+      focusing ? button("Click what is to be sharp…", "Not now (Esc)", () => this.viewer.pickFocus(null))
+        : button("Focus on…", "Then click in the view what is to be sharp", () => this.viewer.pickFocus(id)),
     ] : [];
     const sizes = document.createElement("select");
     sizes.className = "viewer-select";
@@ -1617,7 +1620,7 @@ export class ControlPanel {
       old.replaceWith((lens = lensRow()));
       return size[i];
     }, { step: 1, min: 1, max: MAX_SHOT_SIDE, unit: "px" });
-    const looks = this.viewer.getState().look, through = looks?.camera === id && looks.held;
+    const through = looks?.camera === id && looks.held;
     const look = through
       ? button("Stop looking through it", "Back to the view from before (0)", () => this.viewer.lookThrough(null))
       : button("Look through it", "See what it sees, in a frame as large as its picture (0)", () => this.viewer.lookThrough(id));

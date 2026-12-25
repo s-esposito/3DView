@@ -133,6 +133,7 @@ const PANEL_ONLY: Record<string, string> = {
   redo: "as undo",
   setGizmoMode: "which handles the pointer drags; a page places items with setTransform",
   setPlacingLight: "aiming a light with the pointer; a page gives its position and rotation",
+  pickFocus: "a click on what is to be sharp; a page gives setCamera the focus",
   enterWalkMode: "takes the pointer and keyboard, which only a person's key press may",
   exitCamera: "Escape out of a camera the person entered; a page calls resetView",
   requestAdd: "asks the host for its file picker; a page adds items itself",

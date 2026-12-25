@@ -370,8 +370,9 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   if (key === "escape") {
-    // Out of Shoot / Blast first; then out of a camera's view.
-    if (viewer.getState().clickMode !== "select") viewer.setClickMode("select");
+    // Out of picking a focus and Shoot / Blast first; then out of a camera's view.
+    if (viewer.getState().focusing) viewer.pickFocus(null);
+    else if (viewer.getState().clickMode !== "select") viewer.setClickMode("select");
     else viewer.exitCamera();
     return;
   }

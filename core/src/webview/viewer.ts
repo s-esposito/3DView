@@ -61,6 +61,7 @@ import { entryOf, parseValue, PROPERTY_NAMES, type Stage } from "./timeline/prop
 import { DEFAULT_LIGHT_STRING, LightString, lightStringFields, mergeLightString, type LightStringSettings } from "./lightString";
 import { DEFAULT_TEXT, TextLayer, above, mergeText, textFields, type TextSettings } from "./textLayer";
 import { Averager } from "./averager";
+import { surfaceAt } from "./pick";
 import { blurs, lensOf, lensPoint, SAMPLES, samplesOf, toLensPoint } from "./lens";
 import { DEFAULT_SHOT_SIZE, ShotLayer, TURNED, heightAt, frameIn, mergeShot, sizeOf, type Pose, type Shot, type ShotSettings } from "./shotLayer";
 import { DEFAULT_LIGHT, LightLayer, aimed, lightFields, mergeLight, registerLightNodes, type LightSettings } from "./lightLayer";
@@ -150,7 +151,7 @@ export type ClickMode = "select" | "shoot" | "blast";
  *  how far around it. */
 export type ClickMark =
   | { mode: "select"; label: string; box: PaneRect }
-  | { mode: "shoot" | "blast"; x: number; y: number; radius: number };
+  | { mode: "shoot" | "blast" | "focus"; x: number; y: number; radius: number };
 
 export type { ItemType, PhysicsMode } from "../shared/messages";
 
@@ -346,6 +347,8 @@ export interface ViewerState {
   look: { camera: CameraRef; label: string; held: boolean } | null;
   /** What a click in the view does. */
   clickMode: ClickMode;
+  /** The camera whose focus the next click in the view sets, if any. */
+  focusing: string | null;
   /** What the gizmo on the selected item does; scale is locked for a breakable object whose
    *  physics is on (its welds are calibrated to its size). */
   gizmoMode: GizmoMode;
@@ -580,6 +583,7 @@ export class Viewer {
   /** Chunked objects switched off (they take part by default). */
   private readonly physicsOff = new Set<string>();
   private clickMode: ClickMode = "select";
+  private focusing?: string;
   /** Deferred clickMode from a manifest `physics` message that arrived while its asset was loading. */
   private pendingClickMode?: ClickMode;
   /** The configured chrome and interaction (configure; the "full" preset until then), and the
@@ -823,6 +827,7 @@ export class Viewer {
       onSelect: (cam) => this.onSelect?.(cam),
       requestRender: this.requestRender,
       onMiss: (ray, pane) => this.viewClick(ray, pane),
+      takesClick: (ray, pane) => this.focusClick(ray, pane),
       ignoreClick: () => this.gizmoPressed || this.walk.active,
     });
     this.physics.onChange = () => this.physicsChanged();
@@ -939,6 +944,7 @@ export class Viewer {
       selected: this.selectedId,
       look: this.look && { camera: this.look.camera, label: this.lookedThrough?.label ?? "", held: this.look.held },
       clickMode: this.clickMode,
+      focusing: this.focusing ?? null,
       gizmoMode: this.gizmoMode,
       ui: this.ui,
       interaction: this.allowed,
@@ -2366,6 +2372,8 @@ export class Viewer {
       return; // e.g. a click on empty space with nothing selected: no panel rebuild
     }
     this.selectedId = next;
+    if (this.focusing !== next) this.focusing = undefined; // its button is in the Inspector
+    this.showCursor();
     this.attachGizmo();
     this.onEvent?.({ type: "selected", id: next, ...(pane !== undefined && { pane: pane + 1 }) });
     const run = this.physicsOf(this.selectedId ?? "");
@@ -2385,8 +2393,45 @@ export class Viewer {
     }
     this.pendingClickMode = undefined;
     this.clickMode = this.physics.runs.length > 0 && this.allowed.physics ? mode : "select";
-    this.canvas.style.cursor = this.clickMode === "select" ? "" : "crosshair";
+    this.showCursor();
     this.onChange?.();
+  }
+
+  private showCursor(): void {
+    this.canvas.style.cursor = this.clickMode === "select" && this.focusing === undefined ? "" : "crosshair";
+  }
+
+  /** Have the next click in the view set how far away a camera's focus is: at the surface there. Null: no more. */
+  pickFocus(id: string | null): void {
+    this.focusing = this.byId.get(id ?? "") instanceof ShotLayer ? id! : undefined;
+    this.showCursor();
+    this.onChange?.();
+  }
+
+  private focusClick(ray: THREE.Ray, pane: number): boolean {
+    const shot = this.byId.get(this.focusing ?? "");
+    if (!(shot instanceof ShotLayer)) return false;
+    const point = this.surfaceAt(ray, pane), focus = point && this.asDrawn(() => shot.distanceTo(point));
+    if (!focus || focus <= 0) return true; // nothing there, or behind it: another click may do
+    this.focusing = undefined;
+    this.showCursor();
+    this.setCamera(shot.id, { focus });
+    const { x, y } = this.onScreen(point, pane);
+    this.onClickMark?.({ mode: "focus", x, y, radius: 14 });
+    this.onChange?.();
+    return true;
+  }
+
+  /** The point (in the world) of what a pane shows that `ray` meets first (pick.ts). */
+  private surfaceAt(ray: THREE.Ray, pane: number): THREE.Vector3 | null {
+    if (this.physics.apart) this.physics.place(pane);
+    const camera = this.activeCamera, height = this.viewRects()[pane].height;
+    const across = camera instanceof THREE.OrthographicCamera ? () => (camera.top - camera.bottom) / camera.zoom
+      : (t: number) => 2 * t * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    return this.asDrawn(() => surfaceAt(
+      this.layers.filter((l) => l.visible && !l.aside && this.inPane(l, pane)).map((l) => this.rigid.get(l.id)?.holder ?? l.object),
+      ray, (t) => across(t) / height,
+    ));
   }
 
   /** What the gizmo does: move, rotate or scale the selected item (rotate/scale are refused while locked). */
@@ -3226,6 +3271,8 @@ export class Viewer {
     }
     if (this.selectedId === id) {
       this.selectedId = null;
+      this.focusing = undefined;
+      this.showCursor();
       this.gizmo.detach();
       this.onEvent?.({ type: "selected", id: null });
     }
