@@ -55,7 +55,7 @@ git("commit", "-q", "-m", "files");
 const user = path.join(temp, "user");
 fs.mkdirSync(path.join(user, "User"), { recursive: true });
 fs.writeFileSync(path.join(user, "User", "settings.json"), JSON.stringify({
-  "window.restoreWindows": "all", "workbench.startupEditor": "none", "telemetry.telemetryLevel": "off", "update.mode": "none",
+  "window.restoreWindows": "all", "window.dialogStyle": "custom", "workbench.startupEditor": "none", "telemetry.telemetryLevel": "off", "update.mode": "none",
   "security.workspace.trust.enabled": false, "extensions.autoCheckUpdates": false, "chat.disableAIFeatures": true,
 }));
 
@@ -83,7 +83,7 @@ async function run(phase) {
   const end = Date.now() + 100000;
   while (!fs.existsSync(out) && Date.now() < end && child.exitCode === null) {
     await new Promise((r) => setTimeout(r, 200));
-    for (const what of ["key", "shot"]) { // what the driver asks for
+    for (const what of ["key", "press", "shot"]) { // what the driver asks for
       const file = `${out}.${what}`;
       const arg = fs.existsSync(file) && fs.readFileSync(file, "utf8");
       if (!arg) continue;
@@ -92,6 +92,8 @@ async function run(phase) {
         const event = { modifiers: 2, key: arg, code: /\d/.test(arg) ? `Digit${arg}` : `Key${arg.toUpperCase()}`, windowsVirtualKeyCode: arg.toUpperCase().charCodeAt(0) };
         await window("Input.dispatchKeyEvent", { type: "rawKeyDown", ...event });
         await window("Input.dispatchKeyEvent", { type: "keyUp", ...event });
+      } else if (what === "press") {
+        for (const type of ["rawKeyDown", "keyUp"]) await window("Input.dispatchKeyEvent", { type, key: arg, code: arg, windowsVirtualKeyCode: 27 });
       } else {
         await shoot(window, arg);
       }

@@ -277,6 +277,7 @@ export function createExamplesController(
       const manifest = (await res.json()) as SceneManifest;
       if (seq !== loadSeq) return; // superseded by another click
       for (const m of manifest.sources ?? []) if (m.type === "configure") delete m.theme; // the visitor's choice stays
+      await last.settle();
       await openScene({ manifest, url: res.url || url, name });
       opened = seq === loadSeq;
       current = false;
@@ -292,6 +293,7 @@ export function createExamplesController(
     setOpen(false);
     leaveExample();
     try {
+      await last.settle();
       const url = URL.createObjectURL(await last.open());
       await openScene({ url, name });
       URL.revokeObjectURL(url);

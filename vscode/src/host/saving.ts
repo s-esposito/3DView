@@ -14,8 +14,9 @@ const bytesOf = async (data: Uint8Array | Blob) => (data instanceof Uint8Array ?
 export const sceneText = (scene: readonly HostToWebview[], dir: string) => JSON.stringify({ version: 2, sources: relativize(scene, dir) }, null, 2) + "\n";
 
 /** Save `scene` as `file`, its files as links to where they are; those `read` has to get from the viewer are written to
- *  `files/` beside it. Gives the scene with these where they are now, their number, and the names of those that could not be had. */
-export async function writeScene(scene: HostToWebview[], file: string, read: ReadFile): Promise<{ scene: HostToWebview[]; written: number; missing: string[] }> {
+ *  `files/` beside it. Gives the scene with these where they are now, their number, and the names of those that could not be had.
+ *  `check` throws when it is not to be saved after all. */
+export async function writeScene(scene: HostToWebview[], file: string, read: ReadFile, check = () => {}): Promise<{ scene: HostToWebview[]; written: number; missing: string[] }> {
   const dir = path.dirname(file), missing: string[] = [];
   const there = await fs.promises.readdir(path.join(dir, "files")).catch(() => []);
   const dropped: ReadFile = async (url, beside) => {
@@ -38,7 +39,8 @@ export async function writeScene(scene: HostToWebview[], file: string, read: Rea
       written++;
     }
   }
-  await fs.promises.writeFile(file, sceneText(sources, dir));
+  check();
+  await replace(file, async (out) => out.writeFile(sceneText(sources, dir)));
   return { scene: sources, written, missing };
 }
 
@@ -53,21 +55,30 @@ async function write(file: string, bytes: Uint8Array): Promise<void> {
   await fs.promises.writeFile(file, bytes);
 }
 
-/** Save `scene` with every file it needs as the .zip `file`; gives what could not be read. It takes the place of a `file`
- *  already there once it is whole. */
-export async function writeArchive(scene: HostToWebview[], file: string, read: ReadFile, onFile: (name: string) => void): Promise<string[]> {
-  const from: ReadFile = async (url, beside) => (isDropped(url, beside) ? read(url, beside) : new Blob([await fs.promises.readFile(fileURLToPath(url))]));
-  const { files, left } = packScene({ version: 2, sources: scene }, from, onFile);
-  const part = `${file}.part`, out = await fs.promises.open(part, "w");
+/** Write `file` by `work`; it takes the place of what is there once it is whole. */
+async function replace(file: string, work: (out: fs.promises.FileHandle) => Promise<void>): Promise<void> {
+  const at = await fs.promises.realpath(file).catch(() => file), part = `${at}.part`; // a link stays one
+  const mode = (await fs.promises.stat(at).catch(() => undefined))?.mode;
+  const out = await fs.promises.open(part, "w", mode);
   try {
-    for await (const data of zipParts(files)) await out.writeFile(await bytesOf(data));
+    await work(out);
     await out.close();
-    await fs.promises.rename(part, file);
+    await fs.promises.rename(part, at);
   } catch (err) {
     await out.close().catch(() => undefined);
     await fs.promises.rm(part, { force: true });
     throw err;
   }
+}
+
+/** Save `scene` with every file it needs as the .zip `file`; gives what could not be read. */
+export async function writeArchive(scene: HostToWebview[], file: string, read: ReadFile, onFile: (name: string) => void, check = () => {}): Promise<string[]> {
+  const from: ReadFile = async (url, beside) => (isDropped(url, beside) ? read(url, beside) : new Blob([await fs.promises.readFile(fileURLToPath(url))]));
+  const { files, left } = packScene({ version: 2, sources: scene }, from, onFile);
+  await replace(file, async (out) => {
+    for await (const data of zipParts(files)) await out.writeFile(await bytesOf(data));
+    check();
+  });
   return left;
 }
 

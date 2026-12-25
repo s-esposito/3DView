@@ -107,6 +107,7 @@ function readScene({ inputs, root, view, background }) {
     if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) throw new Problem(`No such file: ${inputs[i]}`);
   }
   let base = files[0], sources;
+  if (/\.zip$/i.test(base)) throw new Problem(`Unzip ${inputs[0]} first, and give the scene.json in it`);
   if (base.toLowerCase().endsWith(".json")) {
     if (files.length > 1) throw new Problem("One scene.json at a time");
     try {

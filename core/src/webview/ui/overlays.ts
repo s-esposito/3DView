@@ -35,6 +35,9 @@ const TIMELINE_KEYS: Array<[string, string]> = [
   ["Delete · Esc", "Delete the selected keys · select none"],
 ];
 
+/** What cancels the dialog that is up: there is one at a time, and whoever asked is waiting for its answer. */
+let cancelDialog: (() => void) | null = null;
+
 /** A dialog of things explained, in groups: `fill` adds them. Closes on Esc (which then goes no further), a click
  *  outside or ✕. */
 function showHelp(title: string, fill: (group: (title: string, rows: HTMLElement[]) => void, list: HTMLElement) => void): void {
@@ -55,10 +58,11 @@ function showHelp(title: string, fill: (group: (title: string, rows: HTMLElement
     heading.textContent = title;
     list.append(heading, ...rows);
   }, list);
-  const dismiss = () => {
+  const dismiss = (cancelDialog = () => {
+    cancelDialog = null;
     document.removeEventListener("keydown", onKey);
     backdrop.remove();
-  };
+  });
   function onKey(e: KeyboardEvent) {
     if (e.key === "Escape") {
       e.preventDefault();
@@ -306,7 +310,7 @@ export function showColmapChooser(
   onConfirm: (selected: number[]) => void,
   onCancel: () => void
 ): void {
-  document.getElementById("viewer-modal")?.remove();
+  cancelDialog?.();
   const selected = models.map(() => true);
 
   const backdrop = document.createElement("div");
@@ -359,10 +363,12 @@ export function showColmapChooser(
   });
 
   const dismiss = (run: (() => void) | null) => {
+    cancelDialog = null;
     document.removeEventListener("keydown", onKey);
     backdrop.remove();
     run?.();
   };
+  cancelDialog = () => dismiss(onCancel);
   const confirm = () => {
     const indices = selected.flatMap((on, i) => (on ? [i] : []));
     if (indices.length > 0) {
@@ -414,7 +420,7 @@ export function askTemporalGrouping(count: number, label: string): Promise<"temp
 /** Ask what to do of a few things, the first of them on Enter. */
 export function ask<T extends string>(title: string, text: string, answers: { value: T; label: string; title: string }[]): Promise<T | "cancel"> {
   return new Promise((resolve) => {
-    document.getElementById("viewer-modal")?.remove();
+    cancelDialog?.();
 
     const backdrop = document.createElement("div");
     backdrop.id = "viewer-modal";
@@ -433,10 +439,12 @@ export function ask<T extends string>(title: string, text: string, answers: { va
     foot.append(...answers.map((a) => button(a.label, a.title, () => dismiss(a.value))));
 
     const dismiss = (answer: T | "cancel") => {
+      cancelDialog = null;
       document.removeEventListener("keydown", onKey);
       backdrop.remove();
       resolve(answer);
     };
+    cancelDialog = () => dismiss("cancel");
     function onKey(e: KeyboardEvent) {
       if (e.key === "Escape") {
         e.preventDefault();

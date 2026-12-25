@@ -88,7 +88,7 @@ page. Put it in its own page, and that page in an iframe if it must share the sc
 is where it writes loading progress and errors; style it as you like. The bridge may also declare:
 - `savesFiles: true`: the host saves captures itself, from `saveFile` events. Without it the
   viewer downloads them in the page.
-- `opensUris`, `opensArchives`: hosts that own a filesystem, see [IDE host messages](#ide-host-messages).
+- `opensUris`, `opensArchives`, `syncsScene`, `savesScenes`: hosts that own files, or keep the scene, see [IDE host messages](#ide-host-messages).
 
 ## Concepts
 

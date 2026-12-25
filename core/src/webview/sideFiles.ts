@@ -7,6 +7,12 @@ export function setSideFiles(assetUri: string, files: ReadonlyMap<string, string
   if (files.size > 0) byAsset.set(assetUri, files);
 }
 
+/** The URLs of those that came with it. */
+export const sideFilesOf = (assetUri: string): string[] => [...(byAsset.get(assetUri)?.values() ?? [])];
+
+/** It is gone, and so are they. */
+export const forgetSideFiles = (assetUri: string) => byAsset.delete(assetUri);
+
 /** Where `url`, a file the asset at `assetUri` asks for, is: the one of that path, or name, that came with it, else
  *  `url` itself. */
 export function sideFileUrl(assetUri: string, url: string): string {

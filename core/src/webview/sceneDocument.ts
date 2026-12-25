@@ -3,21 +3,13 @@
 import type { HostToWebview, OpenSceneMsg, SceneFileState, SceneManifest } from "../shared/messages";
 import { SCENE_DEFAULTS } from "../shared/configDefaults";
 import { mapManifestUris } from "../shared/manifest";
-import { joining, openScene, packScene, sceneIn, type Files, type ReadFile } from "../shared/sceneFiles";
+import { contentKey, joining, openScene, packScene, sceneIn, type Files, type ReadFile } from "../shared/sceneFiles";
 import { zip } from "../shared/zip";
 import { parseManifest } from "../embed/items";
 import { contentOf, unpacked } from "./intake";
 import { fetchBytesWithProgress, type ProgressUpdate } from "./loadingTracker";
 import { setSideFiles, sideFileUrl } from "./sideFiles";
 import type { Viewer } from "./viewer";
-
-/** What looking at a scene changes, and what plays by itself: saved with it, but no change to save. */
-const PASSING = new Set<HostToWebview["type"]>(["setView", "lookThrough", "setFrame", "setPlaying", "timeline", "physics"]);
-
-/** What a scene is, for telling whether it changed: without what only looking at it does, and the theme, which is the person's. */
-export function contentKey({ sources }: SceneManifest): string {
-  return JSON.stringify(sources.filter((m) => !PASSING.has(m.type)).map((m) => (m.type === "configure" ? { ...m, theme: undefined } : m)));
-}
 
 /** What a scene's file calls it: its own name, or its folder's when it is only "scene". */
 export function sceneName(path: string): string {
@@ -58,11 +50,13 @@ export class SceneDocument {
   private last: string;
   /** Whether it is in a file: whatever changes it then is to be saved. */
   private inFile = false;
+  /** How many scenes have been opened. */
+  private opened = 0;
   /** What it is once all is loaded is what was opened. */
   private settling = false;
 
   constructor(private readonly viewer: Viewer, private readonly ways: SceneWays) {
-    this.key = this.last = contentKey(viewer.manifest());
+    this.key = this.last = contentKey(viewer.manifest().sources);
   }
 
   get empty(): boolean {
@@ -80,30 +74,34 @@ export class SceneDocument {
     this.inFile = path !== "";
     this.settling = state === "opened";
     this.key = state === "changed" ? "" : this.last;
-    this.unsaved = state !== "opened" && contentKey(this.viewer.manifest()) !== this.key;
+    this.unsaved = state !== "opened" && contentKey(this.viewer.manifest().sources) !== this.key;
     this.ways.changed();
   }
 
   /** The scene is `manifest` now, with nothing loading. */
   is(manifest: SceneManifest): void {
-    const key = (this.last = contentKey(manifest));
+    const key = (this.last = contentKey(manifest.sources));
     if (this.settling) this.key = key;
     this.settling = false;
     this.mark(key !== this.key);
   }
 
-  /** It is being saved as it is now. Gives what to call once it is, with the file it is in then. */
-  saving(): (file: FileSystemFileHandle | null) => void {
-    const key = (this.last = contentKey(this.viewer.manifest()));
-    return (file) => {
+  /** It is being saved as it is now: `done` once it is, with the file it is in then. `check` throws if another was opened meanwhile. */
+  saving(): { check(): void; done(file: FileSystemFileHandle | null): void } {
+    const key = (this.last = contentKey(this.viewer.manifest().sources));
+    const { opened } = this, check = () => {
+      if (this.opened !== opened) throw new Error("another scene was opened meanwhile: the one before was not saved");
+    };
+    const done = (file: FileSystemFileHandle | null) => {
       this.key = key;
       this.settling = false;
       this.file = file;
       this.inFile = file !== null;
       this.name = (file && sceneName(file.name)) || this.name;
-      this.unsaved = contentKey(this.viewer.manifest()) !== key;
+      this.unsaved = contentKey(this.viewer.manifest().sources) !== key;
       this.ways.changed();
     };
+    return { check, done };
   }
 
   /** The files no link leads to: dropped or picked ones, and those this window alone is served (`localPage`). */
@@ -147,7 +145,7 @@ export class SceneDocument {
     }
     const { messages, missing } = await openScene(path, files, (file) => URL.createObjectURL(file), setSideFiles);
     this.put(messages.map((m) => (m.type === "configure" ? { ...m, theme: undefined } : m)), name, add); // the theme is the person's
-    if (!add) this.inFile = (this.file = file) !== null;
+    if (!add && missing.length === 0) this.inFile = (this.file = file) !== null; // else saving there would lose what it lacks now
     return missing;
   }
 
@@ -179,6 +177,7 @@ export class SceneDocument {
       timeline: this.viewer.sceneTimeline !== null, environment: this.viewer.getState().items.some((i) => i.environment),
     });
     else {
+      this.opened++;
       this.viewer.clear();
       this.viewer.configure(SCENE_DEFAULTS);
       this.name = name;

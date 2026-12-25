@@ -621,7 +621,7 @@ demo/                  3dview-demo — GitHub Pages web host → dist/
                          when landing empty; loads curated scenes from GCS with `?example=<id>`
   src/main.ts            entry: install the bridge before the bundle loads; registers sw.js
   src/lastScene.ts       LastScene: the last scene the visitor changed (`syncScene`'s `unsaved`), in IndexedDB with its dropped files
-                         (packScene; written again only when they change), offered at the top of the Examples menu
+                         (packScene; written again only when they change, or another tab wrote its own), offered at the top of the Examples menu
   esbuild.js (demo.js + copies core's webview.js, embed.js, embed-frame.js) · index.html ·
   embed.html (the iframe page; Pages serves it at /v<major>/embed.html) · deployed by
   .github/workflows/deploy-demo.yml, which publishes /v<major>/ from package.json's major: bump
@@ -911,6 +911,12 @@ routinely carries `dense/fused.ply` and friends.
 - **A dropped file stays readable while its item is in the scene** (`Viewer.rememberFiles` / `forgetFiles`, by item, frames
   included): saving reads it again. Its `blob:` URL is the file on disk, no copy; nothing else revokes it. Messages that come
   while a scene is being opened wait (`main.ts receive`).
+- **Saving loses nothing it does not know of.** What is saved is the scene as it was when asked for: a change made meanwhile leaves it
+  unsaved (`contentKey`, before and after), and another scene opened meanwhile stops it (`SceneDocument.saving().check`,
+  `ViewerPanel.sameScene`). A file is not saved over without a question when it could not be read (`SceneFile.unread`), was opened
+  with files missing, or was written by something else since (`ViewerPanel.mayReplace`); VS Code writes a `.part` first. A dropped item is known
+  by its `blob:` URL, never by its id, which another session's scene may have too (`localize`). One dialog at a time: a new one answers
+  the one before with "cancel" (`cancelDialog`).
 - **Removing an item stops its downloads.** `Viewer.expectItem` gives each load an `AbortSignal` (`loading`, by id),
   which `removeItem` aborts: pass it to whatever fetches (`fetchBytesWithProgress`, `loadColmapFromUrls`,
   `AssetLayer.load`), and after any `await` check it before touching the scene or the progress bar, as an item of the same

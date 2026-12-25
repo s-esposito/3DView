@@ -40,7 +40,7 @@ export class LastScene {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private work: Promise<void> = Promise.resolve();
   /** The dropped files that are in the store, and how the scene names them there. */
-  private stored = { urls: "", paths: new Map<string, string>() as ReadonlyMap<string, string>, sources: [] as HostToWebview[] };
+  private stored = { id: "", urls: "", paths: new Map<string, string>() as ReadonlyMap<string, string>, sources: [] as HostToWebview[] };
 
   /** `read`: a file that the viewer has; `changed`: `about` did. */
   constructor(private readonly read: ReadFile, private readonly changed: () => void) {
@@ -69,10 +69,16 @@ export class LastScene {
   async forget(): Promise<void> {
     clearTimeout(this.timer);
     this.next = this.about = null;
-    this.stored = { urls: "", paths: new Map(), sources: [] };
+    this.stored = { id: "", urls: "", paths: new Map(), sources: [] };
     this.changed();
     await this.work;
     await store("readwrite", (s) => void s.clear());
+  }
+
+  /** What was changed is kept from here on, also when its files go. */
+  async settle(): Promise<void> {
+    this.flush();
+    await this.work;
   }
 
   private flush(): void {
@@ -87,33 +93,43 @@ export class LastScene {
     const dropped = new Set<string>();
     for (const m of manifest.sources) mapManifestUris(m, (url) => (url.startsWith("blob:") && dropped.add(url), url));
     const urls = [...dropped].sort().join();
-    let files: Map<string, Blob> | undefined;
-    if (urls !== this.stored.urls || !this.about) {
+    let files: Map<string, Blob> | undefined, { stored } = this;
+    // Another tab may have put its own there since.
+    if (urls !== stored.urls || (await store("readonly", (s) => s.get("id") as IDBRequest<string | undefined>)) !== stored.id) {
       files = new Map();
-      const packed = packScene(manifest, (url, beside) => (dropped.has(url) || beside !== undefined ? this.read(url, beside) : Promise.reject(new Error("it stays a link"))));
+      let gone = false;
+      const packed = packScene(manifest, (url, beside) => (dropped.has(url) || beside !== undefined ? this.read(url, beside).catch((err) => {
+        gone ||= dropped.has(url);
+        throw err;
+      }) : Promise.reject(new Error("it stays a link"))));
       let sources: HostToWebview[] = [];
       for await (const { name: path, data } of packed.files) {
         if (path !== SCENE_FILE) files.set(path, data as Blob);
         else sources = (JSON.parse(await (data as Blob).text()) as SceneManifest).sources;
       }
-      this.stored = { urls, paths: packed.paths, sources };
+      if (gone) throw new Error("another scene took its place first"); // what was kept before is worth more than this one without its files
+      stored = { id: crypto.randomUUID(), urls, paths: packed.paths, sources };
     }
     const about: About = { name, at: Date.now(), items: manifest.sources.filter((m) => m.type.startsWith("add") || m.type === "loadColmap").length };
-    const scene = JSON.stringify({ ...manifest, sources: manifest.sources.map((m) => this.asStored(m)) });
+    const scene = JSON.stringify({ ...manifest, sources: manifest.sources.map((m) => asStored(m, stored)) });
     await store("readwrite", (s) => {
-      if (files) s.put(files, "files");
+      if (files) {
+        s.put(files, "files");
+        s.put(stored.id, "id");
+      }
       s.put(scene, "scene");
       s.put(about, "about");
     });
+    this.stored = stored;
     this.about = about;
     this.changed();
   }
+}
 
-  /** `m` with its files as they are named in the store. */
-  private asStored(m: HostToWebview): HostToWebview {
-    const same = this.stored.sources.find((x) => x.type === m.type && "id" in x && "id" in m && x.id === m.id);
-    if (m.type === "loadColmap" && same?.type === "loadColmap") return { ...same, label: m.label };
-    if (m.type === "addGroup" && same?.type === "addGroup") return { ...m, members: same.members as AddItem[] };
-    return mapManifestUris(m, (url) => (this.stored.paths.has(url) ? encodePath(this.stored.paths.get(url)!) : url));
-  }
+/** `m` with its files as they are named in the store. */
+function asStored(m: HostToWebview, { sources, paths }: { sources: HostToWebview[]; paths: ReadonlyMap<string, string> }): HostToWebview {
+  const same = sources.find((x) => x.type === m.type && "id" in x && "id" in m && x.id === m.id);
+  if (m.type === "loadColmap" && same?.type === "loadColmap") return { ...same, label: m.label };
+  if (m.type === "addGroup" && same?.type === "addGroup") return { ...m, members: same.members as AddItem[] };
+  return mapManifestUris(m, (url) => (paths.has(url) ? encodePath(paths.get(url)!) : url));
 }

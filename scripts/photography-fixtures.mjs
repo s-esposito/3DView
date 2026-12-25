@@ -57,7 +57,7 @@ function splat(points) {
 /** Name → bytes. */
 export async function photographyFixtures() {
   const { points, faces } = mesh();
-  const { presetScene, zip } = await fromCore(`export { presetScene } from "./physics/voxelScene"; export { zip } from "./zip";`);
+  const { presetScene, zip } = await fromCore(`export { presetScene } from "./physics/voxelScene"; export { zip } from "../shared/zip";`);
 
   const scene = presetScene({ shape: "blob", radius: 6, chunks: 12, height: 2 }), rows = [];
   for (const chunk of scene.chunks) {
@@ -65,7 +65,7 @@ export async function photographyFixtures() {
     for (const v of chunk.voxels) rows.push(...v, 0.5 * scene.voxelSize, 0.5 * scene.voxelSize, 0.5 * scene.voxelSize, 0, 0, 0, 1, 0.9, 0.5, 0.4, 0.3);
   }
   const json = new Uint8Array(Buffer.from(JSON.stringify(scene)));
-  const chunked = zip([
+  const chunked = await zip([
     { name: "physics_scene.npy", data: npy("|u1", [json.length], json) },
     { name: "physics_splats.npy", data: npy("<f4", [rows.length / 14, 14], new Float32Array(rows)) },
   ]);
@@ -78,7 +78,7 @@ export async function photographyFixtures() {
     "cloud.ply": ply(ball(3000)),
     "ball.splat": splat(ball(1500)),
     "tracks.npy": npy("<f4", [steps, from.length, 3], tracks),
-    "chunked.npz": Buffer.concat(chunked),
+    "chunked.npz": Buffer.from(await chunked.arrayBuffer()),
   };
 }
 

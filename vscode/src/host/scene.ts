@@ -102,15 +102,21 @@ export function colmapDirs(m: Extract<HostToWebview, { type: "loadColmap" }>): {
   };
 }
 
+/** What an item is itself read from. */
+export const sourceOf = (m: HostToWebview) => (m.type === "addAsset" ? m.asset.uri : m.type === "loadColmap" ? m.urls.cameras : undefined);
+
 /** The viewer's manifest with its files named by their own URLs: an item by the message that added it
- *  (`added`, by id, a group's members included), anything else through `toFile`. */
+ *  (`added`, by id, a group's members included), one that was dropped into the viewer, whatever its id, by the message it was
+ *  saved as (`saved`, by its `blob:` URL), anything else through `toFile`. */
 export function localize(
-  sources: readonly HostToWebview[], added: ReadonlyMap<string, AddMessage>, toFile: (uri: string) => string | undefined
+  sources: readonly HostToWebview[], added: ReadonlyMap<string, AddMessage>, toFile: (uri: string) => string | undefined,
+  saved: ReadonlyMap<string, HostToWebview> = new Map()
 ): HostToWebview[] {
   const local = (m: HostToWebview): HostToWebview => {
     if (m.type === "addGroup") return { ...m, members: m.members.map((x) => local(x) as AddItem) };
-    const from = (m.type === "addAsset" || m.type === "loadColmap") && added.get(m.id);
-    return from ? { ...from, label: m.label } as HostToWebview : mapManifestUris(m, (uri) => toFile(uri) ?? uri);
+    const source = sourceOf(m);
+    const from = source === undefined ? undefined : source.startsWith("blob:") ? saved.get(source) : added.get((m as AddMessage).id);
+    return from ? { ...from, id: (m as AddMessage).id, label: (m as AddMessage).label } as HostToWebview : mapManifestUris(m, (uri) => toFile(uri) ?? uri);
   };
   return sources.map(local);
 }

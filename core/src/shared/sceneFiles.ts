@@ -19,6 +19,8 @@ const OPTIONS = /(^|\s)(-bm\s+\S+|-(s|o)(\s+\S+){3})(?=\s|$)/g;
 
 /** Where files that are in no folder are said to be, to find one from another. */
 const HERE = "https://files.local/";
+/** For one that was dropped: it may name others some folders up. */
+const DEEP = `${HERE}_/_/_/_/_/_/`;
 
 const JSON_CHUNK = 0x4e4f534a;
 
@@ -65,7 +67,7 @@ export function packScene(
     const data = await get(url, name);
     if (!data) return void left.push(name);
     const beside = await filesBeside(name, data).catch(() => []);
-    const dropped = url.startsWith("blob:"), base = dropped ? `${HERE}${encodeURIComponent(name)}` : url;
+    const dropped = url.startsWith("blob:"), base = dropped ? `${DEEP}${encodeURIComponent(name)}` : url;
     // Each where it is from the others, whatever folders up and down: below the one that they are all in.
     const all: { folder: string[]; name: string; data: Blob }[] = [];
     const at = (href: string) => decodeURIComponent(new URL(href).pathname).split("/").slice(1);
@@ -148,6 +150,16 @@ export function packScene(
     yield { name: SCENE_FILE, data: new Blob([JSON.stringify({ ...manifest, sources }, null, 2) + "\n"]) };
   }
   return { files: files(), left, paths };
+}
+
+/** What looking at a scene changes, and what plays by itself: saved with it, but no change to save. */
+const PASSING = new Set<HostToWebview["type"]>(["setView", "lookThrough", "setFrame", "setPlaying", "timeline", "physics"]);
+
+/** What a scene is, for telling whether it changed: without what only looking at it does, the theme, which is the person's, and
+ *  how often a host had a file read again (`?v=`). */
+export function contentKey(sources: readonly HostToWebview[]): string {
+  return JSON.stringify(sources.filter((m) => !PASSING.has(m.type)).map((m) => (m.type === "configure" ? { ...m, theme: undefined } : m)))
+    .replace(/\?v=\d+(?=")/g, "");
 }
 
 /** What of a scene stays its own when it is added to another. */

@@ -44,6 +44,8 @@ class FileEditor implements vscode.CustomReadonlyEditorProvider {
 /** An open scene.json: its viewer has the scene. */
 class SceneFile implements vscode.CustomDocument {
   viewer: ViewerPanel | undefined;
+  /** Why it could not be read, if so: what is shown is not what is in it, and must not be saved over it. */
+  unread: string | undefined;
   /** `backup`: where VS Code kept its unsaved changes, over a restart. */
   constructor(readonly uri: vscode.Uri, readonly backup: vscode.Uri | undefined) {}
   dispose() {}
@@ -61,14 +63,14 @@ class SceneEditor implements vscode.CustomEditorProvider<SceneFile> {
   async resolveCustomEditor(document: SceneFile, panel: vscode.WebviewPanel): Promise<void> {
     const { uri, backup } = document;
     if (uri.scheme === "file") this.recents.add({ kind: "scene", file: uri.fsPath });
-    document.viewer = new ViewerPanel(this.context, panel, await readScene(uri, backup), false,
+    document.viewer = new ViewerPanel(this.context, panel, await readScene(document, backup), false,
       { onEdit: () => this.edits.fire({ document }) }, { file: uri.fsPath, unsaved: backup !== undefined });
   }
 
-  async saveCustomDocument({ uri, viewer }: SceneFile): Promise<void> {
+  async saveCustomDocument({ uri, viewer, unread }: SceneFile): Promise<void> {
     if (uri.scheme !== "file") throw new Error("a scene can be saved to a file on disk only");
-    await viewer!.write(uri.fsPath);
-    viewer!.isSaved();
+    if (unread) throw new Error(`what is in the file could not be read (${unread}), and would be lost. Save it as another file.`);
+    viewer!.isSaved(await viewer!.write(uri.fsPath));
   }
 
   async saveCustomDocumentAs({ viewer }: SceneFile, to: vscode.Uri): Promise<void> {
@@ -76,23 +78,27 @@ class SceneEditor implements vscode.CustomEditorProvider<SceneFile> {
     await viewer!.write(to.fsPath);
   }
 
-  async revertCustomDocument({ uri, viewer }: SceneFile): Promise<void> {
-    viewer!.restart({ scene: await readScene(uri), file: uri.fsPath });
+  async revertCustomDocument(document: SceneFile): Promise<void> {
+    document.viewer!.restart({ scene: await readScene(document), file: document.uri.fsPath });
   }
 
-  async backupCustomDocument({ viewer }: SceneFile, { destination }: vscode.CustomDocumentBackupContext): Promise<vscode.CustomDocumentBackup> {
+  async backupCustomDocument({ viewer, unread }: SceneFile, { destination }: vscode.CustomDocumentBackupContext): Promise<vscode.CustomDocumentBackup> {
+    if (unread) throw new Error("its file could not be read"); // brought back, it would be saved over that
     await vscode.workspace.fs.writeFile(destination, Buffer.from(viewer!.backup()));
     return { id: destination.toString(), delete: () => void vscode.workspace.fs.delete(destination).then(undefined, () => undefined) };
   }
 }
 
-/** The scene in the file `uri`, or in the `copy` kept of it. */
-async function readScene(uri: vscode.Uri, copy = uri): Promise<HostToWebview[]> {
+/** The scene in its file, or in the `copy` kept of it. */
+async function readScene(document: SceneFile, copy = document.uri): Promise<HostToWebview[]> {
+  const { uri } = document;
+  document.unread = undefined;
   try {
     const text = Buffer.from(await vscode.workspace.fs.readFile(copy)).toString("utf8");
     return parseScene(text, uri.toString());
   } catch (err) {
-    return [{ type: "error", message: `${path.basename(uri.path)}: ${err instanceof Error ? err.message : String(err)}` }];
+    document.unread = err instanceof Error ? err.message : String(err);
+    return [{ type: "error", message: `${path.basename(uri.path)}: ${document.unread}` }];
   }
 }
 

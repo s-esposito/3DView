@@ -27,6 +27,10 @@ test("a scene saved from the viewer opens again from its folder, wherever that i
   ];
   const local = localize(viewer, byId(model, mesh, frames), () => undefined);
   assert.deepEqual(restorable(local), local);
+  // One dropped into the viewer is not another of its id, and once saved it is read from there.
+  const dropped: HostToWebview = { type: "addAsset", id: "asset-1", label: "new", asset: { uri: "blob:1", name: "d.glb" } }, there = { ...dropped, asset: { uri: "file:///data/files/d.glb", name: "d.glb" } };
+  assert.deepEqual(localize([dropped], byId(mesh), () => undefined), [dropped]);
+  assert.deepEqual(localize([dropped], byId(mesh), () => undefined, new Map([["blob:1", there]])), [there]);
   const saved = relativize(local, "/data/scenes");
   const text = JSON.stringify({ version: 2, sources: saved });
   assert.ok(!text.includes("vscode") && !text.includes("/data/"), text);
@@ -90,6 +94,11 @@ test("a scene is saved with what was dropped into the viewer beside it, or whole
   assert.deepEqual([disk, fs.readFileSync(mug, "utf8"), fs.readFileSync(path.join(path.dirname(mug), "mug.mtl"), "utf8")], [path.join(dir, "disk.glb"), "mtllib mug.mtl\n", "newmtl a\n"]);
   assert.equal(fs.readFileSync(path.join(dir, "files", "mug.obj"), "utf8"), "another");
   assert.equal((await writeScene(saved.scene.filter((m) => !("id" in m) || m.id !== "c"), file, read)).written, 0);
+
+  // Another scene in its place meanwhile: what is in the file stays.
+  const before = fs.readFileSync(file, "utf8"), other = () => { throw new Error("another scene"); };
+  await assert.rejects(writeScene([], file, read, other), /another scene/);
+  assert.equal(fs.readFileSync(file, "utf8"), before);
 
   const zip = path.join(dir, "street.zip"), names: string[] = [];
   assert.deepEqual(await writeArchive(saved.scene.slice(0, 2), zip, read, (name) => names.push(name)), []);

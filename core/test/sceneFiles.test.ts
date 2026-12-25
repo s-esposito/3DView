@@ -1,15 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { HostToWebview, SceneManifest } from "../src/shared/messages";
-import { filesBeside, joining, openScene, packScene, sceneIn, type ReadFile } from "../src/shared/sceneFiles";
+import { contentKey, filesBeside, joining, openScene, packScene, sceneIn, type ReadFile } from "../src/shared/sceneFiles";
 import { unzip, zip } from "../src/shared/zip";
 import { setSideFiles, sideFileUrl } from "../src/webview/sideFiles";
 
 const asset = (id: string, uri: string, name: string): HostToWebview => ({ type: "addAsset", id, label: id, asset: { uri, name } });
 const IMAGES = "# two photos\n1 1 0 0 0 0 0 0 1 left/a b.jpg\n\n2 1 0 0 0 0 0 0 1 gone.jpg\n\n";
 const FILES: Record<string, string> = {
-  "blob:1": "mtllib robot.mtl\nv 0 0 0", // dropped, with what is beside it
-  "blob:1 robot.mtl": "newmtl a\nmap_Kd -s 1 1 1 tex\\skin one.png\nbump -bm 0.5 gone.png",
+  "blob:1": "mtllib ../up/robot.mtl\nv 0 0 0", // dropped, with what is beside it
+  "blob:1 ../up/robot.mtl": "newmtl a\nmap_Kd -s 1 1 1 tex\\skin one.png\nbump -bm 0.5 gone.png",
   "blob:1 tex/skin one.png": "skin",
   "https://x.org/a/car/car.gltf": JSON.stringify({ buffers: [{ uri: "../shared/car%201.bin" }, { uri: "data:,x" }], images: [{ uri: "paint.png" }] }),
   "https://x.org/a/shared/car%201.bin": "bin", "https://x.org/a/car/paint.png": "paint",
@@ -37,7 +37,7 @@ test("a scene with its files as one .zip, and back: files beside files, one used
   const { files, left } = packScene(SCENE, read), packed = await unzip(await zip(files));
   assert.deepEqual([...packed.keys()].sort(), [
     "files/car/car/car.gltf", "files/car/car/paint.png", "files/car/shared/car 1.bin", "files/cloud (2).ply", "files/cloud.ply",
-    "files/robot/robot.mtl", "files/robot/robot.obj", "files/robot/tex/skin one.png", "files/sky.hdr",
+    "files/robot/up/robot.mtl", "files/robot/_/robot.obj", "files/robot/up/tex/skin one.png", "files/sky.hdr",
     "files/sparse-0/images/left/a b.jpg", "files/sparse-0/sparse/cameras.txt", "files/sparse-0/sparse/images.txt", "files/sparse-0/sparse/points3D.txt",
     "files/talk.npz", "scene.json",
   ].sort());
@@ -57,7 +57,7 @@ test("a scene with its files as one .zip, and back: files beside files, one used
   assert.deepEqual(await Promise.all(by("seq").members.map((m) => text(m.asset.uri))), ["splats", "more splats"]);
   const robot = by("robot").asset, car = by("car").asset.uri;
   assert.equal(robot.name, "robot.obj");
-  assert.equal(await text(sideFileUrl(robot.uri, "blob:https://y.org/tex/skin one.png")), "skin");
+  assert.equal(await text(sideFileUrl(robot.uri, "blob:https://y.org/../up/tex/skin one.png")), "skin");
   assert.equal(await text(sideFileUrl(car, "blob:https://y.org/../shared/car%201.bin")), "bin");
   const model = messages.find((m) => m.type === "loadColmap") as Extract<HostToWebview, { type: "loadColmap" }>;
   assert.equal(await text(model.imageUrls!["left/a b.jpg"]), "photo");
@@ -85,6 +85,12 @@ test("the files a .glb names outside itself", async () => {
   const head = new Uint32Array([0x46546c67, 2, 20 + json.length, json.length, 0x4e4f534a]);
   assert.deepEqual(await filesBeside("a.GLB", new Blob([head, json])), ["t.png"]);
   assert.deepEqual(await filesBeside("a.glb", new Blob(["no"])), []);
+});
+
+test("what is a change to save: not a look around, nor a file read again", () => {
+  const key = (uri: string, ...more: HostToWebview[]) => contentKey([asset("a", uri, "a.ply"), ...more]);
+  assert.equal(key("https://x.org/a.ply?v=2", { type: "setFrame", id: "a", frame: 3 }, { type: "configure", theme: "light" }), key("https://x.org/a.ply", { type: "configure" }));
+  assert.notEqual(key("a.ply", { type: "setItemVisible", id: "a", visible: false }), key("a.ply"));
 });
 
 test("a scene added to another: its items alone, under ids that are free, still about each other", () => {

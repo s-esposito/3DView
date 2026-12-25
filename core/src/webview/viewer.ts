@@ -2,6 +2,7 @@
 // A scene is a list of SceneLayers (reconstructions + assets) under `root`, whose
 // rotation implements the raw<->upright-Y-up toggle. The UI drives this via a
 // small imperative API; the Viewer owns all state.
+import { forgetSideFiles, sideFilesOf } from "./sideFiles";
 import * as THREE from "three";
 import type { WebGPURenderer } from "three/webgpu";
 import { createRenderer, getGpuCaps } from "@sparkjsdev/radix";
@@ -1066,11 +1067,14 @@ export class Viewer {
   }
 
   private forgetFiles(item: string): void {
-    const urls = ({ from }: { from: string | ColmapModelRef }) => (typeof from === "string" ? [from] : Object.values(from.urls));
+    const urls = ({ from }: { from: string | ColmapModelRef }) => (typeof from === "string" ? [from, ...sideFilesOf(from)] : [...Object.values(from.urls), ...Object.values(from.imageUrls ?? {})]);
     const gone = [...this.readFrom].filter(([, file]) => file.item === item);
     for (const [id] of gone) this.readFrom.delete(id);
     const used = new Set([...this.readFrom.values()].flatMap(urls)); // two items may be of one file
-    for (const url of gone.flatMap(([, file]) => urls(file))) if (!used.has(url)) URL.revokeObjectURL(url);
+    for (const url of gone.flatMap(([, file]) => urls(file)).filter((url) => !used.has(url))) {
+      URL.revokeObjectURL(url);
+      forgetSideFiles(url);
+    }
   }
 
   /** ``id`` is no longer loading: what waited for it runs if it ``arrived``, else is dropped.

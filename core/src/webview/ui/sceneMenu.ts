@@ -10,6 +10,7 @@ interface FilePickers {
   showOpenFilePicker(options: object): Promise<FileSystemFileHandle[]>;
   showSaveFilePicker(options: object): Promise<FileSystemFileHandle>;
 }
+type Writable = FileSystemFileHandle & { requestPermission?(options: { mode: "readwrite" }): Promise<PermissionState> };
 
 const JSON_TYPE = { description: "Scene", accept: { "application/json": [".json"] } };
 const ZIP_TYPE = { description: "Scene with its files", accept: { "application/zip": [".zip"] } };
@@ -128,11 +129,14 @@ export class SceneMenu {
       if (!files) this.leftOut = new Set(own);
     }
     let handle: FileSystemFileHandle | null | undefined = scene.file && zipped(scene.file) === files ? scene.file : undefined;
+    // Asked for now, on the click: collecting the files may take longer than it counts.
+    if (handle && ((await (handle as Writable).requestPermission?.({ mode: "readwrite" })) ?? "granted") !== "granted") handle = undefined;
     const suggestedName = `${scene.name || "scene"}.${files ? "zip" : "json"}`;
     handle ??= await pick((from) => from.showSaveFilePicker({ suggestedName, types: [files ? ZIP_TYPE : JSON_TYPE] }));
     if (handle === null) return false;
-    const done = scene.saving();
+    const { check, done } = scene.saving();
     const { archive: file, missing } = files ? await scene.pack() : { archive: scene.json(), missing: [] };
+    check();
     if (handle) {
       const out = await handle.createWritable();
       await out.write(file);

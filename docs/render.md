@@ -14,6 +14,7 @@ node scripts/render.mjs figure/scene.json -o figure.png
 
 - **A `scene.json`**: set the scene up in the viewer, then *Save* in the Scene panel's ▾ menu. Or write one:
   [its format](embedding.md#a-demo-scene-as-a-manifest) is the viewer's messages. Its paths are relative to it.
+  One saved as a `.zip`, with its files, is unzipped first.
 - **Files**, of any [format](embedding.md#files-and-cors) the viewer opens: `node scripts/render.mjs mesh.glb points.ply -o out.png`.
   They are drawn together, without grid, axes and boxes.
 

@@ -34,7 +34,7 @@ async function check(name, run) {
 const equal = (a, b) => {
   if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`got ${JSON.stringify(a)}, expected ${JSON.stringify(b)}`);
 };
-/** Have verify-vscode.mjs do what only the window's outside can: press Ctrl+`arg` ("key"), or take a picture
+/** Have verify-vscode.mjs do what only the window's outside can: press Ctrl+`arg` ("key") or Escape ("press"), or take a picture
  *  called `arg` ("shot", with --shots). */
 async function outside(what, arg) {
   const file = `${process.env.VERIFY_OUT}.${what}`;
@@ -183,6 +183,42 @@ async function first(dir) {
     await vscode.commands.executeCommand("workbench.action.files.revert");
     await until("the crate back", async () => (await state(v)).items.some((i) => i.id === "crate"));
     equal([sceneTab().isDirty, saved().some((m) => m.id === "crate")], [false, true]);
+  });
+  await check("saving never loses what it does not know of: a change made meanwhile, another program's, a file that cannot be read", async () => {
+    const file = path.join(dir, "saved", "scene.json"), v = [...V.all].find((x) => x.panel.viewType === "3dview.scene"), { sameScene } = v, first = fs.readFileSync(file, "utf8");
+    await sleep(1500); // what comes with the scene is no change
+    v.post({ type: "addPrimitive", id: "one", shape: "box" });
+    await until("the mark", () => sceneTab().isDirty);
+    v.sameScene = () => { // the save has begun
+      v.whole = [...v.whole, { type: "addPrimitive", id: "two", shape: "box" }];
+      return () => {};
+    };
+    await outside("key", "s");
+    v.sameScene = sameScene;
+    await sleep(1500);
+    equal(sceneTab().isDirty, true);
+    await outside("key", "s");
+    await until("the mark gone", () => !sceneTab().isDirty);
+
+    v.post({ type: "removeItem", id: "one" });
+    await until("the mark again", () => sceneTab().isDirty);
+    const theirs = fs.readFileSync(file, "utf8") + "\n";
+    fs.writeFileSync(file, theirs);
+    await outside("key", "s");
+    await outside("shot", "scene-overwrite");
+    await outside("press", "Escape");
+    equal([fs.readFileSync(file, "utf8") === theirs, sceneTab().isDirty], [true, true]);
+    fs.writeFileSync(file, "{ broken");
+    await vscode.commands.executeCommand("workbench.action.files.revert");
+    await sleep(1500);
+    v.post({ type: "addPrimitive", id: "three", shape: "box" });
+    await until("the mark on what is broken", () => sceneTab().isDirty);
+    await outside("key", "s");
+    equal([fs.readFileSync(file, "utf8"), sceneTab().isDirty], ["{ broken", true]);
+    fs.writeFileSync(file, first);
+    await vscode.commands.executeCommand("workbench.action.files.revert");
+    await until("the first scene back", async () => { const { items } = await state(v); return items.some((i) => i.id === "crate") && !items.some((i) => i.id === "three"); });
+    equal(sceneTab().isDirty, false);
   });
   await check("a scene saved with its files unpacks into a folder of its own, and opens there", async () => {
     void V.shared.writeZip(path.join(dir, "street.zip"));
