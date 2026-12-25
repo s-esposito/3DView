@@ -98,7 +98,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          a scene to another: its items only, taken ids renamed; a copy of an item uses the same). filesBeside: what an .obj / .mtl /
                          .gltf / .glb names. A new message that names a file goes into mapManifestUris
     sceneTree.ts         who is attached to whom, by id: above, below, canHang (no circles), asTree (the Scene list, and a saved scene's
-                         order), putBack (where what comes back was in the list). Pure
+                         order), moveBefore (a new place in it), putBack (where what comes back was in the list). Pure
     zip.ts               the one .zip reader and writer (NumPy's too), on Blobs: a stored file is a slice, never
                          copied. No zip64: 4 GB
   src/colmap/            Pure COLMAP library: parsing + pose + bounds (byte buffers/strings)
@@ -569,6 +569,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          sceneMenu.ts (SceneMenu: New / Open / Save / Save with its files, in the Scene panel's head, and Ctrl+S / Ctrl+O.
                          Over the same file where the browser has File System Access, else a download. A file dialog opens
                          once per click: pick first, ask after; asks when some files are only here, `SceneDocument.ownFiles`),
+                         rowDrag.ts (rows of the Scene list dragged: `dropAt`, pure, says where one goes; the panel is not rebuilt meanwhile, `dragging`),
                          photoRows.ts (a reconstruction's photos under its row in the Scene list, only those in sight built),
                          overlays.ts (InfoPopup, model chooser, temporal-grouping prompt, the help dialogs: shortcuts, and the signs of the timeline (a new one there gets its row in timelineEditor.ts `help`))
   test/                  pure unit tests, run under `node --test`: colmap.test.ts
@@ -922,7 +923,7 @@ routinely carries `dense/fused.ply` and friends.
   are about. An action on the selection takes ids and is one step (`discardItems`, `duplicateItems`, `groupItems`, `showItems`), and acts on the
   `topmost` of them, as what is attached to one goes along. The gizmo is on the one item's object, or for several on `pivot`, a node in their
   middle as drawn: `hold` keeps where each was, `movePicked` turns and scales them (evenly) about it, `letGo` writes keys or places.
-- **The list's order is `Viewer.order`** (ids, given when asked for: `enters`), not the one downloads end in; `layers` follows it. An
+- **The list's order is `Viewer.order`** (ids, given when asked for: `enters`), not the one downloads end in; `layers` follows it. Only `orderItems` changes it (`placeInList`: a dragged row, attached too). An
   uncoloured cloud's colour is its id's (`colorFor`). Both survive undo and a reload.
 - **A dropped file stays readable while its item, or a step that could bring it back (`heldFiles`), is there** (`Viewer.rememberFiles` / `forgetFiles`, by item, frames
   included): saving reads it again. Its `blob:` URL is the file on disk, no copy; nothing else revokes it. Messages that come

@@ -29,6 +29,14 @@ export function asTree<T extends { id: string }>(items: readonly T[], parentOf: 
   return walk(null, 0);
 }
 
+/** `order` with `ids` right before `before` (null: last), in the order they had. */
+export function moveBefore(order: readonly string[], ids: readonly string[], before: string | null): string[] {
+  const moved = order.filter((id) => ids.includes(id)), rest = order.filter((id) => !ids.includes(id));
+  const at = before === null ? -1 : order.indexOf(before); // which may be one of them
+  rest.splice(at < 0 ? rest.length : order.slice(0, at).filter((id) => !ids.includes(id)).length, 0, ...moved);
+  return rest;
+}
+
 /** `order` with those of `ids` that are not in it where they were in `was`: each after the nearest one before it there
  *  that is still in the list. */
 export function putBack(order: readonly string[], was: readonly string[], ids: readonly string[]): string[] {

@@ -5507,8 +5507,51 @@ export class Viewer {
 
   private list(layer: SceneLayer): void {
     this.byId.set(layer.id, layer);
+    this.layers.push(layer);
+    this.sortLayers();
+  }
+
+  private sortLayers(): void {
     const at = new Map(this.order.map((id, i) => [id, i]));
-    this.layers = [...this.layers, layer].sort((a, b) => at.get(a.id)! - at.get(b.id)!);
+    this.layers = [...this.layers].sort((a, b) => at.get(a.id)! - at.get(b.id)!);
+  }
+
+  /** Put an item right before another in the Scene list, among those that are attached to the same (null: last). */
+  orderItems(ids: readonly string[], before: string | null, record = true): void {
+    const was = this.order, to = tree.moveBefore(was, ids, before);
+    if (to.every((id, i) => id === was[i])) return;
+    // Those that came since stay where they are, by what is before them.
+    const put = (order: readonly string[]) => {
+      const here = this.order;
+      this.order = tree.putBack(order.filter((id) => here.includes(id)), here, here.filter((id) => !order.includes(id)));
+      this.sortLayers();
+    };
+    put(to);
+    if (record) this.history.push({ label: `Order ${this.nameOf(ids[0])}`, of: ids.map(itemEdits), undo: () => put(was), redo: () => put(to) });
+    this.onChange?.();
+  }
+
+  /** What is selected one `down` or up in the list, among those that are attached to the same. */
+  stepItems(down: boolean): void {
+    if (this.selectedId === null) return;
+    const parent = this.parentOf(this.selectedId), beside = this.order.filter((id) => this.byId.has(id) && this.parentOf(id) === parent);
+    const ids = beside.filter((id) => this.picked.includes(id)), rest = beside.filter((id) => !ids.includes(id));
+    const at = rest.filter((id) => beside.indexOf(id) < beside.indexOf(ids[down ? ids.length - 1 : 0])).length + (down ? 1 : -1);
+    if (at >= 0 && at <= rest.length) this.orderItems(ids, rest[at] ?? null);
+  }
+
+  /** What `placeInList` takes: `parent` null is always a place. */
+  canPlace(ids: readonly string[], parent: string | null): boolean {
+    return ids.every((id) => this.parentOf(id) === parent || parent === null || this.hostsFor(id).includes(parent));
+  }
+
+  /** A person puts items somewhere in the Scene list: attached to `parent` (null: to nothing), before the item `before` there. */
+  placeInList(ids: readonly string[], parent: string | null, before: string | null): void {
+    if (!this.canPlace(ids, parent)) return;
+    this.history.together(`Move ${ids.length === 1 ? this.nameOf(ids[0]) : `${ids.length} items`} in the list`, () => {
+      for (const id of ids) this.setParent(id, parent, { keys: true });
+      this.orderItems(ids, before);
+    });
   }
 
   /** The colour of an item's points if they have none: its own for as long as the scene is open, also back from undo. */

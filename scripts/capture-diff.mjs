@@ -1627,6 +1627,22 @@ const editingPart = async ({ src, expect, at }) => {
   key(false);
   await same("one step", apart);
   expect("its key too", (await copy.getState()).timeline.tracks[0].keys[0].value, [1, 0, 0]);
+  // Their rows dragged onto the third's: attached to it, in one step, where they were.
+  const grip = async (type, on, share) => {
+    const { left, top, height: h } = on.getBoundingClientRect();
+    on.dispatchEvent(new doc.defaultView.PointerEvent(type, { clientX: left + 60, clientY: top + share * h, pointerId: 1, isPrimary: true, pointerType: "mouse", button: 0, buttons: 1, bubbles: true }));
+  };
+  doc.querySelector(".viewer-panel .viewer-body").setPointerCapture = () => {};
+  await grip("pointerdown", row("left"), 0.5);
+  await grip("pointermove", row("third"), 0.5);
+  await grip("pointerup", row("third"), 0.5);
+  const tied = (await copy.getState()).items;
+  expect("attached by hand", tied.map((i) => [i.id, i.parent, i.matrix[3]]), [["third", null, 9], ["left", "third", -10], ["right", "third", -8]]);
+  key(false);
+  await same("on their own again", apart);
+  copy.orderItem("third", "left");
+  expect("in another order", (await copy.getState()).items.map((i) => i.id), ["third", "left", "right"]);
+  copy.orderItem("third", null);
   press("Delete");
   key(false);
   await same("both back", apart);

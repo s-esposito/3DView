@@ -59,6 +59,7 @@ Press **`?`** in the viewer for the live shortcut sheet.
 | Move / Rotate / Scale what is selected (gizmo) | **G** / **R** / **S** |
 | Timeline: play / pause · step · next / previous key · add a key | **Space** · **←** / **→** · **↑** / **↓** · **K** |
 | Save the scene | **Ctrl+S** |
+| Reorder or attach items (Scene list) | **Drag a row** · **Alt+↑ / ↓** |
 | Duplicate · remove what is selected | **Ctrl+D** · **Delete** |
 | Undo / Redo any change of the scene | **Ctrl+Z** / **Ctrl+Shift+Z** |
 | Move point light (or aim sun light) to pointer | hold **L** |

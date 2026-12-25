@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import * as THREE from "three";
 import { evenScale } from "../src/webview/groupLayer";
 import { frameOf, Mount, placeInScene, putInScene, scaleInScene, toItsFrame } from "../src/webview/mount";
-import { above, asTree, below, canHang, putBack } from "../src/shared/sceneTree";
+import { above, asTree, below, canHang, moveBefore, putBack } from "../src/shared/sceneTree";
 import { reframe } from "../src/webview/timeline/edit";
+import { dropAt } from "../src/webview/ui/rowDrag";
 
 const PARENTS: Record<string, string> = { wheel: "car", car: "group", lamp: "car" };
 const parentOf = (id: string) => PARENTS[id] ?? null;
@@ -38,6 +39,27 @@ function attached(scaled: boolean) {
   root.updateMatrixWorld(true);
   return { root, parent, child };
 }
+
+test("a dragged row: between rows, on one, at the end; and the order it makes", () => {
+  // a, a group g with b and c, d
+  const parents: Record<string, string | null> = { a: null, g: null, b: "g", c: "g", d: null };
+  const rows = Object.keys(parents).map((id, i) => ({ id, parent: parents[id], top: 20 * i, bottom: 20 * i + 20 }));
+  const at = (y: number, can: (parent: string | null) => boolean = () => true) => {
+    const drop = dropAt(rows, y, can);
+    return drop && [drop.how, drop.parent, drop.before];
+  };
+  assert.deepEqual([-5, 2, 10, 18, 38, 58, 78].map((y) => at(y)), [
+    ["before", null, "a"], ["before", null, "a"], ["in", "a", null], ["after", null, "g"], ["after", "g", "b"], ["after", "g", "c"], ["after", "g", null],
+  ]);
+  assert.deepEqual([at(98), at(110)], [["after", null, null], ["end", null, null]]);
+  const notInG = (parent: string | null) => parent !== "g";
+  assert.deepEqual([at(30, notInG), at(45, notInG), at(50, notInG)], [null, ["in", "b", null], ["in", "b", null]]);
+
+  const order = ["a", "g", "b", "c", "d"];
+  assert.deepEqual(moveBefore(order, ["d"], "a"), ["d", "a", "g", "b", "c"]);
+  assert.deepEqual(moveBefore(order, ["c", "a"], null), ["g", "b", "d", "a", "c"]);
+  assert.deepEqual(moveBefore(order, ["b"], "b"), order); // onto its own place
+});
 
 test("an attached item goes along with the other, whatever moves it; in a group at its scale too", () => {
   const { root, parent, child } = attached(false), grouped = attached(true).child;

@@ -122,6 +122,9 @@ export class EmbeddedViewer {
     this.send({ type: "groupItems", id, items, label });
   }
   /** Add a copy of an item beside it, with what is attached to it and its timeline keys; `as`: its id (API 21). */
+  orderItem(id: string, before: string | null): void {
+    this.send({ type: "orderItem", id, before });
+  }
   duplicateItem(id: string, as?: string): void {
     this.send({ type: "duplicateItem", id, as });
   }

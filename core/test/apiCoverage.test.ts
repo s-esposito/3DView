@@ -60,6 +60,9 @@ const API: Record<string, string> = {
   discardItems: "removeItem", // and the home view with the last one: a page sets its own again with setView
   removeTree: "removeItem", // withChildren
   ungroup: "removeItem",
+  orderItems: "orderItem",
+  stepItems: "orderItem",
+  placeInList: "orderItem", // and setParent
   duplicateItems: "duplicateItem",
   setParent: "setParent",
   addEmptyGroup: "groupItems",
@@ -154,7 +157,7 @@ const PANEL_ONLY: Record<string, string> = {
 /** Plumbing between the modules: nothing a person does. */
 const INTERNAL = new Set([
   "getState", "settings", "isReading", "isRenderingVideo", "isWalking", "projectionMode", "pointerScreen", "rendererUp",
-  "pointAtFocus", "photosOf", "hostsFor", "frameFor", "animatable", "animated", "hasKeys", "pauseForKey", "sceneCenter", "orbitCenter", "tracksCamera", "canItemCamera", "sceneTimeline", "cover", "shotFrames", "shotPanes", "showTimelinePaths", "expectItem", "whenLoaded", "noteSent", "willJoin", "picturesTaken", "rememberFiles", "itemIds", "takenIds", "fail", "figureKind", "savedLights", "savedEnvironment", "savedSplit", "savedPrimitives",
+  "pointAtFocus", "photosOf", "hostsFor", "canPlace", "frameFor", "animatable", "animated", "hasKeys", "pauseForKey", "sceneCenter", "orbitCenter", "tracksCamera", "canItemCamera", "sceneTimeline", "cover", "shotFrames", "shotPanes", "showTimelinePaths", "expectItem", "whenLoaded", "noteSent", "willJoin", "picturesTaken", "rememberFiles", "itemIds", "takenIds", "fail", "figureKind", "savedLights", "savedEnvironment", "savedSplit", "savedPrimitives",
 ]);
 
 const used = new Set(

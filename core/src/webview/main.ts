@@ -278,6 +278,11 @@ window.addEventListener("keydown", (e) => {
     else viewer.duplicateItems(selection);
     return;
   }
+  if (e.altKey && !ctrl && !e.shiftKey && (key === "arrowup" || key === "arrowdown") && viewer.settings.interaction.edit) {
+    e.preventDefault();
+    viewer.stepItems(key === "arrowdown");
+    return;
+  }
   switch (e.code) {
     case "Backquote":
       e.preventDefault();
@@ -740,6 +745,9 @@ function act(msg: HostToWebview) {
       loading.done("host");
       viewer.addEmptyGroup({ id: msg.id, label: msg.label });
       for (const id of msg.items ?? []) handleHostMessage({ type: "setParent", id, parent: msg.id });
+      break;
+    case "orderItem":
+      viewer.orderItems([msg.id], msg.before, false);
       break;
     case "duplicateItem":
       viewer.duplicateItems([msg.id], { as: msg.as, person: false });

@@ -136,6 +136,7 @@ Press **`?`** anywhere in the viewer (or click **`?`** in the footer) for the li
 | Move / Rotate / Scale gizmo on what is selected | **G** / **R** / **S** |
 | Timeline: play / pause · step the playhead · next / previous key · add a key | **Space** · **←** / **→** (**Shift**: finer) · **↑** / **↓** · **K** |
 | Save the scene / Open one | **Ctrl+S** / **Ctrl+O** |
+| Put an item elsewhere in the Scene list, or on another to attach it · one up or down | **Drag its row** · **Alt+↑ / ↓** |
 | Duplicate what is selected, with what is attached to it · remove it | **Ctrl+D** · **Delete** |
 | Undo / Redo any change of the scene: items added, removed, moved or edited, and the timeline | **Ctrl+Z** / **Ctrl+Shift+Z** |
 | Move point light (or aim sun light) to pointer | hold **L** |

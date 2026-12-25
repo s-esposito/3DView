@@ -5,7 +5,7 @@
 // the scene's timeline while it has one, and the simulation's playback bar while there is something to simulate. All are thin views over
 // the Viewer: they read `getState()` to render and call Viewer setters on interaction; the
 // Viewer owns all state.
-import { above, asTree } from "../../shared/sceneTree";
+import { above, asTree, type ParentOf } from "../../shared/sceneTree";
 import type { Viewer, ViewerState, SceneItem, ShownAppearance, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
 import type { AppearanceParams, CameraParams, CameraRef, Facing, EnvironmentParams, EnvironmentPreset, BodyParams, LightKind, LightParams, LightStringParams, MaterialParams, TextParams, PanelName, PlaybackMode, SplitMode, TimelineProperty, ToneMappingMode } from "../../shared/messages";
 import { ENVIRONMENT_PRESETS, HEAD_EXPRESSIONS, isEnvironmentPreset, MAX_PANES, PRIMITIVE_SHAPES } from "../../shared/messages";
@@ -58,6 +58,7 @@ import {
 import { showShortcuts } from "./overlays";
 import { TimelineEditor } from "./timelineEditor";
 import { photoRows } from "./photoRows";
+import { dragRows } from "./rowDrag";
 import type { SceneMenu } from "./sceneMenu";
 
 // Inline (themeable, currentColor) eye glyphs for the per-item show/hide toggle.
@@ -201,6 +202,9 @@ export class ControlPanel {
   private readonly folds = new Map<string, boolean>();
   /** The selected item when last drawn: a new one is shown, whatever it is folded away in. */
   private lastSelected: string | null = null;
+  /** A row of the list is being dragged: the panel is built again once it is let go of, if it is `stale`. */
+  private dragging = false;
+  private stale = false;
   /** Which Capture sub-menus are open, kept across panel re-renders. */
   /** New, open and save, and what the scene is called. */
   sceneMenu?: SceneMenu;
@@ -241,6 +245,10 @@ export class ControlPanel {
 
   /** Render (or re-render) the UI from current Viewer state. */
   render(): void {
+    if (this.dragging) {
+      this.stale = true;
+      return;
+    }
     hideTooltip();
     this.editor.dropDrag();
     // This rebuilds the UI wholesale — on every rename, remove and load — so a scrolled
@@ -1155,13 +1163,13 @@ export class ControlPanel {
     this.lastSelected = s.selected;
     const photos = (item: SceneItem) => item.cameraCount > 0 && s.interaction.select;
     const anyFolds = s.items.some((i) => photos(i) || holds.has(i.id));
-    const listed: string[] = []; // the rows that are in sight, for a range of them
+    const rows = new Map<string, HTMLElement>(); // those in sight
     for (const { item, depth } of asTree(s.items, parentOf)) {
       const up = above(item.id, parentOf);
       if (up.some((id) => this.folds.get(id) === false)) continue;
       const row = document.createElement("div");
       row.className = "viewer-scene-item";
-      listed.push(item.id);
+      rows.set(item.id, row);
       // Under it, what is of it is as deep.
       const add = (element: HTMLElement) => {
         if (depth > 0) element.style.setProperty("--depth", String(Math.min(depth, MAX_INDENT)));
@@ -1188,8 +1196,8 @@ export class ControlPanel {
         label.setAttribute("aria-pressed", String(selected));
         const select = (e: MouseEvent | KeyboardEvent) => {
           if (e.ctrlKey || e.metaKey) this.viewer.toggleItem(item.id);
-          else if (e.shiftKey && s.selected !== null && listed.includes(s.selected)) {
-            const from = listed.indexOf(s.selected), to = listed.indexOf(item.id);
+          else if (e.shiftKey && s.selected !== null && rows.has(s.selected)) {
+            const listed = [...rows.keys()], from = listed.indexOf(s.selected), to = listed.indexOf(item.id);
             const range = listed.slice(Math.min(from, to), Math.max(from, to) + 1).filter((id) => id !== s.selected);
             this.viewer.select([...s.selection.filter((id) => id !== s.selected), ...range, s.selected]); // which the next range starts from too
           } else this.viewer.selectItem(selected && s.selection.length === 1 ? null : item.id);
@@ -1253,12 +1261,31 @@ export class ControlPanel {
       if (photos(item) && this.folds.get(item.id)) add(this.buildPhotos(item, s));
       if (item.frameCount > 1 && !item.driven) add(this.buildTimeline(item));
     }
+    if (s.interaction.edit) this.makeDraggable(body, rows, parentOf, s);
     const selected = s.items.find((i) => i.id === s.selected);
     if (s.selection.length > 1) body.append(this.buildSelection(s));
     else if (selected) {
       body.append(this.buildInspector(selected, s));
     }
     return body;
+  }
+
+  /** Rows can be dragged: a selected one with all that is selected. */
+  private makeDraggable(body: HTMLElement, rows: ReadonlyMap<string, HTMLElement>, parentOf: ParentOf, { selection }: ViewerState): void {
+    dragRows(body, {
+      rows, parentOf,
+      dragged: (id) => (!selection.includes(id) ? [id] : [...rows.keys()].filter((i) => selection.includes(i) && !above(i, parentOf).some((up) => selection.includes(up)))),
+      can: (ids, parent) => this.viewer.canPlace(ids, parent),
+      start: () => {
+        hideTooltip();
+        this.dragging = true;
+      },
+      end: (drop) => {
+        this.dragging = false;
+        if (drop) this.viewer.placeInList(drop.ids, drop.parent, drop.before);
+        if (this.stale) this.render();
+      },
+    });
   }
 
   /** Shows and hides what is under an item's row: a reconstruction's photos, and what is attached to it, which shows until

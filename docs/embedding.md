@@ -275,7 +275,7 @@ holds messages until then for you.
 | 18 | 2.21 | [`configure`](#configure): `exposure`, `toneMapping` `"agx"` and `"neutral"`; a camera's `blur`, `lookAt` and `autofocus` ([`addCamera`](#addcamera)), and as [timeline](#settimeline) properties `lookAt`, `focus`, `fov`, `blur`; the [timeline's `camera`](#settimeline); [`capture`](#capture), [`renderTimeline`](#rendertimeline): `samples` |
 | 19 | 2.22 | [attached items and groups](#attached-items-and-groups): [`setParent`](#setparent), [`groupItems`](#groupitems), item type `"group"`, `items[].parent`, `items[].sceneMatrix`; [`removeItem`](#removeitem): `withChildren` |
 | 20 | 2.23 | whole scenes: [`openScene`](#openscene), [`sceneOpened`](#sceneopened), and `files` on [`exportManifest`](#exportmanifest): a scene and its files as one `.zip`, which `manifest=` and the SDK's `manifest` option open too |
-| 21 | 2.24 | editing: [`duplicateItem`](#duplicateitem), several items selected (`ids` of [`selectItem`](#selectitem) and [`selected`](#selected), `selection` in the [state](#state)) |
+| 21 | 2.24 | editing: [`duplicateItem`](#duplicateitem), [`orderItem`](#orderitem), several items selected (`ids` of [`selectItem`](#selectitem) and [`selected`](#selected), `selection` in the [state](#state)) |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -362,6 +362,7 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `setTransform(id, matrix, node?)` | places an item (or a named node of a glTF) |
 | `setParent(id, parent, keepPlace?)` | attaches an item to another, or to none ([`setParent`](#setparent), API 19) |
 | `groupItems(id, items?, label?)` | adds a group with items in it ([`groupItems`](#groupitems), API 19) |
+| `orderItem(id, before)` | puts an item elsewhere in the Scene list ([`orderItem`](#orderitem), API 21) |
 | `duplicateItem(id, as?)` | adds a copy of an item ([`duplicateItem`](#duplicateitem), API 21) |
 | `setItemVisible(id, visible)` | shows / hides an item |
 | `closePane(pane)` | closes one pane of a split view ([`closePane`](#closepane), API 4) |
@@ -569,6 +570,17 @@ API 21. Add a copy of an item, with what is [attached](#attached-items-and-group
 The copy is beside the item, by its width along the scene's x axis: [`setTransform`](#settransform) puts it elsewhere. `as` is its `id`;
 left out, or where that is taken, it gets a free one, which `itemAdded` tells. Its label counts on ("Mug 2"). The files are loaded again. It
 waits for the item to load, and does nothing for an environment.
+
+#### `orderItem`
+
+API 21. Put an item elsewhere in the Scene list, which is also the order that a scene is saved in.
+
+```json
+{ "type": "orderItem", "id": "mug", "before": "table" }
+```
+
+It goes right before the item `before`, or with `null` to the end. This is among the items that are
+[attached](#attached-items-and-groups) to the same one; [`setParent`](#setparent) attaches it to another.
 
 #### `setItemVisible`
 

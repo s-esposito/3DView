@@ -494,6 +494,14 @@ export interface DuplicateItemMsg {
   as?: string;
 }
 
+/** Put an item right before the item `before` in the Scene list, among those attached to the same one; null: last. A scene
+ *  is saved in the list's order (API 21). */
+export interface OrderItemMsg {
+  type: "orderItem";
+  id: string;
+  before: string | null;
+}
+
 /** Show or hide an item. A hidden physics item leaves the simulation: nothing hits it. */
 export interface SetItemVisibleMsg {
   type: "setItemVisible";
@@ -1136,6 +1144,7 @@ export type HostToWebview =
   | SetParentMsg
   | GroupItemsMsg
   | DuplicateItemMsg
+  | OrderItemMsg
   | SetItemVisibleMsg
   | SetItemPanesMsg
   | ClosePaneMsg
