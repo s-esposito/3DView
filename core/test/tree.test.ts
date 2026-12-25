@@ -29,7 +29,7 @@ const near = (a: THREE.Vector3, b: number[]) => assert.ok(a.distanceTo(new THREE
 function attached(scaled: boolean) {
   const root = new THREE.Group(), parent = new THREE.Group(), child = new THREE.Group();
   root.rotation.x = Math.PI;
-  const mount = new Mount(() => parent, () => scaled);
+  const mount = new Mount(() => (parent.parent ? parent : undefined), () => (scaled ? null : 1));
   root.add(parent, mount.add(child));
   parent.position.set(1, 2, 3);
   parent.rotation.y = Math.PI / 2;
@@ -39,21 +39,18 @@ function attached(scaled: boolean) {
   return { root, parent, child };
 }
 
-test("an attached item goes along with the other, whatever moves it, at its own size", () => {
-  const { root, parent, child } = attached(false);
+test("an attached item goes along with the other, whatever moves it; in a group at its scale too", () => {
+  const { root, parent, child } = attached(false), grouped = attached(true).child;
   near(new THREE.Vector3().setFromMatrixPosition(placeInScene(child)), [1, 2, 2]);
-  assert.equal(scaleInScene(child).x.toFixed(6), "1.000000");
+  near(new THREE.Vector3().setFromMatrixPosition(placeInScene(grouped)), [1, 2, 1]);
+  assert.deepEqual([child, grouped].map((o) => scaleInScene(o).x.toFixed(6)), ["1.000000", "2.000000"]);
   parent.position.x = 5; // no word to the mount
   near(child.getWorldPosition(new THREE.Vector3()), [5, -2, -2]);
   root.updateMatrixWorld(); // as three does before a draw
   near(new THREE.Vector3().setFromMatrixPosition(child.matrixWorld), [5, -2, -2]);
   assert.equal(frameOf(parent), null);
-});
-
-test("in a group it takes its scale too", () => {
-  const { child } = attached(true);
-  near(new THREE.Vector3().setFromMatrixPosition(placeInScene(child)), [1, 2, 1]);
-  assert.equal(scaleInScene(child).x.toFixed(6), "2.000000");
+  parent.removeFromParent(); // what it goes along with is being read again: it stays
+  near(child.getWorldPosition(new THREE.Vector3()), [5, -2, -2]);
 });
 
 test("a place in the scene, given to an attached item", () => {
@@ -64,21 +61,7 @@ test("a place in the scene, given to an attached item", () => {
   near(new THREE.Vector3().setFromMatrixPosition(place), [7, 8, 9]);
   assert.ok(new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().extractRotation(place)).angleTo(turn) < 1e-6);
   near(toItsFrame(child, new THREE.Vector3(7, 8, 9)), child.position.toArray());
-});
-
-test("a mount whose item is not there keeps its place", () => {
-  const root = new THREE.Group(), child = new THREE.Group();
-  let parent: THREE.Group | undefined = new THREE.Group();
-  root.add(new Mount(() => parent, () => true).add(child), parent);
-  parent.position.x = 4;
-  near(child.getWorldPosition(new THREE.Vector3()), [4, 0, 0]);
-  parent = undefined;
-  near(child.getWorldPosition(new THREE.Vector3()), [4, 0, 0]);
-});
-
-test("a group's scale is one number", () => {
-  assert.equal(evenScale([2, 2, 2]).toFixed(9), "2.000000000");
-  assert.equal(evenScale([4, 2, 1]).toFixed(9), "2.000000000"); // the same volume
+  assert.equal(evenScale([4, 2, 1]).toFixed(9), "2.000000000"); // a group's one scale: the same volume
 });
 
 test("keys go to another frame: the item is where it was", () => {

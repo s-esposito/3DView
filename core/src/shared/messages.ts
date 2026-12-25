@@ -450,12 +450,32 @@ export interface ViewerSnapshot {
 
 /** The embedding API's version, in `ready`: raised whenever a message, event or field is added
  *  (additions only; an embedder feature-detects with it). */
-export const API_VERSION = 18;
+export const API_VERSION = 19;
 
-/** Remove an item from the scene, or one still loading (it never appears); answered by `removed`. */
+/** Remove an item from the scene, or one still loading (it never appears); answered by `removed`. What is attached
+ *  to it stays where it is (its texts go), or goes too: `withChildren` (API 19). */
 export interface RemoveItemMsg {
   type: "removeItem";
   id: string;
+  withChildren?: boolean;
+}
+
+/** Attach an item to another, or to none (`null`): it moves, shows and hides with it (API 19). */
+export interface SetParentMsg {
+  type: "setParent";
+  id: string;
+  parent: string | null;
+  /** It stays where it is (default). `false`: its placement stays the same numbers, now in the other's frame. */
+  keepPlace?: boolean;
+}
+
+/** A group, at the scene's origin: an item with nothing of its own, for others to be attached to. `items` are, where
+ *  they are. One with that id already there takes them in (API 19). */
+export interface GroupItemsMsg {
+  type: "groupItems";
+  id: string;
+  label?: string;
+  items?: string[];
 }
 
 /** Show or hide an item. A hidden physics item leaves the simulation: nothing hits it. */
@@ -1074,6 +1094,8 @@ export type HostToWebview =
   | SetTransformMsg
   | ConfigureMsg
   | RemoveItemMsg
+  | SetParentMsg
+  | GroupItemsMsg
   | SetItemVisibleMsg
   | SetItemPanesMsg
   | ClosePaneMsg

@@ -71,7 +71,7 @@ body[data-viewer-theme="dim"]{--vscode-editor-background:#152433;--vscode-editor
 .viewer-menu-item{display:block;width:100%;text-align:left;padding:7px 12px;cursor:pointer;border:none;background:transparent;color:var(--vscode-menu-foreground,var(--vscode-foreground,#ddd));font:inherit;transition:background .12s ease}
 .viewer-menu-item:hover{background:var(--vscode-menu-selectionBackground,var(--vscode-list-hoverBackground,rgba(255,255,255,0.08)))}
 .viewer-scene-item{display:flex;align-items:center;gap:6px;margin-top:2px;padding:3px 5px;border-radius:6px;transition:background .15s ease}
-.viewer-scene-item{cursor:pointer}
+.viewer-scene-item{cursor:pointer;margin-left:calc(var(--depth,0)*14px)}
 .viewer-scene-item.static{cursor:default}
 .viewer-scene-item.static:hover{background:transparent}
 .viewer-scene-item:hover{background:color-mix(in srgb,var(--vscode-list-hoverBackground,#ffffff) 45%,transparent)}
@@ -79,7 +79,7 @@ body[data-viewer-theme="dim"]{--vscode-editor-background:#152433;--vscode-editor
 .viewer-scene-item .label:focus-visible{outline:2px solid var(--vscode-focusBorder,#0e639c);outline-offset:1px;border-radius:3px}
 .viewer-fold{flex:none;width:14px;height:18px;padding:0;margin-right:-4px;font-size:10px}
 /* A reconstruction's photos: photoRows.ts builds those in sight, by this height. */
-.viewer-photos{position:relative;margin-left:22px}
+.viewer-photos{position:relative;margin-left:calc(22px + var(--depth,0)*14px)}
 .viewer-photo{position:absolute;left:0;right:0;height:22px;box-sizing:border-box;padding:0 6px;border:none;border-radius:5px;background:none;color:inherit;font:inherit;line-height:22px;text-align:left;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.8}
 .viewer-photo:hover{background:color-mix(in srgb,var(--vscode-list-hoverBackground,#ffffff) 45%,transparent)}
 .viewer-photo[aria-pressed="true"]{opacity:1;background:color-mix(in srgb,var(--vscode-focusBorder,#0e639c) 20%,transparent)}
@@ -306,7 +306,7 @@ body{--tl-h:min(440px,55vh)}
 .viewer-version:hover{color:var(--vscode-foreground,#ddd);text-decoration:underline}
 .viewer-xform{display:flex;flex-direction:column;gap:4px;padding:6px 6px 7px;border-radius:7px;background:color-mix(in srgb,var(--vscode-input-background,rgba(255,255,255,.14)) 45%,transparent);box-shadow:var(--glass-shadow-sm)}
 .viewer-scene-item .kind.temporal{opacity:.7;letter-spacing:0}
-.viewer-timeline{display:flex;align-items:center;gap:6px;margin:2px 0 6px 22px}
+.viewer-timeline{display:flex;align-items:center;gap:6px;margin:2px 0 6px calc(22px + var(--depth,0)*14px)}
 .viewer-timeline.viewer-transport{width:min(520px,calc(100vw - 24px));margin:0;gap:10px;padding-right:16px}
 .viewer-timeline.viewer-transport .viewer-timeline-at{font-size:11px}
 /* A scrubber: a slim track, filled as far as it is (--at), with the switches' knob. */

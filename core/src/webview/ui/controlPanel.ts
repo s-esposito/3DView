@@ -5,6 +5,7 @@
 // the scene's timeline while it has one, and the simulation's playback bar while there is something to simulate. All are thin views over
 // the Viewer: they read `getState()` to render and call Viewer setters on interaction; the
 // Viewer owns all state.
+import { above, asTree, below } from "../sceneTree";
 import type { Viewer, ViewerState, SceneItem, ShownAppearance, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
 import type { AppearanceParams, CameraParams, CameraRef, Facing, EnvironmentParams, EnvironmentPreset, BodyParams, LightKind, LightParams, LightStringParams, MaterialParams, TextParams, PanelName, PlaybackMode, SplitMode, TimelineProperty, ToneMappingMode } from "../../shared/messages";
 import { ENVIRONMENT_PRESETS, HEAD_EXPRESSIONS, isEnvironmentPreset, MAX_PANES, PRIMITIVE_SHAPES } from "../../shared/messages";
@@ -53,7 +54,7 @@ import {
   withKey,
   type Showing,
 } from "./components";
-import { showShortcuts } from "./overlays";
+import { ask, showShortcuts } from "./overlays";
 import { TimelineEditor } from "./timelineEditor";
 import { photoRows } from "./photoRows";
 
@@ -194,8 +195,10 @@ export class ControlPanel {
   /** How to rewrite each physics status line, by item id ("" = the simulation's) — repopulated
    *  on every render, so a running simulation updates the lines instead of rebuilding the panel. */
   private readonly physicsLines = new Map<string, (status: string) => void>();
-  /** The reconstructions whose photos the Scene list shows. */
-  private readonly unfolded = new Set<string>();
+  /** The rows of the Scene list a person unfolded (true) or folded away, by item id. */
+  private readonly folds = new Map<string, boolean>();
+  /** The selected item when last drawn: a new one is shown, whatever it is folded away in. */
+  private lastSelected: string | null = null;
   /** Which Capture sub-menus are open, kept across panel re-renders. */
   private readonly captureOpen = { image: true, cameras: true, video: true, timeline: true, manifest: false };
   /** Capture > Cameras: those left out, and how the pictures are. */
@@ -1112,6 +1115,7 @@ export class ControlPanel {
         title: `A ${shape}, to size, place and color`,
         onClick: () => this.viewer.addPrimitive({ shape, select: true }),
       })),
+      { label: "Group", title: "An empty item to attach others to: they move, turn, resize, show and hide with it", onClick: () => this.viewer.addEmptyGroup({ select: true }) },
       { label: "Camera", title: "Keeps the current view as a shot, with a picture size of its own", onClick: () => this.viewer.addCamera({ select: true }) },
       { label: "Text", title: "A label in the scene, on the selected item if there is one", onClick: () => this.addText() },
       { label: "String of lights", title: "Glowing bulbs along a path; they light nothing themselves", onClick: () => this.viewer.addLightString({ select: true }) },
@@ -1135,11 +1139,24 @@ export class ControlPanel {
       return body;
     }
 
-    const folds = (item: SceneItem) => item.cameraCount > 0 && s.interaction.select;
-    const anyFolds = s.items.some(folds);
-    for (const item of s.items) {
+    const byId = new Map(s.items.map((i) => [i.id, i])), parentOf = (id: string) => byId.get(id)?.parent ?? null;
+    const holds = new Set(s.items.map((i) => i.parent));
+    if (s.selected !== this.lastSelected && s.selected) {
+      for (const id of above(s.selected, parentOf)) if (this.folds.get(id) === false) this.folds.delete(id);
+    }
+    this.lastSelected = s.selected;
+    const photos = (item: SceneItem) => item.cameraCount > 0 && s.interaction.select;
+    const anyFolds = s.items.some((i) => photos(i) || holds.has(i.id));
+    for (const { item, depth } of asTree(s.items, parentOf)) {
+      const up = above(item.id, parentOf);
+      if (up.some((id) => this.folds.get(id) === false)) continue;
       const row = document.createElement("div");
       row.className = "viewer-scene-item";
+      // Under it, what is of it is as deep.
+      const add = (element: HTMLElement) => {
+        if (depth > 0) element.style.setProperty("--depth", String(Math.min(depth, MAX_INDENT)));
+        body.append(element);
+      };
       const label = document.createElement("span");
       label.className = "label";
       label.textContent = item.label;
@@ -1175,7 +1192,7 @@ export class ControlPanel {
         row.classList.add("static"); // nothing to select: no pointer, no highlight
       }
 
-      if (anyFolds) row.append(folds(item) ? this.foldButton(item) : foldGap());
+      if (anyFolds) row.append(photos(item) || holds.has(item.id) ? this.foldButton(item, holds.has(item.id)) : foldGap());
       row.append(this.visibilityToggle(item));
       if (s.split > 1) {
         row.append(this.paneChips(item, s.split));
@@ -1183,6 +1200,11 @@ export class ControlPanel {
           row.classList.add("nowhere");
           label.title += "\nIn no pane: click a number to show it there";
         }
+      }
+      const hiddenBy = up.find((id) => byId.get(id)?.visible === false);
+      if (hiddenBy) {
+        row.classList.add("nowhere");
+        label.title += `\nHidden with ${byId.get(hiddenBy)!.label}`;
       }
       row.append(label, kind);
       if (item.lightDimmed) {
@@ -1206,15 +1228,13 @@ export class ControlPanel {
         actions.className = "viewer-scene-actions";
         actions.append(
           iconButton("✎", "Rename", () => this.startRename(label, item)),
-          iconButton("✕", "Remove", () => this.viewer.discardItem(item.id))
+          iconButton("✕", "Remove", () => void this.discard(item, below(item.id, [...byId.keys()], parentOf).length))
         );
         row.append(actions);
       }
-      body.append(row);
-      if (folds(item) && this.unfolded.has(item.id)) body.append(this.buildPhotos(item, s));
-      if (item.frameCount > 1 && !item.driven) {
-        body.append(this.buildTimeline(item));
-      }
+      add(row);
+      if (photos(item) && this.folds.get(item.id)) add(this.buildPhotos(item, s));
+      if (item.frameCount > 1 && !item.driven) add(this.buildTimeline(item));
     }
     const selected = s.items.find((i) => i.id === s.selected);
     if (selected) {
@@ -1223,17 +1243,31 @@ export class ControlPanel {
     return body;
   }
 
-  /** Shows and hides the photos of a reconstruction under its row. */
-  private foldButton({ id, label, cameraCount }: SceneItem): HTMLButtonElement {
-    const open = this.unfolded.has(id);
-    const fold = iconButton(open ? "▾" : "▸", `${open ? "Hide" : "Show"} its ${cameraCount} photos`, () => {
-      if (!this.unfolded.delete(id)) this.unfolded.add(id);
+  /** Shows and hides what is under an item's row: a reconstruction's photos, and what is attached to it, which shows until
+   *  it is folded away. */
+  private foldButton({ id, label, cameraCount }: SceneItem, holds: boolean): HTMLButtonElement {
+    const open = this.folds.get(id) ?? (holds && cameraCount === 0);
+    const what = [cameraCount > 0 && `its ${cameraCount} photos`, holds && "what is attached to it"].filter(Boolean).join(" and ");
+    const fold = iconButton(open ? "▾" : "▸", `${open ? "Hide" : "Show"} ${what}`, () => {
+      this.folds.set(id, !open);
       this.render();
     });
     fold.classList.add("viewer-fold");
     fold.setAttribute("aria-expanded", String(open));
-    fold.setAttribute("aria-label", `Photos of ${label}`);
+    fold.setAttribute("aria-label", `Under ${label}`);
     return fold;
+  }
+
+  /** Remove an item; of a group with something in it, ask whether that goes too. */
+  private async discard({ id, label, type }: SceneItem, held: number): Promise<void> {
+    if (type !== "group" || held === 0) return this.viewer.discardItem(id);
+    const items = held === 1 ? "the item" : `the ${held} items`;
+    const answer = await ask(`Remove ${label}`, `Keep ${items} in it, or remove ${held === 1 ? "it" : "them"} too? This cannot be undone.`, [
+      { value: "ungroup", label: "Ungroup", title: `Only the group goes: ${items} in it stay where they are` },
+      { value: "all", label: "Remove all", title: `The group goes, with ${items} in it` },
+    ]);
+    if (answer === "all") this.viewer.removeTree(id);
+    else if (answer === "ungroup") this.viewer.discardItem(id);
   }
 
   private buildPhotos({ id }: SceneItem, { look }: ViewerState): HTMLElement {
@@ -1278,13 +1312,13 @@ export class ControlPanel {
     }
     wrap.append(head);
     if (s.interaction.edit && !item.environment) {
-      wrap.append(section("Placement", [gizmo, this.buildTransformEditor(item, s.positionStep, s.rotateLocked, s.scaleLocked)]));
+      wrap.append(section("Placement", [gizmo, this.buildTransformEditor(item, s.positionStep, s.rotateLocked, s.scaleLocked), ...this.attachmentRows(item, s.items)]));
     }
     if (item.appearance && s.interaction.edit) {
       wrap.append(this.buildAppearanceSection(item.id, item.appearance));
     }
     if (item.text && s.interaction.edit) {
-      wrap.append(this.buildTextSection(item, item.text, s.items));
+      wrap.append(this.buildTextSection(item, item.text));
     }
     if (item.shot && s.interaction.edit) {
       wrap.append(this.buildShotSection(item.id, item.shot, s.items, s.positionStep));
@@ -1330,6 +1364,19 @@ export class ControlPanel {
       wrap.append(this.buildPhysicsSection(item, s.physics?.objects.find((o) => o.id === item.id)));
     }
     return wrap;
+  }
+
+  /** What an item is attached to, and a group for it to be in. */
+  private attachmentRows(item: SceneItem, items: SceneItem[]): HTMLElement[] {
+    const ids = new Set(this.viewer.hostsFor(item.id)), hosts = items.filter((i) => ids.has(i.id)), rows: HTMLElement[] = [];
+    if (hosts.length > 0) {
+      const on = selectBox("Attached to", ["Nothing", ...hosts.map((i) => i.label)], 1 + hosts.findIndex((i) => i.id === item.parent),
+        (at) => this.viewer.setParent(item.id, at === 0 ? null : hosts[at - 1].id, { keys: true }));
+      rows.push(actionRow("Attached to", on, item.text ? "It goes along with that item, shows and hides with it, and is removed with it."
+        : "It goes along with that item, shows and hides with it. Its position and rotation count from there."));
+    }
+    if (!item.text) rows.push(button("Group", "Put it in a new group, which others can then be attached to", () => this.viewer.groupItem(item.id), true));
+    return rows;
   }
 
   /** A mesh's material, or a splat's while it is lit (Viewer.setMaterial). */
@@ -1577,8 +1624,8 @@ export class ControlPanel {
     return section("Environment", rows);
   }
 
-  /** A text (textLayer.ts): what it says, how it looks, and the item it belongs to. */
-  private buildTextSection({ id, label }: SceneItem, t: TextSettings, items: SceneItem[]): HTMLElement {
+  /** A text (textLayer.ts): what it says, and how it looks. */
+  private buildTextSection({ id, label }: SceneItem, t: TextSettings): HTMLElement {
     const set = (params: TextParams) => this.viewer.setText(id, params);
     const words = document.createElement("textarea");
     words.className = "viewer-text";
@@ -1590,16 +1637,10 @@ export class ControlPanel {
     words.addEventListener("keydown", (e) => {
       if (e.key === "Escape") words.blur();
     });
-    const hosts = items.filter(canHaveText);
-    const on = selectBox("Belongs to", ["The scene", ...hosts.map((i) => i.label)], 1 + hosts.findIndex((i) => i.id === t.item), (at) => {
-      this.viewer.setText(id, { item: at === 0 ? null : hosts[at - 1].id }, true, true);
-      this.render();
-    });
     return section("Text", [
       words,
       slider("Size", 8, 96, 1, t.size, (size) => set({ size }), { reset: DEFAULT_TEXT.size, format: (v) => `${v} px` }),
       colorRow("Color", t.color, (c) => set({ color: hexColor(c) })),
-      actionRow("Belongs to", on, "It follows that item, shows and hides with it, and is removed with it."),
       checkbox("Hidden behind objects", t.occluded, (occluded) => set({ occluded }),
         "Meshes and points in front of it hide it; splats never do. Off: it is drawn over everything."),
     ]);
@@ -1862,10 +1903,11 @@ export class ControlPanel {
     wrap.className = "viewer-xform";
 
     const sized = item.kind === "asset" || item.kind === "reconstruction";
+    const origin = item.parent === null ? "the origin" : "the middle of what it is attached to";
     const reset = document.createElement("button");
     reset.className = "viewer-xform-reset";
     reset.textContent = "Reset placement";
-    reset.title = !sized ? `Move this ${item.kind} back to the origin` : "Back to the origin, unrotated, its own size";
+    reset.title = !sized ? `Move this ${item.kind} back to ${origin}` : `Back to ${origin}, unrotated, its own size`;
     reset.addEventListener("click", () => {
       const keyed = (["position", "rotation", "scale"] as const).some((p) => this.viewer.hasKeys(item.id, p));
       if (keyed) this.viewer.changePlace(item.id, { position: [0, 0, 0], rotation: [0, 0, 0], ...(!scaleLocked && { scale: [1, 1, 1] }) });
@@ -1879,6 +1921,14 @@ export class ControlPanel {
     wrap.append(row("position", "Position", positionStep));
     if (!rotateLocked) wrap.append(row("rotation", "Rotation°", 1));
     if (sized) wrap.append(lockable(row("scale", "Scale", 0.1), scaleLocked));
+    if (item.kind === "group") {
+      const scale = this.keyable(item.id, "scale", item.transform.scale, (v) => this.viewer.setItemTransform(item.id, { scale: v }), (now, change) => {
+        const one = numberRow("Scale", now[0], (v) => change([v, v, v]), { step: 0.1, min: 0.001 }), wrap = document.createElement("div");
+        wrap.append(one);
+        return Object.assign(wrap, { show: ([v]: [number, number, number]) => one.show(v) });
+      });
+      wrap.append(lockable(scale, scaleLocked));
+    }
     wrap.append(reset);
     return wrap;
   }
@@ -2154,7 +2204,10 @@ const ITEM_TYPE_LABELS: Record<ItemType, string> = {
   group: "Group",
 };
 
-/** Whether a text can belong to an item: to what has a place of its own. */
+/** The deepest that a row of the Scene list is moved in. */
+const MAX_INDENT = 6;
+
+/** Whether a new text goes on an item: on what has a place of its own. */
 const canHaveText = (item: SceneItem) => !["text", "environment", "camera"].includes(item.kind);
 
 /** An item's file, on hover; its name when it comes from none. */
@@ -2262,7 +2315,7 @@ function playbackBar({ playing, min, max, step, value, text, onPlay, onScrub }: 
 
 /** Human-readable scene summary, e.g. "1 reconstruction · 2 assets". */
 function sceneSummary(s: ViewerState): string {
-  const parts = (["reconstruction", "asset", "light", "environment", "text", "camera"] as const).flatMap((kind) => {
+  const parts = (["reconstruction", "asset", "group", "light", "environment", "text", "camera"] as const).flatMap((kind) => {
     const n = s.items.filter((i) => i.kind === kind).length;
     return n > 0 ? [`${n} ${kind}${n > 1 ? "s" : ""}`] : [];
   });

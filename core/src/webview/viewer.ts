@@ -65,7 +65,7 @@ import { surfaceAt } from "./pick";
 import { blurs, lensOf, lensPoint, SAMPLES, samplesOf, toLensPoint } from "./lens";
 import { aim, middleOf, turnTo } from "./aim";
 import { GroupLayer, evenScale } from "./groupLayer";
-import { Mount, frameOf as frameItIsIn, placeInScene, putInScene, scaleInScene, toItsFrame, unscaled } from "./mount";
+import { Mount, frameOf as frameItIsIn, placeInScene, putInScene, scaleInScene, toItsFrame, atScale, groupScale } from "./mount";
 import * as tree from "./sceneTree";
 import { DEFAULT_SHOT_SIZE, PLAIN_SHOT, ShotLayer, TURNED, heightAt, frameIn, mergeShot, sizeOf, type Pose, type Shot, type ShotSettings } from "./shotLayer";
 import { DEFAULT_LIGHT, LightLayer, aimed, lightFields, mergeLight, registerLightNodes, type LightSettings } from "./lightLayer";
@@ -572,7 +572,7 @@ export class Viewer {
   /** Items whose content is not all there yet, with what stops their load (expectItem), and what waits
    *  for it (whenLoaded), by id. */
   private readonly loading = new Map<string, AbortController>();
-  private readonly afterLoad = new Map<string, (() => void)[]>();
+  private readonly afterLoad = new Map<string, { run: () => void; regardless: boolean }[]>();
   /** Play was asked for while items were loading: ask again once they are in, as a World with
    *  nothing moving in it yet puts itself to sleep. */
   private playAfterLoad = false;
@@ -1038,10 +1038,10 @@ export class Viewer {
 
   /** Hold ``run`` until item ``id`` is loaded, if it is on its way; false when there is nothing to
    *  wait for. ``content``: wait for a listed item's content too (its body is made from it). What
-   *  comes after something held is held too, or it would be undone by it. */
-  whenLoaded(id: string, content: boolean, run: () => void): boolean {
+   *  comes after something held is held too, or it would be undone by it. ``regardless``: also when that item never comes. */
+  whenLoaded(id: string, content: boolean, run: () => void, regardless = false): boolean {
     if (!this.loading.has(id) || (!content && this.byId.has(id) && !this.afterLoad.has(id))) return false;
-    this.afterLoad.set(id, [...(this.afterLoad.get(id) ?? []), run]);
+    this.afterLoad.set(id, [...(this.afterLoad.get(id) ?? []), { run, regardless }]);
     return true;
   }
 
@@ -1073,8 +1073,8 @@ export class Viewer {
     this.pendingPlaying.delete(id);
     const waiting = this.afterLoad.get(id) ?? [];
     this.afterLoad.delete(id);
-    if (arrived) waiting.forEach((run) => run());
-    else this.joined(id);
+    for (const { run, regardless } of waiting) if (arrived || regardless) run();
+    if (!arrived) this.joined(id);
     if (arrived && this.reselect === id) {
       this.reselect = null;
       if (this.selectedId === null) this.selectItem(id);
@@ -3311,11 +3311,20 @@ export class Viewer {
       const mount = new Mount(() => {
         const its = host();
         return its && this.frameOf(its);
-      }, () => layer instanceof TextLayer || host() instanceof GroupLayer); // a text is at a point of it
+      }, () => {
+        const its = host();
+        return !its || layer instanceof TextLayer || its instanceof GroupLayer ? null : groupScale(its.object); // a text is at a point of it
+      });
       if (had instanceof Mount) mount.matrix.copy(had.matrix); // should that not be there
       this.root.add(mount.add(object));
     }
     if (had instanceof Mount) had.removeFromParent();
+  }
+
+  /** The frame that what is attached to an item is placed in, a text aside. */
+  frameFor(id: string): THREE.Matrix4 | undefined {
+    const host = this.byId.get(id), its = host && this.ownPlace(host);
+    return its && !(host instanceof GroupLayer) ? atScale(its, this.frameFor(this.parentOf(id) ?? "")?.getMaxScaleOnAxis() ?? 1) : its;
   }
 
   /** Where an item was put, in the scene's frame, wherever the timeline or the physics have what it is attached to. */
@@ -3323,8 +3332,7 @@ export class Viewer {
     layer.object.updateMatrix();
     const place = layer.object.matrix.clone(), host = this.byId.get(this.parentOf(layer.id) ?? "");
     if (!host) return frameItIsIn(layer.object)?.clone().multiply(place) ?? place;
-    const its = this.ownPlace(host);
-    return (layer instanceof TextLayer || host instanceof GroupLayer ? its : unscaled(its)).multiply(place);
+    return (layer instanceof TextLayer ? this.ownPlace(host) : this.frameFor(host.id)!).multiply(place);
   }
 
   /** The box of an item in the scene's frame; of a group, of all in it. */
@@ -3347,8 +3355,9 @@ export class Viewer {
   }
 
   /** Attach an item to another (null: to none), to move, show and hide with it. `keepPlace`: it stays where it is
-   *  seen, else its placement is one in the other's frame from now on. `keys`: so do those the timeline has for it. */
-  setParent(id: string, parent: string | null, { keepPlace = true, record = true, keys = false }: { keepPlace?: boolean; record?: boolean; keys?: boolean } = {}): void {
+   *  seen, else its placement is one in the other's frame from now on. `keys`: so do those the timeline has for it.
+   *  `at`: the other's frame (frameFor) when that was asked for, if not now. */
+  setParent(id: string, parent: string | null, { keepPlace = true, record = true, keys = false, at }: { keepPlace?: boolean; record?: boolean; keys?: boolean; at?: THREE.Matrix4 } = {}): void {
     const layer = this.byId.get(id), had = this.parentOf(id);
     if (!layer || had === parent) return;
     // A text may be of an item that is still to come.
@@ -3359,10 +3368,10 @@ export class Viewer {
       modes: [layer, ...this.under(id)].map((l) => [l.id, this.physicsModes(l)?.mode ?? "off"] as const),
     });
     const before = state(), from = frameItIsIn(object)?.clone() ?? new THREE.Matrix4(), center = this.defaultCenter(id);
-    const size = scaleInScene(object).clone();
+    const size = scaleInScene(object);
     this.link(layer, parent);
     if (keepPlace) {
-      const to = (frameItIsIn(object)?.clone() ?? new THREE.Matrix4()).invert().multiply(from);
+      const to = (at ?? frameItIsIn(object) ?? new THREE.Matrix4()).clone().invert().multiply(from);
       const position = new THREE.Vector3(), quaternion = new THREE.Quaternion(), scale = new THREE.Vector3();
       if (layer instanceof TextLayer) object.position.applyMatrix4(to);
       else {
@@ -3435,9 +3444,10 @@ export class Viewer {
   }
 
   /** Take an item away with all that is attached to it. */
-  removeTree(id: string): void {
+  removeTree(id: string, person = true): void {
     for (const l of this.under(id).reverse()) this.removeItem(l.id);
-    this.discardItem(id);
+    if (person) this.discardItem(id);
+    else this.removeItem(id);
   }
 
   /** What goes stays where it is, with what an item was attached to: that is being removed. */

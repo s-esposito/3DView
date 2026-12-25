@@ -6,16 +6,17 @@ import * as THREE from "three";
 
 const _position = new THREE.Vector3(), _turn = new THREE.Quaternion(), _scale = new THREE.Vector3();
 
-/** The same place and turn, at scale 1 (in place). */
-export function unscaled(place: THREE.Matrix4): THREE.Matrix4 {
+/** The same place and turn, at this scale (in place). */
+export function atScale(place: THREE.Matrix4, scale: number): THREE.Matrix4 {
   place.decompose(_position, _turn, _scale);
-  return place.compose(_position, _turn, _scale.set(1, 1, 1));
+  return place.compose(_position, _turn, _scale.setScalar(scale));
 }
 
 export class Mount extends THREE.Group {
   /** `frame`: what it goes along with; while that is not there (being read again), it stays where it was.
-   *  `scaled`: whether it takes its scale too. An item's is often its size: what stands on a table is not to be as flat. */
-  constructor(private readonly frame: () => THREE.Object3D | undefined, private readonly scaled: () => boolean) {
+   *  `size`: the scale of what hangs from it, or null for the other's own. An item's is often its size: what stands on a table
+   *  is not to be as flat, but it grows with the group that both are in. */
+  constructor(private readonly frame: () => THREE.Object3D | undefined, private readonly size: () => number | null) {
     super();
     this.matrixAutoUpdate = false;
   }
@@ -27,7 +28,8 @@ export class Mount extends THREE.Group {
     if (frame) {
       frame.updateWorldMatrix(true, false);
       this.matrix.copy(root.matrixWorld).invert().multiply(frame.matrixWorld);
-      if (!this.scaled()) unscaled(this.matrix);
+      const size = this.size();
+      if (size !== null) atScale(this.matrix, size);
     }
     this.matrixWorld.multiplyMatrices(root.matrixWorld, this.matrix);
   }
@@ -59,11 +61,11 @@ export function placeInScene(object: THREE.Object3D): THREE.Matrix4 {
   return frame ? frame.clone().multiply(object.matrix) : object.matrix.clone();
 }
 
+/** The scale of the groups an item is in. */
+export const groupScale = (object: THREE.Object3D): number => frameOf(object)?.getMaxScaleOnAxis() ?? 1;
+
 /** How large an item is drawn: its scale, and that of the groups it is in. */
-export function scaleInScene(object: THREE.Object3D): THREE.Vector3 {
-  const frame = frameOf(object);
-  return frame ? object.scale.clone().multiplyScalar(frame.getMaxScaleOnAxis()) : object.scale;
-}
+export const scaleInScene = (object: THREE.Object3D): THREE.Vector3 => object.scale.clone().multiplyScalar(groupScale(object));
 
 /** A point of the scene's frame in the one an item is placed in. */
 export function toItsFrame(object: THREE.Object3D, point: THREE.Vector3): THREE.Vector3 {

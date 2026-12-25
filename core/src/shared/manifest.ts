@@ -199,7 +199,20 @@ export function buildSceneManifest(
   /** What places the items in the panes of a split, once all are added. */
   const after: HostToWebview[] = [];
   const placed = (item: ItemState) => item.panes !== undefined && item.panes.length < MAX_PANES;
-  for (const item of snapshot.items) {
+  // What others are attached to comes before them.
+  const items: ItemState[] = [];
+  const list = (item: ItemState) => {
+    if (items.includes(item)) return;
+    const parent = snapshot.items.find((i) => i.id === item.parent);
+    if (parent) list(parent);
+    items.push(item);
+  };
+  snapshot.items.forEach(list);
+  /** After an item's place, which is in the frame of what it is attached to. */
+  const attach = (item: ItemState) => {
+    if (item.parent !== undefined) out.push({ type: "setParent", id: item.id, parent: item.parent, keepPlace: false });
+  };
+  for (const item of items) {
     if (item.type !== "environment" && placed(item)) {
       after.push({ type: "setItemPanes", id: item.id, panes: item.panes! });
     }
@@ -222,6 +235,7 @@ export function buildSceneManifest(
       if (aimed && !isIdentity(item.matrix)) {
         out.push({ type: "setTransform", id: item.id, matrix: item.matrix.map(round) });
       }
+      attach(item);
       if (!item.visible) {
         out.push({ type: "setItemVisible", id: item.id, visible: false });
       }
@@ -240,6 +254,7 @@ export function buildSceneManifest(
     if (item.camera) {
       out.push({ type: "addCamera", id: item.id, label: item.label, ...roundAll(item.camera) });
       out.push({ type: "setTransform", id: item.id, matrix: item.matrix.map(round) });
+      attach(item);
       if (!item.visible) out.push({ type: "setItemVisible", id: item.id, visible: false });
       continue;
     }
@@ -256,7 +271,9 @@ export function buildSceneManifest(
       continue;
     }
 
-    if (item.type === "reconstruction" && meta?.model) {
+    if (item.type === "group") {
+      out.push({ type: "groupItems", id: item.id, label: item.label });
+    } else if (item.type === "reconstruction" && meta?.model) {
       out.push(modelMessage(meta.model, item.id, item.label));
     } else if (item.type === "reconstruction") {
       const base = meta?.source && /^https?:\/\//i.test(meta.source)
@@ -308,6 +325,7 @@ export function buildSceneManifest(
     if (!isIdentity(item.matrix) || item.primitive || item.lightString) {
       out.push({ type: "setTransform", id: item.id, matrix: item.matrix.map(round) });
     }
+    attach(item);
     if (!item.visible) {
       out.push({ type: "setItemVisible", id: item.id, visible: false });
     }

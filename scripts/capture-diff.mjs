@@ -1128,7 +1128,7 @@ const api3 = async (base, gpu, at) => {
   };
   const lookOf = (state) => Object.fromEntries(Object.keys(want).map((k) => [k, state.config[k]]));
   const viewer = await ThreeDView.mount(box, { src, config: look });
-  expect("apiVersion", viewer.apiVersion, 18);
+  expect("apiVersion", viewer.apiVersion, 19);
   expect("config at startup", lookOf(await viewer.getState()), want);
 
   at("load");
@@ -1645,6 +1645,41 @@ const api3 = async (base, gpu, at) => {
   expect("saved", (await film.exportManifest()).sources.filter((m) => m.type === "addText"), [{ type: "addText", id: "word", ...word, text: " ", position: [0, -0.55, 0] }]);
   film.removeItem("mug");
   expect("removed with it", (await film.getState()).items.some((i) => i.id === "word" || i.id === "mug"), false);
+
+  // Attached items and groups (API 19): sent before what they are attached to is loaded; drawn, hidden, saved and removed with it.
+  at("attached items");
+  const along3 = (x) => [1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const attachedNow = async () => (await film.getState()).items.filter((i) => ["set", "host", "rider"].includes(i.id))
+    .map((i) => [i.id, i.parent ?? null, i.matrix[3], i.sceneMatrix?.[3] ?? null, i.sceneMatrix?.[0] ?? null]);
+  film.addPrimitive("rider", "box");
+  film.setTransform("rider", along3(1));
+  const hostIn = film.add({ url: base + "/fixtures/sphere.gltf", id: "host" });
+  film.setTransform("host", along3(0.5));
+  film.setParent("rider", "host");
+  film.groupItems("set", ["host"]);
+  film.setTransform("set", [2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1]);
+  await hostIn;
+  const attachedAs = [["rider", "host", 0.5, 2, 2], ["host", "set", 0.5, 1, 2], ["set", null, 0, null, null]];
+  expect("attached once loaded, scaled by the group", await attachedNow(), attachedAs);
+  const riding = await film.capture();
+  const hiding = async (...ids) => {
+    ids.forEach((id) => film.setItemVisible(id, false));
+    const picture = await film.capture();
+    ids.forEach((id) => film.setItemVisible(id, true));
+    return picture;
+  };
+  const noneOfIt = await hiding("host", "rider");
+  expect("hidden with the group", [riding !== noneOfIt, await hiding("set") === noneOfIt], [true, true]);
+  const saysOf = (await film.exportManifest()).sources.filter((m) => ["set", "host", "rider"].includes(m.id));
+  film.removeItem("set", true);
+  expect("removed with it all", await attachedNow(), []);
+  const hostBack = film.wait("host");
+  saysOf.forEach((m) => film.send(m));
+  await hostBack;
+  expect("saved, and the same again", [(await attachedNow()).sort(), await film.capture() === riding], [[...attachedAs].sort(), true]);
+  film.removeItem("host");
+  expect("what is left stays there", await attachedNow(), [["set", null, 0, null, null], ["rider", "set", 1, 2, 2]]);
+  film.removeItem("set", true);
 
   // A camera: the view as it is, or placed; no part of the scene or of a capture; saved, and the same again.
   const plain = await film.capture(), viewBefore = (await film.getState()).camera;
