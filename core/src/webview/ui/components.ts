@@ -524,12 +524,16 @@ export function selectBox(label: string, options: readonly string[], index: numb
   return box;
 }
 
+export interface MenuEntry {
+  label: string;
+  title: string;
+  /** The keys that do the same, shown beside it. */
+  key?: string;
+  onClick: () => void;
+}
+
 /** An icon button that opens a small popup menu; closes on outside click. */
-export function menuButton(
-  symbol: string,
-  title: string,
-  entries: Array<{ label: string; title: string; onClick: () => void }>
-): HTMLElement {
+export function menuButton(symbol: string, title: string, entries: MenuEntry[]): HTMLElement {
   const wrap = document.createElement("div");
   wrap.className = "viewer-menuwrap";
   const menu = document.createElement("div");
@@ -553,6 +557,12 @@ export function menuButton(
     item.className = "viewer-menu-item";
     item.textContent = entry.label;
     item.title = entry.title;
+    if (entry.key && !isTouchOnly()) {
+      const key = document.createElement("span");
+      key.className = "viewer-menu-key";
+      key.textContent = entry.key;
+      item.append(key);
+    }
     item.addEventListener("click", (e) => {
       e.stopPropagation();
       close();

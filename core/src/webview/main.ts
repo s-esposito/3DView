@@ -11,13 +11,14 @@ import type {
 } from "../shared/messages";
 import { API_VERSION, isVideo, MAX_PANES } from "../shared/messages";
 import { VIDEO_DEFAULTS } from "../shared/configDefaults";
-import type { EncodedVideo } from "./videoEncoder";
+import { toDataUrl, type EncodedVideo } from "./videoEncoder";
 import { getHostBridge } from "../shared/hostBridge";
 import { Viewer, GlobalToggle, SENT_AGAIN } from "./viewer";
 import type { TemporalFrame } from "./viewer";
 import { compareNatural, sharedFolderName } from "../shared/naming";
 import { ControlPanel } from "./ui/controlPanel";
 import { InfoPopup, dismissViewPieMenu, showClickMark, showColmapChooser, ask, askTemporalGrouping, showShortcuts, showStarting, showViewPieMenu } from "./ui/overlays";
+import { lacks, SceneMenu } from "./ui/sceneMenu";
 import { ensureStyles } from "./ui/styles";
 import { iconButton, isTouchOnly, isTyping, showCutText } from "./ui/components";
 import { loadColmapFromUrls } from "./colmapLoader";
@@ -172,6 +173,8 @@ async function saveInBrowser(data: string, suggestedName: string): Promise<void>
 
 /** What an empty scene says, in the status overlay — the one wording for "there is
  *  nothing here yet", matching the Scene list's own empty row. */
+/** The largest file a host is handed, as one message. */
+const MAX_MESSAGE = 300e6;
 const EMPTY_HINT = isTouchOnly()
   ? "Open a reconstruction or asset — tap + in the Scene panel."
   : "Open a reconstruction or asset — drag & drop, or use + in the Scene panel.";
@@ -188,10 +191,23 @@ const scene: SceneDocument = new SceneDocument(viewer, {
     { value: "add", label: "Add to this scene", title: "Its items join those here; the view and the settings stay" },
   ]),
   changed: () => panel.render(),
+  localPage: !!host.savesFiles,
 });
-/** What to say when some of a scene's files did not come with it. */
-const lacks = (missing: string[]) =>
-  `Not found: ${missing.slice(0, 3).join(", ")}${missing.length > 3 ? ` and ${missing.length - 3} more` : ""}. The scene is without ${missing.length > 1 ? "them" : "it"}: open it with its files beside it, as a folder or a .zip.`;
+const sceneMenu = new SceneMenu(scene, {
+  give: async (file, name) => {
+    if (!host.savesFiles) {
+      const url = URL.createObjectURL(file);
+      await saveInBrowser(url, name);
+      setTimeout(() => URL.revokeObjectURL(url), 60_000); // the browser reads it after the click
+      return;
+    }
+    if (file.size > MAX_MESSAGE) throw new Error(`the scene is over ${MAX_MESSAGE / 1e6} MB with its files, more than can be saved from here: save it without them`);
+    host.postMessage({ type: "saveFile", suggestedName: name, data: await toDataUrl([file], file.type) });
+  },
+  say: showError,
+  may: () => ({ edit: viewer.settings.interaction.edit, panels: viewer.settings.ui.panels }),
+});
+panel.sceneMenu = sceneMenu;
 
 // Show the empty scene and its controls immediately, before any content loads.
 panel.render();
@@ -209,6 +225,8 @@ const TOGGLE_KEYS: Record<string, GlobalToggle> = {
   s: "shaded",
 };
 window.addEventListener("keydown", (e) => {
+  // Before the rest: they are for the scene whatever has the focus, a text field too.
+  if (viewer.settings.ui.keyboard && !viewer.isRenderingVideo && !document.getElementById("viewer-modal") && sceneMenu.onKey(e)) return;
   if (
     isTyping(e.target) ||
     !viewer.settings.ui.keyboard ||

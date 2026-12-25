@@ -5294,16 +5294,6 @@ export class Viewer {
     this.requestRender();
   }
 
-  /** Serialize the current scene (assets, lights, transforms, camera, lighting config) as a
-   *  `scene.json` manifest and hand it to `onSaveFile`. */
-  saveManifest(): void {
-    const json = JSON.stringify(this.manifest(), null, 2) + "\n";
-    const bytes = new TextEncoder().encode(json);
-    let bin = "";
-    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-    this.onSaveFile?.(`data:application/json;base64,${btoa(bin)}`, "scene.json");
-  }
-
   /** The scene as the messages that rebuild it; `asRead`: its files named by the URLs they were read from, to be read again now. */
   manifest(asRead = false): SceneManifest {
     if (this.look) {

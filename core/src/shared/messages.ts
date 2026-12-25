@@ -71,6 +71,9 @@ export type AssetKind = "mesh" | "cloud" | "splat" | "tracks" | "picture";
  *  correctly. `"archive"` picks a zipped COLMAP project — offered only by a host
  *  that advertises `HostBridge.opensArchives`, as the browser demo does for phones,
  *  which can't pick the folder a model and its images span. */
+/** What a person does with the scene as a whole (the menu in the Scene panel's head). */
+export type SceneAction = "new" | "open" | "save" | "saveFiles";
+
 export type AddKind = "colmap" | AssetKind | "assetFolder" | "archive";
 
 /**

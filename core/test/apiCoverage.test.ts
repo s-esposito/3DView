@@ -117,7 +117,6 @@ const API: Record<string, string> = {
   cancelVideo: "cancelVideo",
   clear: "openScene",
   manifest: "exportManifest",
-  saveManifest: "exportManifest",
   setTimeline: "setTimeline",
   editTimeline: "setTimeline",
   writeKeys: "setTimeline",

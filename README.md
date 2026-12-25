@@ -86,7 +86,7 @@ Or drive the viewer programmatically with the JS SDK (`/v2/dist/embed.js`: `Thre
 | **Pictures and Videos** | `.png`, `.jpg`, `.webp`, `.mp4`, `.webm` | On a flat plane in the scene, fixed or facing the camera; a video plays in step with the [timeline](docs/embedding.md#pictures-and-videos), exact to the frame in captures and exported videos (H.264 `.mp4` recommended). |
 | **Breakable 3DGS Physics** | `.npz` (`physics_scene` + `physics_splats`) | Voxel-chunked rigid-body splats simulated in [Box3D](https://github.com/erincatto/box3d) WASM (Drop, Shoot, Blast, Shatter, Crumble). |
 | **Environment / HDRI** | `.hdr`, `.exr` | Equirectangular environment maps as scene items (drag-and-drop, or **+** → *Environment* → **Load .hdr / .exr…**) plus built-in procedural presets (*Room*, *Studio*, *Day*, *Sunset*), rotation, and **Show skybox**. A scene can hold several and use one at a time, or one in each pane of a split view. |
-| **Scene Manifests** | `scene.json` | Exported from **Capture → Scene manifest**; drag-and-drop back onto the viewport (alone for remote URLs, or alongside sibling files) to reload the full setup. |
+| **Scenes** | `scene.json` · `.zip` | The whole setup, from the Scene panel's **▾** menu: **Save** (files as links) or **Save with its files…** (one `.zip` that opens anywhere). **Open…** it there, or drop it on the viewer. |
 
 ---
 
@@ -133,6 +133,7 @@ Press **`?`** anywhere in the viewer (or click **`?`** in the footer) for the li
 | Select item / Shoot / Blast (physics bar) | click in viewport (**Esc** returns to Select) |
 | Move / Rotate / Scale gizmo on selected item | **G** / **R** / **S** |
 | Timeline: play / pause · step the playhead · next / previous key · add a key | **Space** · **←** / **→** (**Shift**: finer) · **↑** / **↓** · **K** |
+| Save the scene / Open one | **Ctrl+S** / **Ctrl+O** |
 | Undo / Redo scene edits (transforms, lights, materials, visibility, timeline) | **Ctrl+Z** / **Ctrl+Shift+Z** |
 | Move point light (or aim sun light) to pointer | hold **L** |
 | Cycle Gaussians (Splats → Ellipsoids → Points) | **E** |

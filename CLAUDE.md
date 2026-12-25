@@ -562,6 +562,9 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          selected; one object across renders. An edit goes through `Viewer.editTimeline` (undo; with a
                          `key`, no rebuild, so a field being typed in stays), a drag through `previewTimeline` until it is
                          let go; selecting changes classes in place, or the key under the pointer would be gone),
+                         sceneMenu.ts (SceneMenu: New / Open / Save / Save with its files, in the Scene panel's head, and Ctrl+S / Ctrl+O.
+                         Over the same file where the browser has File System Access, else a download. A file dialog opens
+                         once per click: pick first, ask after; asks when some files are only here, `SceneDocument.ownFiles`),
                          photoRows.ts (a reconstruction's photos under its row in the Scene list, only those in sight built),
                          overlays.ts (InfoPopup, model chooser, temporal-grouping prompt, the help dialogs: shortcuts, and the signs of the timeline (a new one there gets its row in timelineEditor.ts `help`))
   test/                  pure unit tests, run under `node --test`: colmap.test.ts

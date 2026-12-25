@@ -2,6 +2,7 @@
 // and the ways in and out of it. The viewer knows none of this.
 import type { HostToWebview, OpenSceneMsg, SceneManifest } from "../shared/messages";
 import { SCENE_DEFAULTS } from "../shared/configDefaults";
+import { mapManifestUris } from "../shared/manifest";
 import { joining, openScene, packScene, sceneIn, type Files, type ReadFile } from "../shared/sceneFiles";
 import { zip } from "../shared/zip";
 import { parseManifest } from "../embed/items";
@@ -39,12 +40,16 @@ export interface SceneWays {
   /** A person's scene is about to be replaced by, or joined with, another. */
   ask(name: string): Promise<"open" | "add" | "cancel">;
   changed(): void;
+  /** Whether the page's own addresses are this window's only (PyCharm's). */
+  localPage: boolean;
 }
 
 export class SceneDocument {
   /** "" while it has none. */
   name = "";
   unsaved = false;
+  /** The file it is in, where it can be saved over it. */
+  file: FileSystemFileHandle | null = null;
   private key: string;
   /** What it is once all is loaded is what was opened. */
   private settling = false;
@@ -70,14 +75,42 @@ export class SceneDocument {
     this.mark(key !== this.key);
   }
 
+  /** It is being saved as it is now. Gives what to call once it is, with the file it is in then. */
+  saving(): (file: FileSystemFileHandle | null) => void {
+    const key = contentKey(this.viewer.manifest());
+    return (file) => {
+      this.key = key;
+      this.settling = false;
+      this.file = file;
+      this.name = (file && sceneName(file.name)) || this.name;
+      this.unsaved = contentKey(this.viewer.manifest()) !== key;
+      this.ways.changed();
+    };
+  }
+
+  /** The files no link leads to: dropped or picked ones, and those this window alone is served (`localPage`). */
+  ownFiles(): string[] {
+    const own = new Set<string>();
+    for (const m of this.viewer.manifest(true).sources) mapManifestUris(m, (url, name) => {
+      if (url.startsWith("blob:") || (this.ways.localPage && url.startsWith(`${location.origin}/`))) own.add(name);
+      return url;
+    });
+    return [...own];
+  }
+
+  /** A scene.json: its files as links. */
+  json(): Blob {
+    return new Blob([JSON.stringify(this.viewer.manifest(), null, 2) + "\n"], { type: "application/json" });
+  }
+
   private mark(unsaved: boolean): void {
     if (unsaved === this.unsaved) return;
     this.unsaved = unsaved;
     this.ways.changed();
   }
 
-  /** Files a person gives: a scene, by itself or in a .zip, or anything else there is to add. */
-  async take(files: Files, add?: boolean): Promise<string[]> {
+  /** Files a person gives: a scene, by itself or in a .zip, or anything else there is to add. `file`: where it can be saved again. */
+  async take(files: Files, add?: boolean, file: FileSystemFileHandle | null = null): Promise<string[]> {
     const [first] = files.keys();
     files = await unpacked(files);
     const path = sceneIn(files);
@@ -96,6 +129,7 @@ export class SceneDocument {
     }
     const { messages, missing } = await openScene(path, files, (file) => URL.createObjectURL(file), setSideFiles);
     this.put(messages.map((m) => (m.type === "configure" ? { ...m, theme: undefined } : m)), name, add); // the theme is the person's
+    if (!add) this.file = file;
     return missing;
   }
 
@@ -130,6 +164,7 @@ export class SceneDocument {
       this.viewer.clear();
       this.viewer.configure(SCENE_DEFAULTS);
       this.name = name;
+      this.file = null;
       this.unsaved = false;
       this.settling = true;
     }

@@ -1089,6 +1089,24 @@ window.runMaterialPanel = async (base, gpu) => {
   const start = await viewer.capture();
   if (cut === later) throw new Error("the textures switch changes nothing");
   if (start !== later) throw new Error("a cut-out keeps its old shadow without its textures");
+
+  // The Scene panel's Save, the way a person does it: the mark goes, and the file is written where they said.
+  const title = () => doc.querySelector('[data-panel="scene"] .viewer-title').textContent;
+  const until = async (what, test) => {
+    for (let i = 0; i < 50; i++, await new Promise((r) => setTimeout(r, 100))) if (test()) return;
+    throw new Error(what + ": " + title());
+  };
+  const kept = await doc.defaultView.navigator.storage.getDirectory();
+  doc.defaultView.showSaveFilePicker = () => kept.getFileHandle("desk.json", { create: true });
+  await viewer.openScene({ version: 2, sources: [{ type: "addPrimitive", id: "box", shape: "box" }] });
+  await until("opened, nothing to save", () => title() === "Scene" && doc.querySelectorAll(".viewer-scene-item").length === 1);
+  await new Promise((r) => setTimeout(r, 1200));
+  doc.querySelector('.viewer-scene-item [title=Hide]').click();
+  await until("a change is marked", () => title() === "● Scene");
+  doc.defaultView.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true }));
+  await until("saved under the file's name", () => title() === "desk");
+  const saved = JSON.parse(await (await (await kept.getFileHandle("desk.json")).getFile()).text());
+  if (!saved.sources.some((m) => m.type === "addPrimitive" && m.id === "box")) throw new Error("desk.json lacks the box");
   viewer.destroy();
   box.remove();
   return { cut, later };
@@ -2341,7 +2359,7 @@ async function main() {
       });
       if (panelRes.exceptionDetails) throw new Error(panelRes.exceptionDetails.exception?.description || "Material panel test failed");
       if (opts.out) for (const [name, url] of Object.entries(panelRes.result.value)) fs.writeFileSync(`${opts.out}/${name}.png`, Buffer.from(url.split(",")[1], "base64"));
-      console.log("PASS Inspector: Material (sliders, presets, textures, Reset, undo / redo), a body's pose");
+      console.log("PASS Inspector: Material (sliders, presets, textures, Reset, undo / redo), a body's pose; the Scene panel's Save");
       return;
     }
 

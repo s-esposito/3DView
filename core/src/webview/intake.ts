@@ -18,10 +18,11 @@ const session = Date.now().toString(36);
 let counter = 0;
 const nextId = (kind: string) => `dnd-${kind}-${session}-${++counter}`;
 
-/** `files`, or what is in it if they are one .zip. */
+/** `files`, or what is in it if they are one .zip: read from a copy that the browser keeps, as the scene may be saved over the
+ *  very file it was opened from. */
 export async function unpacked(files: Files): Promise<Files> {
   const [[path, open]] = files;
-  return files.size === 1 && extOf(path) === "zip" ? unzip(await open()) : files;
+  return files.size === 1 && extOf(path) === "zip" ? unzip(await new Response((await open()).stream()).blob()) : files;
 }
 
 /** What to add for `files`, and an environment map among them. Throws when there is nothing to show. */

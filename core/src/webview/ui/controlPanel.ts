@@ -57,6 +57,7 @@ import {
 import { ask, showShortcuts } from "./overlays";
 import { TimelineEditor } from "./timelineEditor";
 import { photoRows } from "./photoRows";
+import type { SceneMenu } from "./sceneMenu";
 
 // Inline (themeable, currentColor) eye glyphs for the per-item show/hide toggle.
 const EYE_OPEN = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>`;
@@ -200,7 +201,9 @@ export class ControlPanel {
   /** The selected item when last drawn: a new one is shown, whatever it is folded away in. */
   private lastSelected: string | null = null;
   /** Which Capture sub-menus are open, kept across panel re-renders. */
-  private readonly captureOpen = { image: true, cameras: true, video: true, timeline: true, manifest: false };
+  /** New, open and save, and what the scene is called. */
+  sceneMenu?: SceneMenu;
+  private readonly captureOpen = { image: true, cameras: true, video: true, timeline: true };
   /** Capture > Cameras: those left out, and how the pictures are. */
   private readonly stills = { without: new Set<string>(), transparent: true, apart: false };
   private timelineFps: number = TIMELINE_VIDEO_DEFAULTS.fps;
@@ -366,8 +369,10 @@ export class ControlPanel {
   private buildPanel(id: PanelName, s: ViewerState): HTMLElement {
     switch (id) {
       case "scene":
-        return this.panelFrame(id, "Scene", sceneSummary(s), this.buildSceneBody(s),
-          s.interaction.edit ? this.buildAddMenu() : undefined);
+        return this.panelFrame(id, "Scene", sceneSummary(s), this.buildSceneBody(s), [
+          ...(this.sceneMenu?.offered ? [menuButton("▾", "New, open, save", this.sceneMenu.entries())] : []),
+          ...(s.interaction.edit ? [this.buildAddMenu()] : []),
+        ], this.sceneMenu?.scene);
       case "display":
         return this.panelFrame(id, "Display", null, this.buildDisplayBody(s));
       case "split":
@@ -422,14 +427,16 @@ export class ControlPanel {
     return rail;
   }
 
-  /** A panel: its title row (title, subtitle, an action such as the Scene "+") over a body
+  /** A panel: its title row (title, subtitle, actions such as the Scene "+") over a body
    *  that scrolls by itself — the only scroll box, so the panel never outgrows the window. */
   private panelFrame(
     id: PanelName,
     title: string,
     subtitle: string | null,
     body: HTMLElement,
-    action?: HTMLElement
+    actions: HTMLElement[] = [],
+    /** What it is called in place of its title, and whether that has changes to save. */
+    named?: { name: string; unsaved: boolean }
   ): HTMLElement {
     const panel = document.createElement("div");
     panel.className = "viewer-panel";
@@ -442,7 +449,8 @@ export class ControlPanel {
     titles.className = "viewer-titles";
     const titleEl = document.createElement("span");
     titleEl.className = "viewer-title";
-    titleEl.textContent = title;
+    titleEl.textContent = (named?.unsaved ? "● " : "") + (named?.name || title);
+    if (named?.unsaved) titleEl.title = "It has changes that are not saved";
     titles.append(titleEl);
     if (subtitle !== null) {
       const sub = document.createElement("span");
@@ -450,10 +458,7 @@ export class ControlPanel {
       sub.textContent = subtitle;
       titles.append(sub);
     }
-    header.append(titles);
-    if (action) {
-      header.append(action);
-    }
+    header.append(titles, ...actions);
     panel.append(header, body);
     return panel;
   }
@@ -949,15 +954,6 @@ export class ControlPanel {
       ]));
     }
 
-    // Scene manifest — export current composition (assets, lights, transforms, camera, config) as scene.json.
-    const exportBtn = button("Save scene.json",
-      "Export current assets, lights, camera, and lighting settings for embed.html?manifest=...", () => this.viewer.saveManifest(), true);
-    body.append(
-      subsection("Scene manifest", open.manifest, (o) => (open.manifest = o), [
-        hint("Exports current items, lights, camera, and lighting settings as a replayable manifest."),
-        exportBtn,
-      ])
-    );
     return body;
   }
 
