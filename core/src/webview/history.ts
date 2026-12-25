@@ -1,5 +1,5 @@
 // Bounded Undo / Redo command stack for reversible scene edits (transforms, lights,
-// materials, visibility, renames). Stores plain value snapshots via closures — never
+// materials, visibility, renames, items added and removed). Stores plain value snapshots via closures — never
 // retains SceneLayer / GPU buffer references for removed items.
 
 export interface HistoryEntry {
@@ -13,6 +13,12 @@ export interface HistoryEntry {
   of?: string | string[];
   undo: () => void;
   redo: () => void;
+  /** Not to wait for what it is about (`HistoryOptions.later`): it adds or removes that itself. */
+  atOnce?: boolean;
+  /** One of the things it is about is another now: whether it still has something to undo without that. */
+  without?(of: string): boolean;
+  /** It can be neither undone nor redone any more. */
+  gone?(): void;
 }
 
 interface StoredEntry extends HistoryEntry {
@@ -26,7 +32,11 @@ export interface HistoryOptions {
   coalesceMs?: number;
   /** Clock function (injectable for deterministic tests). */
   now?: () => number;
+  /** Takes `run` for when what `of` names is there, if it is not yet; false: now. */
+  later?: (of: string[], run: () => void) => boolean;
 }
+
+const namesOf = ({ of }: HistoryEntry): string[] => (of === undefined ? [] : [of].flat());
 
 export class HistoryStack {
   private readonly undoStack: StoredEntry[] = [];
@@ -34,6 +44,7 @@ export class HistoryStack {
   private readonly maxEntries: number;
   private readonly coalesceMs: number;
   private readonly now: () => number;
+  private readonly later: NonNullable<HistoryOptions["later"]>;
   private replaying = false;
   /** The edits of a `together` under way. */
   private group: HistoryEntry[] | null = null;
@@ -42,6 +53,7 @@ export class HistoryStack {
     this.maxEntries = options.maxEntries ?? 100;
     this.coalesceMs = options.coalesceMs ?? 600;
     this.now = options.now ?? (() => Date.now());
+    this.later = options.later ?? (() => false);
   }
 
   get canUndo(): boolean {
@@ -72,7 +84,7 @@ export class HistoryStack {
       return;
     }
     const at = this.now();
-    this.redoStack.length = 0;
+    this.redoStack.splice(0).forEach((e) => e.gone?.());
     const top = this.undoStack[this.undoStack.length - 1];
     if (entry.key && top && top.key === entry.key && at - top.at <= this.coalesceMs) {
       top.redo = entry.redo;
@@ -80,14 +92,15 @@ export class HistoryStack {
       top.at = at;
       return;
     }
-    this.undoStack.push({ ...entry, at });
+    this.undoStack.push(Object.assign(entry, { at }));
     if (this.undoStack.length > this.maxEntries) {
-      this.undoStack.shift();
+      this.undoStack.shift()!.gone?.();
     }
   }
 
-  /** Record what `edit` pushes as one step. */
+  /** Record what `edit` pushes as one step: that of the outermost, if one is within another. */
   together(label: string, edit: () => void): void {
+    if (this.group) return edit();
     const steps: HistoryEntry[] = (this.group = []);
     try {
       edit();
@@ -96,9 +109,11 @@ export class HistoryStack {
     }
     if (steps.length === 0) return;
     this.push({
-      label, of: steps.flatMap((s) => s.of ?? []),
+      label, of: steps.flatMap(namesOf),
       undo: () => [...steps].reverse().forEach((s) => s.undo()),
       redo: () => steps.forEach((s) => s.redo()),
+      atOnce: steps.some((s) => s.atOnce),
+      gone: () => steps.forEach((s) => s.gone?.()),
     });
   }
 
@@ -106,12 +121,7 @@ export class HistoryStack {
   undo(): string | null {
     const entry = this.undoStack.pop();
     if (!entry) return null;
-    this.replaying = true;
-    try {
-      entry.undo();
-    } finally {
-      this.replaying = false;
-    }
+    this.replay(entry, "undo");
     this.redoStack.push(entry);
     return entry.label;
   }
@@ -120,25 +130,43 @@ export class HistoryStack {
   redo(): string | null {
     const entry = this.redoStack.pop();
     if (!entry) return null;
-    this.replaying = true;
-    try {
-      entry.redo();
-    } finally {
-      this.replaying = false;
-    }
+    this.replay(entry, "redo");
     this.undoStack.push(entry);
     return entry.label;
   }
 
+  private replay(entry: HistoryEntry, way: "undo" | "redo"): void {
+    const run = () => {
+      if (!entry.atOnce && this.later(namesOf(entry), run)) return;
+      this.replaying = true;
+      try {
+        entry[way]();
+      } finally {
+        this.replaying = false;
+      }
+    };
+    run();
+  }
+
+  /** Whether an edit `of` something can be undone or redone. */
+  has(of: string): boolean {
+    return [...this.undoStack, ...this.redoStack].some((e) => namesOf(e).includes(of));
+  }
+
   /** Forget the edits `of` something that is another now: undoing them would bring the old one back. */
   drop(of: string): void {
+    const gone: StoredEntry[] = [];
     for (const stack of [this.undoStack, this.redoStack]) {
-      stack.splice(0, stack.length, ...stack.filter((e) => ![e.of].flat().includes(of)));
+      stack.splice(0, stack.length, ...stack.filter((e) => {
+        const stays = !namesOf(e).includes(of) || e.without?.(of);
+        if (!stays) gone.push(e);
+        return stays;
+      }));
     }
+    gone.forEach((e) => e.gone?.());
   }
 
   clear(): void {
-    this.undoStack.length = 0;
-    this.redoStack.length = 0;
+    [...this.undoStack.splice(0), ...this.redoStack.splice(0)].forEach((e) => e.gone?.());
   }
 }

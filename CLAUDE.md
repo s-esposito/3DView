@@ -97,6 +97,8 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          openScene (a scene.json among files that came with it → messages; `missing`), joining (add
                          a scene to another: its items only, taken ids renamed). filesBeside: what an .obj / .mtl /
                          .gltf / .glb names. A new message that names a file goes into mapManifestUris
+    sceneTree.ts         who is attached to whom, by id: above, below, canHang (no circles), asTree (the Scene list, and a saved scene's
+                         order), putBack (where what comes back was in the list). Pure
     zip.ts               the one .zip reader and writer (NumPy's too), on Blobs: a stored file is a slice, never
                          copied. No zip64: 4 GB
   src/colmap/            Pure COLMAP library: parsing + pose + bounds (byte buffers/strings)
@@ -311,7 +313,6 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          no scale but its groups'; a text's has all. placeInScene / putInScene / toItsFrame / scaleInScene: an item's
                          place in the scene's frame, its own being `object`'s
     groupLayer.ts        GroupLayer (kind and type "group"): an item with nothing of its own but a place and one even scale
-    sceneTree.ts         who is attached to whom, by id: above, below, canHang (no circles), asTree (the Scene list). Pure
     textLayer.ts         TextLayer (kind and type "text"): a text label, a sprite with a canvas texture. Its label IS what it
                          says. `settings.item` is what it is attached to (Viewer.parentOf reads it there; the others' are in `parents`).
                          Its size is a share of the view's height, set for each pane's draw (`Viewer.poseTexts`): the same in a
@@ -363,7 +364,9 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          A plane faces -y (up)
     history.ts           HistoryStack: bounded undo/redo stack (Ctrl+Z / Ctrl+Shift+Z) for
                          reversible scene edits (transforms, lights, materials, visibility,
-                         renames) with time-windowed key coalescing; stores value snapshots only
+                         renames, items added and removed) with time-windowed key coalescing; stores value snapshots only.
+                         An entry about an item still loading waits for it (`later`), but for those that add or remove (`atOnce`);
+                         `gone` is called when it is in neither stack any more, `without` when one of its items is another now
     physics/             (exp/physics) a chunked object breaking apart:
       box3d.ts             loadBox3d(): the vendored box3d-wasm, compiled on first use
       sim.ts               World: one box3d world + the ground, stepped as one, holding any
@@ -905,10 +908,18 @@ routinely carries `dense/fused.ply` and friends.
   Unfolded, the editor covers the bottom of the view: `Viewer.cover` has the camera fit and centre what is above
   it (`fitAspect`'s view offset); captures and videos are of the whole view, so a new one must leave it out too.
   A timeline that a page or another example sets (`setTimeline`) drops the edits of the one before from undo.
-- **Undo goes by item id** (edits that are one step: `history.together`): an entry about an item has `of: itemEdits(id)`, and removing the item drops them (another example's `sun`
-  is another item); one that takes its place (`expectItem`) keeps them, and the selection. A new id is one that neither the scene
-  nor a timeline's track has (`freeNumber`). A person removing the last item (`discardItem`) also drops the home view.
-- **A dropped file stays readable while its item is in the scene** (`Viewer.rememberFiles` / `forgetFiles`, by item, frames
+- **Undo goes by item id** (edits that are one step: `history.together`): an entry about an item has `of: itemEdits(id)`, and a page removing the item, or adding one of an id that is free, drops them (another example's `sun`
+  is another item); one that takes its place (`expectItem`) keeps them, and the selection. A new id is one that neither the scene,
+  a timeline's track nor an edit has (`freeNumber`). Undo code finds its item by id each time, never by a layer it kept.
+- **What a person adds or removes is a step** (`Viewer.itemsStep`): the item is kept as the messages a saved scene has for it
+  (`messagesOf`, places exact; a model VS Code sent parsed, as its data), which `back` sends again through `onMessages`, with what of
+  the others went with it (what was attached, cameras looking at it, keys, environments replaced, the timeline's camera, selection). So
+  a new property of an item is undone with it once the manifest has it. Something new that a person can add goes through
+  `Viewer.adding` (`main.ts asPerson` for what comes as messages, also after a question); removing through `discardItem` / `removeTree`,
+  which leaves earlier edits undoable (`undoable`). What a page, an opened scene or a reload does is no step.
+- **The list's order is `Viewer.order`** (ids, given when asked for: `enters`), not the one downloads end in; `layers` follows it. An
+  uncoloured cloud's colour is its id's (`colorFor`). Both survive undo and a reload.
+- **A dropped file stays readable while its item, or a step that could bring it back (`heldFiles`), is there** (`Viewer.rememberFiles` / `forgetFiles`, by item, frames
   included): saving reads it again. Its `blob:` URL is the file on disk, no copy; nothing else revokes it. Messages that come
   while a scene is being opened wait (`main.ts receive`).
 - **Saving loses nothing it does not know of.** What is saved is the scene as it was when asked for: a change made meanwhile leaves it

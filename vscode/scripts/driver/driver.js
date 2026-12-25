@@ -34,8 +34,8 @@ async function check(name, run) {
 const equal = (a, b) => {
   if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`got ${JSON.stringify(a)}, expected ${JSON.stringify(b)}`);
 };
-/** Have verify-vscode.mjs do what only the window's outside can: press Ctrl+`arg` ("key") or Escape ("press"), or take a picture
- *  called `arg` ("shot", with --shots). */
+/** Have verify-vscode.mjs do what only the window's outside can: press Ctrl+`arg` ("key") or Escape ("press"), take a picture
+ *  called `arg` ("shot", with --shots), or do the function `arg` in a viewer ("within"). */
 async function outside(what, arg) {
   const file = `${process.env.VERIFY_OUT}.${what}`;
   fs.writeFileSync(file, arg);
@@ -183,6 +183,25 @@ async function first(dir) {
     await vscode.commands.executeCommand("workbench.action.files.revert");
     await until("the crate back", async () => (await state(v)).items.some((i) => i.id === "crate"));
     equal([sceneTab().isDirty, saved().some((m) => m.id === "crate")], [false, true]);
+  });
+  await check("a person's removal of a reconstruction is undone by Ctrl+Z, though the viewer never saw its files", async () => {
+    const v = [...V.all].find((x) => x.panel.viewType === "3dview.scene");
+    await sleep(1500); // what comes with the scene is there
+    const was = JSON.stringify(v.scene);
+    await outside("within", ((doc) => {
+      const rows = [...doc.querySelectorAll(".viewer-scene-item")], row = rows.find((r) => r.querySelector(".kind").title === "COLMAP reconstruction");
+      if (!row || rows.length < 4) return false; // the other viewer
+      row.querySelector(".label").focus();
+      [...row.querySelectorAll("button")].find((b) => b.textContent === "✕").click();
+      return true;
+    }).toString());
+    const has = async () => (await state(v)).items.some((i) => i.type === "reconstruction");
+    equal(await has(), false);
+    await outside("key", "z");
+    equal(await has(), true);
+    await until("the same scene kept", () => JSON.stringify(v.scene) === was).catch(() => equal(JSON.stringify(v.scene), was));
+    await outside("key", "s"); // edited and undone, VS Code still marks it
+    await until("the mark gone", () => !sceneTab().isDirty);
   });
   await check("saving never loses what it does not know of: a change made meanwhile, another program's, a file that cannot be read", async () => {
     const file = path.join(dir, "saved", "scene.json"), v = [...V.all].find((x) => x.panel.viewType === "3dview.scene"), { sameScene } = v, first = fs.readFileSync(file, "utf8");

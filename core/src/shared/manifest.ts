@@ -3,6 +3,7 @@
 import type {
   AddItem, ColmapModelRef, HostToWebview, ItemState, LoadColmapMsg, SceneManifest, ViewerSnapshot,
 } from "./messages";
+import { asTree } from "./sceneTree";
 import { APPEARANCE_DEFAULTS, CONFIG_DEFAULTS, PHYSICS_DEFAULTS } from "./configDefaults";
 import { isEnvironmentPreset, MAX_PANES } from "./messages";
 
@@ -180,15 +181,9 @@ export function buildSceneManifest(
   /** What places the items in the panes of a split, once all are added. */
   const after: HostToWebview[] = [];
   const placed = (item: ItemState) => item.panes !== undefined && item.panes.length < MAX_PANES;
-  // What others are attached to comes before them.
-  const items: ItemState[] = [];
-  const list = (item: ItemState) => {
-    if (items.includes(item)) return;
-    const parent = snapshot.items.find((i) => i.id === item.parent);
-    if (parent) list(parent);
-    items.push(item);
-  };
-  snapshot.items.forEach(list);
+  // As the Scene list has them: what others are attached to comes before them.
+  const parents = new Map(snapshot.items.map((i) => [i.id, i.parent ?? null]));
+  const items = asTree(snapshot.items, (id) => parents.get(id) ?? null).map(({ item }) => item);
   /** After an item's place, which is in the frame of what it is attached to. */
   const attach = (item: ItemState) => {
     if (item.parent !== undefined) out.push({ type: "setParent", id: item.id, parent: item.parent, keepPlace: false });
@@ -304,8 +299,8 @@ export function buildSceneManifest(
       });
     }
 
-    // A primitive's or a string of lights' always: without one it would be placed anew, under the content as it then stands.
-    if (!isIdentity(item.matrix) || item.primitive || item.lightString) {
+    // Always of what is placed where it is added without one: a primitive, a string of lights, a head, a body.
+    if (!isIdentity(item.matrix) || item.primitive || item.lightString || item.head || item.body) {
       out.push({ type: "setTransform", id: item.id, matrix: item.matrix.map(round) });
     }
     attach(item);

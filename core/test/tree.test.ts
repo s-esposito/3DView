@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import * as THREE from "three";
 import { evenScale } from "../src/webview/groupLayer";
 import { frameOf, Mount, placeInScene, putInScene, scaleInScene, toItsFrame } from "../src/webview/mount";
-import { above, asTree, below, canHang } from "../src/webview/sceneTree";
+import { above, asTree, below, canHang, putBack } from "../src/shared/sceneTree";
 import { reframe } from "../src/webview/timeline/edit";
 
 const PARENTS: Record<string, string> = { wheel: "car", car: "group", lamp: "car" };
@@ -82,4 +82,11 @@ test("keys go to another frame: the item is where it was", () => {
   assert.equal(Math.round((tracks[2].keys![0].value as number[])[1]), 90);
   near(new THREE.Vector3(...(tracks[3].center as [number, number, number])), [3, 0, 0]);
   assert.equal(reframe(timeline, "c", to, [0, 0, 0]), timeline);
+});
+
+test("what comes back is where it was in the list, whatever came or went meanwhile", () => {
+  const was = ["a", "b", "c", "d"];
+  assert.deepEqual(putBack(["a", "d"], was, ["b", "c"]), was);
+  assert.deepEqual(putBack(["d", "new", "a"], was, ["c"]), ["d", "new", "a", "c"]); // after the nearest before it
+  assert.deepEqual(putBack(["d"], was, ["a", "b"]), ["a", "b", "d"]);
 });

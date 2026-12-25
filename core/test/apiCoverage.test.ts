@@ -137,6 +137,7 @@ const API: Record<string, string> = {
 const PANEL_ONLY: Record<string, string> = {
   undo: "a person's editing history; a page knows what it changed",
   redo: "as undo",
+  adding: "what a person adds, to undo it",
   setGizmoMode: "which handles the pointer drags; a page places items with setTransform",
   setPlacingLight: "aiming a light with the pointer; a page gives its position and rotation",
   pickFocus: "a click on what is to be sharp; a page gives setCamera the focus",
@@ -148,7 +149,7 @@ const PANEL_ONLY: Record<string, string> = {
 /** Plumbing between the modules: nothing a person does. */
 const INTERNAL = new Set([
   "getState", "settings", "isReading", "isRenderingVideo", "isWalking", "projectionMode", "pointerScreen", "rendererUp",
-  "pointAtFocus", "photosOf", "hostsFor", "frameFor", "animatable", "animated", "hasKeys", "pauseForKey", "sceneCenter", "orbitCenter", "tracksCamera", "canItemCamera", "sceneTimeline", "cover", "shotFrames", "shotPanes", "showTimelinePaths", "expectItem", "whenLoaded", "willJoin", "picturesTaken", "rememberFiles", "itemIds", "fail", "figureKind", "savedLights", "savedEnvironment", "savedSplit", "savedPrimitives",
+  "pointAtFocus", "photosOf", "hostsFor", "frameFor", "animatable", "animated", "hasKeys", "pauseForKey", "sceneCenter", "orbitCenter", "tracksCamera", "canItemCamera", "sceneTimeline", "cover", "shotFrames", "shotPanes", "showTimelinePaths", "expectItem", "whenLoaded", "noteSent", "willJoin", "picturesTaken", "rememberFiles", "itemIds", "fail", "figureKind", "savedLights", "savedEnvironment", "savedSplit", "savedPrimitives",
 ]);
 
 const used = new Set(

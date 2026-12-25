@@ -182,7 +182,7 @@ const EMPTY_HINT = isTouchOnly()
   : "Open a reconstruction or asset — drag & drop, or use + in the Scene panel.";
 
 const scene: SceneDocument = new SceneDocument(viewer, {
-  send: handleHostMessage,
+  send: (messages, person) => asPerson(() => messages.forEach(handleHostMessage), person),
   progress: (label, update) => {
     if (update) loading.update("scene", update, label);
     else loading.done("scene");
@@ -633,7 +633,25 @@ function waitsForItem(msg: HostToWebview): boolean {
 // message channel below) or from an in-webview drag-and-drop (dropZone produces
 // the same host-shaped messages from dropped files). Both converge here.
 function handleHostMessage(msg: HostToWebview) {
-  if (waitsForItem(msg)) return;
+  if (!waitsForItem(msg)) act(msg);
+  viewer.noteSent(msg);
+}
+viewer.onMessages = (messages) => messages.forEach(handleHostMessage);
+
+/** Whether what is being handled is a person's doing: what it adds can be undone. */
+let byPerson = false;
+/** Do what a person asked for, or go on with it (`person`: whether they did). */
+function asPerson(run: () => void, person = true): void {
+  if (!person) return run();
+  byPerson = true;
+  try {
+    viewer.adding(run);
+  } finally {
+    byPerson = false;
+  }
+}
+
+function act(msg: HostToWebview) {
   if ("panes" in msg && msg.type !== "setItemPanes") viewer.startInPanes(msg.id, msg.panes);
   else if (msg.type === "addAsset" || msg.type === "addGroup" || msg.type === "loadColmap") viewer.startInPanes(msg.id);
   switch (msg.type) {
@@ -660,8 +678,9 @@ function handleHostMessage(msg: HostToWebview) {
       // Several items from one user action — ask once what they are.
       void addItems(msg.id, msg.label, msg.members.map((m) => ({ panes: msg.panes, ...m })), msg.grouping);
       break;
-    case "chooseColmap":
+    case "chooseColmap": {
       loading.done("host");
+      const person = byPerson;
       updateStatus();
       // Several models found (e.g. sparse/0, sparse/1); let the user pick which to
       // load. Unselected models' trio URLs are freed so dropped/demo blobs aren't
@@ -679,7 +698,7 @@ function handleHostMessage(msg: HostToWebview) {
           // multi-item path asks — one question per modal, one code path.
           const label = sharedFolderName(picked.map((m) => m.source ?? m.label));
           const members: AddItem[] = picked.map((m) => ({ type: "loadColmap", ...m }));
-          void addItems(nextGroupId(), label ?? picked[0].label, members);
+          asPerson(() => void addItems(nextGroupId(), label ?? picked[0].label, members), person);
         },
         () => {
           msg.models.forEach((m) => revokeColmapTrio(m.urls));
@@ -687,6 +706,7 @@ function handleHostMessage(msg: HostToWebview) {
         }
       );
       break;
+    }
     case "setView":
       viewer.setHomeView(msg.position, msg.target, msg.once);
       break;
@@ -995,7 +1015,13 @@ async function addItems(
   const ordered = [...members].sort((a, b) => compareNatural(a.label, b.label));
   // A video has frames of its own: it is not one of a sequence's.
   const video = (m: AddItem) => m.type === "addAsset" && isVideo(m.asset.name);
-  const answer = ordered.some(video) ? "separate" : grouping ?? (await askTemporalGrouping(ordered.length, label));
+  if (!grouping && !ordered.some(video)) {
+    const person = byPerson, answer = await askTemporalGrouping(ordered.length, label);
+    asPerson(() => void addTogether(groupId, label, ordered, answer), person);
+  } else await addTogether(groupId, label, ordered, ordered.some(video) ? "separate" : grouping!);
+}
+
+async function addTogether(groupId: string, label: string, ordered: AddItem[], answer: GroupingChoice | "cancel") {
   if (answer === "separate") {
     ordered.forEach(handleHostMessage);
     return;
@@ -1006,6 +1032,7 @@ async function addItems(
     return;
   }
   const signal = viewer.expectItem(groupId); // removable while its members are fetched
+  viewer.noteSent({ type: "addGroup", id: groupId, label, members: ordered, grouping: "temporal" });
   const frames: TemporalFrame[] = [], problems: string[] = [];
   for (const m of ordered) {
     const frame = await toFrame(m, groupId, signal, problems);
@@ -1107,9 +1134,10 @@ const ASKS = /^(get|ask|read|export|capture|render|cancel|loading|error|sceneFil
 
 function receive(msg: HostToWebview): void {
   if (waiting) return void waiting.push(msg);
-  if (asked && /^(add|load|choose)/.test(msg.type)) asked = false;
+  const person = asked && /^(add|load|choose)/.test(msg.type) && msg.type !== "loading";
+  if (person) asked = false;
   else if ((!asked || scene.empty) && !ASKS.test(msg.type)) scene.notMine();
-  handleHostMessage(msg);
+  asPerson(() => handleHostMessage(msg), person);
 }
 
 window.addEventListener("message", (event: MessageEvent<HostToWebview>) => receive(event.data));

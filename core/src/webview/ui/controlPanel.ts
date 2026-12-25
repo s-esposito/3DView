@@ -5,7 +5,7 @@
 // the scene's timeline while it has one, and the simulation's playback bar while there is something to simulate. All are thin views over
 // the Viewer: they read `getState()` to render and call Viewer setters on interaction; the
 // Viewer owns all state.
-import { above, asTree, below } from "../sceneTree";
+import { above, asTree } from "../../shared/sceneTree";
 import type { Viewer, ViewerState, SceneItem, ShownAppearance, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
 import type { AppearanceParams, CameraParams, CameraRef, Facing, EnvironmentParams, EnvironmentPreset, BodyParams, LightKind, LightParams, LightStringParams, MaterialParams, TextParams, PanelName, PlaybackMode, SplitMode, TimelineProperty, ToneMappingMode } from "../../shared/messages";
 import { ENVIRONMENT_PRESETS, HEAD_EXPRESSIONS, isEnvironmentPreset, MAX_PANES, PRIMITIVE_SHAPES } from "../../shared/messages";
@@ -52,9 +52,10 @@ import {
   isTouchOnly,
   hexToNum,
   withKey,
+  type MenuEntry,
   type Showing,
 } from "./components";
-import { ask, showShortcuts } from "./overlays";
+import { showShortcuts } from "./overlays";
 import { TimelineEditor } from "./timelineEditor";
 import { photoRows } from "./photoRows";
 import type { SceneMenu } from "./sceneMenu";
@@ -370,7 +371,7 @@ export class ControlPanel {
     switch (id) {
       case "scene":
         return this.panelFrame(id, "Scene", sceneSummary(s), this.buildSceneBody(s), [
-          ...(this.sceneMenu?.offered ? [menuButton("▾", "New, open, save", this.sceneMenu.entries())] : []),
+          ...(this.sceneMenu?.offered ? [menuButton("▾", "New, open, save, undo", () => [...this.sceneMenu!.entries(), ...this.undoEntries()])] : []),
           ...(s.interaction.edit ? [this.buildAddMenu()] : []),
         ], this.sceneMenu?.scene);
       case "display":
@@ -1089,6 +1090,7 @@ export class ControlPanel {
     // filters its file picker — what a file actually is comes from the file itself
     // (a .ply is a mesh, a point cloud or a splat, by what is in it), so a "wrong"
     // entry still loads it.
+    const add = (run: () => void) => () => this.viewer.adding(run); // to undo
     return menuButton("+", "Add to scene", [
       { label: "COLMAP", title: "A reconstruction: its cameras, images and points", onClick: () => this.viewer.requestAdd("colmap") },
       // The same, zipped — only where the host can unzip (a phone can't pick the
@@ -1109,18 +1111,28 @@ export class ControlPanel {
       ...PRIMITIVE_SHAPES.map((shape) => ({
         label: shapeName(shape),
         title: `A ${shape}, to size, place and color`,
-        onClick: () => this.viewer.addPrimitive({ shape, select: true }),
+        onClick: add(() => this.viewer.addPrimitive({ shape, select: true })),
       })),
-      { label: "Group", title: "An empty item to attach others to: they move, turn, resize, show and hide with it", onClick: () => this.viewer.addEmptyGroup({ select: true }) },
-      { label: "Camera", title: "Keeps the current view as a shot, with a picture size of its own", onClick: () => this.viewer.addCamera({ select: true }) },
-      { label: "Text", title: "A label in the scene, on the selected item if there is one", onClick: () => this.addText() },
-      { label: "String of lights", title: "Glowing bulbs along a path; they light nothing themselves", onClick: () => this.viewer.addLightString({ select: true }) },
-      { label: "Point light", title: "A light that shines in all directions", onClick: () => this.viewer.addLight({ kind: "point", select: true }) },
-      { label: "Sun light", title: "Parallel light from far away", onClick: () => this.viewer.addLight({ kind: "directional", select: true }) },
-      { label: "Spot light", title: "A cone of light", onClick: () => this.viewer.addLight({ kind: "spot", select: true }) },
+      { label: "Group", title: "An empty item to attach others to: they move, turn, resize, show and hide with it", onClick: add(() => this.viewer.addEmptyGroup({ select: true })) },
+      { label: "Camera", title: "Keeps the current view as a shot, with a picture size of its own", onClick: add(() => this.viewer.addCamera({ select: true })) },
+      { label: "Text", title: "A label in the scene, on the selected item if there is one", onClick: add(() => this.addText()) },
+      { label: "String of lights", title: "Glowing bulbs along a path; they light nothing themselves", onClick: add(() => this.viewer.addLightString({ select: true })) },
+      { label: "Point light", title: "A light that shines in all directions", onClick: add(() => this.viewer.addLight({ kind: "point", select: true })) },
+      { label: "Sun light", title: "Parallel light from far away", onClick: add(() => this.viewer.addLight({ kind: "directional", select: true })) },
+      { label: "Spot light", title: "A cone of light", onClick: add(() => this.viewer.addLight({ kind: "spot", select: true })) },
       // A preset to begin with; its Inspector has the others, and loads a file.
-      { label: "Environment", title: "What lights the scene from all around: a preset or an .hdr / .exr file", onClick: () => this.viewer.addEnvironment({ select: true }) },
+      { label: "Environment", title: "What lights the scene from all around: a preset or an .hdr / .exr file", onClick: add(() => this.viewer.addEnvironment({ select: true })) },
     ]);
+  }
+
+  /** Undo and redo, with what they do: on a touch screen there are no keys for it. */
+  private undoEntries(): MenuEntry[] {
+    const { undoLabel, redoLabel, interaction } = this.viewer.getState();
+    if (!interaction.edit) return [];
+    return [
+      ...(undoLabel ? [{ label: `Undo ${undoLabel}`, title: "Take the last change back", key: "Ctrl+Z", onClick: () => void this.viewer.undo() }] : []),
+      ...(redoLabel ? [{ label: `Redo ${redoLabel}`, title: "Do again what was undone last", key: "Ctrl+Shift+Z", onClick: () => void this.viewer.redo() }] : []),
+    ];
   }
 
   private buildSceneBody(s: ViewerState): HTMLElement {
@@ -1224,7 +1236,10 @@ export class ControlPanel {
         actions.className = "viewer-scene-actions";
         actions.append(
           iconButton("✎", "Rename", () => this.startRename(label, item)),
-          iconButton("✕", "Remove", () => void this.discard(item, below(item.id, [...byId.keys()], parentOf).length))
+          iconButton("✕", item.type === "group" && holds.has(item.id) ? "Remove, with what is in it" : "Remove", () => {
+            if (item.type === "group") this.viewer.removeTree(item.id);
+            else this.viewer.discardItem(item.id);
+          })
         );
         row.append(actions);
       }
@@ -1252,18 +1267,6 @@ export class ControlPanel {
     fold.setAttribute("aria-expanded", String(open));
     fold.setAttribute("aria-label", `Under ${label}`);
     return fold;
-  }
-
-  /** Remove an item; of a group with something in it, ask whether that goes too. */
-  private async discard({ id, label, type }: SceneItem, held: number): Promise<void> {
-    if (type !== "group" || held === 0) return this.viewer.discardItem(id);
-    const items = held === 1 ? "the item" : `the ${held} items`;
-    const answer = await ask(`Remove ${label}`, `Keep ${items} in it, or remove ${held === 1 ? "it" : "them"} too? This cannot be undone.`, [
-      { value: "ungroup", label: "Ungroup", title: `Only the group goes: ${items} in it stay where they are` },
-      { value: "all", label: "Remove all", title: `The group goes, with ${items} in it` },
-    ]);
-    if (answer === "all") this.viewer.removeTree(id);
-    else if (answer === "ungroup") this.viewer.discardItem(id);
   }
 
   private buildPhotos({ id }: SceneItem, { look }: ViewerState): HTMLElement {
@@ -1370,6 +1373,9 @@ export class ControlPanel {
         (at) => this.viewer.setParent(item.id, at === 0 ? null : hosts[at - 1].id, { keys: true }));
       rows.push(actionRow("Attached to", on, item.text ? "It goes along with that item, shows and hides with it, and is removed with it."
         : "It goes along with that item, shows and hides with it. Its position and rotation count from there."));
+    }
+    if (item.type === "group" && items.some((i) => i.parent === item.id)) {
+      rows.push(button("Ungroup", "Remove the group only: what is in it stays where it is", () => this.viewer.discardItem(item.id), true));
     }
     if (!item.text) rows.push(button("Group", "Put it in a new group, which others can then be attached to", () => this.viewer.groupItem(item.id), true));
     return rows;

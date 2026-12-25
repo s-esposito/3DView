@@ -28,3 +28,15 @@ export function asTree<T extends { id: string }>(items: readonly T[], parentOf: 
     (under.get(key) ?? []).flatMap((item) => [{ item, depth }, ...walk(item.id, depth + 1)]);
   return walk(null, 0);
 }
+
+/** `order` with those of `ids` that are not in it where they were in `was`: each after the nearest one before it there
+ *  that is still in the list. */
+export function putBack(order: readonly string[], was: readonly string[], ids: readonly string[]): string[] {
+  const out = [...order];
+  was.forEach((id, i) => {
+    if (!ids.includes(id) || out.includes(id)) return;
+    const before = was.slice(0, i).reverse().find((other) => out.includes(other));
+    out.splice(before === undefined ? 0 : out.indexOf(before) + 1, 0, id);
+  });
+  return out;
+}

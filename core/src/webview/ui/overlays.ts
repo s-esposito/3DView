@@ -111,7 +111,7 @@ export function showShortcuts(): void {
       group("Scene & Display", [
         ["G · R · S", "Move · rotate · scale the selected item (its gizmo)"],
         ["Ctrl+S · Ctrl+O", "Save the scene · open one"],
-        ["Ctrl+Z · Ctrl+Shift+Z", "Undo · redo scene edits (transforms, lights, materials, visibility)"],
+        ["Ctrl+Z · Ctrl+Shift+Z", "Undo · redo a change of the scene: items added, removed, moved or edited"],
         ["P · F · I", "Points · frustums · images"], ["B · Shift+G · A", "Box · grid · axes"],
         ["Shift+S · W", "Shaded (meshes & lit splats) · wireframe"], ["E", "Next Gaussian mode"], ["U", "Upright Y-up"],
         ["V", "Split view: off, 2, 3, 4 panes"],

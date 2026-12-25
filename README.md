@@ -135,7 +135,7 @@ Press **`?`** anywhere in the viewer (or click **`?`** in the footer) for the li
 | Move / Rotate / Scale gizmo on selected item | **G** / **R** / **S** |
 | Timeline: play / pause · step the playhead · next / previous key · add a key | **Space** · **←** / **→** (**Shift**: finer) · **↑** / **↓** · **K** |
 | Save the scene / Open one | **Ctrl+S** / **Ctrl+O** |
-| Undo / Redo scene edits (transforms, lights, materials, visibility, timeline) | **Ctrl+Z** / **Ctrl+Shift+Z** |
+| Undo / Redo any change of the scene: items added, removed, moved or edited, and the timeline | **Ctrl+Z** / **Ctrl+Shift+Z** |
 | Move point light (or aim sun light) to pointer | hold **L** |
 | Cycle Gaussians (Splats → Ellipsoids → Points) | **E** |
 | Toggle Shaded / Wireframe / Bounding Box | **Shift+S** / **W** / **B** |

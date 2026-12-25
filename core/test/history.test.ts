@@ -139,3 +139,27 @@ test("edits made together are one step, undone last to first", () => {
   h.drop("item:a");
   assert.equal(h.canUndo, false);
 });
+
+test("a step says when it is over, waits for what it is about, and goes on without one of its things", () => {
+  const log: string[] = [], held: (() => void)[] = [];
+  let loading = true;
+  const h = new HistoryStack({ maxEntries: 2, later: (of, run) => loading && of.includes("item:a") && !!held.push(run) });
+  const push = (name: string, of: string[], atOnce = false) => h.push({
+    label: name, of, atOnce, undo: () => void log.push(`-${name}`), redo: () => void log.push(`+${name}`), gone: () => void log.push(`${name} gone`),
+    without: (what) => of.splice(0, of.length, ...of.filter((o) => o !== what)).length > 0 && of.length > 0,
+  });
+  push("first", ["item:a"]);
+  push("add", ["item:a", "item:b"], true);
+  push("move", ["item:a"]);
+  assert.deepEqual(log.splice(0), ["first gone"]); // too many
+  h.undo();
+  h.undo();
+  assert.deepEqual(log.splice(0), ["-add"]);
+  loading = false;
+  held.forEach((run) => run());
+  assert.deepEqual(log.splice(0), ["-move"]);
+  h.drop("item:a");
+  assert.deepEqual([log.splice(0), h.has("item:a"), h.has("item:b")], [["move gone"], false, true]);
+  push("other", []);
+  assert.deepEqual([log, h.canRedo], [["add gone"], false]);
+});

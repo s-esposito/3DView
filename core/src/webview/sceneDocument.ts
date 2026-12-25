@@ -27,8 +27,8 @@ export const readFile: ReadFile = async (url, beside) => {
 };
 
 export interface SceneWays {
-  /** Takes a message as from a host. */
-  send(msg: HostToWebview): void;
+  /** Takes messages as from a host; `person`: what they add is a person's doing. */
+  send(messages: HostToWebview[], person: boolean): void;
   progress(label: string, update: ProgressUpdate | null): void;
   /** A person's scene is about to be replaced by, or joined with, another. */
   ask(name: string): Promise<"open" | "add" | "cancel">;
@@ -127,14 +127,14 @@ export class SceneDocument {
 
   /** Files a person gives: a scene, by itself or in a .zip, or anything else there is to add. `file`: where it can be saved again. */
   async take(files: Files, add?: boolean, file: FileSystemFileHandle | null = null): Promise<string[]> {
-    const [first] = files.keys();
+    const [first] = files.keys(), person = add === undefined;
     files = await unpacked(files);
     const path = sceneIn(files);
     if (path === undefined) {
       if (this.empty) this.notMine(); // opened to look at
       const { messages, environment } = await contentOf(files);
       if (environment) this.viewer.placeEnvironment(environment.file, environment.name);
-      messages.forEach(this.ways.send);
+      this.ways.send(messages, person);
       return [];
     }
     const name = sceneName(path) || sceneName(first);
@@ -144,7 +144,7 @@ export class SceneDocument {
       add = answer === "add";
     }
     const { messages, missing } = await openScene(path, files, (file) => URL.createObjectURL(file), setSideFiles);
-    this.put(messages.map((m) => (m.type === "configure" ? { ...m, theme: undefined } : m)), name, add); // the theme is the person's
+    this.put(messages.map((m) => (m.type === "configure" ? { ...m, theme: undefined } : m)), name, add, person && add); // the theme is the person's
     if (!add && missing.length === 0) this.inFile = (this.file = file) !== null; // else saving there would lose what it lacks now
     return missing;
   }
@@ -172,7 +172,7 @@ export class SceneDocument {
     }
   }
 
-  private put(messages: HostToWebview[], name: string, add: boolean): void {
+  private put(messages: HostToWebview[], name: string, add: boolean, person = false): void {
     if (add) messages = joining(messages, this.viewer.itemIds(), {
       timeline: this.viewer.sceneTimeline !== null, environment: this.viewer.getState().items.some((i) => i.environment),
     });
@@ -186,7 +186,7 @@ export class SceneDocument {
       this.unsaved = false;
       this.settling = true;
     }
-    messages.forEach(this.ways.send);
+    this.ways.send(messages, person);
     if (!add) this.ways.replaced();
     this.ways.changed();
   }

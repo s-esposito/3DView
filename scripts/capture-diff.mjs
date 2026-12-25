@@ -1454,7 +1454,7 @@ const api3 = async (base, gpu, part, at) => {
   expect("all its files in the .zip", packed.missing, []);
   const names = (s) => s.items.map((i) => i.id).sort(), all = names(second);
   const count = async (n) => { for (let i = 0; i < 200 && (await copy.getState()).items.filter((x) => x.bounds || x.environment).length < n; i++) await new Promise((r) => setTimeout(r, 50)); };
-  copy.addPrimitive("goes", { shape: "box" });
+  copy.addPrimitive("goes", "box");
   expect("opened", await copy.openScene(zip), { missing: [] });
   await count(all.length);
   const third = await copy.getState();
@@ -1467,6 +1467,9 @@ const api3 = async (base, gpu, part, at) => {
   expect("its settings stay", JSON.stringify(twice.config), shown);
   expect("not a scene", await copy.openScene(url + "no").then(() => "opened", () => "refused"), "refused");
   expect("which leaves what there is", names(await copy.getState()), names(twice));
+  await copy.openScene(manifest);
+  await count(all.length);
+  await removeAndUndo({ copy, frame: again.querySelector("iframe"), expect, at });
   await copy.openScene(manifest);
   await count(all.length);
   // Closed, the first pane leaves the second, and what only that one showed (API 4).
@@ -1511,6 +1514,74 @@ const api3 = async (base, gpu, part, at) => {
   await fails("cancelled video", stopped, "cancelled");
   viewer.destroy();
   return { frames: seen, extension: video.extension, sources: manifest.sources.length };
+};
+// A person removes each item there is, and undoes it: the scene is as it was. Then what they add, undone and done again.
+const removeAndUndo = async ({ copy, frame, expect, at }) => {
+  at("undo of removing");
+  const doc = frame.contentDocument, still = (ms) => new Promise((r) => setTimeout(r, ms));
+  const rows = () => [...doc.querySelectorAll(".viewer-scene-item")], row = (name) => rows().find((r) => r.querySelector(".label").textContent === name);
+  const cross = (r) => [...r.querySelectorAll("button")].find((b) => b.textContent === "✕");
+  const key = (shiftKey) => doc.defaultView.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, shiftKey, bubbles: true }));
+  const scene = async () => (await copy.exportManifest()).sources.filter((m) => !["setView", "physics", "timeline"].includes(m.type));
+  const same = async (what, want) => {
+    let got;
+    for (let i = 0; i < 100; i++) if (JSON.stringify(got = await scene()) === JSON.stringify(want)) return;
+      else await still(50);
+    const text = (m) => JSON.stringify(m), other = (all) => (m) => !all.map(text).includes(text(m));
+    expect(what, got.filter(other(want)), want.filter(other(got)));
+    expect(what + ", order", got.map((m) => [m.type, m.id]), want.map((m) => [m.type, m.id]));
+  };
+  copy.addPrimitive("box", "box", { label: "Crate" });
+  copy.setTransform("box", [0.36, 0.48, -0.8, 1, -0.8, 0.6, 0, 2, 0.48, 0.64, 0.6, 3, 0, 0, 0, 1]);
+  copy.addText("on", "Fragile", { item: "box" });
+  copy.addPrimitive("lid", "plane", { label: "Lid" });
+  copy.setParent("lid", "box");
+  copy.groupItems("group", ["box"], "Pallet");
+  copy.addLight("lamp", { kind: "spot", label: "Lamp", position: [1, -3, 2] });
+  copy.addCamera("eye", { label: "Eye", position: [0, -1, -5], lookAt: { item: "box" }, autofocus: true });
+  copy.setTimeline({ duration: 4, camera: "eye", tracks: [{ property: "position", items: ["lid"], keys: [{ t: 0, value: [0, 1, 0] }, { t: 4, value: [1, 1, 0] }] }] });
+  copy.selectItem("box");
+  const was = await scene(), names = rows().map((r) => r.querySelector(".label").textContent);
+  for (const name of names) {
+    cross(row(name)).click();
+    if (row(name)) throw new Error(name + " is still there");
+    key(false);
+    await same("back: " + name, was);
+  }
+  expect("in their rows", rows().map((r) => r.querySelector(".label").textContent), names);
+  // All of them, one after the other; the last before the first is all there again.
+  let steps = 0;
+  for (; rows().length > 0; steps++) cross(rows()[0]).click();
+  for (let i = 0; i < steps; i++) key(false);
+  await same("all back", was);
+  expect("selected again", (await copy.getState()).selected, "box");
+  // A page's removal is no step, and what was done to that item is none any more.
+  cross(row("Lamp")).click();
+  copy.removeItem("lamp");
+  await scene();
+  key(false);
+  if (row("Lamp")) throw new Error("undone after the page removed it");
+
+  at("undo of adding");
+  await copy.openScene({ version: 2, sources: [] });
+  const bytes = await (await fetch(frame.src.split("/embed.html")[0] + "/fixtures/sphere.gltf")).blob();
+  const drop = new doc.defaultView.DataTransfer();
+  drop.items.add(new doc.defaultView.File([bytes], "sphere.gltf"));
+  doc.defaultView.dispatchEvent(new doc.defaultView.DragEvent("drop", { dataTransfer: drop, bubbles: true, cancelable: true }));
+  for (let i = 0; i < 100 && !row("sphere.gltf"); i++) await still(50);
+  const id = (await copy.getState()).items[0].id, there = async () => {
+    for (let i = 0; i < 100; i++) if ((await copy.getState()).items[0]?.bounds) return true;
+      else await still(50);
+  };
+  expect("dropped", await there(), true);
+  const dropped = await scene();
+  key(false);
+  expect("not dropped", (await copy.getState()).items, []);
+  key(true); // its file is still readable; and gone again before it is there
+  key(false);
+  key(true);
+  expect("dropped again", [await there(), (await copy.getState()).items[0].id], [true, id]);
+  await same("the same", dropped);
 };
 // Its part that plays: the timeline and its editor, texts, attached items, cameras. In a viewer of its own.
 const timelinePart = async ({ base, src, expect, fails, loaded, item, at }) => {
