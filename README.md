@@ -21,7 +21,7 @@ Click any scene below to open it live in the browser (no install required):
   </tr>
   <tr>
     <td width="50%" align="center" valign="top"><a href="https://s-esposito.github.io/3DView/?example=helmet"><img src="docs/teasers/helmet.jpg" alt="Damaged Helmet, Four Skies"></a><br><a href="https://s-esposito.github.io/3DView/?example=helmet">Damaged Helmet, Four Skies</a> — PBR <code>.glb</code> mesh in a split view under four environments (an <code>.hdr</code> sky and three presets), each with its own light, named by a text label and grounded by one shadow-catching floor</td>
-    <td width="50%" align="center" valign="top"><a href="https://s-esposito.github.io/3DView/?example=garden"><img src="docs/teasers/garden.jpg" alt="Garden (COLMAP)"></a><br><a href="https://s-esposito.github.io/3DView/?example=garden">Garden (COLMAP)</a> — 185 SfM camera frustums, sparse cloud, click-frustum POV</td>
+    <td width="50%" align="center" valign="top"><a href="https://s-esposito.github.io/3DView/?example=garden"><img src="docs/teasers/garden.jpg" alt="Garden (COLMAP)"></a><br><a href="https://s-esposito.github.io/3DView/?example=garden">Garden (COLMAP)</a> — A sparse cloud and its 185 photos: click a frustum to look through that photo's camera, the photo laid over the points; or take pictures with the three cameras saved in the scene (a wide shot, a plan from above, and one as photographed): Capture → Cameras</td>
   </tr>
   <tr>
     <td width="50%" align="center" valign="top"><a href="https://s-esposito.github.io/3DView/?example=sloth"><img src="docs/teasers/sloth.jpg" alt="Breakable Sloth"></a><br><a href="https://s-esposito.github.io/3DView/?example=sloth">Breakable Sloth</a> — Interactive 3DGS physics (Shoot, Blast, Drop) with live shadows</td>
@@ -47,7 +47,7 @@ Open **[s-esposito.github.io/3DView](https://s-esposito.github.io/3DView/)** and
 Install the latest release in one command:
 
 ```bash
-curl -fsSL https://github.com/s-esposito/3DView/releases/download/v2.19.0/3dview-2.19.0.vsix -o /tmp/3dview.vsix && code --install-extension /tmp/3dview.vsix --force && rm /tmp/3dview.vsix
+curl -fsSL https://github.com/s-esposito/3DView/releases/download/v2.20.0/3dview-2.20.0.vsix -o /tmp/3dview.vsix && code --install-extension /tmp/3dview.vsix --force && rm /tmp/3dview.vsix
 ```
 
 Click a `.glb`, `.splat`, `.spz` or `.ksplat` in the Explorer and it opens in 3DView. For the other formats, right-click → **Open in 3DView**, or make 3DView their default viewer with *3DView: Set as Default Viewer for…* in the Command Palette. You can also open files from the **3DView** Activity Bar icon or by drag-and-drop (**hold Shift** when dragging from VS Code's own Explorer). Scenes come back when VS Code restarts, and files reload when they change on disk. **Open Asset Folder** opens every asset inside a directory at once — useful for 4D sequences and Remote-SSH windows where multi-file dialogs aren't available.

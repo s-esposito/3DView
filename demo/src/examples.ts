@@ -39,9 +39,9 @@ export const DEMO_EXAMPLES: readonly DemoExample[] = [
   {
     id: "garden",
     title: "Garden (COLMAP)",
-    tag: "185 cameras · SfM",
+    tag: "185 photos · Saved cameras · SfM",
     size: "12 MB",
-    manifest: `${BUCKET}/garden/scene.json`,
+    manifest: `${BUCKET}/garden/scene-2.20.json`,
   },
   {
     id: "sloth",
