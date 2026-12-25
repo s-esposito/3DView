@@ -94,6 +94,7 @@ const TYPE_ICONS: Record<ItemType, string> = {
   lightString: `<svg ${TYPE_SVG}><path d="M3 5c4 5 14 5 18 0"/><path d="M6.5 8v2.5M12 9v2.5M17.5 8v2.5"/><circle cx="6.5" cy="13" r="2.3"/><circle cx="12" cy="14" r="2.3"/><circle cx="17.5" cy="13" r="2.3"/></svg>`,
   camera: `<svg ${TYPE_SVG}><path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.5"/></svg>`,
   text: `<svg ${TYPE_SVG}><path d="M5 7V5h14v2M12 5v14M9 19h6"/></svg>`,
+  group: `<svg ${TYPE_SVG}><path d="M3 8V4h4M17 4h4v4M21 16v4h-4M7 20H3v-4"/><rect x="7" y="8" width="6" height="5"/><rect x="11" y="11" width="6" height="5"/></svg>`,
   head: `<svg ${TYPE_SVG}><path d="M8 20v-3.5C5.5 15 5 12.5 5 10a7 7 0 0 1 14 0c0 1 .6 1.7 1.5 3L19 14v2.5c0 .8-.7 1.5-1.5 1.5H16v2"/></svg>`,
 };
 
@@ -2150,6 +2151,7 @@ const ITEM_TYPE_LABELS: Record<ItemType, string> = {
   lightString: "String of lights",
   text: "Text",
   camera: "Camera",
+  group: "Group",
 };
 
 /** Whether a text can belong to an item: to what has a place of its own. */

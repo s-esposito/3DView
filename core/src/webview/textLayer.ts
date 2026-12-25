@@ -70,10 +70,7 @@ export function pixelAt(point: THREE.Vector3, camera: THREE.Camera, height: numb
 export class TextLayer implements SceneLayer {
   readonly kind = "text" as const;
   readonly aside = true;
-  /** Its place, in the frame of `holder`. */
   readonly object = new THREE.Group();
-  /** Under the root: the frame of the item it is placed in (`follow`), else the root's own. */
-  readonly holder = new THREE.Group();
   visible = true;
 
   private readonly material = new SpriteNodeMaterial({ transparent: true, depthWrite: false });
@@ -85,23 +82,15 @@ export class TextLayer implements SceneLayer {
   private height = 1;
 
   constructor(readonly id: string, public label: string, public settings: TextSettings) {
-    this.holder.matrixAutoUpdate = false;
-    this.holder.add(this.object);
     this.object.add(this.sprite);
     this.sprite.matrixWorldAutoUpdate = false; // set for each draw
     this.sprite.frustumCulled = false;
   }
 
-  /** Have it in the frame `matrix` (in the root's). */
-  follow(matrix: THREE.Matrix4): void {
-    this.holder.matrix.copy(matrix);
-    this.holder.matrixWorldNeedsUpdate = true;
-    this.object.updateWorldMatrix(true, false);
-  }
-
   /** Ready it for a draw by `camera` into a view `height` pixels high on screen, drawn at `scale` times that.
-   *  `shown`: whether what it is placed in is. */
+   *  `shown`: whether it is, and what it is attached to. */
   pose(camera: THREE.Camera, height: number, scale: number, shown: boolean): void {
+    this.object.updateWorldMatrix(true, false);
     const pixel = shown ? pixelAt(this.at.setFromMatrixPosition(this.object.matrixWorld), camera, height) : 0;
     this.sprite.visible = pixel > 0 && this.label.trim() !== "";
     if (!this.sprite.visible) return;
@@ -172,7 +161,7 @@ export class TextLayer implements SceneLayer {
     return undefined;
   }
   dispose(): void {
-    this.holder.removeFromParent();
+    this.object.removeFromParent();
     this.material.map?.dispose();
     this.material.dispose();
   }

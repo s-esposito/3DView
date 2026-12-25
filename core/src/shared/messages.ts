@@ -363,7 +363,7 @@ export interface ViewerConfig {
 export type ConfigureMsg = { type: "configure" } & ViewerConfig;
 
 /** What a scene item holds: a COLMAP reconstruction, a sequence of frames, or one asset. */
-export type ItemType = "reconstruction" | "sequence" | "mesh" | "splats" | "points" | "tracks" | "voxels" | "image" | "video" | "physics" | "light" | "environment" | "head" | "body" | "lightString" | "text" | "camera";
+export type ItemType = "reconstruction" | "sequence" | "mesh" | "splats" | "points" | "tracks" | "voxels" | "image" | "video" | "physics" | "light" | "environment" | "head" | "body" | "lightString" | "text" | "camera" | "group";
 
 /** Whether an item takes part in the physics: not at all, as a static body (an environment that
  *  only stops others), or as a dynamic one that moves (a breakable object is always the last). */
@@ -377,8 +377,13 @@ export interface ItemState {
   visible: boolean;
   /** The panes it is in (setItemPanes). */
   panes?: number[];
-  /** Its placement: the 4x4 matrix row-major, in the scene's frame (as setTransform takes it). */
+  /** Its placement: the 4x4 matrix row-major, in the scene's frame (as setTransform takes it), or, attached to
+   *  another item, in that one's. */
   matrix: number[];
+  /** The item it is attached to (setParent, API 19); undefined: none. */
+  parent?: string;
+  /** Of an attached item: its placement in the scene's frame (API 19). */
+  sceneMatrix?: number[];
   /** Its box in the scene's frame, placement included; null while it has nothing to measure. */
   bounds: Bounds | null;
   /** A sequence's frames (0 for anything else), the one shown (0-based), and whether it plays. */

@@ -186,11 +186,11 @@ export class TimelinePlayer {
     return this.lay(this.tracks, this.time, find, stage, camera);
   }
 
-  /** What `read` gives at each of `times` with the place of the item `id` (null: `stage`'s camera) as it is then. */
-  trace<T>(id: string | null, times: readonly number[], find: Find, stage: Stage, read: () => T): T[] {
-    const its = this.tracks.filter((t) => (id === null ? entryOf(t.property).camera : t.items.includes(id) && isPlace(t.property)));
+  /** What `read` gives at each of `times` with the places of the items `ids` (null: `stage`'s camera) as they are then. */
+  trace<T>(ids: readonly string[] | null, times: readonly number[], find: Find, stage: Stage, read: () => T): T[] {
+    const its = this.tracks.filter((t) => (ids === null ? entryOf(t.property).camera : isPlace(t.property) && t.items.some((id) => ids.includes(id))));
     return times.map((time) => {
-      const back = this.lay(its, time, find, stage, id === null);
+      const back = this.lay(its, time, find, stage, ids === null);
       try {
         return read();
       } finally {

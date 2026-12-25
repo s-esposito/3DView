@@ -10,6 +10,7 @@
 // transform); the World's frame is that turn alone, so an object rests where its item is placed.
 // Rays and points from the viewer arrive in world space and are taken into the World's frame here.
 import * as THREE from "three";
+import { placeInScene, scaleInScene } from "../mount";
 import type { Bounds } from "../../shared/messages";
 import { loadBox3d } from "./box3d";
 import { DEFAULTS, EARTH_GRAVITY, Sim, World, type PhysicsScene, type V3 } from "./sim";
@@ -614,7 +615,7 @@ export class PhysicsRun {
 
   /** The inverse of the item's scale (its layer's object, above the group). */
   private unscale(): THREE.Matrix4 {
-    const s = this.group.parent!.scale;
+    const s = scaleInScene(this.group.parent!);
     return new THREE.Matrix4().makeScale(1 / s.x, 1 / s.y, 1 / s.z);
   }
 
@@ -672,8 +673,7 @@ export class PhysicsRun {
   private repose(): void {
     const group = this.group, item = group.parent!;
     group.updateMatrix();
-    item.updateMatrix();
-    const pose = group.matrix.clone().invert().multiply(item.matrix).multiply(group.matrix);
+    const pose = group.matrix.clone().invert().multiply(placeInScene(item)).multiply(group.matrix);
     pose.decompose(this.at, this.turn, new THREE.Vector3());
     this.unturn.copy(this.turn).invert();
     for (const sim of this.sims) sim.pose = { position: this.at.toArray(), rotation: [this.turn.x, this.turn.y, this.turn.z, this.turn.w] };
@@ -728,7 +728,7 @@ export class PhysicsRun {
   private toWorldFrame(ray: THREE.Ray): [V3, V3] {
     // The group's frame carries the item's scale S; the World's is in metres: S · group⁻¹.
     const inverse = this.drawnMatrix().invert();
-    const scale = this.group.parent!.scale;
+    const scale = scaleInScene(this.group.parent!);
     const origin = ray.origin.clone().applyMatrix4(inverse).multiply(scale).applyQuaternion(this.turn).add(this.at);
     const dir = ray.direction.clone().transformDirection(inverse).multiply(scale).normalize().applyQuaternion(this.turn);
     return [origin.toArray(), dir.toArray()];
