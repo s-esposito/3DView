@@ -301,6 +301,9 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          each have the item elsewhere), never parented to the item: what walks an item would find it. The
                          sprite's matrixWorld is set there too, so its size is a share of the view's height: the same in a
                          capture or a video. No part of the scene's bounds; goes with its item (`removeItem`, not when `back`)
+    shotLayer.ts         ShotLayer (kind and type "camera", in code a "shot": CameraLayer is a reconstruction's frustums):
+                         a kept shot. Its frame is a COLMAP camera's (+z forward, y down; `TURNED` to and from three's);
+                         settings = every field of CameraParams, `size` the picture's. Its marker is never in a capture
     primitives.ts        Primitive: a plane / box / sphere / cylinder / cone (addPrimitive), one unit,
                          sized by the item's scale, held by an AssetLayer (adoptPrimitive: no file, no
                          shading pairs; its own lit / unlit materials follow Shaded and Wireframe).
@@ -519,7 +522,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          sss decode), lights.test.ts (light param merge + defaults),
                          tracks.test.ts (NumPy reader + track polylines),
                          split.test.ts, naming.test.ts, uriList.test.ts, temporal.test.ts,
-                         cameraPath.test.ts, sideFiles.test.ts, shadows.test.ts, primitives.test.ts, surface.test.ts, text.test.ts, picture.test.ts (pictures and the video reader), voxels.test.ts (fixtures/voxels: as NumPy saves them), config.test.ts, embed.test.ts,
+                         cameraPath.test.ts, sideFiles.test.ts, shadows.test.ts, primitives.test.ts, surface.test.ts, text.test.ts, shot.test.ts, picture.test.ts (pictures and the video reader), voxels.test.ts (fixtures/voxels: as NumPy saves them), config.test.ts, embed.test.ts,
                          embeddingDocs.test.ts, apiCoverage.test.ts (everything the panel and the keys
                          call on the Viewer has an API counterpart, or a reason), physics.test.ts, voxelize.test.ts,
                          rigid.test.ts, chunkedObject.test.ts, gnm.test.ts (GNM Head and its decoder vs
@@ -882,7 +885,8 @@ routinely carries `dense/fused.ply` and friends.
   A video gives each pane (slices: the whole picture) the cameras' image size, keeps the
   window's layout (`rectsIn`) and the panes it began with; on WebGL2 each frame sorts every pane's splats for
   its own camera (`SplatDrawer.sortFor`).
-- **Lights stay out of scene bounds.** `LightLayer` items (`kind === "light"`) may
+- **What is about the scene stays out of its bounds** (`SceneLayer.aside`: lights, texts, environments, cameras; no
+  scale either): not in `recomputeBounds`, `counts` or the physics. `LightLayer` items (`kind === "light"`) may
   sit well outside the geometry they illuminate, so `Viewer.recomputeBounds` skips
   them — scene extent, grid, fit-to-view, and physics floor follow content only.
   `Viewer.updateLights(live)` hides light marker spheres during captures (`live=false`)

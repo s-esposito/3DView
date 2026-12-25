@@ -516,7 +516,7 @@ function updateStatus() {
 /** Messages about one item: sent while a model or a sequence is still being fetched (as a scene
  *  manifest does), they are held until it is in the scene. */
 const ITEM_MESSAGES = new Set<HostToWebview["type"]>([
-  "setTransform", "setItemVisible", "setItemPanes", "setItemLabel", "setText", "setMaterial", "setHead", "setBody", "setClip", "setFacing", "setAppearance", "selectItem", "setFrame",
+  "setTransform", "setItemVisible", "setItemPanes", "setItemLabel", "setText", "setCamera", "setMaterial", "setHead", "setBody", "setClip", "setFacing", "setAppearance", "selectItem", "setFrame",
   "setPhysicsMode", "setPhysics", "physics", "resetView", "setPlaying",
 ]);
 /** Those of them that need the item's content: a listed asset may still be loading its own. */
@@ -665,6 +665,18 @@ function handleHostMessage(msg: HostToWebview) {
     case "setText": {
       const { type: _type, id, ...params } = msg;
       viewer.setText(id, params, false);
+      panel.render();
+      break;
+    }
+    case "addCamera": {
+      loading.done("host");
+      const { type: _type, panes: _panes, ...camera } = msg;
+      viewer.addCamera(camera);
+      break;
+    }
+    case "setCamera": {
+      const { type: _type, id, ...params } = msg;
+      viewer.setCamera(id, params, false);
       panel.render();
       break;
     }

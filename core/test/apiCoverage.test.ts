@@ -47,6 +47,8 @@ const API: Record<string, string> = {
   addPrimitive: "addPrimitive",
   addText: "addText",
   setText: "setText",
+  addCamera: "addCamera",
+  setCamera: "setCamera",
   startInPanes: "setItemPanes", // `panes` on the add messages
   removeItem: "removeItem",
   discardItem: "removeItem", // and the home view with the last one: a page sets its own again with setView

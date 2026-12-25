@@ -6,7 +6,7 @@
 // the Viewer: they read `getState()` to render and call Viewer setters on interaction; the
 // Viewer owns all state.
 import type { Viewer, ViewerState, SceneItem, ShownAppearance, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
-import type { AppearanceParams, Facing, EnvironmentParams, EnvironmentPreset, BodyParams, LightKind, LightParams, LightStringParams, MaterialParams, TextParams, PanelName, PlaybackMode, SplitMode, TimelineProperty, ToneMappingMode } from "../../shared/messages";
+import type { AppearanceParams, CameraParams, Facing, EnvironmentParams, EnvironmentPreset, BodyParams, LightKind, LightParams, LightStringParams, MaterialParams, TextParams, PanelName, PlaybackMode, SplitMode, TimelineProperty, ToneMappingMode } from "../../shared/messages";
 import { ENVIRONMENT_PRESETS, HEAD_EXPRESSIONS, isEnvironmentPreset, MAX_PANES, PRIMITIVE_SHAPES } from "../../shared/messages";
 import { NEUTRAL, fullFigure, type FigureState } from "../gnm/params";
 import { BODY_POSES, TORSO_CONTROLS, controlValue, limbControls, withControl, type PoseControl } from "../gnm/pose";
@@ -16,6 +16,7 @@ import { TIMELINE_VIDEO_DEFAULTS, VIDEO_DEFAULTS } from "../../shared/configDefa
 import { hexColor } from "../config";
 import { PRESET_NAMES, type EnvironmentSettings } from "../environmentLayer";
 import { DEFAULT_TEXT, type TextSettings } from "../textLayer";
+import { focalLength, fovOf, MAX_SHOT_SIDE, type ShotSettings } from "../shotLayer";
 import { DEFAULT_LIGHT, type LightSettings } from "../lightLayer";
 import { DEFAULT_LIGHT_STRING, type LightStringSettings } from "../lightString";
 import { DEFAULT_PRIMITIVE_MATERIAL, shapeName, type PrimitiveMaterial } from "../primitives";
@@ -43,6 +44,7 @@ import {
   vectorRow,
   iconButton,
   menuButton,
+  numberRow,
   infoTip,
   hideTooltip,
   isTouchOnly,
@@ -88,6 +90,7 @@ const TYPE_ICONS: Record<ItemType, string> = {
   environment: `<svg ${TYPE_SVG}><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg>`,
   body: `<svg ${TYPE_SVG}><circle cx="12" cy="4.5" r="2.5"/><path d="M12 7v7M5 10l7-1.5 7 1.5M8.5 21l3.5-7 3.5 7"/></svg>`,
   lightString: `<svg ${TYPE_SVG}><path d="M3 5c4 5 14 5 18 0"/><path d="M6.5 8v2.5M12 9v2.5M17.5 8v2.5"/><circle cx="6.5" cy="13" r="2.3"/><circle cx="12" cy="14" r="2.3"/><circle cx="17.5" cy="13" r="2.3"/></svg>`,
+  camera: `<svg ${TYPE_SVG}><path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.5"/></svg>`,
   text: `<svg ${TYPE_SVG}><path d="M5 7V5h14v2M12 5v14M9 19h6"/></svg>`,
   head: `<svg ${TYPE_SVG}><path d="M8 20v-3.5C5.5 15 5 12.5 5 10a7 7 0 0 1 14 0c0 1 .6 1.7 1.5 3L19 14v2.5c0 .8-.7 1.5-1.5 1.5H16v2"/></svg>`,
 };
@@ -1021,6 +1024,7 @@ export class ControlPanel {
         title: `A ${shape}, to size, place and color`,
         onClick: () => this.viewer.addPrimitive({ shape, select: true }),
       })),
+      { label: "Camera", title: "Keeps the current view as a shot, with a picture size of its own", onClick: () => this.viewer.addCamera({ select: true }) },
       { label: "Text", title: "A label in the scene, on the selected item if there is one", onClick: () => this.addText() },
       { label: "String of lights", title: "Glowing bulbs along a path; they light nothing themselves", onClick: () => this.viewer.addLightString({ select: true }) },
       { label: "Point light", title: "A light that shines in all directions", onClick: () => this.viewer.addLight({ kind: "point", select: true }) },
@@ -1155,8 +1159,8 @@ export class ControlPanel {
     }
     if (s.scaleLocked) {
       gizmoButtons[2].disabled = true;
-      gizmoButtons[2].title = item.text ? "A text's size is below, in pixels" : item.kind === "light"
-        ? "A light has no size"
+      gizmoButtons[2].title = item.text ? "A text's size is below, in pixels" : ["light", "camera"].includes(item.kind)
+        ? `A ${item.kind} has no size`
         : "A breakable object's welds are calibrated to its size: turn its physics Off to scale it";
     }
     wrap.append(head);
@@ -1168,6 +1172,9 @@ export class ControlPanel {
     }
     if (item.text && s.interaction.edit) {
       wrap.append(this.buildTextSection(item, item.text, s.items));
+    }
+    if (item.shot && s.interaction.edit) {
+      wrap.append(this.buildShotSection(item.id, item.shot));
     }
     if (item.light && s.interaction.edit) {
       wrap.append(this.buildLightSection(item.id, item.light, s.shaded));
@@ -1489,6 +1496,47 @@ export class ControlPanel {
     ]);
   }
 
+  /** A camera's lens and picture (shotLayer.ts). */
+  private buildShotSection(id: string, shot: ShotSettings): HTMLElement {
+    const set = (params: CameraParams) => this.viewer.setCamera(id, params);
+    const change = (params: CameraParams) => { // other rows, or other values in them
+      set(params);
+      this.render();
+    };
+    const projection = actionRow("Projection", choiceRow([
+      { value: "perspective", label: "Persp", title: "Perspective, as a lens sees" },
+      { value: "orthographic", label: "Ortho", title: "Orthographic, no foreshortening" },
+    ], shot.projection, (to: ProjectionMode) => change({ projection: to })));
+    let { size, fov } = shot;
+    const lensRow = () => shot.projection === "perspective"
+      ? slider("Focal length", 8, 300, 1, focalLength(fov, size), (mm) => set({ fov: (fov = fovOf(mm, size)) }), {
+          format: (mm) => `${Math.round(mm)} mm`,
+          info: "As on a full-frame camera, whose picture is 36 mm along its longer side: 24 is wide, 50 normal, 100 a telephoto lens.",
+        })
+      : numberRow("Height shown", shot.orthoHeight, (orthoHeight) => set({ orthoHeight }), { step: 0.1, min: 0.0001 });
+    let lens = lensRow();
+    const sizes = document.createElement("select");
+    sizes.className = "viewer-select";
+    sizes.setAttribute("aria-label", "Picture");
+    sizes.append(...SHOT_SIZES.map(([label, w, h]) => new Option(label, `${w},${h}`)), new Option("Custom", "", false, false));
+    sizes.options[SHOT_SIZES.length].disabled = true; // shown for a size of its own, not to be picked
+    const showSize = () => {
+      sizes.value = size.join();
+      if (sizes.selectedIndex < 0) sizes.value = "";
+    };
+    showSize();
+    sizes.addEventListener("change", () => change({ size: sizes.value.split(",").map(Number) as [number, number] }));
+    const side = (label: string, i: 0 | 1) => numberRow(label, size[i], (v) => { // in place, so the field stays
+      size = [i ? size[0] : Math.round(v), i ? Math.round(v) : size[1]];
+      set({ size });
+      showSize();
+      const old = lens;
+      old.replaceWith((lens = lensRow()));
+      return size[i];
+    }, { step: 1, min: 1, max: MAX_SHOT_SIDE, unit: "px" });
+    return section("Camera", [projection, lens, actionRow("Picture", sizes, "The size of its picture: the same in every window."), side("Width", 0), side("Height", 1)]);
+  }
+
   /** A light's own parameters (lightLayer.ts); hold L to place/aim it with the pointer. */
   private buildLightSection(id: string, light: LightSettings, shaded: boolean): HTMLElement {
     const set = (params: LightParams) => this.viewer.setLight(id, params);
@@ -1674,7 +1722,7 @@ export class ControlPanel {
     const wrap = document.createElement("div");
     wrap.className = "viewer-xform";
 
-    const isLight = item.kind === "light", sized = !isLight && item.kind !== "text";
+    const sized = item.kind === "asset" || item.kind === "reconstruction";
     const reset = document.createElement("button");
     reset.className = "viewer-xform-reset";
     reset.textContent = "Reset placement";
@@ -1978,10 +2026,11 @@ const ITEM_TYPE_LABELS: Record<ItemType, string> = {
   body: "GNM body",
   lightString: "String of lights",
   text: "Text",
+  camera: "Camera",
 };
 
 /** Whether a text can belong to an item: to what has a place of its own. */
-const canHaveText = (item: SceneItem) => item.kind !== "text" && item.kind !== "environment";
+const canHaveText = (item: SceneItem) => !["text", "environment", "camera"].includes(item.kind);
 
 /** An item's file, on hover; its name when it comes from none. */
 const itemTitle = (item: SceneItem): string =>
@@ -1992,6 +2041,16 @@ const STRING_COLORS: readonly (readonly [string, readonly string[]])[] = [
   ["Warm", ["#ffc46b"]],
   ["Cool", ["#bfdcff"]],
   ["Festive", ["#ff3b30", "#ffb02e", "#34c759", "#2f7bff", "#ff4fd8"]],
+];
+
+/** Ready-made sizes of a camera's picture. */
+const SHOT_SIZES: readonly (readonly [string, number, number])[] = [
+  ["HD (16:9)", 1920, 1080],
+  ["4K (16:9)", 3840, 2160],
+  ["Photo (3:2)", 3000, 2000],
+  ["Photo, upright (2:3)", 2000, 3000],
+  ["Square", 2048, 2048],
+  ["Phone, upright (9:16)", 1080, 1920],
 ];
 
 /** "wink_left" → "Wink left". */
@@ -2078,7 +2137,7 @@ function playbackBar({ playing, min, max, step, value, text, onPlay, onScrub }: 
 
 /** Human-readable scene summary, e.g. "1 reconstruction · 2 assets". */
 function sceneSummary(s: ViewerState): string {
-  const parts = (["reconstruction", "asset", "light", "environment", "text"] as const).flatMap((kind) => {
+  const parts = (["reconstruction", "asset", "light", "environment", "text", "camera"] as const).flatMap((kind) => {
     const n = s.items.filter((i) => i.kind === kind).length;
     return n > 0 ? [`${n} ${kind}${n > 1 ? "s" : ""}`] : [];
   });

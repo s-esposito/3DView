@@ -87,6 +87,7 @@ const _target = new THREE.Vector3();
 
 export class LightLayer implements SceneLayer {
   readonly kind = "light" as const;
+  readonly aside = true;
   readonly object = new THREE.Group();
   /** Analytic lights for meshes and ellipsoids; SceneLighting enables the active one each frame. */
   readonly pointLight: THREE.PointLight;

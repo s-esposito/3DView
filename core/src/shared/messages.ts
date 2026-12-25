@@ -361,7 +361,7 @@ export interface ViewerConfig {
 export type ConfigureMsg = { type: "configure" } & ViewerConfig;
 
 /** What a scene item holds: a COLMAP reconstruction, a sequence of frames, or one asset. */
-export type ItemType = "reconstruction" | "sequence" | "mesh" | "splats" | "points" | "tracks" | "voxels" | "image" | "video" | "physics" | "light" | "environment" | "head" | "body" | "lightString" | "text";
+export type ItemType = "reconstruction" | "sequence" | "mesh" | "splats" | "points" | "tracks" | "voxels" | "image" | "video" | "physics" | "light" | "environment" | "head" | "body" | "lightString" | "text" | "camera";
 
 /** Whether an item takes part in the physics: not at all, as a static body (an environment that
  *  only stops others), or as a dynamic one that moves (a breakable object is always the last). */
@@ -399,6 +399,8 @@ export interface ItemState {
   /** A text's parameters, those not at their default, and what it says, which is its `label` too (API 14);
    *  undefined for anything else. */
   text?: TextParams;
+  /** A camera's parameters, every one (API 17); undefined for anything else. */
+  camera?: Required<CameraParams>;
   /** A primitive's shape (API 7); undefined for anything else. */
   primitive?: { shape: PrimitiveShape };
   /** A lit or relit splat item's material parameters (`wrap`; `relight`, and from API 9 `roughness` and
@@ -439,7 +441,7 @@ export interface ViewerSnapshot {
 
 /** The embedding API's version, in `ready`: raised whenever a message, event or field is added
  *  (additions only; an embedder feature-detects with it). */
-export const API_VERSION = 16;
+export const API_VERSION = 17;
 
 /** Remove an item from the scene, or one still loading (it never appears); answered by `removed`. */
 export interface RemoveItemMsg {
@@ -659,6 +661,34 @@ export type AddTextMsg = {
 
 /** Change a text: the fields given merge in. With another `item`, its place is then in that one's frame. An unknown id is ignored. */
 export type SetTextMsg = { type: "setText"; id: string } & TextParams;
+
+export type ProjectionMode = "perspective" | "orthographic";
+
+/** A camera item: a shot kept with the scene (API 17). */
+export interface CameraParams {
+  projection?: ProjectionMode;
+  /** The vertical field of view of its picture, in degrees (1 to 150; perspective). */
+  fov?: number;
+  /** How much of the scene its picture shows from top to bottom, in scene units (orthographic). */
+  orthoHeight?: number;
+  /** Its picture's width and height, in pixels (default 1920 x 1080). */
+  size?: [number, number];
+  /** How far away is what it is about, in scene units: the point the view turns around when it looks through it. */
+  focus?: number;
+}
+
+/** Add a camera, at `position`, looking at `target`, in the scene's frame. Without a `position` it is the current view,
+ *  its lens included. */
+export type AddCameraMsg = {
+  type: "addCamera";
+  id: string;
+  label?: string;
+  position?: [number, number, number];
+  target?: [number, number, number];
+} & CameraParams & AddOptions;
+
+/** Change a camera: the fields given merge in. An unknown id is ignored. */
+export type SetCameraMsg = { type: "setCamera"; id: string } & CameraParams;
 
 /** Change a light's parameters: the fields given merge in. An unknown id is ignored. */
 export type SetLightMsg = { type: "setLight"; id: string } & LightParams;
@@ -998,6 +1028,8 @@ export type HostToWebview =
   | SetLightStringMsg
   | AddTextMsg
   | SetTextMsg
+  | AddCameraMsg
+  | SetCameraMsg
   | AddEnvironmentMsg
   | SetEnvironmentMsg
   | SetMaterialMsg

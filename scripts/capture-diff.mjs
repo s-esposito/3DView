@@ -1125,7 +1125,7 @@ const api3 = async (base, gpu, at) => {
   };
   const lookOf = (state) => Object.fromEntries(Object.keys(want).map((k) => [k, state.config[k]]));
   const viewer = await ThreeDView.mount(box, { src, config: look });
-  expect("apiVersion", viewer.apiVersion, 16);
+  expect("apiVersion", viewer.apiVersion, 17);
   expect("config at startup", lookOf(await viewer.getState()), want);
 
   at("load");
@@ -1580,6 +1580,27 @@ const api3 = async (base, gpu, at) => {
   expect("saved", (await film.exportManifest()).sources.filter((m) => m.type === "addText"), [{ type: "addText", id: "word", ...word, text: " ", position: [0, -0.55, 0] }]);
   film.removeItem("mug");
   expect("removed with it", (await film.getState()).items.some((i) => i.id === "word" || i.id === "mug"), false);
+
+  // A camera: the view as it is, or placed; no part of the scene or of a capture; saved, and the same again.
+  const plain = await film.capture(), viewBefore = (await film.getState()).camera;
+  film.addCamera("asView", { label: "As the view" });
+  film.addCamera("placed", { position: [0, 0, -4], target: [0, 0, 0], fov: 40, size: [300, 200] });
+  film.setCamera("placed", { fov: 30, focus: -1 });
+  const cameraNow = async (id) => (await film.getState()).items.find((i) => i.id === id);
+  const near3 = (a, b) => a.every((v, k) => Math.abs(v - b[k]) < 1e-4);
+  const asView = await cameraNow("asView"), m = asView.matrix, about = asView.camera.focus;
+  expect("a camera, as the view", [asView.type, asView.camera.fov, asView.camera.size,
+    near3([m[3], m[7], m[11]], viewBefore.position), near3([3, 7, 11].map((k) => m[k] + m[k - 1] * about), viewBefore.target)], ["camera", viewBefore.fov, [1920, 1080], true, true]);
+  const { camera: placedAs, matrix: placedAt } = await cameraNow("placed");
+  expect("one placed: it looks along its +z, y down", [placedAs, placedAt.map((v) => Math.round(v * 1e6) / 1e6 + 0)],
+    [{ projection: "perspective", fov: 30, orthoHeight: placedAs.orthoHeight, size: [300, 200], focus: 4 }, [1,0,0,0, 0,1,0,0, 0,0,1,-4, 0,0,0,1]]);
+  expect("not in a capture", await film.capture() === plain, true);
+  const keptCameras = async () => (await film.exportManifest()).sources.filter((s) => ["asView", "placed"].includes(s.id));
+  const keptAs = await keptCameras();
+  for (const id of ["asView", "placed"]) film.removeItem(id);
+  for (const message of keptAs) film.send(message);
+  expect("saved, and the same again", await keptCameras(), keptAs);
+  for (const id of ["asView", "placed"]) film.removeItem(id);
 
   // An item's own animation: the timeline has it, not its own playback.
   await film.add({ url: base + "/fixtures/animated.gltf", id: "anim" });

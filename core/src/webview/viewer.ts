@@ -12,7 +12,7 @@ import type {
   PanelName, ShowName, SplitMode, AppearanceParams, LightParams, MaterialParams, ToneMappingMode, PlaybackMode, SavedLight,
   EnvironmentParams, AddEnvironmentMsg, ConfigureMsg, SetItemPanesMsg, PhysicsParams, SceneManifest, ColmapModelRef,
   AddPrimitiveMsg, AddLightStringMsg, AddTextMsg, TextParams, LightStringParams, TimelineVideoOptions, PrimitiveShape, SceneTimeline, TimelineProperty, TimelineView,
-  SetTransformMsg, SetItemVisibleMsg, BodyParams,
+  SetTransformMsg, SetItemVisibleMsg, BodyParams, AddCameraMsg, CameraParams,
 } from "../shared/messages";
 import { API_VERSION, PRIMITIVE_SHAPES, isEnvironmentPreset } from "../shared/messages";
 import { buildSceneManifest, type ManifestItemSource } from "../shared/manifest";
@@ -59,6 +59,7 @@ import { TimelinePlayer } from "./timeline/player";
 import { entryOf, parseValue, PROPERTY_NAMES, type Stage } from "./timeline/properties";
 import { DEFAULT_LIGHT_STRING, LightString, lightStringFields, mergeLightString, type LightStringSettings } from "./lightString";
 import { DEFAULT_TEXT, TextLayer, above, mergeText, textFields, type TextSettings } from "./textLayer";
+import { DEFAULT_SHOT_SIZE, ShotLayer, TURNED, heightAt, mergeShot, type ShotSettings } from "./shotLayer";
 import { DEFAULT_LIGHT, LightLayer, aimed, lightFields, mergeLight, registerLightNodes, type LightSettings } from "./lightLayer";
 import { HistoryStack } from "./history";
 import { fullFigure, type FigureState } from "./gnm/params";
@@ -151,6 +152,7 @@ function itemType(l: SceneLayer): ItemType {
   if (l instanceof LightLayer) return "light";
   if (l instanceof EnvironmentLayer) return "environment";
   if (l instanceof TextLayer) return "text";
+  if (l instanceof ShotLayer) return "camera";
   return l instanceof AssetLayer && (l.frameCount === 0 || l.hasTimeline) ? l.type : "sequence"; // frames of its own: a head's, a glTF's
 }
 
@@ -171,6 +173,8 @@ export interface SceneItem {
   light?: LightSettings;
   /** A text's parameters; undefined for anything else. */
   text?: TextSettings;
+  /** A camera's; undefined for anything else. */
+  shot?: ShotSettings;
   /** An environment map's parameters; undefined for anything else. `visible`: it is the one in use. */
   environment?: EnvironmentSettings;
   /** True for a visible light beyond MAX_LIGHTS that does not currently shine. */
@@ -435,6 +439,7 @@ export class Viewer {
   private lightCount = 0;
   private primitiveCount = 0;
   private textCount = 0;
+  private shotCount = 0;
   private lightStringCount = 0;
   /** Primitives added while content was loading, placed once it is in (unless placed meanwhile). */
   private readonly unplaced = new Set<string>();
@@ -926,6 +931,7 @@ export class Viewer {
           light: l instanceof LightLayer ? { ...l.settings } : undefined,
           environment: l instanceof EnvironmentLayer ? l.settings : undefined,
           text: l instanceof TextLayer ? { ...l.settings } : undefined,
+          shot: l instanceof ShotLayer ? l.settings : undefined,
           lightDimmed: l instanceof LightLayer && dimmed.has(l) ? true : undefined,
           material: this.itemMaterialState(l),
           surface: this.drawnAsset(l)?.shownSurface,
@@ -1186,7 +1192,7 @@ export class Viewer {
   /** The item a text belongs to, while it is in the scene. */
   private hostOf(text: TextLayer): SceneLayer | undefined {
     const host = this.byId.get(text.settings.item ?? "");
-    return host instanceof TextLayer || host?.kind === "environment" ? undefined : host;
+    return host instanceof TextLayer || host instanceof ShotLayer || host?.kind === "environment" ? undefined : host;
   }
 
   /** Change a text; the panel is not rebuilt, as it is typed in. `keepPlace`: with another item, it stays where it is seen. */
@@ -2153,10 +2159,10 @@ export class Viewer {
     return this.scaleLockedFor(this.selectedId ? this.byId.get(this.selectedId) : undefined);
   }
 
-  /** A point light (no size) or a breakable object whose physics is on (welds calibrated to its size). */
+  /** What has no size (a light, a text, a camera) or a breakable object whose physics is on (welds calibrated to its size). */
   private scaleLockedFor(layer: SceneLayer | undefined): boolean {
     return (
-      layer instanceof LightLayer || layer instanceof TextLayer ||
+      layer?.aside === true ||
       (layer instanceof AssetLayer && layer.physics !== undefined && this.runOf(layer) !== undefined)
     );
   }
@@ -3558,6 +3564,61 @@ export class Viewer {
     this.requestRender();
   }
 
+  /** Add a camera (shotLayer.ts): at `position`, looking at `target` (in the scene's frame), or as the view is now. */
+  addCamera({ id, label, position, target, select = false, ...params }: Omit<AddCameraMsg, "type" | "id" | "panes"> & {
+    id?: string; select?: boolean;
+  } = {}): void {
+    this.shotCount = id ? this.shotCount + 1 : this.freeNumber("camera", this.shotCount);
+    id ??= `camera-${this.shotCount}`;
+    if (this.byId.has(id)) return;
+    const seen = this.shotOfView(), from = position ? new THREE.Vector3(...position) : seen.position;
+    const to = target ? new THREE.Vector3(...target) : position ? this.stage(this.activeCamera).center : undefined;
+    const focus = to && from.distanceTo(to) > 0 ? from.distanceTo(to) : seen.settings.focus;
+    const lens = position ? { fov: DEFAULT_FOV, orthoHeight: heightAt(focus, DEFAULT_FOV), projection: "perspective" as const } : {};
+    const layer = new ShotLayer(id, label ?? `Camera ${this.shotCount}`, mergeShot({ ...seen.settings, ...lens, focus }, params),
+      diagonalOf(this.bounds) / 2 * SHOT_REACH);
+    layer.object.position.copy(from);
+    if (to) {
+      const up = new THREE.Vector3(0, 1, 0).applyQuaternion(this.root.getWorldQuaternion(new THREE.Quaternion()).invert());
+      layer.object.quaternion.setFromRotationMatrix(new THREE.Matrix4().lookAt(to, from, up.negate())); // its y is down
+    } else layer.object.quaternion.copy(seen.quaternion);
+    layer.object.updateMatrix();
+    this.attach(layer);
+    this.loaded(id);
+    if (select && this.allowed.select) this.selectItem(id);
+  }
+
+  /** What the view shows now, as a camera item has it: its place in the scene's frame, and its lens. */
+  private shotOfView(): { position: THREE.Vector3; quaternion: THREE.Quaternion; settings: ShotSettings } {
+    const { position, target } = this.drawnView(), { camera, orthoCamera, projection } = this;
+    // An orthographic view stands far back: the camera goes where a lens would see as much at the target.
+    const orthoHeight = projection === "orthographic" ? (orthoCamera.top - orthoCamera.bottom) / orthoCamera.zoom : 0;
+    const focus = orthoHeight ? orthoHeight / heightAt(1, camera.fov) : Math.max(position.distanceTo(target), 1e-6);
+    const turn = this.asDrawn(() => this.activeCamera.getWorldQuaternion(new THREE.Quaternion()));
+    const at = orthoHeight ? target.clone().addScaledVector(new THREE.Vector3(0, 0, 1).applyQuaternion(turn), focus) : position;
+    this.root.updateMatrixWorld();
+    return {
+      position: this.root.worldToLocal(at.clone()),
+      quaternion: this.root.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(turn).multiply(TURNED),
+      settings: { projection, fov: camera.fov, orthoHeight: orthoHeight || heightAt(focus, camera.fov), size: DEFAULT_SHOT_SIZE, focus },
+    };
+  }
+
+  /** Change a camera: the fields given merge in. The panel is not rebuilt, so a slider stays under the pointer. */
+  setCamera(id: string, params: CameraParams, record = true): void {
+    const layer = this.byId.get(id);
+    if (!(layer instanceof ShotLayer)) return;
+    const before = layer.settings;
+    layer.set(params);
+    const after = layer.settings;
+    this.requestRender();
+    if (!record || JSON.stringify(before) === JSON.stringify(after)) return;
+    this.history.push({
+      of: itemEdits(id), key: before.projection === after.projection ? `camera:${id}` : undefined, label: `Edit ${layer.label}`,
+      undo: () => this.setCamera(id, before, false), redo: () => this.setCamera(id, after, false),
+    });
+  }
+
   /** Scene-wide ambient lighting strength (mesh environment intensity & material splat ambient).
    *  Deliberately skips onChange so dragging the Ambient slider never destroys it mid-drag. */
   setAmbient(value: number): void {
@@ -3909,6 +3970,7 @@ export class Viewer {
           ...(l instanceof EnvironmentLayer && { environment: { ...l.settings } }),
           ...(l instanceof LightLayer && { light: lightFields(l.settings) }),
           ...(l instanceof TextLayer && { text: { text: l.label, ...textFields(l.settings) } }),
+          ...(l instanceof ShotLayer && { camera: { ...l.settings } }),
           ...(l instanceof AssetLayer && l.lightString && { lightString: lightStringFields(l.lightString.settings) }),
           ...(l instanceof AssetLayer && l.primitive && {
             primitive: { shape: l.primitive.shape },
@@ -4288,8 +4350,8 @@ export class Viewer {
     );
   }
 
-  /** Items the view can be fitted to: an environment map is nowhere in the scene, a light may be far
-   *  from what it lights, and a primitive waiting to be placed is not where it will be. */
+  /** Items the view can be fitted to: what is about the scene (a light, a camera…) is not,
+   *  and a primitive waiting to be placed is not where it will be. */
   private contentCount(): number {
     return this.layers.filter((l) => this.counts(l)).length;
   }
@@ -4297,7 +4359,7 @@ export class Viewer {
   private counts(layer: SceneLayer): boolean {
     // A string of lights is put on something: what still loads is the content.
     const waits = this.loading.size > 0 && layer instanceof AssetLayer && !!layer.lightString;
-    return layer.kind !== "environment" && layer.kind !== "light" && layer.kind !== "text" && !this.unplaced.has(layer.id) && !waits;
+    return !layer.aside && !this.unplaced.has(layer.id) && !waits;
   }
 
   private lightLayers(): LightLayer[] {
@@ -4308,17 +4370,22 @@ export class Viewer {
     return this.layers.filter((l) => l instanceof TextLayer);
   }
 
+  private shotLayers(): ShotLayer[] {
+    return this.layers.filter((l) => l instanceof ShotLayer);
+  }
+
   private assetLayers(): AssetLayer[] {
     return this.drawnLayers().filter((l): l is AssetLayer => l.kind === "asset");
   }
 
   /** Scene bounds in root space: each layer's local bounds under its own placement. */
   private recomputeBounds(): void {
-    // The scene's extent is its content: a light may sit well outside it.
-    const parts = this.layers.filter((l) => l.kind !== "light" && !this.unplaced.has(l.id)).map(itemBounds).filter((b): b is Bounds => b != null);
+    // The scene's extent is its content: a light or a camera may be well outside it.
+    const parts = this.layers.filter((l) => !l.aside && !this.unplaced.has(l.id)).map(itemBounds).filter((b): b is Bounds => b != null);
     this.bounds = unionBounds(parts);
     const radius = Math.max(diagonalOf(this.bounds) / 2, 1e-9);
     this.lightLayers().forEach((l) => l.setSize(radius * 0.03));
+    this.shotLayers().forEach((l) => l.setSize(radius * SHOT_REACH));
     this.splats?.setSceneScale(radius);
     this.placeFloor(); // the floor follows the scene's bottom
   }
@@ -4800,6 +4867,7 @@ export class Viewer {
       const here = lights.filter((l) => this.inPane(l, pane));
       this.bullets.show(live ? this.physics.shots.filter((shot) => shot.pane === pane) : []);
       this.lighting.update(lights, center, live && this.lightMarkers, (l) => here.includes(l));
+      for (const l of this.shotLayers()) l.showMarker(live);
       this.poseTexts(camera, pane, tall, ratio);
       for (const l of this.layers) if (l instanceof AssetLayer) l.face(camera);
       splats?.show(pane);
@@ -5099,6 +5167,8 @@ interface Held {
 }
 
 const UNTURNED = new THREE.Quaternion();
+/** How far a camera's marker reaches, as a share of the scene's radius. */
+const SHOT_REACH = 0.15;
 const UNSCALED = new THREE.Vector3(1, 1, 1);
 
 /** A URL's file name. */

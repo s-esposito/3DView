@@ -92,6 +92,8 @@ export const MANIFEST_MESSAGE_TYPES = new Set([
   "setLightString",
   "addText",
   "setText",
+  "addCamera",
+  "setCamera",
   "addEnvironment",
   "setEnvironment",
   "setMaterial",

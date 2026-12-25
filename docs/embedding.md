@@ -255,6 +255,7 @@ holds messages until then for you.
 | 14 | 2.17 | texts: item type `"text"`, [`addText`](#addtext), [`setText`](#settext), `items[].text` |
 | 15 | 2.18 | [voxel grids](#voxel-grids): item type `"voxels"`; [`setMaterial`](#setmaterial)'s `opacity` |
 | 16 | 2.19 | [pictures and videos](#pictures-and-videos): item types `"image"` and `"video"`, [`setFacing`](#setfacing), `items[].facing`; `items[].duration` |
+| 17 | 2.20 | cameras: item type `"camera"`, [`addCamera`](#addcamera), [`setCamera`](#setcamera), `items[].camera` |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -348,6 +349,7 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `addPrimitive(id, shape, primitive?)` | add a plane, box, sphere, cylinder or cone ([`addPrimitive`](#addprimitive), API 7) |
 | `addLightString(id, string?)`, `setLightString(id, params)` | add a string of lights, change it ([`addLightString`](#addlightstring), API 12) |
 | `addText(id, text, params?)`, `setText(id, params)` | add a text label, change it ([`addText`](#addtext), API 14) |
+| `addCamera(id, camera?)`, `setCamera(id, params)` | keep a shot as a camera, change it ([`addCamera`](#addcamera), API 17) |
 | `setMaterial(id, params)` | change an item's material: a splat's (`wrap`, `relight`; API 2; more in API 9), a primitive's (API 7) or a mesh's (API 9) |
 | `setAppearance(id, params)` | change how an item is drawn: points, frustums, tracks ([`setAppearance`](#setappearance), API 3) |
 | `setHead(id, params)` | shape and pose a GNM head ([`setHead`](#sethead), API 8) |
@@ -680,6 +682,39 @@ another `item`, its place counts in that one's frame. Not a text: ignored.
 
 ```json
 { "type": "setText", "id": "name", "text": "The mug", "color": "#ffd24a" }
+```
+
+#### `addCamera`
+
+API 17. Keep a shot with the scene, as a scene item (`type` `"camera"`): where it is taken from, its lens, and the size of
+its picture. The view shows a marker of it, which captures and videos leave out.
+
+```json
+{ "type": "addCamera", "id": "front", "label": "Front", "position": [0, -1, -4], "target": [0, 0, 0], "fov": 40 }
+```
+
+| Field | Default | |
+|-------|---------|-|
+| `position`, `target` | the current view | where it is and what it looks at, in the [scene's frame](#the-scenes-frame). Without a `position` it is the current view, its lens included; with a `position` alone it looks at the middle of the scene |
+| `projection` | `"perspective"` | or `"orthographic"` |
+| `fov` | `60` | the vertical field of view of its picture, in degrees (1–150; perspective) |
+| `orthoHeight` | what the lens sees at `focus` | how much of the scene its picture shows from top to bottom, in scene units (orthographic) |
+| `size` | `[1920, 1080]` | its picture's width and height, in pixels (1–16384 each) |
+| `focus` | the distance to `target` | how far away is what it is about, in scene units |
+
+`itemAdded` and `itemLoaded` come at once. [`setTransform`](#settransform) moves it: its frame is a COLMAP camera's,
+which looks along its +z with y down; a scale changes nothing. Its `position` and `rotation` can be
+[animated](#settimeline). A camera is no part of the scene's extent: the view is not fitted to it.
+
+A person adds one from the Scene panel's "+" menu (**Camera**), as the view is then.
+
+#### `setCamera`
+
+API 17. Change a camera: the fields of [`addCamera`](#addcamera) given merge in, but for `position` and `target`, which are
+`setTransform`'s. Not a camera: ignored.
+
+```json
+{ "type": "setCamera", "id": "front", "size": [2000, 3000] }
 ```
 
 #### `addEnvironment`
@@ -1260,11 +1295,12 @@ By a click in a [split view](#setitempanes), it also has the `pane` clicked, fro
 
 The reply to `getState`.
 - `items[].type`: `reconstruction`, `sequence`, `mesh`, `splats`, `points`, `tracks`, `physics` (a breakable
-  object), `light`, `environment`, `head` (a GNM head, API 8), `body` (a GNM body, API 10), `lightString` (API 12), `text` (API 14), `voxels` (API 15), `image` or `video` (API 16).
+  object), `light`, `environment`, `head` (a GNM head, API 8), `body` (a GNM body, API 10), `lightString` (API 12), `text` (API 14), `voxels` (API 15), `image` or `video` (API 16), `camera` (API 17).
 - `items[].head`: a GNM head's [`setHead`](#sethead) fields that differ from the neutral head (API 8).
 - `items[].body`: a GNM body's [`setBody`](#setbody) fields, likewise (API 10).
 - `items[].lightString`: a string of lights' [`addLightString`](#addlightstring) fields that are not at their default (API 12).
 - `items[].text`: a text's [`addText`](#addtext) fields: what it says, and those that are not at their default (API 14).
+- `items[].camera`: a camera's [`addCamera`](#addcamera) fields, every one but `position` and `target`: its `matrix` places it (API 17).
 - `items[].clips`, `items[].clip`: a glTF's animations by name, and the one on its timeline (API 8).
 - `items[].duration`: how long a glTF's animation or a video plays, in seconds, from its first frame to its last (API 16).
 - `items[].facing`: which way a picture or a video faces, as [`setFacing`](#setfacing) takes it (API 16).

@@ -237,6 +237,13 @@ export function buildSceneManifest(
       continue;
     }
 
+    if (item.camera) {
+      out.push({ type: "addCamera", id: item.id, label: item.label, ...roundAll(item.camera) });
+      out.push({ type: "setTransform", id: item.id, matrix: item.matrix.map(round) });
+      if (!item.visible) out.push({ type: "setItemVisible", id: item.id, visible: false });
+      continue;
+    }
+
     if (item.type === "environment" && item.environment) {
       const { source, name, rotation } = item.environment;
       out.push({

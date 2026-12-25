@@ -3,9 +3,8 @@
 // Perspective ↔ Orthographic frustum sync) are DOM-free and unit-tested under Node.
 import * as THREE from "three";
 
-import type { StandardView } from "../shared/messages";
-export type { StandardView };
-export type ProjectionMode = "perspective" | "orthographic";
+import type { ProjectionMode, StandardView } from "../shared/messages";
+export type { ProjectionMode, StandardView };
 
 /** 15° orbit / roll step (Blender's Numpad 2/4/6/8 & Shift+4/6 increment). */
 export const STEP_ANGLE_RAD = Math.PI / 12;

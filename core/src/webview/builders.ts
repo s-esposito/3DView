@@ -350,6 +350,11 @@ export function buildFrustumLines(
   push(corners[1], corners[2]);
   push(corners[2], corners[3]);
   push(corners[3], corners[0]);
+  return buildFatLines(seg, color, linewidth);
+}
+
+/** Lines between pairs of points (six numbers a line), `linewidth` screen pixels thick. */
+export function buildFatLines(seg: number[], color: number, linewidth: number): LineSegments2 {
   const geometry = new LineSegmentsGeometry();
   geometry.setPositions(seg);
   const material = new Line2NodeMaterial({
