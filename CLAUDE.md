@@ -5,7 +5,7 @@ Code auto-loads this file each session, so it is the single source of truth for
 "how this project is built." **Keep it current: whenever you change architecture,
 module responsibilities, invariants, build/commands, or conventions, update this
 file in the same change.** Roadmap/status lives in [TODO.md](TODO.md); user-facing
-docs live in [README.md](README.md) and [docs/](docs/) (embedding, GNM, rendering from the command line).
+docs live in [README.md](README.md) and [docs/](docs/) (embedding, GNM, cameras, rendering from the command line).
 
 Outside contributors and their agents start at [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md), which also
 say which parts of this file are the maintainer's alone. CI (`.github/workflows/ci.yml`) runs build, lint and tests on
