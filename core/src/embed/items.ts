@@ -94,6 +94,7 @@ export const MANIFEST_MESSAGE_TYPES = new Set([
   "setText",
   "addCamera",
   "setCamera",
+  "lookThrough",
   "addEnvironment",
   "setEnvironment",
   "setMaterial",

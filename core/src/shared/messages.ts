@@ -433,6 +433,8 @@ export interface ViewerSnapshot {
   camera: { position: [number, number, number]; target: [number, number, number]; fov: number };
   /** The configuration in force, every field filled: a `configure` with it restores this look. */
   config: ViewerConfig;
+  /** The camera item the view looks through; null: none, or a person has turned the view since (API 17). */
+  lookingThrough?: string | null;
   /** The simulation; null while no item takes part in it. */
   physics: { running: boolean } | null;
   /** The scene's timeline (setTimeline), where it is, in seconds, and whether it plays; null without one (API 12). */
@@ -685,10 +687,18 @@ export type AddCameraMsg = {
   label?: string;
   position?: [number, number, number];
   target?: [number, number, number];
+  /** As a photo of a reconstruction was taken (by its image's name): its place, field of view and size. */
+  photo?: { item: string; image: string };
 } & CameraParams & AddOptions;
 
 /** Change a camera: the fields given merge in. An unknown id is ignored. */
 export type SetCameraMsg = { type: "setCamera"; id: string } & CameraParams;
+
+/** Look through a camera item, whose picture is then shown whole and framed (null: no longer). An unknown id is ignored. */
+export interface LookThroughMsg {
+  type: "lookThrough";
+  id: string | null;
+}
 
 /** Change a light's parameters: the fields given merge in. An unknown id is ignored. */
 export type SetLightMsg = { type: "setLight"; id: string } & LightParams;
@@ -1038,6 +1048,7 @@ export type HostToWebview =
   | SetTextMsg
   | AddCameraMsg
   | SetCameraMsg
+  | LookThroughMsg
   | AddEnvironmentMsg
   | SetEnvironmentMsg
   | SetMaterialMsg

@@ -202,7 +202,7 @@ export class TimelineEditor {
 
   /** The way back to the timeline's camera, while the view has been turned away from it. */
   viewButton(s: ViewerState): HTMLElement[] {
-    if (s.timeline?.view !== "free") return [];
+    if (s.timeline?.view !== "free" || s.look) return []; // a camera item's frame has its own
     const back = button("Back to camera", "See with the timeline's camera again (Play does too)", () => this.viewer.backToCamera());
     back.classList.add("viewer-tl-back");
     back.insertAdjacentHTML("afterbegin", ICONS.view);

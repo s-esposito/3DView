@@ -57,7 +57,7 @@ const popup = new InfoPopup();
 // but keeps the view; deselecting (Esc / exit POV) hides it.
 viewer.onSelect = (cam) => {
   if (cam) {
-    popup.show(cam, () => viewer.clearSelection());
+    popup.show(cam, () => viewer.clearSelection(), viewer.settings.interaction.edit ? () => viewer.keepPhoto() : undefined);
   } else {
     popup.hide();
   }
@@ -124,6 +124,7 @@ viewer.onTimeline = (time, playing) => {
 };
 viewer.onPhysics = (id, status) => panel.setPhysicsStatus(id, status);
 viewer.onFps = (fps) => panel.setFps(fps);
+viewer.onFrames = () => panel.placeShotFrame();
 
 // The Scene "+" asks the host to open a picker; what happens to the items (added, loaded,
 // failed, removed, selected) is the host's to hear.
@@ -268,6 +269,15 @@ window.addEventListener("keydown", (e) => {
         e.preventDefault();
         dismissViewPieMenu();
         viewer.flipView();
+        return;
+      }
+      break;
+    case "Numpad0":
+    case "Digit0":
+      if (!ctrl && !e.altKey) {
+        e.preventDefault();
+        dismissViewPieMenu();
+        viewer.toggleLook();
         return;
       }
       break;
@@ -531,7 +541,7 @@ let physicsSettled: Promise<void> = Promise.resolve();
 /** Of those that set one thing of the whole scene, only the last one sent counts: a held one is
  *  dropped when a newer one came. */
 const LAST_COUNTS: Partial<Record<HostToWebview["type"], "selection" | "view">> = {
-  selectItem: "selection", resetView: "view", setView: "view", setStandardView: "view",
+  selectItem: "selection", resetView: "view", setView: "view", setStandardView: "view", lookThrough: "view",
 };
 const lastSent: { selection?: HostToWebview; view?: HostToWebview } = {};
 
@@ -671,6 +681,8 @@ function handleHostMessage(msg: HostToWebview) {
     case "addCamera": {
       loading.done("host");
       const { type: _type, panes: _panes, ...camera } = msg;
+      // A photo's waits for its reconstruction.
+      if (msg.photo && viewer.whenLoaded(msg.photo.item, false, () => handleHostMessage(msg))) break;
       viewer.addCamera(camera);
       break;
     }
@@ -680,6 +692,9 @@ function handleHostMessage(msg: HostToWebview) {
       panel.render();
       break;
     }
+    case "lookThrough":
+      viewer.lookThrough(msg.id);
+      break;
     case "setLight": {
       const { type: _type, id, ...params } = msg;
       viewer.setLight(id, params, false);

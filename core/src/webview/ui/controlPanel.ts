@@ -11,7 +11,7 @@ import { ENVIRONMENT_PRESETS, HEAD_EXPRESSIONS, isEnvironmentPreset, MAX_PANES, 
 import { NEUTRAL, fullFigure, type FigureState } from "../gnm/params";
 import { BODY_POSES, TORSO_CONTROLS, controlValue, limbControls, withControl, type PoseControl } from "../gnm/pose";
 import { tileOf } from "../gnm/udim";
-import { linesByAxis, splitLines } from "../split";
+import { linesByAxis, splitLines, type PaneRect } from "../split";
 import { TIMELINE_VIDEO_DEFAULTS, VIDEO_DEFAULTS } from "../../shared/configDefaults";
 import { hexColor } from "../config";
 import { PRESET_NAMES, type EnvironmentSettings } from "../environmentLayer";
@@ -236,6 +236,7 @@ export class ControlPanel {
     document.getElementById("viewer-ui")?.remove();
     document.getElementById("viewer-bars")?.remove();
     document.getElementById("viewer-panes")?.remove();
+    document.getElementById("viewer-shot")?.remove();
     this.physicsLines.clear(); // the lines built below re-register
     this.playheads.clear();
     this.moveTimeline = undefined;
@@ -249,6 +250,7 @@ export class ControlPanel {
       if (sliced) placeLines(s.splitAt);
     }
 
+    if (s.look) document.body.append(this.buildShotFrame(s.look, s));
     if (s.selected !== this.selected) {
       this.selected = s.selected;
       if (s.selected) {
@@ -297,11 +299,54 @@ export class ControlPanel {
     this.makeWay();
   }
 
+  /** Around the picture of the camera looked through, the rest dimmed; over it, what to do with it. */
+  private buildShotFrame({ label, held }: NonNullable<ViewerState["look"]>, s: ViewerState): HTMLElement {
+    const shot = document.createElement("div"), bar = document.createElement("div"), name = document.createElement("span");
+    shot.id = "viewer-shot";
+    bar.className = "viewer-shot-bar";
+    name.textContent = label;
+    const chrome = s.ui.panels.length > 0;
+    if (chrome) bar.append(name);
+    if (!held && chrome && s.interaction.edit) bar.append(button("Set to this view", "Move the camera to where the view is now", () => this.viewer.setShotToView(), true));
+    if (!held) bar.append(button("Back to camera", "See what the camera sees again (0)", () => this.viewer.lookThrough(s.look!.id), true));
+    if (chrome) bar.append(iconButton("✕", "Stop looking through it", () => this.viewer.lookThrough(null)));
+    if (bar.childElementCount > 0) shot.append(bar);
+    this.placeShotFrame(shot);
+    return shot;
+  }
+
+  /** Put the frame where the picture is, in every pane. */
+  placeShotFrame(shot = document.getElementById("viewer-shot")): void {
+    const frames = this.viewer.shotFrames();
+    if (!shot) return;
+    if (frames.length === 0) {
+      shot.remove();
+      this.makeWay();
+      return;
+    }
+    shot.querySelectorAll(".viewer-shot-pane").forEach((e) => e.remove());
+    shot.prepend(...this.viewer.shotPanes().map((pane, i) => {
+      const box = document.createElement("div"), frame = document.createElement("div");
+      box.className = "viewer-shot-pane";
+      const put = (e: HTMLElement, x: number, y: number, r: PaneRect) =>
+        Object.assign(e.style, { left: `${x}px`, top: `${y}px`, width: `${r.width}px`, height: `${r.height}px` });
+      put(box, pane.x, pane.y, pane);
+      put(frame, frames[i].x - pane.x, frames[i].y - pane.y, frames[i]);
+      box.append(frame);
+      return box;
+    }));
+    const [{ x, y, width }] = frames, bar = shot.querySelector<HTMLElement>(".viewer-shot-bar");
+    if (bar) Object.assign(bar.style, { left: `${x + width / 2}px`, top: `${Math.max(y - 38, 8)}px` });
+  }
+
   /** The unfolded timeline covers the bottom of the view, over its whole width. */
   private makeWay(): void {
     const editor = document.querySelector(".viewer-editor");
     this.viewer.showTimelinePaths(!!editor);
-    this.viewer.coverBottom(editor ? Math.round(window.innerHeight - editor.getBoundingClientRect().top) : 0);
+    // A camera's picture makes way for the panel too, where there is room beside it.
+    const dock = this.viewer.shotFrames().length > 0 ? document.querySelector("#viewer-ui .viewer-dock") : null;
+    const side = dock ? Math.round(window.innerWidth - dock.getBoundingClientRect().left) : 0;
+    this.viewer.cover(editor ? Math.round(window.innerHeight - editor.getBoundingClientRect().top) : 0, side < window.innerWidth / 2 ? side : 0);
   }
 
   private buildPanel(id: PanelName, s: ViewerState): HTMLElement {
@@ -1534,7 +1579,11 @@ export class ControlPanel {
       old.replaceWith((lens = lensRow()));
       return size[i];
     }, { step: 1, min: 1, max: MAX_SHOT_SIDE, unit: "px" });
-    return section("Camera", [projection, lens, actionRow("Picture", sizes, "The size of its picture: the same in every window."), side("Width", 0), side("Height", 1)]);
+    const looks = this.viewer.getState().look, through = looks?.id === id && looks.held;
+    const look = through
+      ? button("Stop looking through it", "Back to the view from before (0)", () => this.viewer.lookThrough(null))
+      : button("Look through it", "See what it sees, in a frame as large as its picture (0)", () => this.viewer.lookThrough(id));
+    return section("Camera", [look, projection, lens, actionRow("Picture", sizes, "The size of its picture: the same in every window."), side("Width", 0), side("Height", 1)]);
   }
 
   /** A light's own parameters (lightLayer.ts); hold L to place/aim it with the pointer. */

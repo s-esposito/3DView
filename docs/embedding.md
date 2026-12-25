@@ -255,7 +255,7 @@ holds messages until then for you.
 | 14 | 2.17 | texts: item type `"text"`, [`addText`](#addtext), [`setText`](#settext), `items[].text` |
 | 15 | 2.18 | [voxel grids](#voxel-grids): item type `"voxels"`; [`setMaterial`](#setmaterial)'s `opacity` |
 | 16 | 2.19 | [pictures and videos](#pictures-and-videos): item types `"image"` and `"video"`, [`setFacing`](#setfacing), `items[].facing`; `items[].duration` |
-| 17 | 2.20 | cameras: item type `"camera"`, [`addCamera`](#addcamera), [`setCamera`](#setcamera), `items[].camera`; [`capture`](#capture): `camera`, `width`, `height`; [`renderTimeline`](#rendertimeline): `camera` |
+| 17 | 2.20 | cameras: item type `"camera"`, [`addCamera`](#addcamera), [`setCamera`](#setcamera), [`lookThrough`](#lookthrough), `items[].camera`, `state.lookingThrough`; [`capture`](#capture): `camera`, `width`, `height`; [`renderTimeline`](#rendertimeline): `camera` |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -350,6 +350,7 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `addLightString(id, string?)`, `setLightString(id, params)` | add a string of lights, change it ([`addLightString`](#addlightstring), API 12) |
 | `addText(id, text, params?)`, `setText(id, params)` | add a text label, change it ([`addText`](#addtext), API 14) |
 | `addCamera(id, camera?)`, `setCamera(id, params)` | keep a shot as a camera, change it ([`addCamera`](#addcamera), API 17) |
+| `lookThrough(id \| null)` | look through a camera, or no longer ([`lookThrough`](#lookthrough), API 17) |
 | `setMaterial(id, params)` | change an item's material: a splat's (`wrap`, `relight`; API 2; more in API 9), a primitive's (API 7) or a mesh's (API 9) |
 | `setAppearance(id, params)` | change how an item is drawn: points, frustums, tracks ([`setAppearance`](#setappearance), API 3) |
 | `setHead(id, params)` | shape and pose a GNM head ([`setHead`](#sethead), API 8) |
@@ -696,6 +697,7 @@ its picture. The view shows a marker of it, which captures and videos leave out.
 | Field | Default | |
 |-------|---------|-|
 | `position`, `target` | the current view | where it is and what it looks at, in the [scene's frame](#the-scenes-frame). Without a `position` it is the current view, its lens included; with a `position` alone it looks at the middle of the scene |
+| `photo` | | `{ "item": "garden", "image": "DSC07956.JPG" }`: as that photo of a reconstruction was taken: its place, field of view and size, for a picture to put beside it. Waits for the reconstruction. Lens distortion, a principal point off the middle and different `fx` and `fy` are left out |
 | `projection` | `"perspective"` | or `"orthographic"` |
 | `fov` | `60` | the vertical field of view of its picture, in degrees (1–150; perspective) |
 | `orthoHeight` | what the lens sees at `focus` | how much of the scene its picture shows from top to bottom, in scene units (orthographic) |
@@ -706,7 +708,7 @@ its picture. The view shows a marker of it, which captures and videos leave out.
 which looks along its +z with y down; a scale changes nothing. Its `position` and `rotation` can be
 [animated](#settimeline). A camera is no part of the scene's extent: the view is not fitted to it.
 
-A person adds one from the Scene panel's "+" menu (**Camera**), as the view is then.
+A person adds one from the Scene panel's "+" menu (**Camera**), as the view is then, or from a photo's popup (**Add as a camera**).
 
 #### `setCamera`
 
@@ -716,6 +718,20 @@ API 17. Change a camera: the fields of [`addCamera`](#addcamera) given merge in,
 ```json
 { "type": "setCamera", "id": "front", "size": [2000, 3000] }
 ```
+
+#### `lookThrough`
+
+API 17. Look through a [camera](#addcamera), at what its picture shows: that is framed, whole, and the rest of the view is dimmed.
+
+```json
+{ "type": "lookThrough", "id": "front" }
+```
+
+The view follows the camera, also where the [timeline](#the-scenes-timeline) moves it, and rather than the timeline's own camera.
+When a person turns the view it goes free: the camera stays where it is, and the frame, with buttons to
+move the camera to this view, to go back to it, and to close the frame. `id` `null` goes back to the view from before, as do
+[`setView`](#setview), [`resetView`](#resetview) and a [configuration](#configuration)'s `camera`. An unknown `id` is ignored.
+A person does it with the camera's button in the Scene panel, or **0**.
 
 #### `addEnvironment`
 
@@ -1321,6 +1337,7 @@ The reply to `getState`.
 - `items[].matrix`: row-major, as `setTransform` takes it.
 - `items[].appearance`: how the item is drawn, the [`setAppearance`](#setappearance) fields that apply to it (API 3).
 - `items[].physics`: `null` for an item that cannot take part.
+- `lookingThrough`: the camera the view looks through; `null` also once a person has turned the view (API 17).
 - `camera`: in the [scene's frame](#the-scenes-frame), as `setView` takes it.
 - `physics`: `{ "running": boolean }`, or `null` while no item is in the physics.
 - `timeline`: the scene's, as [`setTimeline`](#settimeline) takes it, with the `time` it is at and whether it is

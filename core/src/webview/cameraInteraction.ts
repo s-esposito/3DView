@@ -95,6 +95,12 @@ export class CameraInteraction {
     this.deselect();
   }
 
+  /** The photo selected: its reconstruction's layer, and its image's name. */
+  get photo(): { item: string; image: string } | undefined {
+    const { selected } = this, cam = selected && this.layer(selected.layerId)?.cameraView(selected.index);
+    return cam && { item: selected.layerId, image: cam.name };
+  }
+
   /** Run `read` with the lens and the up the view has outside a POV. */
   withOwnLens<T>(read: () => T): T {
     const { perspCamera: camera } = this.deps, { fov } = camera, up = camera.up.clone();

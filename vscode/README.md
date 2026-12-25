@@ -48,6 +48,7 @@ Press **`?`** in the viewer for the live shortcut sheet.
 | Orbit / Pan / Zoom | **MMB** (or **LMB**) drag / **Shift+MMB** (or **RMB**) drag / **Ctrl+MMB** or scroll |
 | Axis-snap orbit to nearest cardinal | hold **Alt** while orbiting |
 | Front · Right · Top (opposite with **Ctrl**) / Flip 180° | **1** · **3** · **7** (**Ctrl+** opposite) / **9** |
+| Look through the selected camera, or the last one, and back | **0** |
 | Step-orbit 15° / Roll ±15° / Zoom step | **2** · **4** · **6** · **8** / **Shift+4** · **6** / **+** · **−** |
 | Perspective ↔ Orthographic / Frame selected / Fit all | **5** / **.** / **Home** |
 | View pie menu / Walk & Fly mode (WASD + Q/E) | **`** / **Shift+`** |

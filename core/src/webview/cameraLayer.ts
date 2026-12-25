@@ -108,6 +108,12 @@ export class CameraLayer {
     this.object.visible = visible;
   }
 
+  /** Hide the frustum whose lens is at `eye` (in this layer's frame; within `reach`), or its picture would fill the view;
+   *  null: none. */
+  hideAt(eye: THREE.Vector3 | null, reach = 0): void {
+    for (const r of this.records.values()) r.group.visible = !eye || r.centerLocal.distanceTo(eye) > reach;
+  }
+
   /** Live-update every frustum's line thickness (screen px) without a rebuild.
    *  Skips the O(n) sweep when unchanged — applyOptions re-applies all display
    *  options on unrelated changes (e.g. a point-size drag). */

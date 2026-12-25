@@ -54,6 +54,13 @@ export function sizeOf(size: readonly [number, number], width?: number, height?:
   return [width ?? (height ? height * wide : size[0]), height ?? (width ? width / wide : size[1])];
 }
 
+/** Where a picture of `size` is shown whole in an area of the view: in its middle, with room around for what is not of it. */
+export function frameIn([width, height]: readonly [number, number], area: { width: number; height: number }): { width: number; height: number } {
+  const across = area.width - 2 * Math.min(24, area.width * 0.06), down = area.height - 2 * Math.min(48, area.height * 0.1);
+  const scale = Math.min(across / width, down / height);
+  return { width: width * scale, height: height * scale };
+}
+
 export class ShotLayer implements SceneLayer {
   readonly kind = "camera" as const;
   readonly aside = true;

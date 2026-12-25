@@ -3,7 +3,7 @@
 import type { CameraView } from "../../shared/messages";
 import type { ProjectionMode, StandardView } from "../blenderCamera";
 import type { ClickMark } from "../viewer";
-import { hint, isTouchOnly, keyValue } from "./components";
+import { button, hint, isTouchOnly, keyValue } from "./components";
 
 /** Build the shared popup/modal header (title + ✕ close button); the caller wires
  *  the close click. Returns the header element and its close button. */
@@ -99,6 +99,7 @@ export function showShortcuts(): void {
         ["9", "Flip to opposite side"],
         ["2 · 4 · 6 · 8", "Step-orbit 15° (Shift+4/6 rolls ±15°)"],
         ["5", "Toggle Perspective / Orthographic"],
+        ["0", "Look through the selected camera, or the last one, and back"],
         [". · Home", "Frame selected · Fit all"],
         ["+ / −", "Zoom in / out"],
         ["` · Shift+`", "View pie menu · Walk / Fly mode (WASD + Q/E)"],
@@ -234,7 +235,8 @@ export function showViewPieMenu(
 
 /** Bottom-left popup describing the selected camera and its image. */
 export class InfoPopup {
-  show(cam: CameraView, onClose: () => void): void {
+  /** `keep`: have its shot as a camera item, where the person may add one. */
+  show(cam: CameraView, onClose: () => void, keep?: () => void): void {
     this.hide();
     const box = document.createElement("div");
     box.id = "popup";
@@ -267,6 +269,7 @@ export class InfoPopup {
         `${cam.center[0].toFixed(3)}, ${cam.center[1].toFixed(3)}, ${cam.center[2].toFixed(3)}`
       )
     );
+    if (keep) body.append(button("Add as a camera", "A camera with the place, lens and picture size of this one, to look through and to render with", keep, true));
     box.appendChild(body);
     document.body.appendChild(box);
   }

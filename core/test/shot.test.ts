@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildSceneManifest } from "../src/shared/manifest";
 import type { ViewerSnapshot } from "../src/shared/messages";
-import { focalLength, fovOf, heightAt, mergeShot, type ShotSettings } from "../src/webview/shotLayer";
+import { focalLength, fovOf, frameIn, heightAt, mergeShot, sizeOf, type ShotSettings } from "../src/webview/shotLayer";
 
 const BASE: ShotSettings = { projection: "perspective", fov: 60, orthoHeight: 2, size: [1920, 1080], focus: 5 };
 const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9, `${a} ${b}`);
@@ -27,6 +27,21 @@ test("a focal length, along the picture's longer side, and back", () => {
   near(focalLength(fovOf(50, [1080, 1920]), [1080, 1920]), 50);
   near(focalLength(90, [100, 100]), 18);
   near(fovOf(18, [1000, 2000]), 90); // upright: the longer side is the vertical one
+});
+
+test("one side of a size alone keeps its proportions", () => {
+  assert.deepEqual(sizeOf([600, 400]), [600, 400]);
+  assert.deepEqual(sizeOf([600, 400], 300), [300, 200]);
+  assert.deepEqual(sizeOf([600, 400], undefined, 100), [150, 100]);
+  assert.deepEqual(sizeOf([600, 400], 50, 50), [50, 50]);
+});
+
+test("its picture is shown whole, in its proportions, with room around", () => {
+  for (const [width, height] of [[1200, 700], [400, 900], [60, 40]]) {
+    const frame = frameIn([1920, 1080], { width, height });
+    near(frame.width / frame.height, 1920 / 1080);
+    assert.ok(frame.width < width && frame.height < height && (frame.width > 0.8 * width || frame.height > 0.7 * height));
+  }
 });
 
 test("a scene manifest brings a camera back as it was", () => {

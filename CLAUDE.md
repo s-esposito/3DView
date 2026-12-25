@@ -308,6 +308,12 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          size of its own, with a camera of its own: any new way to draw off the window goes through it). With a
                          shot nothing depends on the window: near / far, panes side by side, and sizes in pixels (points,
                          lines, texts: `ownPixels`) are the picture's. A picture at `scale` is drawn at that pixel ratio
+                         Looking through one (`Viewer.look`, 0) really moves the view (`followShot`, before each draw), with a
+                         lens wide enough for its picture's frame (`frameIn`; DOM, `placeShotFrame`). `held` until a person
+                         turns it (`takeView`): the frame then stays, for Set to this view / Back to camera. It wins over the
+                         timeline's camera. What sets the view or its lens ends it (`stopLooking`; `stay`: the view stays where
+                         it is); what saves the view reads it through `notLooking`. A `photo`'s camera is only added from
+                         COLMAP's: it is a camera like any other after; the photo's own frustum is not drawn there (`hideAt`)
     primitives.ts        Primitive: a plane / box / sphere / cylinder / cone (addPrimitive), one unit,
                          sized by the item's scale, held by an AssetLayer (adoptPrimitive: no file, no
                          shading pairs; its own lit / unlit materials follow Shaded and Wireframe).
@@ -845,10 +851,10 @@ routinely carries `dense/fused.ply` and friends.
   A view that the timeline's camera has goes free when a person turns it: `Viewer.away` is then the view's own pose from before.
   A new way for a person to move the view calls `takeView` first (a page's messages do not: `person` false); what saves or films the view uses that own pose, not the free one. A `ViewPose` has an orthographic view's `zoom` and height too. What a standard view or a walk takes off the free view (roll, projection) stays with the own pose (`keepShot`). The own pose
   goes with the lens the view has outside a POV (`withOwnLens`), and the timeline's camera never has a POV's (`exitPov` when it gets the view). A new way to refit the whole scene (U, the first item) sets both (`fitCamera(true)`).
-  Unfolded, the editor covers the bottom of the view: `Viewer.coverBottom` has the camera fit and centre what is above
+  Unfolded, the editor covers the bottom of the view: `Viewer.cover` has the camera fit and centre what is above
   it (`fitAspect`'s view offset); captures and videos are of the whole view, so a new one must leave it out too.
   A timeline that a page or another example sets (`setTimeline`) drops the edits of the one before from undo.
-- **Undo goes by item id**: an entry about an item has `of: itemEdits(id)`, and removing the item drops them (another example's `sun`
+- **Undo goes by item id** (edits that are one step: `history.together`): an entry about an item has `of: itemEdits(id)`, and removing the item drops them (another example's `sun`
   is another item); one that takes its place (`expectItem`) keeps them, and the selection. A new id is one that neither the scene
   nor a timeline's track has (`freeNumber`). A person removing the last item (`discardItem`) also drops the home view.
 - **Removing an item stops its downloads.** `Viewer.expectItem` gives each load an `AbortSignal` (`loading`, by id),

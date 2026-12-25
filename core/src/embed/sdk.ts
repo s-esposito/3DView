@@ -165,6 +165,10 @@ export class EmbeddedViewer {
   setCamera(id: string, params: CameraParams): void {
     this.send({ type: "setCamera", id, ...params });
   }
+  /** Look through a camera, whose picture is then framed; null: no longer (API 17). */
+  lookThrough(id: string | null): void {
+    this.send({ type: "lookThrough", id });
+  }
   /** Add an environment map (an item), and put it in use; a relative URL resolves against the page. */
   addEnvironment(id: string, environment: EnvironmentParams & AddOptions & { label?: string } = {}): void {
     this.send({ type: "addEnvironment", id, ...this.resolved(environment) });
