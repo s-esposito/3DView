@@ -2,7 +2,7 @@
 // Between two rows it gives the item another place in the list, on a row it attaches it to that item.
 
 /** A row in sight: `parent`: what its item is attached to. */
-export interface Row {
+interface Row {
   id: string;
   parent: string | null;
   top: number;
@@ -10,7 +10,7 @@ export interface Row {
 }
 
 /** Where a dragged row goes: under `parent`, before the item `before` there (null: last). It shows at the row `at`. */
-export interface Drop {
+interface Drop {
   parent: string | null;
   before: string | null;
   at: string;

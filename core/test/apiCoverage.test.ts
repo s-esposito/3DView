@@ -156,6 +156,7 @@ const PANEL_ONLY: Record<string, string> = {
 
 /** Plumbing between the modules: nothing a person does. */
 const INTERNAL = new Set([
+  "panelWaits",
   "getState", "settings", "isReading", "isRenderingVideo", "isWalking", "projectionMode", "pointerScreen", "rendererUp",
   "pointAtFocus", "photosOf", "hostsFor", "canPlace", "frameFor", "animatable", "animated", "hasKeys", "pauseForKey", "sceneCenter", "orbitCenter", "tracksCamera", "canItemCamera", "sceneTimeline", "cover", "shotFrames", "shotPanes", "showTimelinePaths", "expectItem", "whenLoaded", "noteSent", "willJoin", "picturesTaken", "rememberFiles", "itemIds", "takenIds", "fail", "figureKind", "savedLights", "savedEnvironment", "savedSplit", "savedPrimitives",
 ]);

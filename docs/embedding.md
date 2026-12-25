@@ -579,7 +579,7 @@ API 21. Put an item elsewhere in the Scene list, which is also the order that a 
 { "type": "orderItem", "id": "mug", "before": "table" }
 ```
 
-It goes right before the item `before`, or with `null` to the end. This is among the items that are
+It goes right before the item `before`, or with `null` to the end; where there is no such item, nothing changes. This is among the items that are
 [attached](#attached-items-and-groups) to the same one; [`setParent`](#setparent) attaches it to another.
 
 #### `setItemVisible`

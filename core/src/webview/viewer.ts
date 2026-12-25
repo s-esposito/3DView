@@ -66,7 +66,7 @@ import { surfaceAt } from "./pick";
 import { blurs, lensOf, lensPoint, SAMPLES, samplesOf, toLensPoint } from "./lens";
 import { aim, middleOf, turnTo } from "./aim";
 import { GroupLayer, evenScale } from "./groupLayer";
-import { Mount, frameOf, placeInScene, putInScene, scaleInScene, toItsFrame, atScale, groupScale } from "./mount";
+import { Mount, frameOf, placeInScene, putInScene, scaleInScene, toItsFrame, turnOf, atScale, groupScale } from "./mount";
 import { freeIds, nextName, renameItems } from "../shared/sceneFiles";
 import * as tree from "../shared/sceneTree";
 import { DEFAULT_SHOT_SIZE, PLAIN_SHOT, ShotLayer, TURNED, heightAt, frameIn, mergeShot, sizeOf, type Pose, type Shot, type ShotSettings } from "./shotLayer";
@@ -178,6 +178,15 @@ function itemBounds(l: SceneLayer): Bounds | null {
   return local ? transformBounds(local, placeInScene(l.object)) : null;
 }
 
+/** The box of all of them, what is about the scene aside. */
+function boxOf(layers: readonly SceneLayer[]): Bounds | null {
+  const parts = layers.filter((l) => !l.aside).map(itemBounds).filter((b): b is Bounds => b !== null);
+  return parts.length > 0 ? unionBounds(parts) : null;
+}
+
+/** A matrix as messages have it: row by row. */
+const rowMajor = (m: THREE.Matrix4): number[] => m.clone().transpose().toArray();
+
 /** One entry in the Scene list. */
 export interface SceneItem {
   id: string;
@@ -246,8 +255,6 @@ export interface ShownAppearance extends Partial<Appearance> {
 
 /** The longest frustum the panel offers, as a share of the item's extent. */
 const FRUSTUM_REACH = 0.16;
-/** Why a load was stopped: its item was sent again, maybe with the same files (expectItem). */
-const SENT_AGAIN = "sent again";
 
 const FRUSTUM_FIELDS = ["frustumScale", "frustumLineWidth", "frustumColor"] as const;
 const TRACK_FIELDS = ["trackTrail", "trackOpacity", "trackDensity", "trackLineWidth", "trackSmoothing"] as const;
@@ -509,9 +516,11 @@ export class Viewer {
   private readonly scratchHi = new THREE.Vector3();
   private readonly scratchCenter = new THREE.Vector3();
   private bounds: Bounds = { min: [-1, -1, -1], max: [1, 1, 1] };
-  /** The item to select again once it is back: it was, when its place was taken (expectItem). */
   /** Environments being put back of which the host was never told (`EnvironmentLayer.quiet`). */
   private readonly quietly = new Set<string>();
+  /** What is to be built again once many items are changed (`asOne`). */
+  private pending: { panel: boolean; helpers: boolean } | null = null;
+  /** What to select again once it is back: it was, when its place was taken (expectItem). */
   private reselect: readonly string[] | null = null;
   /** The host's starting viewpoint (see SetViewMsg), in the scene's own frame;
    *  null fits the camera to the scene's bounds instead. */
@@ -585,7 +594,6 @@ export class Viewer {
   private followPane = 0;
   /** Whether the physics has a floor (at the scene's bottom: placeFloor). */
   private floorOn = true;
-  /** The Scene item the Inspector shows. */
   /** The selected items, in the order they were selected. */
   private picked: readonly string[] = [];
   /** Items given a body on demand (setPhysicsMode): its run, its node, its holder, its mode. */
@@ -1000,7 +1008,7 @@ export class Viewer {
           physics: this.physicsModes(l),
           visible: l.visible,
           parent: this.parentOf(l.id),
-          panes: l instanceof EnvironmentLayer && !l.visible ? [] : paneNumbers(this.panesOf(l.id)),
+          panes: this.shownIn(l),
           source: l.source,
           transform: readTransform(l.object),
           frameCount: timelineOf(l)?.frameCount ?? 0,
@@ -1099,6 +1107,8 @@ export class Viewer {
 
   /** Those of `urls` that neither an item nor a step to undo is of any more need not be readable. */
   private releaseFiles(urls: string[]): void {
+    urls = urls.filter((url) => url.startsWith("blob:"));
+    if (urls.length === 0) return;
     const used = new Set([...this.filesOf(), ...[...this.heldFiles].flat()]);
     for (const url of urls) {
       if (used.has(url)) continue;
@@ -1431,11 +1441,10 @@ export class Viewer {
    * skipped instead of taking the sequence down with it.
    */
   async addTemporal(
-    id: string, label: string, frames: TemporalFrame[], signal = this.expectItem(id),
+    id: string, label: string, frames: TemporalFrame[], signal: AbortSignal,
     /** What went wrong with the frames that could not be: told once the rest are in. */
-    problems: string[] = []
+    problems: string[]
   ): Promise<void> {
-    for (const f of frames) if (f.kind === "asset") this.rememberFiles(f.id, f.uri, id, f.name);
     const none = () => this.fail(id, [`${label}: no frame could be loaded.`, ...problems.slice(0, 1)].join(" "), signal);
     if (frames.length === 0) return none(); // every member failed to fetch
     const first = frames[0];
@@ -2102,7 +2111,7 @@ export class Viewer {
   setShotToView(): void {
     const shot = this.lookedThrough;
     if (!(shot instanceof ShotLayer) || this.look!.held || !this.allowed.edit) return; // a photo is where it was taken
-    this.history.together(`Set ${shot.label} to the view`, () => this.moveShot(shot));
+    this.together(`Set ${shot.label} to the view`, () => this.moveShot(shot));
     this.lookThrough(shot.id);
   }
 
@@ -2123,7 +2132,7 @@ export class Viewer {
     if (keyed) this.letGo(); // its keys take it
     else {
       this.placed(id, false);
-      this.recordPlace(shot, before, "Transform");
+      this.recordPlace(shot, before);
     }
     this.setCamera(id, { projection, orthoHeight });
     if (projection === "perspective") change({ fov });
@@ -2171,7 +2180,7 @@ export class Viewer {
     const t = this.pauseForKey();
     if (!this.tracksCamera) {
       this.followShot(); // at that time
-      this.history.together("Key the view", () => this.moveShot(this.star ?? this.addStar(this.shotOfView()), true));
+      this.together("Key the view", () => this.moveShot(this.star ?? this.addStar(this.shotOfView()), true));
       return this.backToCamera();
     }
     const { position, target } = this.drawnView();
@@ -2196,7 +2205,7 @@ export class Viewer {
     const lookAt = keyValue(middle) as Vec3;
     const add = () => this.addCamera({ ...settings, position: position.toArray(), target: lookAt, lookAt, autofocus: true });
     const label = "Give the timeline a camera", star = () => this.shotLayers().at(-1)!;
-    this.history.together(label, () => {
+    this.together(label, () => {
       this.adding(add);
       this.editTimeline(to(star().id), label);
     });
@@ -2459,7 +2468,7 @@ export class Viewer {
     pivot.updateMatrix();
     const moved = pivot.matrix.clone().multiply(this.pivotFrom.clone().invert());
     for (const { layer, drawn, frame } of this.held ?? []) {
-      const { object } = layer, its = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().extractRotation(frame));
+      const { object } = layer, its = turnOf(frame);
       object.position.copy(drawn.position).applyMatrix4(frame.clone().invert().multiply(moved).multiply(frame));
       // Each on its own: taken apart from one matrix, a mirrored item's would come out as others.
       if (mode === "rotate" && !this.rotateLockedFor(layer)) object.quaternion.copy(its).invert().multiply(pivot.quaternion).multiply(its).multiply(drawn.quaternion);
@@ -2472,14 +2481,14 @@ export class Viewer {
   private letGo(): void {
     const moved = this.held!.map((held) => ({ ...held, to: placeOf(held.layer.object) })), put: string[] = [];
     this.dropHeld();
-    this.history.together(`Transform ${labelOf(moved.map(({ layer }) => layer))}`, () => {
+    this.together(`Transform ${this.named(moved.map(({ layer }) => layer.id))}`, () => {
       for (const { layer, own, drawn, to } of moved) {
         const { id, object } = layer;
         if (this.byId.get(id) !== layer) continue; // removed meanwhile
         if (!this.timeline.places(id)) {
           const before = readTransform(object);
           putPlace(object, to);
-          this.recordPlace(layer, before, "Transform");
+          this.recordPlace(layer, before);
           put.push(id);
           continue;
         }
@@ -2708,8 +2717,7 @@ export class Viewer {
 
   /** Of these items, those that are attached to no other of them, which go along with it. */
   private topmost(ids: readonly string[]): SceneLayer[] {
-    return ids.filter((id) => !tree.above(id, this.parentOf).some((up) => ids.includes(up)))
-      .map((id) => this.byId.get(id)!).filter((l) => l && l.kind !== "environment");
+    return tree.topmost(ids, this.parentOf).map((id) => this.byId.get(id)!).filter((l) => l && l.kind !== "environment");
   }
 
   /** What the gizmo moves. */
@@ -2767,7 +2775,7 @@ export class Viewer {
     if (!focus || focus <= 0) return true; // nothing there, or behind it: another click may do
     this.focusing = undefined;
     this.showCursor();
-    this.history.together(`Focus ${shot.label}`, () => {
+    this.together(`Focus ${shot.label}`, () => {
       if (!this.writeKeys(shot.id, { focus })) this.setCamera(shot.id, { focus });
       else if (shot.settings.autofocus) this.setCamera(shot.id, { autofocus: false }); // the keys have it
     });
@@ -3144,17 +3152,19 @@ export class Viewer {
    * crosses a physics object's box — of one on empty space, only the bullet is seen.
    */
   private viewClick(ray: THREE.Ray, pane: number, more: boolean): void {
-    const at = this.split > 1 ? pane : undefined;
+    const pick = (id: string | null) => {
+      const at = this.split > 1 ? pane : undefined;
+      if (!more) {
+        if (id !== null && id === this.selectedId) this.onOpenPanel?.("scene"); // its Inspector, were it closed
+        this.selectItem(id, at);
+      } else if (id !== null) this.toggleItem(id, at);
+    };
     if (this.physics.apart) this.physics.place(pane);
     if (this.clickMode === "select" && this.allowed.select) {
       const point = this.onScreen(ray.at(this.controls.getDistance(), new THREE.Vector3()), pane), hit = this.textAt(point.x, point.y, pane);
       if (hit) {
         const { text, at: middle, scale } = hit, [width, height] = text.extent.map((v) => v * scale);
-        if (more) this.toggleItem(text.id, at);
-        else {
-          if (text.id === this.selectedId) this.onOpenPanel?.("scene");
-          this.selectItem(text.id, at);
-        }
+        pick(text.id);
         this.onClickMark?.({ mode: "select", label: text.label, box: { x: middle.x - width / 2, y: middle.y - height / 2, width, height } });
         return;
       }
@@ -3176,10 +3186,7 @@ export class Viewer {
     if (this.clickMode === "select") {
       if (!this.allowed.select) return;
       const hit = hits[0];
-      if (!more) {
-        if (hit && hit.layer.id === this.selectedId) this.onOpenPanel?.("scene"); // its Inspector, were it closed
-        this.selectItem(hit?.layer.id ?? null, at);
-      } else if (hit) this.toggleItem(hit.layer.id, at);
+      pick(hit?.layer.id ?? null);
       if (hit) this.onClickMark?.({ mode: "select", label: hit.layer.label, box: this.boxOnScreen(hit.box, pane) });
       return;
     }
@@ -3396,6 +3403,11 @@ export class Viewer {
     else if (again) this.panes.delete(id);
   }
 
+  /** By number; an environment that is not in use is in none. */
+  private shownIn(l: SceneLayer): number[] {
+    return l instanceof EnvironmentLayer && !l.visible ? [] : paneNumbers(this.panesOf(l.id));
+  }
+
   private panesOf(id: string): PaneSet {
     return this.panes.get(id) ?? ALL_PANES;
   }
@@ -3476,9 +3488,7 @@ export class Viewer {
 
   /** The box of an item in the scene's frame; of a group, of all in it. */
   private boundsOf(layer: SceneLayer): Bounds | null {
-    if (!(layer instanceof GroupLayer)) return itemBounds(layer);
-    const parts = this.under(layer.id).filter((l) => !l.aside).map(itemBounds).filter((b): b is Bounds => b !== null);
-    return parts.length > 0 ? unionBounds(parts) : null;
+    return layer instanceof GroupLayer ? boxOf(this.under(layer.id)) : itemBounds(layer);
   }
 
   /** Whether an item can be in the physics: attached to groups only, as another moves it otherwise. */
@@ -3488,9 +3498,12 @@ export class Viewer {
 
   /** What an item can be attached to: not to what is attached to it, nor to a text or an environment. */
   hostsFor(id: string): string[] {
-    const layer = this.byId.get(id);
-    if (!layer || layer.kind === "environment") return [];
-    return this.layers.filter((l) => l.kind !== "text" && l.kind !== "environment" && tree.canHang(id, l.id, this.parentOf)).map((l) => l.id);
+    return this.layers.map((l) => l.id).filter((other) => this.canHost(other, id));
+  }
+
+  private canHost(parent: string, id: string): boolean {
+    const [layer, host] = [this.byId.get(id), this.byId.get(parent)];
+    return !!layer && !!host && layer.kind !== "environment" && host.kind !== "text" && host.kind !== "environment" && tree.canHang(id, parent, this.parentOf);
   }
 
   /** Attach an item to another (null: to none), to move, show and hide with it. `keepPlace`: it stays where it is
@@ -3500,7 +3513,7 @@ export class Viewer {
     const layer = this.byId.get(id), had = this.parentOf(id);
     if (!layer || had === parent) return;
     // A text may be of an item that is still to come.
-    if (parent !== null && !this.hostsFor(id).includes(parent) && !(layer instanceof TextLayer && !this.byId.has(parent))) return;
+    if (parent !== null && !this.canHost(parent, id) && !(layer instanceof TextLayer && !this.byId.has(parent))) return;
     this.dropHeld((l) => l.id === id || this.wayOf(l.id).includes(id));
     const { object } = layer, state = () => ({
       parent: this.parentOf(id), place: readTransform(object), timeline: this.timeline.timeline,
@@ -3574,7 +3587,7 @@ export class Viewer {
     const layers = this.topmost(ids);
     if (layers.length === 0) return;
     const middle = this.middleOf(layers), [up, ...others] = new Set(layers.map((l) => this.parentOf(l.id)));
-    this.history.together(`Group ${labelOf(layers)}`, () => {
+    this.together(`Group ${this.named(layers.map((l) => l.id))}`, () => {
       let group = "";
       this.adding(() => (group = this.addEmptyGroup()));
       const { object } = this.byId.get(group)!;
@@ -3588,13 +3601,13 @@ export class Viewer {
   /** Show or hide items, as one step. */
   showItems(ids: readonly string[], visible: boolean): void {
     const layers = ids.map((id) => this.byId.get(id)).filter((l): l is SceneLayer => !!l);
-    this.history.together(`${visible ? "Show" : "Hide"} ${labelOf(layers)}`, () => layers.forEach((l) => this.setItemVisible(l.id, visible)));
+    this.together(`${visible ? "Show" : "Hide"} ${this.named(layers.map((l) => l.id))}`, () => layers.forEach((l) => this.setItemVisible(l.id, visible)));
     this.onChange?.();
   }
 
   /** Take an item away with all that is attached to it. */
   removeTree(id: string): void {
-    for (const other of [id, ...this.under(id).map((l) => l.id)].reverse()) this.removeItem(other);
+    this.asOne(() => [id, ...this.under(id).map((l) => l.id)].reverse().forEach((other) => this.removeItem(other)));
   }
 
   /** What is attached to an item that is being removed stays where it is, with what that was attached to. `undoable`: a
@@ -3674,7 +3687,7 @@ export class Viewer {
     if (layer instanceof LightLayer || (layer instanceof AssetLayer && layer.primitive)) {
       this.onLightsChange?.(); // persist typed coordinates to hosts without rebuilding Inspector
     }
-    if (before) this.recordPlace(layer, before, "Transform", `xform:${id}`);
+    if (before) this.recordPlace(layer, before, `xform:${id}`);
   }
 
   /** A group has one scale. */
@@ -3684,11 +3697,11 @@ export class Viewer {
   }
 
   /** Put an item's move, from `before` to where it is now, on the undo stack. */
-  private recordPlace({ id, label, object }: SceneLayer, before: ItemTransform, what: string, key?: string): void {
+  private recordPlace({ id, label, object }: SceneLayer, before: ItemTransform, key?: string): void {
     const after = readTransform(object);
     if (sameTransform(before, after)) return;
     this.history.push({
-      of: itemEdits(id), key, label: `${what} ${label}`,
+      of: itemEdits(id), key, label: `Transform ${label}`,
       undo: () => this.applyTransformSnapshot(id, before),
       redo: () => this.applyTransformSnapshot(id, after),
     });
@@ -3803,9 +3816,33 @@ export class Viewer {
     this.onChange?.();
   }
 
+  /** Do what changes many items: the panel and the grid, which each change has built again, are built once, at the end. */
+  private asOne<T>(run: () => T): T {
+    if (this.pending) return run();
+    const pending = (this.pending = { panel: false, helpers: false });
+    try {
+      return run();
+    } finally {
+      this.pending = null;
+      if (pending.helpers) this.rebuildHelpers();
+      if (pending.panel) this.onChange?.();
+    }
+  }
+
+  /** Whether the panel is not to be built now: `onChange` comes once all is changed (`asOne`). */
+  panelWaits(): boolean {
+    if (this.pending) this.pending.panel = true;
+    return this.pending !== null;
+  }
+
+  /** What `edit` changes is one step to undo. */
+  private together(label: string, edit: () => void): void {
+    this.asOne(() => this.history.together(label, edit));
+  }
+
   /** Undo the most recent reversible scene edit (Ctrl+Z). */
   undo(): boolean {
-    const label = this.history.undo();
+    const label = this.asOne(() => this.history.undo());
     if (!label) return false;
     this.onChange?.();
     this.requestRender();
@@ -3814,7 +3851,7 @@ export class Viewer {
 
   /** Redo the most recently undone scene edit (Ctrl+Shift+Z / Ctrl+Y). */
   redo(): boolean {
-    const label = this.history.redo();
+    const label = this.asOne(() => this.history.redo());
     if (!label) return false;
     this.onChange?.();
     this.requestRender();
@@ -3824,7 +3861,7 @@ export class Viewer {
   /** A person takes items away. What is attached to one stays, but its texts; a group goes with all that is in it. */
   discardItems(ids: readonly string[]): void {
     const all = new Set(ids.flatMap((id) => [id, ...(this.byId.get(id) instanceof GroupLayer ? this.under(id).map((l) => l.id) : [])]));
-    if (all.size > 0) this.discard([...all], ids.length === 1 ? this.nameOf(ids[0]) : `${ids.length} items`);
+    if (all.size > 0) this.discard([...all], this.named(ids));
   }
 
   /** A person takes a group away, not what is in it. */
@@ -3853,7 +3890,7 @@ export class Viewer {
         labels.add((added as { label: string }).label);
       }
       messages[first] = added;
-      const put = { type: "setTransform", id, matrix: place.transpose().toArray() } as const;
+      const put = { type: "setTransform", id, matrix: rowMajor(place) } as const;
       if (own >= 0) messages[own] = put;
       else if (!("position" in added)) messages.splice(first + 1, 0, put);
       return { id: names.get(id)!, to, center: this.defaultCenter(id) };
@@ -3874,7 +3911,7 @@ export class Viewer {
       if (this.timeline.timeline !== before) this.history.drop("timeline"); // undoing to an earlier one would lose the copy's keys
       return;
     }
-    this.adding(add, `Duplicate ${labelOf(layers)}`);
+    this.adding(add, `Duplicate ${this.named(layers.map((l) => l.id))}`);
     const made = copies.map((c) => c.id);
     if (this.allowed.select) this.onMessages?.([{ type: "selectItem", id: made.at(-1)!, ids: made }]);
   }
@@ -3884,8 +3921,7 @@ export class Viewer {
     const right = new THREE.Vector3(1, 0, 0);
     if (seen) right.setFromMatrixColumn(this.activeCamera.matrixWorld, 0).transformDirection(this.root.matrixWorld.clone().invert());
     const axis = Math.abs(right.x) >= Math.abs(right.z) ? 0 : 2;
-    const boxes = layers.filter((l) => !l.aside).map(itemBounds).filter((b): b is Bounds => b !== null), box = unionBounds(boxes);
-    const width = boxes.length > 0 ? 1.1 * (box.max[axis] - box.min[axis]) : 0;
+    const box = boxOf(layers), width = box ? 1.1 * (box.max[axis] - box.min[axis]) : 0;
     const by = new THREE.Vector3().setComponent(axis, (width || 0.2 * this.sceneSphere().radius) * (Math.sign(right.getComponent(axis)) || 1));
     return new THREE.Matrix4().makeTranslation(by);
   }
@@ -3893,7 +3929,7 @@ export class Viewer {
   private discard(ids: string[], named: string): void {
     const texts = this.textLayers().filter((l) => ids.includes(l.settings.item ?? "")).map((l) => l.id);
     const step = this.itemsStep([...new Set([...ids, ...texts])], `Remove ${named}`);
-    step.away();
+    this.asOne(step.away);
     this.history.push({ ...step.entry, undo: step.back, redo: step.away });
     this.onChange?.();
   }
@@ -3901,10 +3937,10 @@ export class Viewer {
   /** What a person has `add` put in the scene is one step to undo. */
   adding(add: () => void, label?: string): void {
     const before = this.itemIds(), environments = this.keepEnvironments(), { timeline } = this.timeline;
-    add();
+    this.asOne(add);
     const ids = [...this.itemIds()].filter((id) => !before.has(id));
     if (ids.length === 0) return;
-    const step = this.itemsStep(ids, label ?? `Add ${ids.length === 1 ? this.nameOf(ids[0]) : `${ids.length} items`}`);
+    const step = this.itemsStep(ids, label ?? `Add ${this.named(ids)}`);
     const joined = this.timeline.timeline; // a scene's, joining one without
     const swap = (from: SceneTimeline | null, to: SceneTimeline | null) => { // not one that a page has set since
       if (from !== to && this.timeline.timeline === from) this.putTimeline(to, true);
@@ -3923,6 +3959,11 @@ export class Viewer {
       },
     });
     this.onChange?.();
+  }
+
+  /** How a step to undo calls items. */
+  private named(ids: readonly string[]): string {
+    return ids.length === 1 ? this.nameOf(ids[0]) : `${ids.length} items`;
   }
 
   private nameOf(id: string): string {
@@ -3954,7 +3995,7 @@ export class Viewer {
         const model = this.readFrom.has(m.id) ? undefined : frames.find((f) => f.id === m.id);
         return model instanceof ReconstructionLayer ? { type: "addReconstruction", id: model.id, label: model.label, data: model.data, source: model.source } : m;
       };
-      const matrix = layer.object.matrix.clone().transpose().toArray();
+      const matrix = rowMajor(layer.object.matrix);
       return sources.filter((m) => "id" in m && m.id === id).map((m): HostToWebview => {
         if (m.type === "setTransform") return { ...m, matrix };
         if (m.type === "addText" || m.type === "addLight") return { ...m, position: [matrix[3], matrix[7], matrix[11]] };
@@ -3965,14 +4006,16 @@ export class Viewer {
   }
 
   /** What a person may have changed of an item that is listed, but still loading: `sent` does not have it. */
-  private changedMeanwhile({ id, label, object, visible }: SceneLayer): HostToWebview[] {
+  private changedMeanwhile(layer: SceneLayer): HostToWebview[] {
+    const { id, label, object, visible } = layer;
     object.updateMatrix();
     const placed = !object.matrix.equals(new THREE.Matrix4()); // else it is still to be stood up, or put on the ground
     return [
       { type: "setItemLabel", id, label },
       { type: "setItemVisible", id, visible },
+      { type: "setItemPanes", id, panes: this.shownIn(layer) },
       { type: "setParent", id, parent: this.parentOf(id), keepPlace: false },
-      ...(placed ? [{ type: "setTransform", id, matrix: object.matrix.clone().transpose().toArray() } as const] : []),
+      ...(placed ? [{ type: "setTransform", id, matrix: rowMajor(object.matrix) } as const] : []),
     ];
   }
 
@@ -3998,6 +4041,7 @@ export class Viewer {
       const environments = ids.some((id) => this.byId.get(id) instanceof EnvironmentLayer) ? this.keepEnvironments() : undefined;
       files.splice(0, files.length, ...ids.flatMap((id) => this.filesOf(id)));
       this.heldFiles.add(files);
+      if (picked.some(went)) this.select(picked.filter((id) => !went(id))); // told once
       for (const id of [...ids].reverse()) this.removeItem(id, { undoable: true });
       if (this.contentCount() === 0 && this.loading.size === 0) this.homeView = null; // it was for what is gone now
       const rekeyed = this.timeline.timeline;
@@ -4068,7 +4112,7 @@ export class Viewer {
     else if (!back) this.leaves(id); // a later item of that id is another
     this.onProgress?.(id, "", null);
     const layer = this.byId.get(id), load = this.loading.get(id);
-    load?.abort(again ? SENT_AGAIN : undefined);
+    load?.abort();
     if (!again) this.forgetFiles(id);
     if (!back) this.release(id, undoable);
     if (!layer) {
@@ -5153,7 +5197,7 @@ export class Viewer {
           type: itemType(l),
           visible: l.visible,
           panes: paneNumbers(this.panesOf(l.id)),
-          matrix: l.object.matrix.clone().transpose().toArray(),
+          matrix: rowMajor(l.object.matrix),
           ...(parent !== null && { parent, sceneMatrix: [...this.ownPlace(l).transpose().elements] }),
           bounds,
           frameCount: timeline?.frameCount ?? 0,
@@ -5524,6 +5568,7 @@ export class Viewer {
 
   /** Put an item right before another in the Scene list, among those that are attached to the same (null: last). */
   orderItems(ids: readonly string[], before: string | null, record = true): void {
+    if (before !== null && !this.order.includes(before)) return;
     const was = this.order, to = tree.moveBefore(was, ids, before);
     if (to.every((id, i) => id === was[i])) return;
     // Those that came since stay where they are, by what is before them.
@@ -5548,13 +5593,13 @@ export class Viewer {
 
   /** What `placeInList` takes: `parent` null is always a place. */
   canPlace(ids: readonly string[], parent: string | null): boolean {
-    return ids.every((id) => this.parentOf(id) === parent || parent === null || this.hostsFor(id).includes(parent));
+    return ids.every((id) => this.parentOf(id) === parent || parent === null || this.canHost(parent, id));
   }
 
   /** A person puts items somewhere in the Scene list: attached to `parent` (null: to nothing), before the item `before` there. */
   placeInList(ids: readonly string[], parent: string | null, before: string | null): void {
     if (!this.canPlace(ids, parent)) return;
-    this.history.together(`Move ${ids.length === 1 ? this.nameOf(ids[0]) : `${ids.length} items`} in the list`, () => {
+    this.together(`Move ${this.named(ids)} in the list`, () => {
       for (const id of ids) this.setParent(id, parent, { keys: true });
       this.orderItems(ids, before);
     });
@@ -5672,6 +5717,10 @@ export class Viewer {
   }
 
   private rebuildHelpers(): void {
+    if (this.pending) {
+      this.pending.helpers = true;
+      return;
+    }
     disposeObject(this.grid);
     disposeObject(this.axes);
     this.axes = new THREE.AxesHelper(diagonalOf(this.bounds) * 0.5);
@@ -6725,9 +6774,6 @@ function longest(sequences: readonly Timeline[]): Timeline | undefined {
 }
 
 /** An object's placement in the units the transform fields edit: metres and degrees. */
-/** How a step to undo calls them. */
-const labelOf = (layers: SceneLayer[]): string => (layers.length === 1 ? layers[0].label : `${layers.length} items`);
-
 function readTransform(object: THREE.Object3D): ItemTransform {
   const { x, y, z } = object.rotation;
   return {

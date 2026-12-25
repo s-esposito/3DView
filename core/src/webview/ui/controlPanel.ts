@@ -5,7 +5,7 @@
 // the scene's timeline while it has one, and the simulation's playback bar while there is something to simulate. All are thin views over
 // the Viewer: they read `getState()` to render and call Viewer setters on interaction; the
 // Viewer owns all state.
-import { above, asTree, type ParentOf } from "../../shared/sceneTree";
+import { above, asTree, topmost, type ParentOf } from "../../shared/sceneTree";
 import type { Viewer, ViewerState, SceneItem, ShownAppearance, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
 import type { AppearanceParams, CameraParams, CameraRef, Facing, EnvironmentParams, EnvironmentPreset, BodyParams, LightKind, LightParams, LightStringParams, MaterialParams, TextParams, PanelName, PlaybackMode, SplitMode, TimelineProperty, ToneMappingMode } from "../../shared/messages";
 import { ENVIRONMENT_PRESETS, HEAD_EXPRESSIONS, isEnvironmentPreset, MAX_PANES, PRIMITIVE_SHAPES } from "../../shared/messages";
@@ -249,6 +249,7 @@ export class ControlPanel {
       this.stale = true;
       return;
     }
+    if (this.viewer.panelWaits()) return;
     hideTooltip();
     this.editor.dropDrag();
     // This rebuilds the UI wholesale — on every rename, remove and load — so a scrolled
@@ -1274,7 +1275,7 @@ export class ControlPanel {
   private makeDraggable(body: HTMLElement, rows: ReadonlyMap<string, HTMLElement>, parentOf: ParentOf, { selection }: ViewerState): void {
     dragRows(body, {
       rows, parentOf,
-      dragged: (id) => (!selection.includes(id) ? [id] : [...rows.keys()].filter((i) => selection.includes(i) && !above(i, parentOf).some((up) => selection.includes(up)))),
+      dragged: (id) => (!selection.includes(id) ? [id] : topmost([...rows.keys()].filter((i) => selection.includes(i)), parentOf)),
       can: (ids, parent) => this.viewer.canPlace(ids, parent),
       start: () => {
         hideTooltip();

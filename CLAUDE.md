@@ -909,7 +909,7 @@ routinely carries `dense/fused.ply` and friends.
   Unfolded, the editor covers the bottom of the view: `Viewer.cover` has the camera fit and centre what is above
   it (`fitAspect`'s view offset); captures and videos are of the whole view, so a new one must leave it out too.
   A timeline that a page or another example sets (`setTimeline`) drops the edits of the one before from undo.
-- **Undo goes by item id** (edits that are one step: `history.together`): an entry about an item has `of: itemEdits(id)`, and a page removing the item, or adding one of an id that is free, drops them (another example's `sun`
+- **Undo goes by item id** (edits that are one step: `Viewer.together`): an entry about an item has `of: itemEdits(id)`, and a page removing the item, or adding one of an id that is free, drops them (another example's `sun`
   is another item); one that takes its place (`expectItem`) keeps them, and the selection. A new id is one that neither the scene,
   a timeline's track nor an edit has (`freeNumber`). Undo code finds its item by id each time, never by a layer it kept.
 - **What a person adds or removes is a step** (`Viewer.itemsStep`): the item is kept as the messages a saved scene has for it
@@ -919,6 +919,8 @@ routinely carries `dense/fused.ply` and friends.
   `Viewer.adding` (`main.ts asPerson` for what comes as messages, also after a question); removing through `discardItems` (a group with
   what is in it; `ungroup` without), which leaves earlier edits undoable (`undoable`). A copy (`duplicateItems`) is the same messages
   under free ids (`takenIds`, sceneFiles.ts `freeIds` / `renameItems`), its keys moved along. What a page, an opened scene or a reload does is no step.
+- **What changes many items goes through `Viewer.asOne`** (`together`, `discard`, `adding`, undo and redo do): the panel (`panelWaits`) and the grid
+  are built once, at the end, not once per item.
 - **The selection is a list** (`Viewer.picked`, changed by `select`); `selectedId`, its last one, is what the Inspector, L, 0 and keys for one item
   are about. An action on the selection takes ids and is one step (`discardItems`, `duplicateItems`, `groupItems`, `showItems`), and acts on the
   `topmost` of them, as what is attached to one goes along. The gizmo is on the one item's object, or for several on `pivot`, a node in their
@@ -942,7 +944,7 @@ routinely carries `dense/fused.ply` and friends.
   signal to three's `FileLoader` for an item's main file: it shares one download per URL, so one item's removal would fail another's. A model's side files
   (`.bin`, `.mtl`) do go through it, each asset under a URL of its own (`abortable` in assetLayer.ts). An add with an id in use takes that
   item's place (`expectItem`): without a `removed` if it was still loading, else without fitting the view (`inPlace`: VS Code's reload).
-  A stopped load frees its `blob:` URLs, unless it was sent again (`SENT_AGAIN`). Tell an error (`onError`) last: a change more than 4 s later, or a load beside it, hides it.
+  A stopped load frees its `blob:` URLs, if no other item and no step to undo is of them (`releaseFiles`). Tell an error (`onError`) last: a change more than 4 s later, or a load beside it, hides it.
 - **At most one environment is in use in a pane** (`Viewer.useEnvironment`, the one place `visible` changes on
   an `EnvironmentLayer`; `applyEnvironment` binds its maps to the scene and `SceneLighting`). With none,
   or while its file loads, the scene has the built-in Room, which is no item: it lights, but is a backdrop only in a scene

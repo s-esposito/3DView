@@ -1525,19 +1525,23 @@ const byHand = (copy, frame, expect) => {
   const scene = async () => (await copy.exportManifest()).sources.filter((m) => !["setView", "physics", "timeline"].includes(m.type));
   const same = async (what, want) => {
     let got;
-    for (let i = 0; i < 100; i++) if (JSON.stringify(got = await scene()) === JSON.stringify(want)) return;
-      else await still(50);
+    if (await until(async () => JSON.stringify(got = await scene()) === JSON.stringify(want))) return;
     const text = (m) => JSON.stringify(m), other = (all) => (m) => !all.map(text).includes(text(m));
     expect(what, got.filter(other(want)), want.filter(other(got)));
     expect(what + ", order", got.map((m) => [m.type, m.id]), want.map((m) => [m.type, m.id]));
   };
+  const until = async (test) => {
+    for (let i = 0; i < 100; i++) if (await test()) return true;
+      else await still(50);
+    return false;
+  };
   const press = (k, ctrlKey) => doc.defaultView.dispatchEvent(new KeyboardEvent("keydown", { key: k, ctrlKey, bubbles: true, cancelable: true }));
-  return { doc, still, rows, row, cross, key, press, scene, same };
+  return { doc, still, until, rows, row, cross, key, press, scene, same };
 };
-// A person removes each item there is, and undoes it: the scene is as it was. Then what they add, undone and done again.
+// A person removes each item there is, and undoes it: the scene is as it was.
 const removeAndUndo = async ({ copy, frame, expect, at }) => {
   at("undo of removing");
-  const { doc, still, rows, row, cross, key, press, scene, same } = byHand(copy, frame, expect);
+  const { rows, row, cross, key, press, scene, same } = byHand(copy, frame, expect);
   copy.addPrimitive("box", "box", { label: "Crate" });
   copy.setTransform("box", [0.36, 0.48, -0.8, 1, -0.8, 0.6, 0, 2, 0.48, 0.64, 0.6, 3, 0, 0, 0, 1]);
   copy.addText("on", "Fragile", { item: "box" });
@@ -1587,12 +1591,11 @@ const removeAndUndo = async ({ copy, frame, expect, at }) => {
   await scene();
   key(false);
   if (row("Lamp")) throw new Error("undone after the page removed it");
-
 };
 // Its part that edits: several items at once, and a dropped file undone and done again. In a viewer of its own.
 const editingPart = async ({ src, expect, at }) => {
   const copy = await ThreeDView.mount(document.body.appendChild(document.createElement("div")), { src }), frame = copy.iframe;
-  const { doc, still, row, key, press, scene, same } = byHand(copy, frame, expect);
+  const { doc, still, until, row, key, press, scene, same } = byHand(copy, frame, expect);
   at("several selected");
   for (const [id, x] of [["left", -1], ["right", 1], ["third", 9]]) {
     copy.addPrimitive(id, "box", { label: id });
@@ -1628,14 +1631,14 @@ const editingPart = async ({ src, expect, at }) => {
   await same("one step", apart);
   expect("its key too", (await copy.getState()).timeline.tracks[0].keys[0].value, [1, 0, 0]);
   // Their rows dragged onto the third's: attached to it, in one step, where they were.
-  const grip = async (type, on, share) => {
+  const grip = (type, on, share) => {
     const { left, top, height: h } = on.getBoundingClientRect();
     on.dispatchEvent(new doc.defaultView.PointerEvent(type, { clientX: left + 60, clientY: top + share * h, pointerId: 1, isPrimary: true, pointerType: "mouse", button: 0, buttons: 1, bubbles: true }));
   };
   doc.querySelector(".viewer-panel .viewer-body").setPointerCapture = () => {};
-  await grip("pointerdown", row("left"), 0.5);
-  await grip("pointermove", row("third"), 0.5);
-  await grip("pointerup", row("third"), 0.5);
+  grip("pointerdown", row("left"), 0.5);
+  grip("pointermove", row("third"), 0.5);
+  grip("pointerup", row("third"), 0.5);
   const tied = (await copy.getState()).items;
   expect("attached by hand", tied.map((i) => [i.id, i.parent, i.matrix[3]]), [["third", null, 9], ["left", "third", -10], ["right", "third", -8]]);
   key(false);
@@ -1643,6 +1646,7 @@ const editingPart = async ({ src, expect, at }) => {
   copy.orderItem("third", "left");
   expect("in another order", (await copy.getState()).items.map((i) => i.id), ["third", "left", "right"]);
   copy.orderItem("third", null);
+  copy.orderItem("third", "nobody"); // nothing
   await scene();
   // The page selects another in the middle of a drag: that ends it, and moves neither.
   click("left");
@@ -1660,7 +1664,11 @@ const editingPart = async ({ src, expect, at }) => {
   await same("neither moved", apart);
   copy.selectItem(["right", "left"]);
   await copy.getState();
+  const told = [];
+  copy.on("selected", ({ ids }) => told.push(ids));
   press("Delete");
+  await copy.getState();
+  expect("told once", told, [[]]);
   key(false);
   await same("both back", apart);
   expect("and selected", (await copy.getState()).selection, ["right", "left"]);
@@ -1668,26 +1676,23 @@ const editingPart = async ({ src, expect, at }) => {
   at("undo of adding");
   await copy.openScene({ version: 2, sources: [] });
   // A file whose URL does not say what it is, removed while it loads and back; what is said of a copy waits for that.
-  copy.send({ type: "addAsset", id: "ball", label: "Ball", asset: { uri: URL.createObjectURL(await (await fetch(frame.src.split("/embed.html")[0] + "/fixtures/sphere.gltf")).blob()), name: "ball.gltf" } });
+  const bytes = await (await fetch(frame.src.split("/embed.html")[0] + "/fixtures/sphere.gltf")).blob();
+  copy.send({ type: "addAsset", id: "ball", label: "Ball", asset: { uri: URL.createObjectURL(bytes), name: "ball.gltf" } });
   copy.duplicateItem("ball", "twin");
   copy.setItemLabel("twin", "Twin");
-  for (let i = 0; i < 100 && !(await copy.getState()).items[1]?.bounds; i++) await still(50);
+  await until(async () => (await copy.getState()).items[1]?.bounds);
   expect("the copy's name", (await copy.getState()).items.map((i) => i.label), ["Ball", "Twin"]);
   row("Ball").click();
   press("Delete");
   key(false);
-  for (let i = 0; i < 100 && !(await copy.getState()).items[0]?.bounds; i++) await still(50);
+  await until(async () => (await copy.getState()).items[0]?.bounds);
   expect("read again by its name", (await copy.getState()).items.map((i) => [i.id, !!i.bounds]), [["ball", true], ["twin", true]]);
   await copy.openScene({ version: 2, sources: [] });
-  const bytes = await (await fetch(frame.src.split("/embed.html")[0] + "/fixtures/sphere.gltf")).blob();
   const drop = new doc.defaultView.DataTransfer();
   drop.items.add(new doc.defaultView.File([bytes], "sphere.gltf"));
   doc.defaultView.dispatchEvent(new doc.defaultView.DragEvent("drop", { dataTransfer: drop, bubbles: true, cancelable: true }));
-  for (let i = 0; i < 100 && !row("sphere.gltf"); i++) await still(50);
-  const id = (await copy.getState()).items[0].id, there = async () => {
-    for (let i = 0; i < 100; i++) if ((await copy.getState()).items[0]?.bounds) return true;
-      else await still(50);
-  };
+  await until(() => row("sphere.gltf"));
+  const id = (await copy.getState()).items[0].id, there = () => until(async () => !!(await copy.getState()).items[0]?.bounds);
   expect("dropped", await there(), true);
   const dropped = await scene();
   key(false);

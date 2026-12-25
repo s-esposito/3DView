@@ -12,6 +12,10 @@ export function above(id: string, parentOf: ParentOf): string[] {
 export const canHang = (id: string, parent: string, parentOf: ParentOf): boolean =>
   id !== parent && !above(parent, parentOf).includes(id);
 
+/** Of these items, those that are attached to no other of them. */
+export const topmost = (ids: readonly string[], parentOf: ParentOf): string[] =>
+  ids.filter((id) => !above(id, parentOf).some((up) => ids.includes(up)));
+
 /** All that is attached to an item, and to that in turn. */
 export const below = (id: string, ids: readonly string[], parentOf: ParentOf): string[] =>
   ids.filter((other) => above(other, parentOf).includes(id));

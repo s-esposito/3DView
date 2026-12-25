@@ -121,10 +121,11 @@ export class EmbeddedViewer {
   groupItems(id: string, items: string[] = [], label?: string): void {
     this.send({ type: "groupItems", id, items, label });
   }
-  /** Add a copy of an item beside it, with what is attached to it and its timeline keys; `as`: its id (API 21). */
+  /** Put an item right before another in the Scene list; null: last (API 21). */
   orderItem(id: string, before: string | null): void {
     this.send({ type: "orderItem", id, before });
   }
+  /** Add a copy of an item beside it, with what is attached to it and its timeline keys; `as`: its id (API 21). */
   duplicateItem(id: string, as?: string): void {
     this.send({ type: "duplicateItem", id, as });
   }

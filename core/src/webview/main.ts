@@ -863,7 +863,7 @@ function act(msg: HostToWebview) {
       break;
     }
     case "selectItem":
-      viewer.select([...(msg.ids ?? []).filter((id) => id !== msg.id), ...(msg.id === null ? [] : [msg.id])]);
+      viewer.select(msg.id === null ? [] : [...(msg.ids ?? []).filter((id) => id !== msg.id), msg.id]);
       break;
     case "setFrame": {
       const shown = viewer.setItemFrame(msg.id, msg.frame);
@@ -1062,11 +1062,9 @@ async function addTogether(groupId: string, label: string, ordered: AddItem[], a
   viewer.noteSent({ type: "addGroup", id: groupId, label, members: ordered, grouping: "temporal" });
   const frames: TemporalFrame[] = [], problems: string[] = [];
   for (const m of ordered) {
-    const frame = await toFrame(m, groupId, signal, problems);
+    const frame = await toFrame(m, signal, problems);
     if (signal.aborted) return;
-    if (frame) {
-      frames.push(frame);
-    }
+    if (frame) frames.push(frame);
   }
   await viewer.addTemporal(groupId, label, frames, signal, problems);
 }
@@ -1074,7 +1072,7 @@ async function addTogether(groupId: string, label: string, ordered: AddItem[], a
 /** One group member as a frame the Viewer can build, fetching the model first for
  *  the URL-served kind. Undefined when that fetch failed — the sequence goes on
  *  without it, as it does for a frame the Viewer itself can't build. */
-async function toFrame(m: AddItem, item: string, signal: AbortSignal, problems: string[]): Promise<TemporalFrame | undefined> {
+async function toFrame(m: AddItem, signal: AbortSignal, problems: string[]): Promise<TemporalFrame | undefined> {
   const { id, label } = m;
   if (m.type === "addAsset") {
     return { kind: "asset", id, label, uri: m.asset.uri, name: m.asset.name };
@@ -1092,7 +1090,7 @@ async function toFrame(m: AddItem, item: string, signal: AbortSignal, problems: 
       data: await loadColmapData(m, (u) => {
         loading.update(id, u, label);
         updateStatus();
-      }, signal, item),
+      }, signal),
       source: m.source,
     };
   } catch (err) {
@@ -1120,15 +1118,15 @@ function nextGroupId(): string {
   return `web-group-${++groupCounter}`;
 }
 
-/** Fetch + parse a URL-served COLMAP model, of the item or a frame of `item`. */
-function loadColmapData(m: ColmapModelRef, onProgress: ProgressCallback, signal: AbortSignal, item = m.id) {
-  viewer.rememberFiles(m.id, m, item);
+/** Fetch + parse a URL-served COLMAP model. */
+function loadColmapData(m: ColmapModelRef, onProgress: ProgressCallback, signal: AbortSignal) {
   return loadColmapFromUrls(m.urls, m.format, m.imageBaseUrl, m.imageUrls, onProgress, signal);
 }
 
 /** Fetch + parse a URL-served COLMAP model and add it to the scene. */
 function loadColmapModel(m: ColmapModelRef) {
   const signal = viewer.expectItem(m.id); // removable while it is fetched
+  viewer.rememberFiles(m.id, m);
   loading.start(m.id, m.label, "Loading", null);
   updateStatus();
   loadColmapData(m, (u) => {

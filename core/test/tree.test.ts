@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
 import { evenScale } from "../src/webview/groupLayer";
-import { frameOf, Mount, placeInScene, putInScene, scaleInScene, toItsFrame } from "../src/webview/mount";
+import { frameOf, Mount, placeInScene, putInScene, scaleInScene, toItsFrame, turnOf } from "../src/webview/mount";
 import { above, asTree, below, canHang, moveBefore, putBack } from "../src/shared/sceneTree";
 import { reframe } from "../src/webview/timeline/edit";
 import { dropAt } from "../src/webview/ui/rowDrag";
@@ -81,7 +81,7 @@ test("a place in the scene, given to an attached item", () => {
   putInScene(child, new THREE.Vector3(7, 8, 9), turn);
   const place = placeInScene(child);
   near(new THREE.Vector3().setFromMatrixPosition(place), [7, 8, 9]);
-  assert.ok(new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().extractRotation(place)).angleTo(turn) < 1e-6);
+  assert.ok(turnOf(place).angleTo(turn) < 1e-6);
   near(toItsFrame(child, new THREE.Vector3(7, 8, 9)), child.position.toArray());
   assert.equal(evenScale([4, 2, 1]).toFixed(9), "2.000000000"); // a group's one scale: the same volume
 });
