@@ -27,7 +27,7 @@ export const DEMO_EXAMPLES: readonly DemoExample[] = [
     title: "Marble Bust",
     tag: "Material 3DGS · Portrait camera, lens blur · Slices",
     size: "20 MB",
-    manifest: `${BUCKET}/bust/scene-2.21.json`,
+    manifest: `${BUCKET}/bust/scene-2.21.1.json`,
   },
   {
     id: "street",
