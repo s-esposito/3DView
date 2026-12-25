@@ -16,7 +16,8 @@ const HELP = `Render a scene to a picture or a video.
   node scripts/render.mjs <scene.json | files…> -o <out.png | out.mp4 | out.webm>
 
   -o, --output <file>    .png: a picture. .mp4, .webm: a video of the scene's timeline, or with --cameras
-      --size <WxH>       in pixels; 1280x720, a video 1920x1080
+      --camera <id>      the camera of the scene that it is taken or filmed with; the view
+      --size <WxH>       in pixels; the camera's, or 1280x720, a video 1920x1080
       --scale <n>        a picture at n times --size, with all in it as large as before; 1
       --transparent      a picture without its background
       --background <css> the background's color
@@ -50,7 +51,7 @@ function readArguments() {
       args, allowPositionals: true,
       options: {
         output: { type: "string", short: "o" }, size: text, scale: text, transparent: flag, background: text, view: text,
-        time: text, fps: text, cameras: text, root: text, gpu: flag, timeout: text, help: { type: "boolean", short: "h" },
+        time: text, fps: text, camera: text, cameras: text, root: text, gpu: flag, timeout: text, help: { type: "boolean", short: "h" },
       },
     });
   } catch (err) {
@@ -76,7 +77,7 @@ function readArguments() {
   };
   const options = {
     ...values, inputs, kind, video,
-    size: numbers("size", /^[1-9]\d*x[1-9]\d*$/, "1280x720") ?? (video ? [1920, 1080] : [1280, 720]),
+    size: numbers("size", /^[1-9]\d*x[1-9]\d*$/, "1280x720") ?? (values.camera !== undefined ? undefined : video ? [1920, 1080] : [1280, 720]),
     view: numbers("view", /^[^,]+(,[^,]+){5}$/, "0,-1,-4,0,0,0"),
     time: numbers("time", /^[\d.]+$/, "2.5")?.[0],
     scale: positive("scale", "2"), fps: positive("fps", "30"), timeout: positive("timeout", "300") ?? 300,
@@ -84,6 +85,9 @@ function readArguments() {
   const pictures = ["transparent", "time"], videos = ["fps", "cameras"];
   for (const name of video ? pictures : videos) {
     if (values[name] !== undefined) throw new Problem(`--${name} is for a ${video ? "picture" : "video"}`);
+  }
+  for (const name of ["view", "cameras"]) {
+    if (values.camera !== undefined && values[name] !== undefined) throw new Problem(`--camera or --${name}, not both`);
   }
   if (video && values.cameras !== undefined && values.size) throw new Problem("--cameras has the size of their images: --scale, not --size");
   if (video && values.cameras === undefined && values.scale) throw new Problem("A timeline's video has --size, not --scale");
@@ -220,7 +224,7 @@ async function render(options) {
   if (!fs.existsSync(path.join(VIEWER, "dist/webview.js"))) throw new Problem("The viewer is not built: npm install && npm run build");
   const missing = [];
   const { server, result, url, scene: sceneUrl } = await serve(scene, missing);
-  const [width, height] = options.size;
+  const [width, height] = options.size ?? [1280, 720]; // the window's
   const starting = launchChrome({
     width, height, noSandbox: process.getuid?.() === 0 || !!process.env.CI,
     args: options.gpu ? ["--use-gl=angle", "--ignore-gpu-blocklist"] : SOFTWARE_GL,
@@ -294,16 +298,26 @@ async function toStart(call, state, sources, { video, time }) {
   }
 }
 
-const picture = ({ scale = 1, transparent = false }) => `picture(${JSON.stringify({ scale, transparent })})`;
+function picture({ camera, size, scale = 1, transparent = false }, state) {
+  if (camera === undefined) return `picture(${JSON.stringify({ scale, transparent })})`;
+  knownCamera(camera, state);
+  return `picture(${JSON.stringify({ camera, width: size?.[0], height: size?.[1], scale, transparent })})`;
+}
 
-function video({ cameras, scale = 1, fps = 30, size: [width, height] }, state) {
+function knownCamera(id, state) {
+  const ids = state.items.filter((i) => i.type === "camera").map((i) => i.id);
+  if (!ids.includes(id)) throw new Problem(`--camera: no camera "${id}" (${ids.join(", ") || "the scene has none"})`);
+}
+
+function video({ camera, cameras, scale = 1, fps = 30, size: [width, height] = [] }, state) {
   if (cameras !== undefined) {
     const ids = state.items.filter((i) => i.type === "reconstruction").map((i) => i.id);
     if (!ids.includes(cameras)) throw new Problem(`--cameras: no reconstruction "${cameras}" (${ids.join(", ") || "the scene has none"})`);
     return `ask(${JSON.stringify({ type: "renderVideo", id: cameras, fps, scale })})`;
   }
   if (!state.timeline) throw new Problem("The scene has no timeline to make a video of (--cameras flies through a reconstruction's)");
-  return `ask(${JSON.stringify({ type: "renderTimeline", width, height, fps })})`;
+  if (camera !== undefined) knownCamera(camera, state);
+  return `ask(${JSON.stringify({ type: "renderTimeline", camera, width, height, fps })})`;
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

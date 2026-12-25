@@ -48,6 +48,12 @@ export const fovOf = (mm: number, [width, height]: readonly number[]) =>
 /** From a three.js camera's frame (looks along -z, y up) to a shot's, and back. */
 export const TURNED = new THREE.Quaternion(1, 0, 0, 0);
 
+/** A size, where only one side may be given: the other keeps `size`'s proportions. */
+export function sizeOf(size: readonly [number, number], width?: number, height?: number): [number, number] {
+  const wide = size[0] / size[1];
+  return [width ?? (height ? height * wide : size[0]), height ?? (width ? width / wide : size[1])];
+}
+
 export class ShotLayer implements SceneLayer {
   readonly kind = "camera" as const;
   readonly aside = true;

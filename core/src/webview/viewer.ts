@@ -12,7 +12,7 @@ import type {
   PanelName, ShowName, SplitMode, AppearanceParams, LightParams, MaterialParams, ToneMappingMode, PlaybackMode, SavedLight,
   EnvironmentParams, AddEnvironmentMsg, ConfigureMsg, SetItemPanesMsg, PhysicsParams, SceneManifest, ColmapModelRef,
   AddPrimitiveMsg, AddLightStringMsg, AddTextMsg, TextParams, LightStringParams, TimelineVideoOptions, PrimitiveShape, SceneTimeline, TimelineProperty, TimelineView,
-  SetTransformMsg, SetItemVisibleMsg, BodyParams, AddCameraMsg, CameraParams,
+  SetTransformMsg, SetItemVisibleMsg, BodyParams, AddCameraMsg, CameraParams, CaptureMsg,
 } from "../shared/messages";
 import { API_VERSION, PRIMITIVE_SHAPES, isEnvironmentPreset } from "../shared/messages";
 import { buildSceneManifest, type ManifestItemSource } from "../shared/manifest";
@@ -36,6 +36,7 @@ import {
   disposeObject,
   estimatePointSpacing,
   PointCloud,
+  type ViewCamera,
 } from "./builders";
 import {
   SceneLayer,
@@ -59,7 +60,7 @@ import { TimelinePlayer } from "./timeline/player";
 import { entryOf, parseValue, PROPERTY_NAMES, type Stage } from "./timeline/properties";
 import { DEFAULT_LIGHT_STRING, LightString, lightStringFields, mergeLightString, type LightStringSettings } from "./lightString";
 import { DEFAULT_TEXT, TextLayer, above, mergeText, textFields, type TextSettings } from "./textLayer";
-import { DEFAULT_SHOT_SIZE, ShotLayer, TURNED, heightAt, mergeShot, type ShotSettings } from "./shotLayer";
+import { DEFAULT_SHOT_SIZE, ShotLayer, TURNED, heightAt, mergeShot, sizeOf, type ShotSettings } from "./shotLayer";
 import { DEFAULT_LIGHT, LightLayer, aimed, lightFields, mergeLight, registerLightNodes, type LightSettings } from "./lightLayer";
 import { HistoryStack } from "./history";
 import { fullFigure, type FigureState } from "./gnm/params";
@@ -251,6 +252,21 @@ export interface CameraPathVideo {
   scale: number;
   /** Vertical field of view (degrees) for every frame, overriding the cameras' own. */
   fov?: number;
+}
+
+/** A drawing at a size of its own: a video's frames, a camera item's picture. */
+interface OffWindow {
+  width: number;
+  height: number;
+  /** How the panes of a split view lie in it. */
+  wide: boolean;
+  camera: ViewCamera;
+  /** Its pixels per pixel of its size: what has a size in pixels grows with it. */
+  ratio?: number;
+  /** The timeline's camera counts. */
+  timed?: boolean;
+  /** A text's size is in its pixels, not the window's. */
+  ownPixels?: boolean;
 }
 
 /** Read-only snapshot of view state, for the UI to render controls from. */
@@ -595,7 +611,7 @@ export class Viewer {
   private orthoPanX = 1;
   // The camera-path video being rendered, if any; while set, the live render loop
   // stands down (the canvas is the video's frame buffer, and shows its frames).
-  private videoRender?: { cancelled: boolean; split: number; wide: boolean; sliced: boolean; at: number[]; timed?: THREE.Camera };
+  private videoRender?: { cancelled: boolean; split: number; wide: boolean; sliced: boolean; at: number[]; timed?: THREE.Camera; ownPixels: boolean };
   // Renders size points by each cloud's spacing (see adaptPoints); the spacing is
   // measured once per geometry, on its first render.
   private adaptivePointSize: boolean = CONFIG_DEFAULTS.adaptivePointSize;
@@ -4519,8 +4535,8 @@ export class Viewer {
       throw new Error("A video is rendering."); // the drawing buffer is its frame
     }
     const maxDim = getGpuCaps(renderer).maxTextureSize;
-    const w = Math.round(window.innerWidth * scale);
-    const h = Math.round(window.innerHeight * scale);
+    const w = Math.floor(window.innerWidth * scale);
+    const h = Math.floor(window.innerHeight * scale);
     if (!(w >= 1 && h >= 1)) {
       throw new Error(`No image at scale ${scale}.`);
     }
@@ -4534,14 +4550,14 @@ export class Viewer {
     // restore it afterwards so the live view keeps its background color.
     const prevRatio = renderer.getPixelRatio();
     const prevBackground = this.scene.background;
-    renderer.setPixelRatio(1);
-    renderer.setSize(w, h, false);
+    renderer.setPixelRatio(scale); // what has a size in pixels grows with the picture
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
     if (transparent) {
       this.scene.background = null;
       renderer.setClearColor(0x000000, 0);
     }
-    const points = this.adaptPoints(scale, this.viewRects(w, h)[0].height), { covered } = this;
-    points.fit(this.camera.fov);
+    const points = this.adaptPoints(1, this.viewRects()[0].height), { covered } = this;
+    points.fit(this.activeCamera);
     this.coverBottom(0);
     this.draw(this.activeCamera);
     this.coverBottom(covered);
@@ -4552,6 +4568,87 @@ export class Viewer {
     renderer.setSize(window.innerWidth, window.innerHeight);
     this.requestRender();
     return png;
+  }
+
+  /**
+   * A PNG data URL taken with a camera item, or of the view at a size of its own (`capture` has the window's). With a
+   * camera nothing of it depends on the window: what has a size in pixels has it in the picture's, at scale 1.
+   * Without one, the view is as tall in it as in the window. In a split view each pane has the camera's size.
+   */
+  async still({ camera: id, width, height, scale = 1, transparent = true }: Omit<CaptureMsg, "type" | "requestId">): Promise<string> {
+    const shot = id === undefined ? undefined : this.shotOf(id);
+    const [w, h] = sizeOf(shot?.settings.size ?? [window.innerWidth, window.innerHeight], width, height).map(Math.round);
+    if (![w, h, scale].every((v) => Number.isFinite(v) && v > 0) || Math.min(w, h) * scale < 1) {
+      throw new Error("A picture needs a width, a height and a scale.");
+    }
+    const camera = shot ? this.shotCamera(shot, w / h) : this.timelineCamera();
+    const size = shot ? this.sheet(w, h, true) : { width: w, height: h, wide: w >= h };
+    return this.offWindow({ ...size, ratio: scale, camera, timed: !shot, ownPixels: !!shot }, async (renderer) => {
+      const { background } = this.scene;
+      const points = this.readyPoints(camera, size, !!shot);
+      if (transparent) {
+        this.scene.background = null;
+        renderer.setClearColor(0x000000, 0);
+      }
+      try {
+        await this.renderSettled(camera);
+        return renderer.domElement.toDataURL("image/png"); // in the task that drew it: the canvas still has it
+      } finally {
+        points.restore();
+        this.scene.background = background;
+      }
+    });
+  }
+
+  private shotOf(id: string): ShotLayer {
+    const layer = this.byId.get(id);
+    if (!(layer instanceof ShotLayer)) throw new Error(`"${id}" is not a camera.`);
+    return layer;
+  }
+
+  /** A camera to draw what a camera item sees. */
+  private shotCamera(shot: ShotLayer, aspect: number): ViewCamera {
+    const { projection, fov, orthoHeight } = shot.settings, half = orthoHeight / 2;
+    const { radius } = this.sceneSphere(), near = radius / 500, far = radius * 200;
+    const camera = projection === "orthographic"
+      ? new THREE.OrthographicCamera(-half * aspect, half * aspect, half, -half, near, far)
+      : new THREE.PerspectiveCamera(fov, aspect, near, far);
+    this.placeShot(camera, shot);
+    return camera;
+  }
+
+  /** Put `camera` where a camera item is, where the timeline has it now. */
+  private placeShot(camera: ViewCamera, { object }: ShotLayer): void {
+    this.asDrawn(() => {
+      object.updateWorldMatrix(true, false);
+      object.matrixWorld.decompose(camera.position, camera.quaternion, new THREE.Vector3());
+    });
+    camera.quaternion.multiply(TURNED);
+    if (camera instanceof THREE.OrthographicCamera) {
+      // It sees the same from anywhere along its axis: from where the whole scene is before it, as Radix leaves out
+      // the splats behind the eye.
+      const { center, radius } = this.sceneSphere(), back = new THREE.Vector3(0, 0, 1).applyQuaternion(camera.quaternion);
+      camera.position.addScaledVector(back, center.clone().sub(camera.position).dot(back) + 4 * radius);
+    }
+  }
+
+  /** The size of a drawing whose panes have this size each (slices: they share it), and how they lie. */
+  private sheet(w: number, h: number, wide: boolean): { width: number; height: number; wide: boolean } {
+    const [columns, rows] = this.sliced ? [1, 1] : gridOf(this.split, wide);
+    return { width: w * columns + PANE_GAP * (columns - 1), height: h * rows + PANE_GAP * (rows - 1), wide };
+  }
+
+  /** Ready `camera` and the points for a drawing of that size (offWindow). `ownPixels`: sizes in pixels are the
+   *  drawing's; else what they are in the window grows with the view. */
+  private readyPoints(camera: ViewCamera, { width, height }: { width: number; height: number }, ownPixels: boolean): ReturnType<Viewer["adaptPoints"]> {
+    const view = this.viewRects(width, height)[0];
+    if (camera instanceof THREE.PerspectiveCamera) {
+      camera.aspect = view.width / view.height;
+      camera.updateProjectionMatrix();
+    } else resizeOrthoCamera(camera, view.width / view.height);
+    const points = this.adaptPoints(ownPixels ? 1 : view.height / this.viewRects()[0].height, view.height);
+    points.fit(camera);
+    return points;
   }
 
   /** Whether a camera-path video is being rendered (see encodeCameraPath). */
@@ -4605,11 +4702,7 @@ export class Viewer {
     const frames = samplePath(keys, video.framesPerCamera, video.loop);
     const w = even(cameras[0].width * video.scale);
     const h = even(cameras[0].height * video.scale);
-    const wide = window.innerWidth >= window.innerHeight;
-    const sliced = this.sliced; // one view, of one image's size
-    const [columns, rows] = sliced ? [1, 1] : gridOf(this.split, wide);
-    const width = w * columns + PANE_GAP * (columns - 1);
-    const height = h * rows + PANE_GAP * (rows - 1);
+    const size = this.sheet(w, h, window.innerWidth >= window.innerHeight);
     const camera = new THREE.PerspectiveCamera(DEFAULT_FOV, w / h, this.camera.near, this.camera.far);
     // Frustums and their images are hidden meanwhile: at a camera's own pose, its image plane would fill the frame.
     const frustums = this.reconstructionLayers().map((l) => l.cameras.object);
@@ -4618,13 +4711,13 @@ export class Viewer {
     const played = this.timeline.playing ? this.timeline.time : undefined;
     frustums.forEach((o) => (o.visible = false));
     try {
-      return await this.film({ width, height, wide, fps: video.fps, frames: frames.length, camera, onFrame }, (i) => {
+      return await this.film({ ...size, fps: video.fps, frames: frames.length, camera, onFrame }, (i) => {
         if (played !== undefined) this.timeline.seek(played + i / video.fps);
         camera.position.copy(frames[i].position);
         camera.quaternion.copy(frames[i].quaternion);
         camera.fov = video.fov ?? frames[i].fov;
         camera.updateProjectionMatrix();
-        points.fit(camera.fov);
+        points.fit(camera);
       });
     } finally {
       if (played !== undefined) this.timeline.seek(played);
@@ -4643,38 +4736,34 @@ export class Viewer {
   /**
    * Render a video of the scene's timeline, from its start to its end, once; null when cancelled, throws when
    * it cannot be rendered. It is the current view, as tall in the frame as in the window, or what the timeline's
-   * camera makes of it. The frame at the end is left out: it is the first one again, and a loop would stop on it.
+   * camera makes of it, or with `camera` that item's, which the timeline may move. The frame at the end is left out: it is the first one again, and a loop would stop on it.
    */
   async encodeTimeline(
-    {
-      width = TIMELINE_VIDEO_DEFAULTS.width, height = TIMELINE_VIDEO_DEFAULTS.height, fps = TIMELINE_VIDEO_DEFAULTS.fps,
-    }: TimelineVideoOptions,
+    { camera: id, width: givenWidth, height: givenHeight, fps = TIMELINE_VIDEO_DEFAULTS.fps }: TimelineVideoOptions,
     onFrame?: (frame: number, frames: number) => void
   ): Promise<EncodedVideo | null> {
     const { timeline } = this.timeline;
     this.filmRenderer();
     if (!timeline) throw new Error("The scene has no timeline.");
+    const shot = id === undefined ? undefined : this.shotOf(id);
+    const [width, height] = shot
+      ? sizeOf(shot.settings.size, givenWidth, givenHeight)
+      : [givenWidth ?? TIMELINE_VIDEO_DEFAULTS.width, givenHeight ?? TIMELINE_VIDEO_DEFAULTS.height];
     if (![width, height, fps].every((v) => Number.isFinite(v) && v >= 1)) {
       throw new Error("A video needs a width, a height and an fps.");
     }
-    const size = { width: even(width), height: even(height), wide: width >= height };
+    const [w, h] = [even(width), even(height)];
+    const size = shot ? this.sheet(w, h, true) : { width: w, height: h, wide: width >= height };
     const { time, playing } = this.timeline;
-    const camera = this.timelineCamera();
-    const inWindow = this.viewRects()[0].height;
+    const camera = shot ? this.shotCamera(shot, w / h) : this.timelineCamera();
     const now = performance.now();
     let points: ReturnType<Viewer["adaptPoints"]> | undefined;
     try {
       const frames = Math.max(1, Math.round(timeline.duration * fps));
-      return await this.film({ ...size, fps, frames, camera, onFrame, timed: true }, (i) => {
-        if (!points) {
-          const view = this.viewRects(size.width, size.height)[0];
-          if (camera instanceof THREE.PerspectiveCamera) camera.aspect = view.width / view.height;
-          else resizeOrthoCamera(camera, view.width / view.height);
-          camera.updateProjectionMatrix();
-          points = this.adaptPoints(view.height / inWindow, view.height);
-          points.fit(camera instanceof THREE.PerspectiveCamera ? camera.fov : this.camera.fov);
-        }
+      return await this.film({ ...size, fps, frames, camera, onFrame, timed: !shot, ownPixels: !!shot }, (i) => {
+        points ??= this.readyPoints(camera, size, !!shot);
         this.timeline.seek(i / fps);
+        if (shot) this.placeShot(camera, shot); // where it is by now
         // What plays by itself goes on at its own pace, by the video's clock.
         const steps = Math.ceil(this.playbackFps / fps);
         for (let k = 1; k <= steps; k++) this.advancePlayback(now + (1000 * (i + k / steps)) / fps);
@@ -4695,27 +4784,13 @@ export class Viewer {
     return this.renderer;
   }
 
-  /** Draw `frames` frames with `camera`, each once `place(i)` made the scene and the camera ready, into a video;
-   *  null when cancelled. `wide`: how the panes of a split view lie. `timed`: the timeline's camera counts. */
+  /** Draw `frames` frames, each once `place(i)` made the scene and the camera ready, into a video; null when cancelled. */
   private async film(
-    { width, height, wide, fps, frames, camera, onFrame, timed = false }: {
-      width: number; height: number; wide: boolean; fps: number; frames: number; timed?: boolean;
-      camera: THREE.PerspectiveCamera | THREE.OrthographicCamera; onFrame?: (frame: number, frames: number) => void;
-    },
+    { fps, frames, onFrame, ...drawing }: OffWindow & { fps: number; frames: number; onFrame?: (frame: number, frames: number) => void },
     place: (i: number) => void
   ): Promise<EncodedVideo | null> {
-    const renderer = this.filmRenderer();
-    const maxDim = getGpuCaps(renderer).maxTextureSize;
-    if (width > maxDim || height > maxDim) {
-      throw new Error(`Video too large (${width}×${height}px); max ${maxDim}px per side — try a lower scale.`);
-    }
-    const render = (this.videoRender = {
-      cancelled: false, split: this.split, wide, sliced: this.sliced, at: this.splitAt, timed: timed ? camera : undefined,
-    });
-    renderer.setPixelRatio(1);
-    renderer.setSize(width, height, false);
     try {
-      return await encodeVideo(
+      return await this.offWindow(drawing, (renderer, render) => encodeVideo(
         renderer.domElement,
         frames,
         fps,
@@ -4723,16 +4798,37 @@ export class Viewer {
           this.onProgress?.("video", "Rendering video", { phase: `Frame ${i + 1}/${frames}`, fraction: (i + 1) / frames });
           onFrame?.(i + 1, frames);
           place(i);
-          await this.renderSettled(camera);
+          await this.renderSettled(drawing.camera);
         },
         () => render.cancelled
-      );
+      ));
+    } finally {
+      this.onProgress?.("video", "Rendering video", null);
+      this.onChange?.(); // clears the progress status
+    }
+  }
+
+  /** Have the canvas for `shoot`, at a size of its own: until it is done, the window is not drawn. */
+  private async offWindow<T>(
+    { width, height, wide, camera, ratio = 1, timed = false, ownPixels = false }: OffWindow,
+    shoot: (renderer: WebGPURenderer, render: { cancelled: boolean }) => Promise<T>
+  ): Promise<T> {
+    const renderer = this.filmRenderer();
+    const maxDim = getGpuCaps(renderer).maxTextureSize, [w, h] = [width, height].map((v) => Math.floor(v * ratio));
+    if (w > maxDim || h > maxDim) {
+      throw new Error(`Too large (${w}×${h}px); max ${maxDim}px per side — try a smaller size or scale.`);
+    }
+    const render = (this.videoRender = {
+      cancelled: false, split: this.split, wide, sliced: this.sliced, at: this.splitAt, timed: timed ? camera : undefined, ownPixels,
+    });
+    renderer.setPixelRatio(ratio);
+    renderer.setSize(width, height, false);
+    try {
+      return await shoot(renderer, render);
     } finally {
       this.splats?.endVideo(camera);
       this.videoRender = undefined;
-      this.onProgress?.("video", "Rendering video", null);
       this.onResize(); // the window's size again, whatever it and the split became meanwhile
-      this.onChange?.(); // clears the progress status
     }
   }
 
@@ -4741,11 +4837,11 @@ export class Viewer {
    * point cloud's material for one sized by the cloud's own spacing (PointCloud.adapt),
    * so the render fills in instead of thinning out at its higher resolution. Each
    * cloud is never drawn thinner than it looks on screen. `fit` sizes the points for
-   * a camera's FOV; `restore` puts the live materials back. A no-op when adaptive
+   * a camera; `restore` puts the live materials back. A no-op when adaptive
    * sizing is off.
    */
-  private adaptPoints(renderScale: number, height: number): { fit(fov: number): void; restore(): void } {
-    const swapped: { fit(fov: number): void; restore(): void }[] = [];
+  private adaptPoints(renderScale: number, height: number): { fit(camera: ViewCamera): void; restore(): void } {
+    const swapped: { fit(camera: ViewCamera): void; restore(): void }[] = [];
     if (this.adaptivePointSize) {
       this.root.updateMatrixWorld(true);
       const adapt = (object: THREE.Object3D, scale = 1) => {
@@ -4761,7 +4857,7 @@ export class Viewer {
         const minPx = object.pointSize * renderScale;
         // Cap: a point at the lens at most 1/20 of the frame height.
         const maxPx = Math.max(minPx, height / 20);
-        swapped.push({ fit: (fov) => adaptive.fit(fov, minPx, maxPx), restore: adaptive.restore });
+        swapped.push({ fit: (camera) => adaptive.fit(camera, minPx, maxPx), restore: adaptive.restore });
       };
       this.root.traverse((object) => adapt(object));
       for (const l of this.layers) {
@@ -4775,7 +4871,7 @@ export class Viewer {
       }
     }
     return {
-      fit: (fov) => swapped.forEach((s) => s.fit(fov)),
+      fit: (camera) => swapped.forEach((s) => s.fit(camera)),
       restore: () => swapped.forEach((s) => s.restore()),
     };
   }
@@ -4837,8 +4933,8 @@ export class Viewer {
     const rects = this.rectsIn(width, height), views = this.viewRects(width, height);
     const selected = this.byId.get(this.selectedId ?? "");
 
-    // A text keeps its size on screen, so in any other picture its share of it.
-    const { height: tall } = this.viewRects()[0], ratio = (views[0].height * renderer.getPixelRatio()) / tall;
+    // A text keeps its size on screen, so in any other picture its share of it; in a camera item's, its size there.
+    const { height: tall } = this.videoRender?.ownPixels ? views[0] : this.viewRects()[0], ratio = (views[0].height * renderer.getPixelRatio()) / tall;
 
     if (count > 1 && !live && this.scene.background !== null) {
       // Between the panes, where on screen the stylesheet draws lines.

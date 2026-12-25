@@ -304,6 +304,10 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
     shotLayer.ts         ShotLayer (kind and type "camera", in code a "shot": CameraLayer is a reconstruction's frustums):
                          a kept shot. Its frame is a COLMAP camera's (+z forward, y down; `TURNED` to and from three's);
                          settings = every field of CameraParams, `size` the picture's. Its marker is never in a capture
+                         `Viewer.still` draws its picture and `encodeTimeline` its video, both by `offWindow` (the canvas at a
+                         size of its own, with a camera of its own: any new way to draw off the window goes through it). With a
+                         shot nothing depends on the window: near / far, panes side by side, and sizes in pixels (points,
+                         lines, texts: `ownPixels`) are the picture's. A picture at `scale` is drawn at that pixel ratio
     primitives.ts        Primitive: a plane / box / sphere / cylinder / cone (addPrimitive), one unit,
                          sized by the item's scale, held by an AssetLayer (adoptPrimitive: no file, no
                          shading pairs; its own lit / unlit materials follow Shaded and Wireframe).

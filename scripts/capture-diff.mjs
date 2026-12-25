@@ -1595,6 +1595,27 @@ const api3 = async (base, gpu, at) => {
   expect("one placed: it looks along its +z, y down", [placedAs, placedAt.map((v) => Math.round(v * 1e6) / 1e6 + 0)],
     [{ projection: "perspective", fov: 30, orthoHeight: placedAs.orthoHeight, size: [300, 200], focus: 4 }, [1,0,0,0, 0,1,0,0, 0,0,1,-4, 0,0,0,1]]);
   expect("not in a capture", await film.capture() === plain, true);
+  // A picture with it: at its own size, the same whatever the window's; and a video, where the timeline has it.
+  const sized = async (data) => (({ width, height }) => [width, height])(await createImageBitmap(await (await fetch(data)).blob()));
+  const own = await film.capture({ camera: "placed" });
+  const [twice, narrow, square] = await Promise.all([{ camera: "placed", scale: 2 }, { camera: "placed", width: 150 }, { width: 200, height: 200 }].map((o) => film.capture(o)));
+  expect("their sizes", await Promise.all([own, twice, narrow, square].map(sized)), [[300, 200], [600, 400], [150, 100], [200, 200]]);
+  const { width: wasWide, height: wasTall } = film.iframe.style;
+  Object.assign(film.iframe.style, { width: "333px", height: "555px" });
+  await new Promise((r) => setTimeout(r, 200));
+  expect("in another window", await film.capture({ camera: "placed" }) === own, true);
+  Object.assign(film.iframe.style, { width: wasWide, height: wasTall });
+  await new Promise((r) => setTimeout(r, 200));
+  expect("not a camera", await film.capture({ camera: "cube" }).catch((e) => e.message), '"cube" is not a camera.');
+  film.setTimeline({ duration: 0.2, tracks: [{ property: "position", items: ["placed"], keys: [{ t: 0, value: [0, 0, -4], ease: "linear" }, { t: 0.2, value: [0, 0, -8] }] }] });
+  film.timeline(undefined, 0.2);
+  expect("where the timeline has it", await film.capture({ camera: "placed" }) === own, false);
+  film.timeline(undefined, 0);
+  expect("and back at its start", await film.capture({ camera: "placed" }) === own, true);
+  const byCamera = document.createElement("video"), itsClip = await film.renderTimeline({ camera: "placed", fps: 10 });
+  await new Promise((r, no) => { byCamera.onloadedmetadata = r; byCamera.onerror = () => no(new Error("the video does not open")); byCamera.src = itsClip.data; });
+  expect("a video of its size", [byCamera.videoWidth, byCamera.videoHeight], [300, 200]);
+  film.setTimeline(null);
   const keptCameras = async () => (await film.exportManifest()).sources.filter((s) => ["asView", "placed"].includes(s.id));
   const keptAs = await keptCameras();
   for (const id of ["asView", "placed"]) film.removeItem(id);

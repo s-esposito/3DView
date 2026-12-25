@@ -757,11 +757,12 @@ function handleHostMessage(msg: HostToWebview) {
       host.postMessage({ type: "state", requestId: msg.requestId, state: viewer.snapshot() });
       break;
     case "capture":
-      // `ready` comes before the renderer is up: a capture asked at once waits for it.
-      void viewer.rendererUp.then(async () => {
+      // `ready` comes before the renderer is up: a capture asked at once waits for it. One at a time.
+      captures = Promise.all([captures, viewer.rendererUp]).then(async () => {
         try {
-          await viewer.framesReady();
-          const data = viewer.capture(msg.scale ?? 1, msg.transparent ?? true);
+          const own = [msg.camera, msg.width, msg.height].some((v) => v !== undefined);
+          if (!own) await viewer.framesReady();
+          const data = own ? await viewer.still(msg) : viewer.capture(msg.scale ?? 1, msg.transparent ?? true);
           host.postMessage({ type: "captured", requestId: msg.requestId, data });
         } catch (err) {
           host.postMessage({ type: "captured", requestId: msg.requestId, error: (err as Error).message });
@@ -813,6 +814,9 @@ function handleHostMessage(msg: HostToWebview) {
   }
 }
 
+/** Settled once the captures asked for are drawn. */
+let captures: Promise<unknown> = Promise.resolve();
+
 /** Render a camera-path video for the host, reporting as it goes. */
 const renderVideo = ({ requestId, id, framesPerCamera, fps, loop, scale, fov }: RenderVideoMsg) =>
   answerVideo(requestId, (onFrame) => viewer.encodeCameraPath({
@@ -829,7 +833,7 @@ async function answerVideo(
   requestId: string | number | undefined,
   encode: (onFrame: (frame: number, frames: number) => void) => Promise<EncodedVideo | null>
 ) {
-  await viewer.rendererUp;
+  await Promise.all([captures, viewer.rendererUp]);
   try {
     const video = await encode((frame, frames) => host.postMessage({ type: "videoProgress", requestId, frame, frames }));
     if (!video) throw new Error("The video was cancelled.");

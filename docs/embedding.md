@@ -255,7 +255,7 @@ holds messages until then for you.
 | 14 | 2.17 | texts: item type `"text"`, [`addText`](#addtext), [`setText`](#settext), `items[].text` |
 | 15 | 2.18 | [voxel grids](#voxel-grids): item type `"voxels"`; [`setMaterial`](#setmaterial)'s `opacity` |
 | 16 | 2.19 | [pictures and videos](#pictures-and-videos): item types `"image"` and `"video"`, [`setFacing`](#setfacing), `items[].facing`; `items[].duration` |
-| 17 | 2.20 | cameras: item type `"camera"`, [`addCamera`](#addcamera), [`setCamera`](#setcamera), `items[].camera` |
+| 17 | 2.20 | cameras: item type `"camera"`, [`addCamera`](#addcamera), [`setCamera`](#setcamera), `items[].camera`; [`capture`](#capture): `camera`, `width`, `height`; [`renderTimeline`](#rendertimeline): `camera` |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -1169,7 +1169,19 @@ Answered by [`state`](#state).
 
 A PNG of the current view at `scale` times the view's size (default 1). It is transparent unless
 `transparent` is `false`, which keeps the viewport's background. A split view is captured as it is
-shown, without the pane numbers. Answered by [`captured`](#captured).
+shown, without the pane numbers. Answered by [`captured`](#captured). Several asked at once are drawn one after another.
+
+From API 17 also:
+
+```json
+{ "type": "capture", "requestId": "front", "camera": "front", "scale": 2 }
+```
+
+- `camera`: the `id` of a [camera](#addcamera) it is taken with, where the [timeline](#the-scenes-timeline) has it now. It is
+  the same picture whatever the window's size: points, lines and texts have their sizes in pixels of the camera's
+  `size`, times `scale`. In a split view each pane has that size.
+- `width`, `height`: its size at `scale` 1, in pixels; default: the camera's `size`, or the view's. One alone keeps
+  the proportions. Without a `camera` the view is as tall in it as in the window.
 
 #### `renderVideo`
 
@@ -1197,7 +1209,8 @@ It needs a browser with WebCodecs, and renders one video at a time. Reported by
 API 12, experimental. A video of the scene's [timeline](#the-scenes-timeline), once from start to end; that of a looping one
 repeats without a stop. `width` and `height` are in pixels, `fps` in frames per second; the values above are the
 defaults. The view is the current one, as tall in the video as in the window, moved by the timeline's camera
-tracks if it has any. The physics stands still in it. Like `renderVideo`, it needs WebCodecs, runs one at a time,
+tracks if it has any. With `camera` (API 17) it is filmed with that [camera](#addcamera) instead, which the timeline may
+move, at its `size` unless given another. The physics stands still in it. Like `renderVideo`, it needs WebCodecs, runs one at a time,
 is reported by [`videoProgress`](#videoprogress) and answered by [`videoRendered`](#videorendered).
 
 #### `cancelVideo`

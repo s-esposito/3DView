@@ -847,14 +847,20 @@ export interface GetStateMsg {
   requestId?: string | number;
 }
 
-/** Ask for a PNG of the current view, as Capture > Save viewpoint draws it: `scale` times the
- *  view's size (default 1), on a transparent background unless `transparent` is false (then on
+/** Ask for a PNG of the current view, as Capture > Save viewpoint draws it, or of a camera's: `scale` times its
+ *  size (default 1), on a transparent background unless `transparent` is false (then on
  *  the viewport's). Answered by `captured` with the same `requestId`. */
 export interface CaptureMsg {
   type: "capture";
   requestId?: string | number;
   scale?: number;
   transparent?: boolean;
+  /** The camera item it is taken with (API 17): the same picture whatever the window's size. */
+  camera?: string;
+  /** Its size in pixels at scale 1 (API 17; default: the camera's `size`, or the view's). One alone keeps that one's
+   *  proportions. */
+  width?: number;
+  height?: number;
 }
 
 /** How a camera-path video is rendered. */
@@ -876,7 +882,9 @@ export interface VideoOptions {
 export type RenderVideoMsg = { type: "renderVideo"; requestId?: string | number; id: string } & VideoOptions;
 
 export interface TimelineVideoOptions {
-  /** Size in pixels (default 1080 x 1920). */
+  /** The camera item it is filmed with, where the timeline has it (API 17; default: the view). */
+  camera?: string;
+  /** Size in pixels (default: the camera's, or 1080 x 1920). */
   width?: number;
   height?: number;
   /** Default 30. */
