@@ -295,11 +295,16 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          (adoptLightString). Instanced balls + additive halo sprites (no bloom) reading one
                          attribute (colour, strength), which `update` works out before each draw: `factors` is the
                          timeline's per-bulb scale. It lights nothing: MAX_LIGHTS stands, so a scene adds lights
+    mount.ts             Mount: what an item attached to another hangs from: a node under the root that takes the other's place, as
+                         it is drawn (timeline, physics, another mount), whenever three asks for matrices. So nothing is to be kept in
+                         step or in order, and the item is no part of the other's object, which is walked and disposed of whole. It has
+                         no scale but its groups'; a text's has all. placeInScene / putInScene / toItsFrame / scaleInScene: an item's
+                         place in the scene's frame, its own being `object`'s
+    groupLayer.ts        GroupLayer (kind and type "group"): an item with nothing of its own but a place and one even scale
+    sceneTree.ts         who is attached to whom, by id: above, below, canHang (no circles), asTree (the Scene list). Pure
     textLayer.ts         TextLayer (kind and type "text"): a text label, a sprite with a canvas texture. Its label IS what it
-                         says. `holder` (under the root) has the frame of the item it belongs to (`settings.item`), copied
-                         for each pane's draw (`Viewer.poseTexts` / `followHost`: the timeline, the physics and a pane may
-                         each have the item elsewhere), never parented to the item: what walks an item would find it. The
-                         sprite's matrixWorld is set there too, so its size is a share of the view's height: the same in a
+                         says. `settings.item` is what it is attached to (Viewer.parentOf reads it there; the others' are in `parents`).
+                         Its size is a share of the view's height, set for each pane's draw (`Viewer.poseTexts`): the same in a
                          capture or a video. No part of the scene's bounds; goes with its item (`removeItem`, not when `back`)
     shotLayer.ts         ShotLayer (kind and type "camera", in code a "shot": CameraLayer is a reconstruction's frustums):
                          a kept shot. Its frame is a COLMAP camera's (+z forward, y down; `TURNED` to and from three's);
@@ -559,7 +564,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          cameraPath.test.ts, sideFiles.test.ts, shadows.test.ts, primitives.test.ts, surface.test.ts, text.test.ts, shot.test.ts, lens.test.ts, pick.test.ts, aim.test.ts, zip.test.ts, picture.test.ts (pictures and the video reader), voxels.test.ts (fixtures/voxels: as NumPy saves them), config.test.ts, embed.test.ts,
                          embeddingDocs.test.ts, apiCoverage.test.ts (everything the panel and the keys
                          call on the Viewer has an API counterpart, or a reason), physics.test.ts, voxelize.test.ts,
-                         rigid.test.ts, chunkedObject.test.ts, gnm.test.ts (GNM Head and its decoder vs
+                         rigid.test.ts, chunkedObject.test.ts, tree.test.ts (attached items), gnm.test.ts (GNM Head and its decoder vs
                          GNM's NumPy outputs, fixtures/gnm: pruned models, make_fixture.py and make_body_fixture.py write them; SMPL-X's equations)
   scripts/check-boundaries.mjs   boundary guard (run by core's build)
 scripts/               render.mjs (a scene → a picture or video, from the command line: docs/render.md; speaks to embed.html
@@ -707,10 +712,13 @@ writing depth, so a camera's image plane (`buildImagePlane`) is drawn before the
 (`renderOrder` -1) and writes depth while it shows an image: splats behind it are hidden,
 splats in front blend over it.
 
-**The scene is a flat list, and may become a tree** (plan: TODO.md, "Scene graph"). In new code: take an
-item's placement in the scene from its `matrixWorld` under the root, not from `object.matrix`, unless its own frame
-is what is meant; do not assume `object.parent` is the root; and say "the frame the item is placed in" in the
-API for what `setTransform` takes.
+**Items are a list; which is attached to which is said beside it** (`Viewer.parentOf` / `setParent`, mount.ts). In new code: take an
+item's placement in the scene from `placeInScene` (as drawn) or `Viewer.ownPlace` (as it was set, whatever the timeline does), not from
+`object.matrix`, which is in the frame of what it is attached to; give it one by `putInScene`; do not assume `object.parent` is the
+root; ask `Viewer.shown(layer, pane)`, not `visible` and `inPane`, as what it is attached to may be hidden. An item in the physics may be
+in groups only (`simulable`). An item of the same id read again keeps its parent and what is attached to it; one removed leaves
+those where they are, with its own parent (`release`; no undo). A page's `setParent` never changes the timeline's keys, a person's does (`keys`, edit.ts
+`reframe`). While one of the two loads it waits, and joins the other as that was then (`main.ts waitsForItem`, `at`).
 
 **Each layer carries its own placement.** `Viewer.setItemTransform` writes position /
 rotation onto the layer's root group, so sources that don't share a coordinate frame
@@ -1066,6 +1074,12 @@ routinely carries `dense/fused.ply` and friends.
 - **Disposal:** removing scene objects must free GPU resources — use
   `builders.disposeObject` (geometry + materials + maps). Rebuilding cameras
   bumps a generation so stale async texture loads are discarded.
+
+## Tests (owner's rule, 2026-12-25)
+
+Fast, complete, not redundant; their number does not grow without control. Before a new test, extend or replace the one that covers the
+area. One test per behaviour, at the cheapest level that catches it: unit, else a case in `capture-diff.mjs` or `verify-embed` (its parts
+run at once, `--only basics|items|timeline|panel`), never both. Small inputs: a test over half a second needs a reason. At each release, time the suites and merge what overlaps.
 
 ## Embedding API rules
 

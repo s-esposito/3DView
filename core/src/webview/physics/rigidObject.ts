@@ -25,7 +25,7 @@ export function geometryShape(geometry: CollisionGeometry, body: "dynamic" | "st
     const drawn = voxelGeometry(geometry.grid);
     geometry = { positions: drawn.getAttribute("position").array as Float32Array, index: drawn.index!.array };
   }
-  // The item's scale first (the layer's frame is unscaled), then into the World's frame.
+  // The item's scale first (its body's frame has none), then into the World's frame.
   const pts = toWorldFrame("points" in geometry ? geometry.points : geometry.positions);
   for (let i = 0; i < pts.length; i += 3) {
     pts[i] *= scale.x;

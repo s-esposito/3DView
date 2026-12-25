@@ -89,21 +89,6 @@ test("calibrated, nothing breaks at rest", (t) => {
   sim.dispose();
 });
 
-test("set down from 2 cm it stays whole; dropped from 3 m it breaks", (t) => {
-  const brokenAfter = (lift: number, tilt: number): number => {
-    const sim = calibrated();
-    sim.reset({ lift, tilt });
-    run(sim, 4);
-    const f = sim.broken / sim.welds.length;
-    sim.dispose();
-    return f;
-  };
-  const soft = brokenAfter(0.02, 0), hard = brokenAfter(3, 0.3);
-  t.diagnostic(`welds broken: set down ${(100 * soft).toFixed(1)}%, 3 m drop ${(100 * hard).toFixed(1)}%`);
-  assert.ok(soft < 0.05);
-  assert.ok(hard > 0.2);
-});
-
 test("crumble: when the glue vanishes every chunk comes loose", (t) => {
   const sim = calibrated();
   const before = top(sim);
@@ -114,32 +99,22 @@ test("crumble: when the glue vanishes every chunk comes loose", (t) => {
   sim.dispose();
 });
 
-test("brittle: set down it stays one piece; from 3 m it breaks apart, more than without", (t) => {
+test("set down it stays whole; from 3 m it breaks, brittle more so, and the same way each time", (t) => {
   const dropped = (lift: number, tilt: number, shatterSpeed: number): Sim => {
     const sim = calibrated(DEFAULTS.strength, { shatterSpeed });
     sim.reset({ lift, tilt });
     run(sim, 4);
     return sim;
   };
-  const gentle = dropped(0.02, 0, 3), brittle = dropped(3, 0.3, 3), plain = dropped(3, 0.3, Number.POSITIVE_INFINITY);
-  t.diagnostic(`set down ${gentle.pieceSizes().length} piece(s); 3 m brittle ${brittle.pieceSizes().length} pieces, largest ` +
-    `${(100 * largest(brittle)).toFixed(0)}% (without: ${plain.pieceSizes().length}, ${(100 * largest(plain)).toFixed(0)}%)`);
-  assert.equal(gentle.pieceSizes().length, 1);
+  const gentle = dropped(0.02, 0, 3), plain = dropped(3, 0.3, Number.POSITIVE_INFINITY);
+  const brittle = dropped(3, 0.3, 3), again = dropped(3, 0.3, 3);
+  const broken = (sim: Sim) => sim.broken / sim.welds.length;
+  t.diagnostic([gentle, plain, brittle].map((s) => `${s.pieceSizes().length} pieces, ${(100 * broken(s)).toFixed(0)}% of the welds broken`).join("; "));
+  assert.ok(gentle.pieceSizes().length === 1 && broken(gentle) < 0.05);
+  assert.ok(broken(plain) > 0.2);
   assert.ok(largest(brittle) <= 0.6 && brittle.pieceSizes().length > plain.pieceSizes().length);
-  for (const s of [gentle, brittle, plain]) s.dispose();
-});
-
-test("the same drop twice breaks the same welds", (t) => {
-  const drop = (): Sim => {
-    const sim = calibrated(DEFAULTS.strength, { shatterSpeed: 3 });
-    sim.reset({ lift: 3, tilt: 0.3 });
-    run(sim, 4);
-    return sim;
-  };
-  const a = drop(), b = drop();
-  t.diagnostic(`${a.broken} and ${b.broken} welds broke`);
-  assert.deepEqual(a.welds.map((w) => w.alive), b.welds.map((w) => w.alive));
-  a.dispose(); b.dispose();
+  assert.deepEqual(again.welds.map((w) => w.alive), brittle.welds.map((w) => w.alive));
+  for (const s of [gentle, plain, brittle, again]) s.dispose();
 });
 
 test("a blast inside throws the chunks outward", (t) => {

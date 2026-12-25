@@ -19,11 +19,11 @@ before(async () => {
 
 /** A box mesh's collision shape, ``w`` x ``h`` x ``w`` metres, its geometry as ``mesh`` places it
  *  in the data frame (y down), taken into the World's frame. */
-function shapeOf(mesh: THREE.Mesh): Shape {
+function shapeOf(mesh: THREE.Mesh, size = 1): Shape {
   mesh.updateMatrix();
   const g = mesh.geometry.clone().applyMatrix4(mesh.matrix);
   const positions = toWorldFrame(g.getAttribute("position").array as Float32Array);
-  return collisionShape(1, (v) => voxelizeTriangles(positions, g.index!.array, v), { across: 16 });
+  return collisionShape(size, (v) => voxelizeTriangles(positions, g.index!.array, v), { across: 16 });
 }
 const boxMesh = (w: number, h: number, at: [number, number, number]) => {
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, w));
@@ -155,7 +155,7 @@ test("a shot at a scaled item goes where the ray points (at the default unit, 1 
 
 /** A rigid box body of ``w`` scene units at World y ``y`` (its centre), in ``world``. */
 function boxBody(world: World, w: number, y: number): Sim {
-  const s = shapeOf(boxMesh(w, w, [0, -y, 0])); // data frame: y down
+  const s = shapeOf(boxMesh(w, w, [0, -y, 0]), w / 0.4); // data frame: y down
   return new Sim(b3, mountRigid(new THREE.Group(), s).scene, {}, world);
 }
 const centreY = (sim: Sim) => sim.transforms()[1];
