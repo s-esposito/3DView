@@ -3,7 +3,7 @@
 block as voxel grids of 25 cm (the street, the see-through walls of the house in its middle, the traffic, crates and a
 ball), each twice: in its colours (*-colors.npz) and by class (*-classes.npz), and scene.json, which shows the ones left
 of a line and the others right of it, the traffic going round on a 16 s timeline and the ball falling on the crates
-(physics). Needs numpy.
+(physics). A vehicle is a group of its two grids, and the taxi's has a camera in it. Needs numpy.
 
 Made z up, x y z being the arrays' axes, and stood up by the items' matrices: the viewer's scenes are y down."""
 import json
@@ -340,6 +340,14 @@ def lap(lane, start, way):
     return place, heading
 
 
+def seat(at, down):
+    """A camera's place in a vehicle's own frame (x ahead, z up): looking ahead, `down` degrees."""
+    c, s = np.cos(np.radians(down)), np.sin(np.radians(down))
+    ahead, below = (c, 0, -s), (-s, 0, -c)
+    right = np.cross(below, ahead)
+    return [round(float(v), 4) for row in zip(right, below, ahead, at) for v in row] + [0, 0, 0, 1]
+
+
 def scene():
     def stand(id_, x=0, down=0, z=0):
         """Its z up, at a place in the scene."""
@@ -361,17 +369,24 @@ def scene():
         for id_, label in (("street", "Street"), ("walls", "Walls")):
             sources += [add(id_, label, id_), stand(f"{id_}-{kind}")]
         sources.append({"type": "setMaterial", "id": f"walls-{kind}", "opacity": 0.25})
-        sources += [add(id_, label, id_) for id_, label, *_ in traffic]
-        sources += [stand(f"{id_}-{kind}") for id_, *_ in traffic]
+        sources += [{**add(id_, label, id_), "label": kind.capitalize()} for id_, label, *_ in traffic]  # in a group of its name
         sources.append({"type": "setPhysicsMode", "id": f"street-{kind}", "mode": "static"})
         for id_, file, label, (x, y, up) in BODIES:
             at = [round(v, 3) for v in ((SQUARE[0] - N / 2) * CELL + x, -3 * CELL - up, (SQUARE[1] - N / 2) * CELL + y)]
             sources += [add(id_, label, file), stand(f"{id_}-{kind}", *at),
                         {"type": "setPhysicsMode", "id": f"{id_}-{kind}", "mode": "dynamic"}]
-    for id_, _, lane, start, way in traffic:
+    for id_, label, lane, start, way in traffic:
         place, heading = lap(lane, start, way)
-        items = [f"{id_}-{kind}" for kind, _ in kinds]
-        tracks += [{"property": "position", "items": items, "keys": place}, {"property": "rotation", "items": items, "keys": heading}]
+        # Placed as it is at the start, as the timeline would be stopped: the grids in it are as their arrays are.
+        sources += [{"type": "groupItems", "id": id_, "label": label, "items": [f"{id_}-{kind}" for kind, _ in kinds]},
+                    stand(id_, *place[0]["value"])]
+        tracks += [{"property": "position", "items": [id_], "keys": place}, {"property": "rotation", "items": [id_], "keys": heading}]
+    sources += [
+        {"type": "groupItems", "id": "crates", "label": "Crates and ball", "items": [f"{id_}-{kind}" for kind, _ in kinds for id_, *_ in BODIES]},
+        {"type": "addCamera", "id": "taxi-camera", "label": "Taxi's camera", "fov": 55, "size": [1920, 1080]},
+        {"type": "setParent", "id": "taxi-camera", "parent": "taxi", "keepPlace": False},
+        {"type": "setTransform", "id": "taxi-camera", "matrix": seat((-6.5, 0, 3.6), 12)},
+    ]
     for id_, text, pane, side in (("name-colors", "Colors", 1, 1), ("name-classes", "Classes", 2, -1)):
         sources.append({"type": "addText", "id": id_, "text": text, "position": [side * 3.2 - 7, -17.5, -side * 3.2 - 7], "size": 24, "panes": [pane]})
     sources += [
