@@ -2,6 +2,7 @@
 // A scene is a list of SceneLayers (reconstructions + assets) under `root`, whose
 // rotation implements the raw<->upright-Y-up toggle. The UI drives this via a
 // small imperative API; the Viewer owns all state.
+import { forgetSideFiles, sideFilesOf } from "./sideFiles";
 import * as THREE from "three";
 import type { WebGPURenderer } from "three/webgpu";
 import { createRenderer, getGpuCaps } from "@sparkjsdev/radix";
@@ -104,7 +105,7 @@ import {
 } from "./blenderCamera";
 import { cameraPose, orderCameras, samplePath } from "./cameraPath";
 import { encodeVideo, toDataUrl, type EncodedVideo } from "./videoEncoder";
-import { fileNames, zip } from "./zip";
+import { fileNames, zip } from "../shared/zip";
 import { yieldToPaint } from "./loadingTracker";
 import { CONFIG_DEFAULTS, TIMELINE_VIDEO_DEFAULTS } from "../shared/configDefaults";
 
@@ -580,8 +581,8 @@ export class Viewer {
   private readonly joining = new Set<string>();
   /** Loading items that take the place of an item that was all there (its file read again). */
   private readonly inPlace = new Set<string>();
-  /** COLMAP models fetched from http(s), by item or frame id (rememberModel). */
-  private readonly models = new Map<string, ColmapModelRef>();
+  /** What each item, or a sequence's frame, was read from, by its id: a file's URL, or a model's (rememberFiles). */
+  private readonly readFrom = new Map<string, { item: string; from: string | ColmapModelRef }>();
   /** Deferred setPlaying intents for temporal items that arrived while still loading (e.g. manifests). */
   private readonly pendingPlaying = new Map<string, boolean>();
   /** What is being read for a figure (figureFile), by "kind:id": the last one asked for; for an animation,
@@ -1059,10 +1060,22 @@ export class Viewer {
     this.playPhysics(true);
   }
 
-  /** Keep how a model was asked for, so a manifest can ask again; a blob: URL means nothing later. */
-  rememberModel(ref: ColmapModelRef): void {
-    if (Object.values(ref.urls).every((url) => /^https?:/i.test(url))) this.models.set(ref.id, ref);
-    else this.models.delete(ref.id);
+  /** What `id` is read from, itself an item or a frame of `item`: a manifest names it, and it can be read again to save the
+   *  scene with its files. A dropped one (blob:) stays readable till its item goes: it is the file on disk, not a copy. */
+  rememberFiles(id: string, from: string | ColmapModelRef, item = id): void {
+    this.readFrom.set(id, { item, from });
+  }
+
+  private forgetFiles(item: string): void {
+    const urls = ({ from }: { from: string | ColmapModelRef }) => (typeof from === "string" ? [from, ...sideFilesOf(from)] : [...Object.values(from.urls), ...Object.values(from.imageUrls ?? {})]);
+    const gone = [...this.readFrom].filter(([, file]) => file.item === item);
+    for (const [id] of gone) this.readFrom.delete(id);
+    const used = new Set([...this.readFrom.values()].flatMap(urls)); // two items may be of one file
+    for (const url of gone.flatMap(([, file]) => urls(file))) {
+      if (used.has(url)) continue;
+      URL.revokeObjectURL(url);
+      forgetSideFiles(url);
+    }
   }
 
   /** ``id`` is no longer loading: what waited for it runs if it ``arrived``, else is dropped.
@@ -1097,6 +1110,7 @@ export class Viewer {
   fail(id: string, message: string, signal?: AbortSignal): void {
     if (signal?.aborted) return;
     this.settleLoad(id, false);
+    this.forgetFiles(id);
     this.onProgress?.(id, "", null); // before the message, which it would hide
     if (!this.byId.has(id)) this.panes.delete(id);
     this.onEvent?.({ type: "itemFailed", id, message });
@@ -1133,6 +1147,7 @@ export class Viewer {
 
   addAsset(id: string, label: string, uri: string, name: string): void {
     const signal = this.expectItem(id);
+    this.rememberFiles(id, uri);
     const layer = new AssetLayer(id, label, fileOf({ uri, name }), cloudColor(this.colorTurn++));
     layer.onRedraw = () => this.requestRender();
     this.layers.push(layer);
@@ -1179,12 +1194,8 @@ export class Viewer {
         this.removeItem(id);
         this.onError?.(err.message);
       })
-      // The asset bytes are fetched exactly once during load; free a blob: URL
-      // (a dropped / demo file) afterward so it isn't pinned for the session. A
-      // no-op on non-blob host URLs (VS Code / PyCharm).
       .finally(() => {
         if (!signal.aborted) this.onProgress?.(id, label, null);
-        URL.revokeObjectURL(uri);
       });
   }
 
@@ -1386,6 +1397,7 @@ export class Viewer {
     /** What went wrong with the frames that could not be: told once the rest are in. */
     problems: string[] = []
   ): Promise<void> {
+    for (const f of frames) if (f.kind === "asset") this.rememberFiles(f.id, f.uri, id);
     const none = () => this.fail(id, [`${label}: no frame could be loaded.`, ...problems.slice(0, 1)].join(" "), signal);
     if (frames.length === 0) return none(); // every member failed to fetch
     const first = frames[0];
@@ -1445,8 +1457,6 @@ export class Viewer {
       this.refreshScene(fitWhenLoaded);
       this.loaded(id);
     } finally {
-      // Read, or not wanted any more.
-      if (signal.reason !== SENT_AGAIN) for (const f of frames) if (f.kind === "asset") URL.revokeObjectURL(f.uri);
       if (!signal.aborted) {
         this.onProgress?.(id, label, null);
         const more = problems.length > 1 ? ` (and ${problems.length - 1} more of its frames)` : "";
@@ -3678,6 +3688,20 @@ export class Viewer {
     if (this.contentCount() === 0 && this.loading.size === 0) this.homeView = null;
   }
 
+  /** Take everything away, and what a person could undo with it. */
+  clear(): void {
+    for (const id of this.itemIds()) this.removeItem(id);
+    this.setTimeline(null);
+    this.homeView = null;
+    this.history.clear();
+    this.playPhysics(false);
+  }
+
+  /** The items there are, those still loading too. */
+  itemIds(): Set<string> {
+    return new Set([...this.byId.keys(), ...this.loading.keys()]);
+  }
+
   /** `again`: it was loading, and its load starts over, of which the host does not hear. `back`: another of
    *  its id takes its place, and its edits can still be undone. */
   removeItem(id: string, again = false, back = false): void {
@@ -3685,7 +3709,7 @@ export class Viewer {
     this.onProgress?.(id, "", null);
     const layer = this.byId.get(id), load = this.loading.get(id);
     load?.abort(again ? SENT_AGAIN : undefined);
-    this.models.delete(id);
+    if (!again) this.forgetFiles(id);
     if (!back) this.release(id);
     if (!layer) {
       this.settleLoad(id, false, again);
@@ -4087,10 +4111,10 @@ export class Viewer {
 
   /** A dropped .hdr / .exr: it replaces the selected environment, else the one in use, else it is
    *  added. */
-  placeEnvironment(file: File): void {
+  placeEnvironment(file: Blob, name: string): void {
     const selected = this.environmentLayers().find((l) => l.id === this.selectedId);
     const target = selected ?? this.environmentInUse();
-    const params = { source: URL.createObjectURL(file), name: file.name };
+    const params = { source: URL.createObjectURL(file), name };
     if (target) {
       this.setEnvironment(target.id, params);
       this.setItemVisible(target.id, true);
@@ -5275,36 +5299,30 @@ export class Viewer {
     this.requestRender();
   }
 
-  /** Serialize the current scene (assets, lights, transforms, camera, lighting config) as a
-   *  `scene.json` manifest and hand it to `onSaveFile`. */
-  saveManifest(): void {
-    const json = JSON.stringify(this.manifest(), null, 2) + "\n";
-    const bytes = new TextEncoder().encode(json);
-    let bin = "";
-    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-    this.onSaveFile?.(`data:application/json;base64,${btoa(bin)}`, "scene.json");
-  }
-
-  /** The scene as the messages that rebuild it. */
-  manifest(): SceneManifest {
+  /** The scene as the messages that rebuild it; `asRead`: its files named by the URLs they were read from, to be read again now. */
+  manifest(asRead = false): SceneManifest {
     if (this.look) {
-      const { camera, held, framed } = this.look, { sources, ...rest } = this.notLooking(() => this.manifest());
+      const { camera, held, framed } = this.look, { sources, ...rest } = this.notLooking(() => this.manifest(asRead));
       return { ...rest, sources: held && framed ? [...sources, { type: "lookThrough", camera }] : sources };
     }
     const meta = new Map<string, ManifestItemSource>();
+    const read = (id: string) => {
+      const from = this.readFrom.get(id)?.from;
+      return typeof from === "string" ? { uri: from } : { model: from };
+    };
     for (const l of this.layers) {
       if (l instanceof TemporalLayer) {
         meta.set(l.id, {
           id: l.id,
           source: l.source,
-          frames: l.members.map((f) => ({ id: f.id, label: f.label, source: f.source, model: this.models.get(f.id) })),
+          frames: l.members.map((f) => ({ id: f.id, label: f.label, source: f.source, ...read(f.id) })),
         });
       } else {
-        meta.set(l.id, { id: l.id, source: l.source, model: this.models.get(l.id) });
+        meta.set(l.id, { id: l.id, source: l.source, ...read(l.id) });
       }
     }
     // Saved, it opens with the timeline's camera, going from where it did.
-    const save = () => buildSceneManifest(this.snapshot(), meta);
+    const save = () => buildSceneManifest(this.snapshot(), meta, asRead);
     return this.freed ? this.withView(this.freed, save) : save();
   }
 
@@ -5452,7 +5470,7 @@ export class Viewer {
       if (files.length === 1) this.onSaveFile?.(files[0].data, files[0].name);
       else if (files.length > 1) {
         const bytes = files.map(({ name, data }) => ({ name, data: Uint8Array.from(atob(data.slice(data.indexOf(",") + 1)), (c) => c.charCodeAt(0)) }));
-        this.onSaveFile?.(await toDataUrl(zip(bytes), "application/zip"), "cameras.zip");
+        this.onSaveFile?.(await toDataUrl([await zip(bytes)], "application/zip"), "cameras.zip");
       }
     } catch (err) {
       problem = (err as Error).message;
@@ -5529,6 +5547,11 @@ export class Viewer {
     const points = this.adaptPoints(ownPixels ? 1 : view.height / this.viewRects()[0].height, view.height);
     points.fit(camera);
     return points;
+  }
+
+  /** Whether a figure's animation or pictures are still being read: its item is there without them. */
+  get isReading(): boolean {
+    return this.loads.size > 0;
   }
 
   /** Whether a video, or a camera's picture, is being rendered. */

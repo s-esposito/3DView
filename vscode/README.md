@@ -22,7 +22,7 @@ Like it? **[Star 3DView on GitHub](https://github.com/s-esposito/3DView)**. Some
 | **Temporal (4D) Sequences** | Multi-file / folder | Scrub or play back per-frame captures with shared FPS and **Loop / Bounce** modes. |
 | **Physics (Experimental)** | Any item + breakable `.npz` | Static/Dynamic rigid bodies and breakable 3DGS chunks via Box3D WASM (**Shoot** a hole in them, **Blast** them apart). |
 | **Environment / HDRI** | `.hdr`, `.exr` | Scene items (**+** → *Environment*, or drag-and-drop): procedural presets (*Room*, *Studio*, *Day*, *Sunset*) or custom HDRI maps, with rotation and **Show skybox**. |
-| **Scene Manifests** | `scene.json` | Export from **Capture → Scene manifest** then open it like any other file, or drop it on the viewer. |
+| **Scenes** | `scene.json`, `.zip` | The whole setup, saved from the Scene panel: its files as links, or with a copy of them all in one `.zip`. |
 
 ## Usage
 
@@ -30,6 +30,7 @@ Like it? **[Star 3DView on GitHub](https://github.com/s-esposito/3DView)**. Some
 - **Default viewer**: *3DView: Set as Default Viewer for…* in the Command Palette picks which formats open here on a click: also `.gltf`, `.obj`, `.ply`, `.npz`, `.npy` and `scene.json`.
 - **Combine files in one scene**: right-click files or folders in the Explorer → **Open in 3DView**. They join the shared 3DView tab, where the Scene panel's **+** adds more.
 - The **3DView** icon in the Activity Bar lists what you opened lately; its **+** opens reconstructions, assets, asset folders and scenes.
+- **Save scenes**: **Ctrl+S**, or the Scene panel's **▾** menu, writes a `scene.json` that links to its files (what you dropped in from outside goes to a `files` folder beside it). A `scene.json` open in its own tab is edited like any file: a dot while it has changes, **Ctrl+S**, *Revert File*. **Save with its files…** makes one `.zip` to share; opening one unpacks it beside itself first.
 - **Scenes come back** when VS Code restarts or the window reloads. **Files reload** when they change on disk (setting `3dview.autoReload`), and the camera stays where it was.
 - **Drag & drop** works from your OS file manager or from VS Code's Explorer (**hold Shift** while dropping from Explorer so VS Code routes the drop to the viewer).
 - **Open Asset Folder** opens every asset directly inside a directory in one go — ideal for 4D sequences and Remote-SSH windows.
@@ -38,7 +39,7 @@ Like it? **[Star 3DView on GitHub](https://github.com/s-esposito/3DView)**. Some
 - **Text labels**: the Scene panel's **+** → *Text* puts one on the selected item, or in the scene; captures and videos have it.
 - **Cameras**: **+** → *Camera* keeps the current view as a shot, with its own lens and picture size.
 - **Timeline** (experimental): its button on the rail begins one; unfold the bar to add, drag and ease keys for items, lights and the camera. It is saved in `scene.json`.
-- **Capture** saves transparent **1× / 2× / 4× PNGs** of the view or with every camera you kept, **Camera fly-through** and **Timeline** videos (MP4 / WebM), and replayable **`scene.json`** manifests.
+- **Capture** saves transparent **1× / 2× / 4× PNGs** of the view or with every camera you kept, **Camera fly-through** and **Timeline** videos (MP4 / WebM).
 
 ## Controls & Shortcuts
 
@@ -56,6 +57,7 @@ Press **`?`** in the viewer for the live shortcut sheet.
 | Look through a photo's camera / Back, or cancel render | click frustum / **Esc** |
 | Move / Rotate / Scale selected item (gizmo) | **G** / **R** / **S** |
 | Timeline: play / pause · step · next / previous key · add a key | **Space** · **←** / **→** · **↑** / **↓** · **K** |
+| Save the scene | **Ctrl+S** |
 | Undo / Redo scene edits | **Ctrl+Z** / **Ctrl+Shift+Z** |
 | Move point light (or aim sun light) to pointer | hold **L** |
 | Cycle Gaussians (Splats → Ellipsoids → Points) | **E** |

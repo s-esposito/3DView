@@ -73,6 +73,12 @@ export type AssetKind = "mesh" | "cloud" | "splat" | "tracks" | "picture";
  *  which can't pick the folder a model and its images span. */
 export type AddKind = "colmap" | AssetKind | "assetFolder" | "archive";
 
+/** What a person does with the scene as a whole (the menu in the Scene panel's head). */
+export type SceneAction = "new" | "open" | "save" | "saveFiles";
+
+/** A scene and its file: just `opened` from there, `saved` to it as the host was last told (`syncScene`), or `changed` since. */
+export type SceneFileState = "opened" | "saved" | "changed";
+
 /**
  * File extensions per asset family — the single source every host filters by.
  * `.ply` appears under mesh, cloud and splat on purpose: the three are told apart
@@ -450,7 +456,7 @@ export interface ViewerSnapshot {
 
 /** The embedding API's version, in `ready`: raised whenever a message, event or field is added
  *  (additions only; an embedder feature-detects with it). */
-export const API_VERSION = 19;
+export const API_VERSION = 20;
 
 /** Remove an item from the scene, or one still loading (it never appears); answered by `removed`. What is attached
  *  to it stays where it is (its texts go), or goes too: `withChildren` (API 19). */
@@ -966,11 +972,25 @@ export interface CancelVideoMsg {
   type: "cancelVideo";
 }
 
-/** Ask for the scene as a manifest (what Capture > Scene manifest saves); answered by `manifest`
- *  with the same `requestId`. */
+/** Ask for the scene as a manifest; answered by `manifest` with the same `requestId`. `files` (API 20): also as a .zip,
+ *  with a copy of every file that can be read. */
 export interface ExportManifestMsg {
   type: "exportManifest";
   requestId?: string | number;
+  files?: boolean;
+}
+
+/** Open a scene in place of the one there: a `scene.json` or a `.zip` at `url`, or a `manifest`, whose URLs count from `url`
+ *  (default: the viewer's page). An empty manifest gives an empty scene. `add`: its items join the scene instead, whose view and
+ *  settings stay; one whose id is taken gets another. Messages sent after it wait for it. Answered by `sceneOpened` (API 20). */
+export interface OpenSceneMsg {
+  type: "openScene";
+  requestId?: string | number;
+  url?: string;
+  manifest?: SceneManifest;
+  /** What it is called in the Scene panel (default: its file's name). */
+  name?: string;
+  add?: boolean;
 }
 
 /** What a timeline can animate. Of its `items`: `visible`, `position`, `rotation` (degrees), `scale`, `orbit`
@@ -1089,6 +1109,13 @@ export type HostToWebview =
   // some, or all. Used by the browser hosts (web demo + drag-drop), which lack a
   // native picker; the native hosts (VS Code, PyCharm) choose host-side instead.
   | { type: "chooseColmap"; models: ColmapModelRef[] }
+  // From a host that saves the scene: which file it is in now ("": none). It names it in the panel (API 20).
+  | { type: "sceneFile"; path: string; state: SceneFileState }
+  // To a host that keeps the scene: tell it now (`syncScene`), or once what is loading is there (API 20).
+  | { type: "askScene" }
+  // The bytes of a file that only the webview has, as it was dropped there: by its URL in `syncScene`, or by its name
+  // as one that came with the file at the URL `beside`; answered by `fileRead` (API 20).
+  | { type: "readFile"; requestId: string | number; url: string; beside?: string }
   | AddGroupMsg
   | SetViewMsg
   | SetTransformMsg
@@ -1134,6 +1161,7 @@ export type HostToWebview =
   | RenderTimelineMsg
   | CancelVideoMsg
   | ExportManifestMsg
+  | OpenSceneMsg
   | { type: "error"; message: string };
 
 /**
@@ -1154,7 +1182,7 @@ export type ViewerEvent =
   /** The selection changed: by selectItem or a click; by a click in a split view, in which pane (1 to 4). */
   | { type: "selected"; id: string | null; pane?: number };
 
-/** The answers to `getState`, `capture`, `renderVideo` and `exportManifest`, carrying the request's `requestId`. */
+/** The answers to `getState`, `capture`, `renderVideo`, `exportManifest` and `openScene`, carrying the request's `requestId`. */
 export type ViewerReply =
   | { type: "state"; requestId?: string | number; state: ViewerSnapshot }
   // `data`: a PNG data URL; `error` instead when the view could not be drawn.
@@ -1162,7 +1190,11 @@ export type ViewerReply =
   | { type: "videoProgress"; requestId?: string | number; frame: number; frames: number }
   // `data`: the file as a data URL, `extension` "mp4" or "webm"; `error` instead when there is none.
   | { type: "videoRendered"; requestId?: string | number; data?: string; extension?: string; error?: string }
-  | { type: "manifest"; requestId?: string | number; manifest: SceneManifest };
+  // `archive`, asked for with `files` (API 20): the .zip, `missing` what could not be read for it; `error` instead when there is none.
+  | { type: "manifest"; requestId?: string | number; manifest: SceneManifest; archive?: Blob; missing?: string[]; error?: string }
+  // To `openScene` (API 20), once its items are on their way in (each has its events): `missing`, the files it names that did
+  // not come with it; `error` when it could not be read, and the scene stays as it was.
+  | { type: "sceneOpened"; requestId?: string | number; missing: string[]; error?: string };
 
 /** A scene as the messages that build it, in order: a `scene.json`. */
 export interface SceneManifest {
@@ -1220,7 +1252,8 @@ export type WebviewToHost =
   // data URL ("data:image/png;base64,…"); the host writes it, offering the file type
   // that `suggestedName`'s extension names. Only a host that advertises
   // `HostBridge.savesFiles` is sent this; elsewhere the webview downloads it itself.
-  | { type: "saveFile"; suggestedName: string; data: string }
+  // `what` (API 20): it is the scene, saved once the host says so (`sceneFile`).
+  | { type: "saveFile"; what?: "scene"; suggestedName: string; data: string }
   // Current scene lights, and the environment in use when it is a preset (a dropped file is gone
   // with the panel), sent only when the bridge advertises `HostBridge.syncsLights` so
   // they survive a webview panel recreate. `split` (API 5): the messages that bring a split view back,
@@ -1233,4 +1266,10 @@ export type WebviewToHost =
   // The whole scene as a manifest (what `exportManifest` gives), at most once a second after it
   // changes and never while something loads: for a host that keeps it, to bring the scene back
   // (API 11). Sent only when the bridge advertises `HostBridge.syncsScene` (VS Code).
-  | { type: "syncScene"; manifest: SceneManifest };
+  // `name` (API 20): what the scene is called ("": nothing yet); `unsaved`: it has changes that are not in its file.
+  | { type: "syncScene"; manifest: SceneManifest; name?: string; unsaved?: boolean }
+  // New, Open or Save in the Scene panel, for a host that does them (`HostBridge.savesScenes`), or that a person opened
+  // another scene in this one's place by dropping it (API 20).
+  | { type: "sceneAction"; action: SceneAction | "opened" }
+  // What `readFile` asked for; without `data` if it cannot be read (API 20).
+  | { type: "fileRead"; requestId: string | number; data?: ArrayBuffer };

@@ -88,7 +88,7 @@ page. Put it in its own page, and that page in an iframe if it must share the sc
 is where it writes loading progress and errors; style it as you like. The bridge may also declare:
 - `savesFiles: true`: the host saves captures itself, from `saveFile` events. Without it the
   viewer downloads them in the page.
-- `opensUris`, `opensArchives`: hosts that own a filesystem, see [IDE host messages](#ide-host-messages).
+- `opensUris`, `opensArchives`, `syncsScene`, `savesScenes`: hosts that own files, or keep the scene, see [IDE host messages](#ide-host-messages).
 
 ## Concepts
 
@@ -274,6 +274,7 @@ holds messages until then for you.
 | 17 | 2.20 | cameras: item type `"camera"`, [`addCamera`](#addcamera), [`setCamera`](#setcamera), [`lookThrough`](#lookthrough), `items[].camera`, `state.lookingThrough`; [`capture`](#capture): `camera`, `width`, `height`, `pane`; [`renderTimeline`](#rendertimeline): `camera` |
 | 18 | 2.21 | [`configure`](#configure): `exposure`, `toneMapping` `"agx"` and `"neutral"`; a camera's `blur`, `lookAt` and `autofocus` ([`addCamera`](#addcamera)), and as [timeline](#settimeline) properties `lookAt`, `focus`, `fov`, `blur`; the [timeline's `camera`](#settimeline); [`capture`](#capture), [`renderTimeline`](#rendertimeline): `samples` |
 | 19 | 2.22 | [attached items and groups](#attached-items-and-groups): [`setParent`](#setparent), [`groupItems`](#groupitems), item type `"group"`, `items[].parent`, `items[].sceneMatrix`; [`removeItem`](#removeitem): `withChildren` |
+| 20 | 2.23 | whole scenes: [`openScene`](#openscene), [`sceneOpened`](#sceneopened), and `files` on [`exportManifest`](#exportmanifest): a scene and its files as one `.zip`, which `manifest=` and the SDK's `manifest` option open too |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -285,7 +286,7 @@ parameters can repeat, and items are added in the order of their parameters.
 
 | Parameter | Value | Example |
 |-----------|-------|---------|
-| `manifest` | a scene manifest JSON URL (relative URIs inside resolve against the manifest's URL) | `manifest=https://x.org/marble/scene.json` |
+| `manifest` | the URL of a scene: a manifest JSON (relative URIs inside resolve against its URL), or a `.zip` of a scene with its files (API 20) | `manifest=https://x.org/marble/scene.json` |
 | `asset` | a file URL: one item | `asset=https://x.org/mug.glb` |
 | `colmap` | a COLMAP model folder URL (`.bin` files): one item | `colmap=https://x.org/desk/sparse/0` |
 | `sequence` | file URLs, comma-separated: one item with a timeline | `sequence=https://x.org/f0.ply,https://x.org/f1.ply` |
@@ -326,7 +327,7 @@ resolves when the viewer is ready.
 | Option | Type | |
 |--------|------|-|
 | `config` | [Configuration](#configuration) | applied before the first frame |
-| `manifest` | string | URL of a scene manifest JSON to load (URIs inside resolve against the manifest's URL) |
+| `manifest` | string | URL of a scene to load: a manifest JSON (URIs inside resolve against its URL), or a `.zip` of a scene with its files (API 20) |
 | `items` | [Item](#items)`[]` | added at once; watch `itemLoaded` / `itemFailed` for them |
 | `view` | `{ position: [x,y,z], target: [x,y,z] }` | the starting camera, [scene frame](#the-scenes-frame) |
 | `src` | string | another embed.html to load (self-hosting) |
@@ -391,6 +392,8 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `renderTimeline(options?, onProgress?) → Promise<{ data, extension }>` | the timeline as a video ([`renderTimeline`](#rendertimeline), API 12) |
 | `cancelVideo()` | stops it: the promise rejects (API 3) |
 | `exportManifest() → Promise<manifest>` | the scene as a manifest, ready to save as JSON (API 3) |
+| `exportScene() → Promise<{ archive, missing }>` | the scene with a copy of its files: `archive`, a `.zip` as a `Blob` ([`exportManifest`](#exportmanifest) with `files`, API 20) |
+| `openScene(scene, options?) → Promise<{ missing }>` | opens a scene in place of the one there: the URL of a `scene.json` or a `.zip`, or a manifest; `{ name?, add? }` ([`openScene`](#openscene), API 20) |
 | `on(type, listener) → unsubscribe` | listens for an [event](#events-and-replies) |
 | `send(message)` | sends any message as it is |
 | `ready() → Promise<this>` | resolves once the viewer is ready (`mount` already waits for it) |
@@ -1311,6 +1314,30 @@ API 3. Stop the video being rendered; its `videoRendered` then carries an `error
 
 API 3. The scene as a [manifest](#a-demo-scene-as-a-manifest), answered by [`manifest`](#manifest).
 
+`"files": true` (API 20) gives the scene with its files too, as one `.zip`: a `scene.json`, and in the folder `files` a
+copy of everything that it names, with what those name in turn (an `.obj`'s materials and textures, a glTF's buffers, a
+reconstruction's photos). Unzipped on a web server, it is an ordinary scene. A file that cannot be read, such as one on a site
+that does not allow it (CORS), keeps its link. Up to 4 GB.
+
+#### `openScene`
+
+```json
+{ "type": "openScene", "requestId": 3, "url": "https://example.org/scenes/street.zip" }
+{ "type": "openScene", "manifest": { "version": 2, "sources": [] } }
+```
+
+API 20. Opens a scene in place of the one there; answered by [`sceneOpened`](#sceneopened).
+
+| Field | Default | |
+|-------|---------|-|
+| `url` | | a manifest JSON, or a `.zip` of a scene with its files |
+| `manifest` | | or the manifest itself; its relative URIs count from `url`, or from the viewer's page. One with no `sources` gives an empty scene |
+| `name` | the file's | what the Scene panel calls it |
+| `add` | `false` | `true`: its items join the scene instead, whose view and settings stay. An item whose `id` is taken gets another. Its timeline comes along if the scene has none, and its environments are out of use if the scene has one |
+
+The scene starts from the default settings, then has those of the manifest, so nothing of the scene before it stays; what
+belongs to the page (`ui`, `interaction`) does. Messages sent after it wait until it is read.
+
 ## Events and replies
 
 Viewer → page: posted to `window.parent` by embed.html, delivered to `__viewerHost.postMessage` in
@@ -1457,6 +1484,20 @@ API 3. The reply to `exportManifest`: save `manifest` as a JSON file, and `?mani
 `manifest` option opens the scene again. Items are named by the URL they came from; one that came from
 a dropped or picked file has only its file name, to be put beside the manifest.
 
+Asked for with `files` (API 20), it also has `archive`, the `.zip` as a `Blob`, and `missing`, the names of what could not be
+read for it; or `error` when there is no archive.
+
+#### `sceneOpened`
+
+```json
+{ "type": "sceneOpened", "requestId": 3, "missing": ["textures/wall.png"] }
+{ "type": "sceneOpened", "requestId": 3, "missing": [], "error": "404" }
+```
+
+API 20. The reply to [`openScene`](#openscene), once the scene's items are on their way in; each of them has its own
+[`itemLoaded`](#item-life-cycle). `missing`: the files that it names but did not come with, whose items it is without. With `error`
+it could not be read, and the scene there stays as it was.
+
 ### IDE host messages
 
 These are part of the protocol, for hosts that own files: the VS Code and PyCharm extensions and
@@ -1469,9 +1510,14 @@ the 3DView web app. A page embedding the viewer does not need them.
 | `chooseColmap` `{ models }` | to viewer | several COLMAP models found; the viewer lets the person pick |
 | `requestAdd` `{ kind }` | to host | the person chose "+" in the Scene panel; the host opens its file picker |
 | `openUris` `{ uris }` | to host | files dropped as paths; sent only when the bridge has `opensUris` |
-| `saveFile` `{ suggestedName, data }` | to host | a capture to save; sent only when the bridge has `savesFiles` |
+| `saveFile` `{ what?, suggestedName, data }` | to host | a capture to save, or (API 20) with `what: "scene"` the scene, a `.json` or a `.zip`: the host answers with `sceneFile` once it is saved; sent only when the bridge has `savesFiles` |
 | `syncLights` `{ lights, environment?, primitives?, split? }` | to host | current scene lights, the environment in use when it is a preset, the primitives as the `addPrimitive`, `setTransform` and `setItemVisible` messages that bring them back (API 7), and the split view as the `configure` and `setItemPanes` messages that bring it back (API 5), to replay on panel recreate; sent only when the bridge has `syncsLights` |
-| `syncScene` `{ manifest }` | to host | API 11. The whole scene, as [`exportManifest`](#exportmanifest) gives it, to bring it back later: at most once a second after it changes, never while something loads; sent only when the bridge has `syncsScene` |
+| `syncScene` `{ manifest, name, unsaved }` | to host | API 11. The whole scene, as [`exportManifest`](#exportmanifest) gives it but with every file named by the URL it was read from, to bring it back later: at most once a second after it changes, never while something loads; sent only when the bridge has `syncsScene`. API 20: `name`, what the scene is called, and `unsaved`, it has changes that are not in its file |
+| `askScene` | to viewer | API 20. Asks for `syncScene` now, or once what is loading is there |
+| `sceneAction` `{ action }` | to host | API 20. `"new"`, `"open"`, `"save"` or `"saveFiles"` was chosen in the Scene panel, or (`"opened"`) another scene was dropped in this one's place; sent only when the bridge has `savesScenes`. Without it the viewer does these itself |
+| `sceneFile` `{ path, state }` | to viewer | API 20. The file that the host has the scene in (`""`: none), which names it in the panel; `state`: just `"opened"`, `"saved"`, or `"changed"` since |
+| `readFile` `{ requestId, url, beside? }` | to viewer | API 20. Asks for a file that only the viewer has (dropped there), by its URL in `syncScene`, or by its name as one that came with the file at the URL `beside` |
+| `fileRead` `{ requestId, data? }` | to host | API 20. The answer, an `ArrayBuffer`; without `data` if it cannot be read |
 
 ## Recipes
 

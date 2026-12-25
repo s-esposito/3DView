@@ -114,27 +114,32 @@ class ColmapViewerService(private val project: Project) : Disposable {
         return false
     }
 
-    /** Save a webview-rendered file (data URL: a viewpoint PNG or a camera-path video)
+    /** Save a webview-rendered file (data URL: a viewpoint PNG, a camera-path video, the scene)
      *  to a user-chosen file, offering the type its suggested name's extension names. */
-    private fun saveFile(data: String, suggestedName: String) {
+    private fun saveFile(file: WebviewToHost.SaveFile) {
+        val (data, suggestedName, isScene) = file
         val bytes = runCatching { Base64.getDecoder().decode(data.substringAfter("base64,")) }.getOrNull()
         if (bytes == null) {
             notifyError("Could not decode the rendered file.")
             return
         }
         val ext = suggestedName.substringAfterLast('.', "")
-        val what = when (ext) {
-            "png" -> "the rendered viewpoint as a PNG"
-            "json" -> "the scene manifest as JSON"
-            "zip" -> "the cameras' pictures as a .zip"
+        val what = when {
+            isScene && ext == "zip" -> "the scene with its files as a .zip"
+            isScene -> "the scene as a .json"
+            ext == "png" -> "the rendered viewpoint as a PNG"
+            ext == "zip" -> "the cameras' pictures as a .zip"
             else -> "the camera-path video"
         }
-        val descriptor = FileSaverDescriptor("Save Render", "Save $what", ext)
+        val descriptor = FileSaverDescriptor(if (isScene) "Save Scene" else "Save Render", "Save $what", ext)
         val wrapper = FileChooserFactory.getInstance()
             .createSaveFileDialog(descriptor, project)
             .save(null as VirtualFile?, suggestedName) ?: return
         runCatching { wrapper.file.writeBytes(bytes) }
-            .onSuccess { notifyInfo("Saved ${wrapper.file.name}") }
+            .onSuccess {
+                notifyInfo("Saved ${wrapper.file.name}")
+                if (isScene) panel.sceneSaved(wrapper.file.toPath())
+            }
             .onFailure { notifyError("Could not save file: ${it.message}") }
     }
 

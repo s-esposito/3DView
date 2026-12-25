@@ -7,6 +7,8 @@ export * from "./shared/hostBridge";
 export * from "./shared/naming";
 export * from "./shared/uriList";
 export * from "./shared/manifest";
+export * from "./shared/sceneFiles";
+export { unzip, zip, zipParts } from "./shared/zip";
 export * from "./shared/configDefaults";
 export { parseManifest } from "./embed/items";
 export * from "./colmap";

@@ -7,13 +7,18 @@ import type {
   AddKind,
 } from "@3dview/core";
 import { basename, groupColmapModels, isImagePath, assetsAmong, ASSET_EXTS, ASSET_KIND_EXTS } from "@3dview/core";
-import { readZip } from "./archive";
-import type { PickedFile } from "./archive";
 import { createExamplesController } from "./examples";
+import { LastScene } from "./lastScene";
 
 // Web host bridge for the GitHub Pages demo: installs window.__viewerHost, opens
 // the OS picker for the Scene "+" menu, and hands the webview blob: URLs to fetch.
 // All parsing/rendering lives in the core bundle — this host stays thin.
+
+/** A picked file and its path relative to the folder that was picked. */
+interface PickedFile {
+  path: string;
+  file: File;
+}
 
 /** Open the OS picker for a COLMAP folder or zip, or an asset file; resolves null if cancelled. */
 function showFilePicker(kind: AddKind): Promise<FileList | null> {
@@ -55,26 +60,42 @@ const touchOnly = () => matchMedia("(hover: none) and (pointer: coarse)").matche
 /** Install the host bridge on the global object before the webview bundle loads. */
 export function installHostBridge() {
   const send = (msg: HostToWebview) => window.postMessage(msg, "*");
-  const examples = createExamplesController(send);
-  // These are itemAdded only once they are read: an example opened before that takes them away too.
-  window.addEventListener("message", ({ data }: MessageEvent<HostToWebview | undefined>) => {
-    if (data?.type === "loadColmap" || data?.type === "addGroup") examples.onItemAdded(data.id);
-  });
+  /** Who waits for an answer of the viewer, by the request's id. */
+  const waiting = new Map<string | number, (msg: WebviewToHost) => void>();
+  let requests = 0;
+  const ask = (msg: Extract<HostToWebview, { type: "openScene" | "readFile" }>) =>
+    new Promise<WebviewToHost>((resolve) => (waiting.set(msg.requestId!, resolve), send(msg)));
+  /** A dropped file by its URL, which is of this page too; one that came with it only the viewer finds. */
+  const read = async (url: string, beside?: string) => {
+    if (beside === undefined) return (await fetch(url)).blob();
+    const answer = await ask({ type: "readFile", requestId: `file-${++requests}`, url, beside });
+    if (answer.type !== "fileRead" || !answer.data) throw new Error(`${url} cannot be read`);
+    return new Blob([answer.data]);
+  };
+  const last: LastScene = new LastScene(read, () => examples.showLast());
+  const examples = createExamplesController(send, (msg) => ask({ type: "openScene", requestId: `scene-${++requests}`, ...msg }), last);
 
   (globalThis as { __viewerHost?: HostBridge }).__viewerHost = {
     // The "+" menu offers "COLMAP (zip)": a phone browser can't pick a folder.
     opensArchives: true,
+    syncsScene: true,
     postMessage(msg: WebviewToHost) {
+      if ("requestId" in msg && msg.requestId !== undefined && waiting.has(msg.requestId)) {
+        waiting.get(msg.requestId)!(msg);
+        waiting.delete(msg.requestId);
+        return;
+      }
+      if (msg.type === "syncScene") {
+        examples.onScene(msg.name ?? "", msg.unsaved === true);
+        if (msg.unsaved) last.keep(msg.manifest, msg.name ?? "");
+        return;
+      }
       if (msg.type === "ready") {
         examples.onReady();
         return;
       }
       if (msg.type === "itemAdded") {
-        examples.onItemAdded(msg.id);
-        return;
-      }
-      if (msg.type === "removed") {
-        examples.onItemRemoved(msg.id);
+        examples.onItemAdded();
         return;
       }
       if (msg.type === "requestAdd") {
@@ -96,19 +117,18 @@ async function handleAdd(kind: AddKind): Promise<void> {
   if (!files || files.length === 0) return; // cancelled / empty
   if (kind === "colmap") sendColmap(picked(files));
   else if (kind === "assetFolder") sendAssetFolder(picked(files));
-  else if (kind === "archive") await sendArchive(files[0]);
+  else if (kind === "archive") sendArchive(files[0]);
   else sendAssets(files);
 }
 
-/** Picked files with their paths relative to the chosen folder (the key the
- *  grouping uses) — the same shape an unpacked zip comes as. */
+/** Picked files with their paths relative to the chosen folder (the key the grouping uses). */
 const picked = (files: FileList): PickedFile[] =>
   Array.from(files, (file) => ({ path: file.webkitRelativePath || file.name, file }));
 
-/** Unpack a zipped COLMAP project and load it as the folder it was made from. */
-async function sendArchive(zip: File): Promise<void> {
-  window.postMessage({ type: "loading", message: `Unzipping ${zip.name}` } satisfies HostToWebview, "*");
-  sendColmap(await readZip(zip), zip.name);
+/** Add what is in a .zip: the viewer reads it as the folder it was made from. */
+function sendArchive(zip: File): void {
+  const url = URL.createObjectURL(zip);
+  window.postMessage({ type: "openScene", url, name: zip.name, add: true } satisfies HostToWebview, "*");
 }
 
 /**
@@ -129,11 +149,11 @@ function buildImageUrls(files: File[]): Record<string, string> {
 /** Locate the model(s) in the picked folder and post them (+ any images) to the
  *  webview — one `loadColmap`, or a `chooseColmap` chooser when several are found.
  *  Path classification is shared with drag-and-drop via core's `groupColmapModels`. */
-function sendColmap(list: PickedFile[], from = "the selected folder"): void {
+function sendColmap(list: PickedFile[]): void {
   const models = groupColmapModels(list.map((p) => p.path));
   if (models.length === 0) {
     throw new Error(
-      `No COLMAP model in ${from} — expected a directory with ` +
+      `No COLMAP model in the selected folder — expected a directory with ` +
         "(cameras, images, points3D) as .bin or .txt."
     );
   }

@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { buildSceneManifest, mapManifestUris, resolveDroppedManifest } from "../src/shared/manifest";
+import { buildSceneManifest, mapManifestUris } from "../src/shared/manifest";
 import { CONFIG_DEFAULTS } from "../src/shared/configDefaults";
 import { parseManifest } from "../src/embed/items";
 import type { ViewerSnapshot } from "../src/shared/messages";
@@ -268,29 +268,6 @@ test("an item's appearance is saved, the fields not at their default", () => {
   parseManifest({ version: 2, sources: saved }, "https://example.org/scene.json"); // allowed
 });
 
-test("resolveDroppedManifest maps relative files to dropped blobs while keeping remote URLs", () => {
-  const manifest = {
-    version: 2,
-    sources: [
-      { type: "addAsset", id: "local", label: "Local", asset: { uri: "bust.ply", name: "bust.ply" } },
-      { type: "addAsset", id: "remote", label: "Remote", asset: { uri: "https://cdn.example.org/a.glb", name: "a.glb" } },
-      { type: "physics", action: "play", clickMode: "shoot" },
-    ],
-  };
-  const msgs = resolveDroppedManifest(manifest, "folder/scene.json", (rel, name) =>
-    rel === "folder/bust.ply" || name === "bust.ply" ? "blob:bust-1" : undefined
-  );
-  assert.equal(msgs.length, 3);
-  assert.equal(msgs[0].type === "addAsset" && msgs[0].asset.uri, "blob:bust-1");
-  assert.equal(msgs[1].type === "addAsset" && msgs[1].asset.uri, "https://cdn.example.org/a.glb");
-  assert.equal(msgs[2].type === "physics" && msgs[2].clickMode, "shoot");
-
-  assert.throws(
-    () => resolveDroppedManifest(manifest, "folder/scene.json", () => undefined),
-    /not included in the drop/
-  );
-});
-
 test("a primitive is saved as addPrimitive, its material, and always its placement", () => {
   const item = (id: string, shape: "plane" | "box", matrix: number[], material: object, visible = true): ViewerSnapshot["items"][number] => ({
     id, label: id, type: "mesh", visible, matrix, bounds: null, frameCount: 0, frame: 0, playing: false,
@@ -349,8 +326,6 @@ test("a head's animation is saved by file name, with its frame, and resolved on 
   ]);
   const replayed = parseManifest({ version: 2, sources }, "https://example.org/scenes/scene.json");
   assert.equal((replayed[0] as { animation: string }).animation, "https://example.org/scenes/talk.npz");
-  const dropped = resolveDroppedManifest({ version: 2, sources }, "scene.json", (_rel, name) => (name === "talk.npz" ? "blob:dropped" : undefined));
-  assert.deepEqual(dropped[0], { ...sources[0], animation: "blob:dropped", animationName: "talk.npz" });
 });
 
 test("a head's texture tiles are saved by file name and resolved on replay", () => {
@@ -369,11 +344,6 @@ test("a head's texture tiles are saved by file name and resolved on replay", () 
   const replayed = parseManifest({ version: 2, sources }, "https://example.org/scenes/scene.json");
   assert.deepEqual((replayed[0] as { textures: object }).textures,
     { 1001: "https://example.org/scenes/skin_1001.png", 1006: "https://cdn.example.org/teeth.png" });
-  const dropped = resolveDroppedManifest({ version: 2, sources }, "scene.json",
-    (_rel, name) => (name === "skin_1001.png" ? "blob:dropped" : undefined));
-  assert.deepEqual((dropped[0] as { textures: object; textureNames: object }).textures,
-    { 1001: "blob:dropped", 1006: "https://cdn.example.org/teeth.png" });
-  assert.deepEqual((dropped[0] as { textureNames: object }).textureNames, { 1001: "skin_1001.png", 1006: "teeth.png" });
 });
 
 test("mapManifestUris passes every file a message names through the map, and nothing else", () => {

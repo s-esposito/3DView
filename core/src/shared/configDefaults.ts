@@ -14,6 +14,24 @@ export const CONFIG_DEFAULTS = {
   physics: { gravity: 9.81, unit: 1, floor: true, speed: 1, follow: true },
 } satisfies ViewerConfig;
 
+/** What a scene starts from, whatever was shown before it (openScene): every setting that is a scene's own. */
+export const SCENE_DEFAULTS = {
+  background: null,
+  show: {
+    grid: true, axes: true, box: true, points: true, frustums: true, images: true,
+    shaded: false, wireframe: false, studio: false, lightMarkers: false, skybox: false,
+  },
+  ambient: 0.6,
+  toneMapping: "none",
+  environment: "room",
+  envRotation: 0,
+  upright: true,
+  splatMode: "splatting",
+  playbackFps: 10,
+  playbackMode: "loop",
+  ...CONFIG_DEFAULTS,
+} satisfies ViewerConfig;
+
 /** How an item is drawn (setAppearance) until changed. */
 export const APPEARANCE_DEFAULTS: Required<AppearanceParams> = {
   pointSize: 1.5,

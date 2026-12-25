@@ -1,20 +1,36 @@
 import * as vscode from "vscode";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { mapManifestUris } from "@3dview/core";
-import type { AddEnvironmentMsg, AddItem, AddKind, HostToWebview, ModelData, WebviewToHost } from "@3dview/core";
+import { contentKey, mapManifestUris } from "@3dview/core";
+import type { AddEnvironmentMsg, AddItem, AddKind, HostToWebview, ModelData, ReadFile, SceneAction, WebviewToHost } from "@3dview/core";
 import { buildModelData } from "./modelData";
-import { addsIn, colmapDirs, filesIn, localize, relativize, restorable, urlsIn, type AddMessage } from "./scene";
+import { addsIn, colmapDirs, filesIn, localize, restorable, sourceOf, urlsIn, type AddMessage } from "./scene";
+import { sceneText, writeArchive, writeScene } from "./saving";
 
 /** How long a file must have been left alone before it is read again: it may still be being written. */
 const SETTLE_MS = 1000;
 
 let idCounter = 0;
 export const nextId = (kind: string) => `${kind}-${++idCounter}`;
+/** The ids in `messages` are not given again. */
+const spend = (messages: readonly HostToWebview[]) =>
+  addsIn(messages).forEach(({ id }) => (idCounter = Math.max(idCounter, Number(/-(\d+)$/.exec(id)?.[1] ?? 0))));
+
+const writtenAt = (file: string | undefined) => (file === undefined ? undefined : fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs);
 
 /** What a tab keeps across a reload of the window (the webview's own state). */
 export interface Kept {
   scene: HostToWebview[];
+  /** The scene.json that it is in, and whether it changed since. */
+  file?: string;
+  unsaved?: boolean;
+  /** When that file was last written, as far as this viewer knows. */
+  written?: number;
+}
+
+/** What a scene.json's own editor (editors.ts) is to its viewer: VS Code saves and asks there. */
+export interface Tab {
+  onEdit(): void;
 }
 
 /**
@@ -33,11 +49,28 @@ export class ViewerPanel {
   /** Set by activate(): what opens a picker, and what opens resources by URI, for the viewer that asks. */
   static onRequestAdd: ((viewer: ViewerPanel, kind: AddKind) => void) | undefined;
   static onOpenUris: ((viewer: ViewerPanel, uris: string[]) => void) | undefined;
+  /** Set by activate(): what lets a person pick a scene to open, and what is told of one that was saved. */
+  static onOpenScene: (() => void) | undefined;
+  static onSaved: ((file: string) => void) | undefined;
 
   private readonly disposables: vscode.Disposable[] = [];
   private readonly roots = new Map<string, vscode.Uri>();
-  /** The scene as the webview last reported it, or as it is to start. */
+  /** The scene as the webview last reported it, or as it is to start: what of it can be read again. */
   scene: HostToWebview[];
+  /** All of it: files dropped into the viewer too, which only that has (`blob:`). */
+  private whole: HostToWebview[];
+  /** The scene.json that it is in, if any, and whether it changed since (without one, since it was opened). */
+  file: string | undefined;
+  unsaved = false;
+  private written: number | undefined;
+  /** How many scenes it has had: whether one being saved is still the one there. */
+  private scenes = 0;
+  /** Who waits for the scene as it is now, and for files that only the webview has. */
+  private readonly asked: (() => void)[] = [];
+  private readonly reading = new Map<string, (data?: ArrayBuffer) => void>();
+  /** Where files dropped into the viewer were saved, and the items they were as they are there. */
+  private readonly saved = new Map<string, string>();
+  private readonly savedItems = new Map<string, HostToWebview>();
   /** What was added since, by id: not in `scene` yet. */
   private readonly unsynced = new Map<string, AddMessage>();
   /** Every message that added something, by the id of what it added (a group's members too). */
@@ -64,13 +97,13 @@ export class ViewerPanel {
     }
     const column = vscode.window.activeTextEditor?.viewColumn ?? vscode.window.tabGroups.activeTabGroup.viewColumn;
     const panel = vscode.window.createWebviewPanel(ViewerPanel.viewType, "3DView", column, { retainContextWhenHidden: true });
-    return ViewerPanel.share(context, panel, []);
+    return ViewerPanel.share(context, panel, { scene: [] });
   }
 
   /** Make `panel` the shared viewer: a new one, or the one VS Code brings back after a reload. */
-  static share(context: vscode.ExtensionContext, panel: vscode.WebviewPanel, scene: HostToWebview[]): ViewerPanel {
+  static share(context: vscode.ExtensionContext, panel: vscode.WebviewPanel, { scene, ...from }: Kept): ViewerPanel {
     panel.iconPath = vscode.Uri.joinPath(context.extensionUri, "media", "icon.png");
-    const viewer = new ViewerPanel(context, panel, scene);
+    const viewer = new ViewerPanel(context, panel, scene, true, undefined, from);
     ViewerPanel.shared = viewer;
     return viewer;
   }
@@ -80,12 +113,16 @@ export class ViewerPanel {
     return [...ViewerPanel.all].find((v) => v.panel.active);
   }
 
-  /** `keeps`: whether the scene comes back as it was left, rather than as its file says (a `scene.json`). */
+  /** `keeps`: whether the scene comes back as it was left, rather than as its file says (a `scene.json`, whose editor
+   *  is `tab`). */
   constructor(
     private readonly context: vscode.ExtensionContext, readonly panel: vscode.WebviewPanel, scene: HostToWebview[],
-    private readonly keeps = true
+    private readonly keeps = true, private readonly tab?: Tab, { file, unsaved = false, written = writtenAt(file) }: Omit<Kept, "scene"> = {}
   ) {
-    this.scene = scene;
+    this.scene = this.whole = scene;
+    this.file = file;
+    this.unsaved = unsaved;
+    this.written = written;
     this.note(scene);
     ViewerPanel.all.add(this);
     panel.onDidDispose(() => this.dispose(), null, this.disposables);
@@ -96,6 +133,9 @@ export class ViewerPanel {
   /** (Re)load the webview; its "ready" brings the scene. */
   private start(): void {
     this.up = false;
+    // What it had is gone with it.
+    for (const tell of this.reading.values()) tell();
+    this.reading.clear();
     this.panel.webview.options = {
       enableScripts: true,
       localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri, "out"), ...this.roots.values()],
@@ -129,11 +169,10 @@ export class ViewerPanel {
    *  drive's root, not the folder, as a root more reloads the webview. Safe: only what is opened gets a
    *  URL. False if a root is new. */
   private note(messages: readonly HostToWebview[]): boolean {
+    spend(messages);
     for (const m of addsIn(messages)) {
       this.added.set(m.id, m);
       if (m.type === "addGroup") for (const member of m.members as AddMessage[]) this.added.set(member.id, member);
-      // An id of the past must not be given again.
-      idCounter = Math.max(idCounter, Number(/-(\d+)$/.exec(m.id)?.[1] ?? 0));
     }
     let known = true;
     for (const uri of messages.flatMap(urlsIn).filter((u) => u.includes(":")).map((u) => vscode.Uri.parse(u))) {
@@ -155,16 +194,35 @@ export class ViewerPanel {
         const first = !this.started;
         this.started = true;
         if (first && this.keeps && msg.kept) {
-          this.scene = msg.kept.scene;
+          ({ scene: this.scene, file: this.file, unsaved: this.unsaved = false, written: this.written = writtenAt(msg.kept.file) } = msg.kept);
+          this.whole = this.scene;
           if (!this.note(this.scene)) return this.start();
         }
         this.up = true;
         this.send(this.current(), true);
+        this.enqueue(async () => this.post({ type: "sceneFile", path: this.file ?? "", state: this.unsaved ? "changed" : "opened" }));
+        if (this.asked.length > 0) this.enqueue(async () => this.post({ type: "askScene" }));
         break;
       }
       case "syncScene":
         // After what is still being sent, or the scene kept would be part of one.
-        this.enqueue(async () => this.keep(msg.manifest.sources));
+        this.enqueue(async () => {
+          this.keep(msg.manifest.sources, msg.unsaved === true);
+          this.asked.splice(0).forEach((tell) => tell());
+        });
+        break;
+      case "sceneAction":
+        if (msg.action !== "opened") {
+          void this.act(msg.action);
+          break;
+        }
+        this.scenes++;
+        if (this.tab) this.post({ type: "sceneFile", path: this.file!, state: "changed" }); // it is in that file from now on
+        else this.file = undefined;
+        break;
+      case "fileRead":
+        this.reading.get(String(msg.requestId))?.(msg.data);
+        this.reading.delete(String(msg.requestId));
         break;
       case "itemFailed":
         if (this.about.has(msg.id)) this.failed.add(msg.id);
@@ -186,15 +244,177 @@ export class ViewerPanel {
     this.queue = this.queue.then(work).catch((err) => this.reportError(err));
   }
 
-  private keep(sources: HostToWebview[]): void {
-    this.scene = restorable(localize(sources, this.added, fileOf));
+  private keep(sources: HostToWebview[], unsaved: boolean): void {
+    this.whole = localize(sources, this.added, (url) => this.saved.get(url) ?? fileOf(url), this.savedItems);
+    spend(this.whole);
+    this.scene = restorable(this.whole);
+    this.unsaved = unsaved;
     this.unsynced.clear();
-    if (this.keeps) void this.panel.webview.postMessage({ type: "3dview.keep", kept: { scene: this.scene } satisfies Kept });
+    if (this.keeps) void this.panel.webview.postMessage({ type: "3dview.keep", kept: { scene: this.scene, file: this.file, unsaved, written: this.written } satisfies Kept });
+    if (unsaved) this.tab?.onEdit();
     if (this === ViewerPanel.shared) {
-      const items = addsIn(this.scene).filter((m) => m.type !== "addEnvironment");
-      this.panel.title = items.length === 0 ? "3DView" : items.length === 1 ? items[0].label! : `3DView (${items.length} items)`;
+      const items = addsIn(this.whole).filter((m) => m.type !== "addEnvironment");
+      const name = this.file ? path.basename(this.file) : items.length === 0 ? "3DView" : items.length === 1 ? items[0].label! : `3DView (${items.length} items)`;
+      this.panel.title = `${unsaved ? "● " : ""}${name}`;
     }
   }
+
+  // --- New, Open, Save ----------------------------------------------------------
+
+  /** Do what the Scene panel's menu or a command says. */
+  async act(action: SceneAction): Promise<void> {
+    try {
+      if (action === "open") ViewerPanel.onOpenScene?.();
+      else if (action === "save") await this.save();
+      else if (action === "saveFiles") await this.saveFiles();
+      else await (this === ViewerPanel.shared ? this : ViewerPanel.open(this.context)).clear();
+    } catch (err) {
+      this.reportError(err);
+    }
+  }
+
+  /** The scene as it is now, not as it last was reported; once what is loading is there. */
+  private now(): Promise<void> {
+    return new Promise((resolve) => {
+      this.asked.push(resolve);
+      if (this.up) this.post({ type: "askScene" }); // else once it is
+    });
+  }
+
+  private async clear(): Promise<void> {
+    if (await this.mayLeave()) this.restart({ scene: [] });
+  }
+
+  /** Show another scene from here on. */
+  restart({ scene, file, unsaved = false, written = writtenAt(file) }: Kept): void {
+    this.scenes++;
+    this.written = written;
+    this.scene = this.whole = scene;
+    this.file = file;
+    this.unsaved = unsaved;
+    for (const seen of [this.unsynced, this.about, this.failed]) seen.clear();
+    this.note(scene);
+    this.start();
+  }
+
+  /** Whether the scene may go: a person is asked about changes that are not saved. */
+  private async mayLeave(): Promise<boolean> {
+    if (this.up) await this.now();
+    if (!this.unsaved) return true;
+    const answer = await vscode.window.showWarningMessage(`Save the changes to ${this.file ? path.basename(this.file) : "this scene"}?`,
+      { modal: true, detail: "They are lost if you don't." }, "Save", "Don't Save");
+    return answer === "Save" ? this.save() : answer === "Don't Save";
+  }
+
+  /** Save the scene to its file, picked the first time. Whether it was saved. */
+  async save(): Promise<boolean> {
+    await this.now();
+    if (this.tab) {
+      await vscode.commands.executeCommand("workbench.action.files.save"); // VS Code's own, which comes back to `write`
+      return true;
+    }
+    const file = this.file ?? (await vscode.window.showSaveDialog({
+      title: "Save Scene", saveLabel: "Save Scene", defaultUri: this.beside("scene.json"), filters: { "3DView scene": ["json"] },
+    }))?.fsPath;
+    if (!file) return false;
+    const state = await this.write(file);
+    this.file = file;
+    this.written = writtenAt(file);
+    this.post({ type: "sceneFile", path: file, state });
+    ViewerPanel.onSaved?.(file);
+    return true;
+  }
+
+  /** Save the scene as last reported to `file`: its files as links, those that only the viewer has in a folder there.
+   *  Gives whether it changed meanwhile. */
+  async write(file: string): Promise<"saved" | "changed"> {
+    await this.mayReplace(file);
+    const before = this.whole;
+    const { scene, written, missing } = await writeScene(before, file, this.readDropped, this.sameScene());
+    if (file === this.file) this.written = writtenAt(file);
+    const state = contentKey(this.whole) === contentKey(before) ? "saved" : "changed";
+    const urls = (m: HostToWebview) => urlsIn(m).filter((u) => u !== "");
+    const items = (m: HostToWebview) => (m.type === "addGroup" ? m.members : [m]);
+    before.forEach((m, i) => {
+      if (m.type === "addGroup" || sourceOf(m) !== undefined) items(m).forEach((x, k) => {
+        const source = sourceOf(x), now = items(scene[i])[k];
+        if (source?.startsWith("blob:") && sourceOf(now) !== source) this.savedItems.set(source, now);
+      });
+      else urls(m).forEach((url, k) => url.startsWith("blob:") && this.saved.set(url, urls(scene[i])[k]));
+    });
+    const name = path.basename(file);
+    if (missing.length > 0) void vscode.window.showWarningMessage(`3DView: saved ${name}, without ${missing.length} dropped file(s) that could not be read.`);
+    else if (written > 0) void vscode.window.showInformationMessage(`3DView: saved ${name}, and the ${written} file(s) dropped into the viewer to the folder "files" beside it.`);
+    else vscode.window.setStatusBarMessage(`3DView: saved ${name}`, 4000);
+    return state;
+  }
+
+  /** Its own file may have been written by something else since: a person is asked before that is lost. */
+  private async mayReplace(file: string): Promise<void> {
+    const now = writtenAt(file);
+    if (file !== this.file || now === undefined || now === this.written) return;
+    const answer = await vscode.window.showWarningMessage(`${path.basename(file)} was changed by something else since it was opened here.`,
+      { modal: true, detail: "Saving replaces those changes with the scene as it is here." }, "Overwrite");
+    if (!answer) throw new Error(`${path.basename(file)} changed on the disk: the scene is not saved`);
+  }
+
+  /** What throws once another scene is in the place of this one. */
+  private sameScene(): () => void {
+    const { scenes } = this;
+    return () => {
+      if (this.scenes !== scenes) throw new Error("another scene was opened meanwhile: the one before was not saved");
+    };
+  }
+
+  /** The tab's file has the scene, as it is now or as it was when it was asked for. */
+  isSaved(state: "saved" | "changed"): void {
+    this.post({ type: "sceneFile", path: this.file!, state });
+    if (state === "changed") setTimeout(() => this.tab?.onEdit(), 100); // after VS Code has taken it for saved
+  }
+
+  /** The text of its scene.json, to be brought back after a crash or a restart. */
+  backup(): string {
+    if (this.whole.length !== this.scene.length) throw new Error("the scene has files that were dropped into the viewer: save it to keep them");
+    return sceneText(this.scene, path.dirname(this.file!));
+  }
+
+  /** Save the scene with every file it needs, as a .zip. */
+  private async saveFiles(): Promise<void> {
+    await this.now();
+    const name = this.file ? path.basename(this.file).replace(/(\.scene)?\.json$/i, "") : "scene";
+    const uri = await vscode.window.showSaveDialog({
+      title: "Save Scene with Its Files", saveLabel: "Save", defaultUri: this.beside(`${name === "scene" && this.file ? path.basename(path.dirname(this.file)) : name}.zip`), filters: { "Scene with its files": ["zip"] },
+    });
+    if (uri) await this.writeZip(uri.fsPath);
+  }
+
+  async writeZip(file: string): Promise<void> {
+    const left = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Saving ${path.basename(file)}` },
+      (progress) => writeArchive(this.whole, file, this.readDropped, (message) => progress.report({ message }), this.sameScene()));
+    const saved = `3DView: saved ${path.basename(file)}`, uri = vscode.Uri.file(file);
+    const choice = left.length > 0
+      ? await vscode.window.showWarningMessage(`${saved}, but could not read ${left.slice(0, 3).join(", ")}${left.length > 3 ? ` and ${left.length - 3} more` : ""}.`, "Reveal")
+      : await vscode.window.showInformationMessage(saved, "Reveal");
+    if (choice) void reveal(uri);
+  }
+
+  /** Where a file of this name is offered to go: beside the scene's, else in the workspace, else beside its first item's. */
+  private beside(name: string): vscode.Uri {
+    const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath, [first] = this.scene.flatMap(filesIn);
+    const dir = this.file ? path.dirname(this.file) : folder ?? (first && path.dirname(first));
+    return vscode.Uri.file(dir ? path.join(dir, name) : name);
+  }
+
+  /** The bytes of a file that only the webview has. */
+  private readonly readDropped: ReadFile = async (url, beside) => {
+    const requestId = `file-${++idCounter}`;
+    const data = await new Promise<ArrayBuffer | undefined>((resolve) => {
+      this.reading.set(requestId, resolve);
+      this.post({ type: "readFile", requestId, url, ...(beside !== undefined && { beside }) });
+    });
+    if (!data) throw new Error(`${url} could not be read`);
+    return new Blob([data]);
+  };
 
   /** Post `messages` in their order, each made ready for the webview; `starting`: they are the whole scene. */
   private send(messages: HostToWebview[], starting = false): void {
@@ -323,17 +543,16 @@ export class ViewerPanel {
     });
   }
 
-  /** Save a file the viewer made (a data URL: a picture, a video, a scene) where the user says. */
+  /** Save a file the viewer made (a data URL: a picture, a video) where the user says. */
   private async saveFile(data: string, suggestedName: string): Promise<void> {
-    let bytes: Uint8Array = Buffer.from(data.slice(data.indexOf(",") + 1), "base64");
+    const bytes = Buffer.from(data.slice(data.indexOf(",") + 1), "base64");
     const ext = path.extname(suggestedName).slice(1);
     const folder = vscode.workspace.workspaceFolders?.[0]?.uri;
     const uri = await vscode.window.showSaveDialog({
       defaultUri: folder ? vscode.Uri.joinPath(folder, suggestedName) : vscode.Uri.file(suggestedName),
-      filters: { [({ png: "Images", json: "JSON", zip: "Archives" } as Record<string, string>)[ext] ?? "Videos"]: [ext] },
+      filters: { [({ png: "Images", zip: "Archives" } as Record<string, string>)[ext] ?? "Videos"]: [ext] },
     });
     if (!uri) return;
-    if (ext === "json") bytes = this.sceneFile(bytes, path.dirname(uri.fsPath));
     try {
       await vscode.workspace.fs.writeFile(uri, bytes);
     } catch (err) {
@@ -345,12 +564,12 @@ export class ViewerPanel {
     else if (choice === "Reveal") void reveal(uri);
   }
 
-  /** The viewer's `scene.json` for `dir`: it knows the files by the webview's addresses, which mean nothing
-   *  anywhere else. */
-  sceneFile(json: Uint8Array, dir: string): Uint8Array {
-    const manifest = JSON.parse(Buffer.from(json).toString("utf8")) as { sources: HostToWebview[] };
-    const sources = relativize(localize(manifest.sources, this.added, fileOf), dir);
-    return Buffer.from(JSON.stringify({ ...manifest, sources }, null, 2) + "\n");
+  /** VS Code asks about unsaved changes only where a file's own editor closes: this one is to be had back. */
+  private async offerBack(): Promise<void> {
+    const { scene, file, written } = this;
+    if (scene.length === 0 || !(await vscode.window.showWarningMessage("3DView: the scene was closed with changes that are not saved.", "Open Again"))) return;
+    const viewer = ViewerPanel.open(this.context);
+    if (await viewer.mayLeave()) viewer.restart({ scene, file, unsaved: true, written });
   }
 
   private reportError(err: unknown): void {
@@ -368,6 +587,7 @@ export class ViewerPanel {
     ViewerPanel.all.delete(this);
     clearTimeout(this.settling);
     for (const d of [...this.disposables, ...this.watchers.values()]) d.dispose();
+    if (this.unsaved && !this.tab) void this.offerBack();
   }
 
   private getHtml(extensionUri: vscode.Uri): string {
@@ -427,7 +647,7 @@ export class ViewerPanel {
       // What this tab was last told to keep comes back with "ready": VS Code gives it to the same tab
       // after a reload.
       postMessage: (msg) => api.postMessage(msg.type === "ready" ? { ...msg, kept: api.getState() } : msg),
-      opensUris: true, savesFiles: true, syncsScene: true, config: ${JSON.stringify({ theme: viewerTheme() })},
+      opensUris: true, savesFiles: true, syncsScene: true, savesScenes: true, config: ${JSON.stringify({ theme: viewerTheme() })},
     };
     addEventListener("message", ({ data }) => { if (data?.type === "3dview.keep") api.setState(data.kept); });
   </script>

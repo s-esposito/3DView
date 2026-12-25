@@ -22,7 +22,7 @@ class JcefViewerPanel(parent: Disposable) {
     var onError: (message: String) -> Unit = {}
 
     /** Called with a rendered file (data URL: viewpoint PNG, camera-path video) to save. */
-    var onSaveFile: (data: String, suggestedName: String) -> Unit = { _, _ -> }
+    var onSaveFile: (file: WebviewToHost.SaveFile) -> Unit = {}
 
     private val roots = ResourceRoots()
     private val browser: JBCefBrowser = JBCefBrowser.createBuilder()
@@ -41,6 +41,9 @@ class JcefViewerPanel(parent: Disposable) {
     private val pending = mutableListOf<() -> Unit>()
     private var webviewReady = false
     private var idCounter = 0
+    /** An id no scene has that is opened here: one saved in another session has its own. */
+    private fun nextId(kind: String) = "$kind-$session-${++idCounter}"
+    private val session = System.currentTimeMillis().toString(36)
 
     init {
         // Register the browser first so it is disposed before the bridge's JS query.
@@ -59,7 +62,7 @@ class JcefViewerPanel(parent: Disposable) {
     /** Add an asset file (mesh, point cloud or 3DGS splat) to the scene. */
     fun openAsset(file: Path) {
         roots.allow(file.parent ?: file)
-        val id = "asset-${++idCounter}"
+        val id = nextId("asset")
         content += Item(id, Target.Asset(file))
         val name = file.fileName.toString()
         queueOrRun { bridge.post(HostMessages.addAsset(id, name, roots.toResourceUrl(file), name)) }
@@ -74,7 +77,7 @@ class JcefViewerPanel(parent: Disposable) {
         }
         roots.allow(modelDir)
         imagesDir?.let(roots::allow)
-        val id = "colmap-${++idCounter}"
+        val id = nextId("colmap")
         content += Item(id, Target.Colmap(modelDir, imagesDir))
         val msg = HostMessages.loadColmap(
             id = id,
@@ -88,6 +91,9 @@ class JcefViewerPanel(parent: Disposable) {
         )
         queueOrRun { bridge.post(msg) }
     }
+
+    /** Tell the webview that its scene is in the file at `path`, so that its changes from here on are the unsaved ones. */
+    fun sceneSaved(path: Path) = bridge.post(HostMessages.sceneSaved(path.toString()))
 
     // --- internals ------------------------------------------------------------
 
@@ -112,7 +118,7 @@ class JcefViewerPanel(parent: Disposable) {
                 }
                 is WebviewToHost.RequestAdd -> onRequestAdd(msg.kind)
                 is WebviewToHost.Removed -> content.removeAll { it.id == msg.id }
-                is WebviewToHost.SaveFile -> onSaveFile(msg.data, msg.suggestedName)
+                is WebviewToHost.SaveFile -> onSaveFile(msg)
             }
         }
     }

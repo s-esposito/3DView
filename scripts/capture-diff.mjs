@@ -1089,6 +1089,24 @@ window.runMaterialPanel = async (base, gpu) => {
   const start = await viewer.capture();
   if (cut === later) throw new Error("the textures switch changes nothing");
   if (start !== later) throw new Error("a cut-out keeps its old shadow without its textures");
+
+  // The Scene panel's Save, the way a person does it: the mark goes, and the file is written where they said.
+  const title = () => doc.querySelector('[data-panel="scene"] .viewer-title').textContent;
+  const until = async (what, test) => {
+    for (let i = 0; i < 50; i++, await new Promise((r) => setTimeout(r, 100))) if (test()) return;
+    throw new Error(what + ": " + title());
+  };
+  const kept = await doc.defaultView.navigator.storage.getDirectory();
+  doc.defaultView.showSaveFilePicker = () => kept.getFileHandle("desk.json", { create: true });
+  await viewer.openScene({ version: 2, sources: [{ type: "addPrimitive", id: "box", shape: "box" }] });
+  await until("opened, nothing to save", () => title() === "Scene" && doc.querySelectorAll(".viewer-scene-item").length === 1);
+  await new Promise((r) => setTimeout(r, 1200));
+  doc.querySelector('.viewer-scene-item [title=Hide]').click();
+  await until("a change is marked", () => title() === "● Scene");
+  doc.defaultView.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true }));
+  await until("saved under the file's name", () => title() === "desk");
+  const saved = JSON.parse(await (await (await kept.getFileHandle("desk.json")).getFile()).text());
+  if (!saved.sources.some((m) => m.type === "addPrimitive" && m.id === "box")) throw new Error("desk.json lacks the box");
   viewer.destroy();
   box.remove();
   return { cut, later };
@@ -1131,7 +1149,7 @@ const api3 = async (base, gpu, part, at) => {
   };
   const lookOf = (state) => Object.fromEntries(Object.keys(want).map((k) => [k, state.config[k]]));
   const viewer = await ThreeDView.mount(box, { src, config: look });
-  expect("apiVersion", viewer.apiVersion, 19);
+  expect("apiVersion", viewer.apiVersion, 20);
   expect("config at startup", lookOf(await viewer.getState()), want);
 
   at("load");
@@ -1431,6 +1449,26 @@ const api3 = async (base, gpu, part, at) => {
   expect("reopened slices", [second.config.splitMode, second.config.splitAt], ["slices", [0.3]]);
   check("reopened", second);
   expect("reopened camera", second.camera.position.map((v) => v.toFixed(3)), first.camera.position.map((v) => v.toFixed(3)));
+  // With its files, in place of that one, then once more beside itself (API 20).
+  const packed = await viewer.exportScene(), zip = URL.createObjectURL(packed.archive);
+  expect("all its files in the .zip", packed.missing, []);
+  const names = (s) => s.items.map((i) => i.id).sort(), all = names(second);
+  const count = async (n) => { for (let i = 0; i < 200 && (await copy.getState()).items.filter((x) => x.bounds || x.environment).length < n; i++) await new Promise((r) => setTimeout(r, 50)); };
+  copy.addPrimitive("goes", { shape: "box" });
+  expect("opened", await copy.openScene(zip), { missing: [] });
+  await count(all.length);
+  const third = await copy.getState();
+  expect("the same scene", [names(third), panesIn(third), third.config.splitAt], [all, split, [0.3]]);
+  const shown = JSON.stringify(third.config);
+  await copy.openScene(zip, { add: true });
+  await count(2 * all.length);
+  const twice = await copy.getState();
+  expect("added to itself", names(twice), [...all, ...all.map((id) => id + "-2")].sort());
+  expect("its settings stay", JSON.stringify(twice.config), shown);
+  expect("not a scene", await copy.openScene(url + "no").then(() => "opened", () => "refused"), "refused");
+  expect("which leaves what there is", names(await copy.getState()), names(twice));
+  await copy.openScene(manifest);
+  await count(all.length);
   // Closed, the first pane leaves the second, and what only that one showed (API 4).
   copy.closePane(1);
   const left = await copy.getState();
@@ -2321,7 +2359,7 @@ async function main() {
       });
       if (panelRes.exceptionDetails) throw new Error(panelRes.exceptionDetails.exception?.description || "Material panel test failed");
       if (opts.out) for (const [name, url] of Object.entries(panelRes.result.value)) fs.writeFileSync(`${opts.out}/${name}.png`, Buffer.from(url.split(",")[1], "base64"));
-      console.log("PASS Inspector: Material (sliders, presets, textures, Reset, undo / redo), a body's pose");
+      console.log("PASS Inspector: Material (sliders, presets, textures, Reset, undo / redo), a body's pose; the Scene panel's Save");
       return;
     }
 

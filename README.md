@@ -47,7 +47,7 @@ Open **[s-esposito.github.io/3DView](https://s-esposito.github.io/3DView/)** and
 Install the latest release in one command:
 
 ```bash
-curl -fsSL https://github.com/s-esposito/3DView/releases/download/v2.22.0/3dview-2.22.0.vsix -o /tmp/3dview.vsix && code --install-extension /tmp/3dview.vsix --force && rm /tmp/3dview.vsix
+curl -fsSL https://github.com/s-esposito/3DView/releases/download/v2.23.0/3dview-2.23.0.vsix -o /tmp/3dview.vsix && code --install-extension /tmp/3dview.vsix --force && rm /tmp/3dview.vsix
 ```
 
 Click a `.glb`, `.splat`, `.spz` or `.ksplat` in the Explorer and it opens in 3DView. For the other formats, right-click → **Open in 3DView**, or make 3DView their default viewer with *3DView: Set as Default Viewer for…* in the Command Palette. You can also open files from the **3DView** Activity Bar icon or by drag-and-drop (**hold Shift** when dragging from VS Code's own Explorer). Scenes come back when VS Code restarts, and files reload when they change on disk. **Open Asset Folder** opens every asset inside a directory at once — useful for 4D sequences and Remote-SSH windows where multi-file dialogs aren't available.
@@ -86,7 +86,7 @@ Or drive the viewer programmatically with the JS SDK (`/v2/dist/embed.js`: `Thre
 | **Pictures and Videos** | `.png`, `.jpg`, `.webp`, `.mp4`, `.webm` | On a flat plane in the scene, fixed or facing the camera; a video plays in step with the [timeline](docs/embedding.md#pictures-and-videos), exact to the frame in captures and exported videos (H.264 `.mp4` recommended). |
 | **Breakable 3DGS Physics** | `.npz` (`physics_scene` + `physics_splats`) | Voxel-chunked rigid-body splats simulated in [Box3D](https://github.com/erincatto/box3d) WASM (Drop, Shoot, Blast, Shatter, Crumble). |
 | **Environment / HDRI** | `.hdr`, `.exr` | Equirectangular environment maps as scene items (drag-and-drop, or **+** → *Environment* → **Load .hdr / .exr…**) plus built-in procedural presets (*Room*, *Studio*, *Day*, *Sunset*), rotation, and **Show skybox**. A scene can hold several and use one at a time, or one in each pane of a split view. |
-| **Scene Manifests** | `scene.json` | Exported from **Capture → Scene manifest**; drag-and-drop back onto the viewport (alone for remote URLs, or alongside sibling files) to reload the full setup. |
+| **Scenes** | `scene.json` · `.zip` | The whole setup, from the Scene panel's **▾** menu: **Save** (files as links) or **Save with its files…** (one `.zip` that opens anywhere). **Open…** it there, or drop it on the viewer. |
 
 ---
 
@@ -103,7 +103,8 @@ Or drive the viewer programmatically with the JS SDK (`/v2/dist/embed.js`: `Thre
 - **Split View** — Compare up to four panes under one camera (**V**, or the **Split view** panel; the **✕** at a pane's number closes it). The numbers beside each item in the Scene list say which panes show it (**Shift**-click: only that one), lights and environments included; **Link timelines** keeps sequences on the same frame. With **A slice**, the panes are parts of one full-window view instead, with lines you can drag: a before / after comparison. Captures and videos show the split.
 - **Multi-Source Scene Composition** — Combine reconstructions, splats, meshes, tracks, and lights in one scene. Each item has visibility, rename, remove, Inspector controls, and a Blender-style transform gizmo (**G** / **R** / **S**) to align sources across coordinate frames.
 - **Interactive Physics (Experimental)** — Any mesh, point cloud, splat, or reconstruction can join the Box3D physics as **Static** or **Dynamic** (voxelized into boxes automatically), alongside breakable `.npz` 3DGS objects. Click tools: **Shoot** fires a bullet that punches a hole, **Blast** blows the object apart, **Select** picks an item. In a split view each pane runs its own simulation. Gravity, floor and scene unit are adjustable.
-- **Capture & Export** — Save transparent **1× / 2× / 4× PNGs** (with adaptive **Fill point gaps**), of the view or with every **camera** you kept, render **Camera fly-through videos** (MP4 / WebM) along COLMAP poses or the scene's **Timeline** as a seamless loop (9:16, 1:1 or 16:9), or export a replayable **`scene.json` manifest**.
+- **Capture & Export** — Save transparent **1× / 2× / 4× PNGs** (with adaptive **Fill point gaps**), of the view or with every **camera** you kept, render **Camera fly-through videos** (MP4 / WebM) along COLMAP poses or the scene's **Timeline** as a seamless loop (9:16, 1:1 or 16:9).
+- **Save & Open Scenes** — **New**, **Open** and **Save** (**Ctrl+S**) in the Scene panel, with a mark for unsaved changes: a small `scene.json` that links to its files, or one `.zip` with all of them, to share or to keep. Drop a scene on another to open it or add its items. In VS Code a `scene.json` is edited in its own tab; the web app offers your last scene back.
 - **Render from the Command Line** — `node scripts/render.mjs scene.json -o figure.png` (or `.mp4`) draws a scene without a window, so figures can be made again when their data changes ([guide](docs/render.md)).
 - **Built for Large Scenes** — WebGPU compute sorting (with WebGL2 worker fallback), on-demand rendering, streaming download progress bars, lazy downscaled frustum textures (256 resident), and Light / Dark / Dim glassmorphic themes.
 
@@ -133,6 +134,7 @@ Press **`?`** anywhere in the viewer (or click **`?`** in the footer) for the li
 | Select item / Shoot / Blast (physics bar) | click in viewport (**Esc** returns to Select) |
 | Move / Rotate / Scale gizmo on selected item | **G** / **R** / **S** |
 | Timeline: play / pause · step the playhead · next / previous key · add a key | **Space** · **←** / **→** (**Shift**: finer) · **↑** / **↓** · **K** |
+| Save the scene / Open one | **Ctrl+S** / **Ctrl+O** |
 | Undo / Redo scene edits (transforms, lights, materials, visibility, timeline) | **Ctrl+Z** / **Ctrl+Shift+Z** |
 | Move point light (or aim sun light) to pointer | hold **L** |
 | Cycle Gaussians (Splats → Ellipsoids → Points) | **E** |

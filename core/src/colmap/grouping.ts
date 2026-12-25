@@ -69,3 +69,29 @@ export function groupColmapModels(paths: string[]): ColmapModelPaths[] {
   }
   return models.sort((a, b) => a.dir.localeCompare(b.dir));
 }
+
+/**
+ * Resolve a camera image's URL. Prefer an explicit `imageUrls` entry — matched
+ * by full COLMAP name, then by basename (hosts with opaque blob: URLs key the
+ * map by basename) — otherwise fall back to `<imageBaseUrl>/<name>`.
+ */
+export function photoUrl(
+  name: string,
+  imageUrls?: Record<string, string>,
+  imageBaseUrl?: string
+): string | undefined {
+  if (imageUrls) {
+    const direct = imageUrls[name];
+    if (direct) return direct;
+    const base = basename(name);
+    if (base && imageUrls[base]) return imageUrls[base];
+  }
+  return imageBaseUrl ? imageUrl(imageBaseUrl, name) : undefined;
+}
+
+/** Join an image name onto a base URL, encoding each path segment (keeps subdirs). */
+function imageUrl(baseUrl: string, name: string): string {
+  const base = baseUrl.replace(/\/+$/, "");
+  const segments = name.split("/").map(encodeURIComponent).join("/");
+  return `${base}/${segments}`;
+}

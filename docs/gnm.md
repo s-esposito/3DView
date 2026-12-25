@@ -33,7 +33,7 @@ on **Shaded** (**Shift+S**) to see its form.
 | **Textures** | Color images for the skin, eyes, teeth and tongue: see [below](#texture-it). |
 | **Material** | Color, roughness, metalness, and the *Matte*, *Plastic*, *Metal* and *Chrome* presets. |
 
-**Ctrl+Z** undoes any of it. **Capture → Save scene.json** keeps it all.
+**Ctrl+Z** undoes any of it. **Save**, in the Scene panel's ▾ menu, keeps it all.
 
 A body's hips stay where they are when you bend its legs, so its feet can leave the floor or go through it:
 move the item (**G**) to put them back. Heads and bodies do not take part in the physics.

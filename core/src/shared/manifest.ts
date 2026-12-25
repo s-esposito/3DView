@@ -5,40 +5,48 @@ import type {
 } from "./messages";
 import { APPEARANCE_DEFAULTS, CONFIG_DEFAULTS, PHYSICS_DEFAULTS } from "./configDefaults";
 import { isEnvironmentPreset, MAX_PANES } from "./messages";
-import { parseManifest } from "../embed/items";
 
 const basename = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? "";
-const DROP_ORIGIN = "https://drop.local/";
+/** `text` with its %20s read, if that is what they are. */
+const decoded = (text: string) => {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+};
 
-/** The message with every file it names passed through `map` (an environment preset is no file). What
- *  is known by its URL's file name keeps that name. */
-export function mapManifestUris(m: HostToWebview, map: (uri: string) => string): HostToWebview {
-  const mapAll = (uris: Record<string, string>) => Object.fromEntries(Object.entries(uris).map(([k, uri]) => [k, map(uri)]));
+/** The message with every file it names passed through `map`, by its URL and its name (an environment preset is no
+ *  file). What is known by its URL's file name keeps that name. */
+export function mapManifestUris(m: HostToWebview, map: (uri: string, name: string) => string): HostToWebview {
+  const nameOf = (uri: string) => decoded(basename(uri.split("?")[0])), one = (uri: string, name = nameOf(uri)) => map(uri, name);
+  const mapAll = (uris: Record<string, string>, names?: Record<string, string>) =>
+    Object.fromEntries(Object.entries(uris).map(([k, uri]) => [k, one(uri, names?.[k])]));
   switch (m.type) {
     case "addAsset":
-      return { ...m, asset: { ...m.asset, uri: map(m.asset.uri) } };
+      return { ...m, asset: { ...m.asset, uri: one(m.asset.uri, m.asset.name) } };
     case "loadColmap":
       return {
         ...m,
-        urls: { cameras: map(m.urls.cameras), images: map(m.urls.images), points3d: map(m.urls.points3d) },
-        ...(m.imageBaseUrl && { imageBaseUrl: map(m.imageBaseUrl) }),
+        urls: { cameras: one(m.urls.cameras), images: one(m.urls.images), points3d: one(m.urls.points3d) },
+        ...(m.imageBaseUrl && { imageBaseUrl: one(m.imageBaseUrl) }),
         ...(m.imageUrls && { imageUrls: mapAll(m.imageUrls) }),
       };
     case "addGroup":
       return { ...m, members: m.members.map((member) => mapManifestUris(member, map) as AddItem) };
     case "configure":
-      return m.environment && !isEnvironmentPreset(m.environment) ? { ...m, environment: map(m.environment) } : m;
+      return m.environment && !isEnvironmentPreset(m.environment) ? { ...m, environment: one(m.environment) } : m;
     case "addEnvironment":
     case "setEnvironment":
-      return m.source && !isEnvironmentPreset(m.source) ? { ...m, source: map(m.source), name: m.name ?? basename(m.source.split("?")[0]) } : m;
+      return m.source && !isEnvironmentPreset(m.source) ? { ...m, source: one(m.source, m.name), name: m.name ?? nameOf(m.source) } : m;
     case "setHead":
     case "setBody":
       return {
         ...m,
-        ...(m.animation && { animation: map(m.animation), animationName: m.animationName ?? basename(m.animation) }),
+        ...(m.animation && { animation: one(m.animation, m.animationName), animationName: m.animationName ?? nameOf(m.animation) }),
         ...(m.textures && {
-          textures: mapAll(m.textures),
-          textureNames: Object.fromEntries(Object.entries(m.textures).map(([tile, uri]) => [tile, m.textureNames?.[tile] ?? basename(uri)])),
+          textures: mapAll(m.textures, m.textureNames),
+          textureNames: Object.fromEntries(Object.entries(m.textures).map(([tile, uri]) => [tile, m.textureNames?.[tile] ?? nameOf(uri)])),
         }),
       };
     default:
@@ -46,53 +54,16 @@ export function mapManifestUris(m: HostToWebview, map: (uri: string) => string):
   }
 }
 
-/**
- * Resolve a dropped `scene.json` manifest against sibling dropped files (mapped by path relative
- * to the drop root, and fallback by basename). Remote `http(s)://` URLs in the manifest stay
- * intact, while relative paths resolve to the matching dropped file's `blob:` URL.
- */
-export function resolveDroppedManifest(
-  json: unknown,
-  manifestPath: string,
-  lookupBlob: (relPath: string, name: string) => string | undefined,
-  allDroppedImages?: () => Record<string, string>
-): HostToWebview[] {
-  const dir = manifestPath.includes("/") ? manifestPath.slice(0, manifestPath.lastIndexOf("/") + 1) : "";
-  const baseUrl = `${DROP_ORIGIN}${dir}`;
-  const msgs = parseManifest(json, baseUrl);
-
-  const mapUri = (uri: string): string => {
-    if (!uri.startsWith(DROP_ORIGIN)) return uri;
-    const rel = decodeURIComponent(uri.slice(DROP_ORIGIN.length));
-    const found = lookupBlob(rel, basename(rel));
-    if (!found) {
-      throw new Error(`Manifest references "${rel}", which was not included in the drop.`);
-    }
-    return found;
-  };
-
-  const rewrite = (m: HostToWebview): HostToWebview => {
-    if (m.type === "addGroup") return { ...m, members: m.members.map((member) => rewrite(member) as AddItem) };
-    if (m.type === "loadColmap" && m.imageBaseUrl?.startsWith(DROP_ORIGIN)) {
-      // The images dropped beside the model, by name: a folder of blob: URLs has no URL.
-      const { imageBaseUrl: _folder, ...model } = m;
-      const images = allDroppedImages?.() ?? {};
-      return { ...(Object.keys(images).length > 0 && { imageUrls: images }), ...(mapManifestUris(model, mapUri) as LoadColmapMsg) };
-    }
-    return mapManifestUris(m, mapUri);
-  };
-
-  return msgs.map(rewrite);
-}
-
 export interface ManifestItemSource {
   id: string;
   /** Original URI or filename (an https:// URL is preserved; a blob: or local path becomes a relative filename). */
   source?: string;
-  /** A COLMAP model fetched from http(s): how it was asked for. */
+  /** The URL its file was read from, also one that means nothing later (blob:). */
+  uri?: string;
+  /** How a COLMAP model was asked for. */
   model?: ColmapModelRef;
   /** For temporal sequences: each frame's label and source URI/filename. */
-  frames?: Array<{ id: string; label: string; source?: string; model?: ColmapModelRef }>;
+  frames?: Array<{ id: string; label: string; source?: string; uri?: string; model?: ColmapModelRef }>;
 }
 
 /** The message that fetches a model again from where it came. */
@@ -151,11 +122,21 @@ function changed<T extends object>(value: T, standard: object): Partial<T> {
   return out as Partial<T>;
 }
 
-/** Build a clean, human-readable `scene.json` manifest reproducing the current scene. */
+/** Whether a model can be asked for again later. */
+const lasting = (model: ColmapModelRef) => Object.values(model.urls).every((url) => /^https?:/i.test(url));
+
+/** Build a clean, human-readable `scene.json` manifest reproducing the current scene. `asRead`: its files are named by the
+ *  URLs they were read from, whatever these are, for one who reads them now (sceneFiles.ts). */
 export function buildSceneManifest(
   snapshot: ViewerSnapshot,
-  sourcesById: ReadonlyMap<string, ManifestItemSource> = new Map()
+  sourcesById: ReadonlyMap<string, ManifestItemSource> = new Map(),
+  asRead = false
 ): SceneManifest {
+  const fileUri = (source: string | undefined, name: string, uri = source) => {
+    const file = portableUri(source, name);
+    return asRead && uri ? { ...file, uri } : file;
+  };
+  const modelOf = (meta?: { model?: ColmapModelRef }) => (meta?.model && (asRead || lasting(meta.model)) ? meta.model : undefined);
   const out: HostToWebview[] = [];
   const cfg = snapshot.config;
   const hasSequence = snapshot.items.some((i) => i.frameCount > 0);
@@ -265,7 +246,8 @@ export function buildSceneManifest(
         type: "addEnvironment",
         id: item.id,
         label: item.label,
-        source: isEnvironmentPreset(source) ? source : portableUri(source, name ?? "environment.hdr").uri,
+        source: isEnvironmentPreset(source) ? source : fileUri(source, name ?? "environment.hdr").uri,
+        ...(asRead && name ? { name } : {}),
         ...(rotation ? { rotation: round(rotation) } : {}),
       });
       continue;
@@ -273,8 +255,8 @@ export function buildSceneManifest(
 
     if (item.type === "group") {
       out.push({ type: "groupItems", id: item.id, label: item.label });
-    } else if (item.type === "reconstruction" && meta?.model) {
-      out.push(modelMessage(meta.model, item.id, item.label));
+    } else if (item.type === "reconstruction" && modelOf(meta)) {
+      out.push(modelMessage(modelOf(meta)!, item.id, item.label));
     } else if (item.type === "reconstruction") {
       const base = meta?.source && /^https?:\/\//i.test(meta.source)
         ? (meta.source.endsWith("/") ? meta.source : `${meta.source}/`)
@@ -305,14 +287,15 @@ export function buildSceneManifest(
         label: item.label,
         grouping: "temporal",
         members: frames.map((f, idx): AddItem => {
-          if (f.model) return modelMessage(f.model, f.id, f.label);
-          const { uri, name } = portableUri(f.source, f.label || `frame_${idx}.ply`);
+          const model = modelOf(f);
+          if (model) return modelMessage(model, f.id, f.label);
+          const { uri, name } = fileUri(f.source, f.label || `frame_${idx}.ply`, f.uri);
           return { type: "addAsset", id: f.id, label: f.label, asset: { uri, name } };
         }),
       });
       timeline(item);
     } else {
-      const { uri, name } = portableUri(meta?.source, item.label);
+      const { uri, name } = fileUri(meta?.source, item.label, meta?.uri);
       out.push({
         type: "addAsset",
         id: item.id,
@@ -345,9 +328,9 @@ export function buildSceneManifest(
       const { animation, animationName, textures, textureNames, ...shape } = figure;
       out.push({
         type: item.head ? "setHead" : "setBody", id: item.id, ...roundDeep(shape),
-        ...(animation && { animation: portableUri(animation, animationName ?? "animation.npz").uri }),
+        ...(animation && { animation: fileUri(animation, animationName ?? "animation.npz").uri, ...(asRead && { animationName }) }),
         ...(textures && { textures: Object.fromEntries(Object.entries(textures).map(([tile, uri]) =>
-          [tile, portableUri(uri, textureNames?.[tile] ?? `${tile}.png`).uri])) }),
+          [tile, fileUri(uri, textureNames?.[tile] ?? `${tile}.png`).uri])), ...(asRead && { textureNames }) }),
       });
       timeline(item); // its animation's
     }

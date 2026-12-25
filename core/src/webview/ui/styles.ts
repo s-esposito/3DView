@@ -32,7 +32,7 @@ body[data-viewer-theme="dim"]{--vscode-editor-background:#152433;--vscode-editor
 .viewer-header{flex:none;display:flex;align-items:center;gap:8px;padding:9px 12px}
 .viewer-chevron{transition:transform .2s ease;opacity:.7;font-size:10px}
 .viewer-titles{display:flex;flex-direction:column;line-height:1.3;flex:1;min-width:0}
-.viewer-title{font-weight:600;letter-spacing:.2px}
+.viewer-title{font-weight:600;letter-spacing:.2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .viewer-sub{color:var(--vscode-descriptionForeground,#999);font-size:11px}
 /* The one place a panel scrolls (every host sets html,body{overflow:hidden}, which would put
    the overflow out of reach): the body, under a header that stays. Not .viewer-panel, which
@@ -69,6 +69,7 @@ body[data-viewer-theme="dim"]{--vscode-editor-background:#152433;--vscode-editor
 .viewer-panel:has(.viewer-menuwrap){z-index:1}
 .viewer-menu{position:absolute;right:0;top:100%;margin-top:6px;min-width:160px;background:color-mix(in srgb,var(--vscode-menu-background,var(--vscode-editorWidget-background,#252526)) 85%,transparent);backdrop-filter:var(--viewer-blur);-webkit-backdrop-filter:var(--viewer-blur);border:1px solid var(--vscode-menu-border,var(--vscode-widget-border,rgba(255,255,255,0.15)));border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.45);z-index:20;overflow:hidden auto;overscroll-behavior:contain;max-height:max(120px,calc(100vh - var(--viewer-bars,0px) - 124px));max-height:max(120px,calc(100dvh - var(--viewer-bars,0px) - 124px));transform-origin:top right;animation:viewer-pop .14s ease}
 .viewer-menu-item{display:block;width:100%;text-align:left;padding:7px 12px;cursor:pointer;border:none;background:transparent;color:var(--vscode-menu-foreground,var(--vscode-foreground,#ddd));font:inherit;transition:background .12s ease}
+.viewer-menu-key{float:right;margin-left:18px;opacity:.6}
 .viewer-menu-item:hover{background:var(--vscode-menu-selectionBackground,var(--vscode-list-hoverBackground,rgba(255,255,255,0.08)))}
 .viewer-scene-item{display:flex;align-items:center;gap:6px;margin-top:2px;padding:3px 5px;border-radius:6px;transition:background .15s ease}
 .viewer-scene-item{cursor:pointer;margin-left:calc(var(--depth,0)*14px)}

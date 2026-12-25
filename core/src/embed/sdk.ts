@@ -299,6 +299,26 @@ export class EmbeddedViewer {
     return this.request({ type: "exportManifest" }).then((r) => (r as EventOf<"manifest">).manifest);
   }
 
+  /** The scene with a copy of its files, as a .zip; `missing`: what could not be read for it, such as a file on a site that
+   *  does not allow it. */
+  exportScene(): Promise<{ archive: Blob; missing: string[] }> {
+    return this.request({ type: "exportManifest", files: true }).then((r) => {
+      const { archive, missing = [], error } = r as EventOf<"manifest">;
+      if (!archive) throw new Error(error ?? "the scene could not be exported");
+      return { archive, missing };
+    });
+  }
+  /** Open a scene in place of the one there: the URL of a scene.json or a .zip, or a manifest (an empty one gives an empty
+   *  scene). `add`: add its items instead. Settles once they are on their way in; `missing`: the files that it lacks. */
+  openScene(scene: string | URL | SceneManifest, options: { name?: string; add?: boolean } = {}): Promise<{ missing: string[] }> {
+    const from = typeof scene === "string" || scene instanceof URL ? { url: new URL(scene, this.base).href } : { manifest: scene, url: this.base };
+    return this.request({ type: "openScene", ...from, ...options }).then((r) => {
+      const { missing, error } = r as EventOf<"sceneOpened">;
+      if (error !== undefined) throw new Error(error);
+      return { missing };
+    });
+  }
+
   /** Take the viewer off the page; whatever is still waiting rejects, and so does anything asked
    *  later. */
   destroy(): void {
@@ -360,6 +380,7 @@ export class EmbeddedViewer {
       case "captured":
       case "videoRendered":
       case "manifest":
+      case "sceneOpened":
         this.settle(event.requestId, event);
         break;
     }

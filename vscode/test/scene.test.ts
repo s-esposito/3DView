@@ -1,8 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
+import { pathToFileURL } from "node:url";
 import type { HostToWebview } from "@3dview/core";
 import { addMessage, addsIn, colmapDirs, filesIn, group, isSceneFile, localize, parseScene, relativize, restorable, type AddMessage } from "../src/host/scene";
+import { extract, readArchive, writeArchive, writeScene } from "../src/host/saving";
 
 const byId = (...adds: AddMessage[]) => new Map(adds.flatMap((m) =>
   [m, ...(m.type === "addGroup" ? (m.members as AddMessage[]) : [])].map((x) => [x.id, x] as const)));
@@ -23,6 +27,10 @@ test("a scene saved from the viewer opens again from its folder, wherever that i
   ];
   const local = localize(viewer, byId(model, mesh, frames), () => undefined);
   assert.deepEqual(restorable(local), local);
+  // One dropped into the viewer is not another of its id, and once saved it is read from there.
+  const dropped: HostToWebview = { type: "addAsset", id: "asset-1", label: "new", asset: { uri: "blob:1", name: "d.glb" } }, there = { ...dropped, asset: { uri: "file:///data/files/d.glb", name: "d.glb" } };
+  assert.deepEqual(localize([dropped], byId(mesh), () => undefined), [dropped]);
+  assert.deepEqual(localize([dropped], byId(mesh), () => undefined, new Map([["blob:1", there]])), [there]);
   const saved = relativize(local, "/data/scenes");
   const text = JSON.stringify({ version: 2, sources: saved });
   assert.ok(!text.includes("vscode") && !text.includes("/data/"), text);
@@ -59,4 +67,47 @@ test("a scene that needs the web, or is no scene, says so", () => {
 
 test("scene files are known by their name", () => {
   assert.deepEqual(["/a/scene.json", "scene.json", "mug.scene.json", "/a/obscene.json", "package.json"].map(isSceneFile), [true, true, true, false, false]);
+});
+
+test("a scene is saved with what was dropped into the viewer beside it, or whole as a .zip that unpacks to the same", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "3dview-test-"));
+  t.after(() => fs.rmSync(dir, { recursive: true }));
+  fs.mkdirSync(path.join(dir, "files"));
+  fs.writeFileSync(path.join(dir, "files", "mug.obj"), "another");
+  fs.writeFileSync(path.join(dir, "disk.glb"), "disk");
+  const asset = (id: string, uri: string, name: string): HostToWebview => ({ type: "addAsset", id, label: name, asset: { uri, name } });
+  const scene: HostToWebview[] = [
+    asset("a", pathToFileURL(path.join(dir, "disk.glb")).href, "disk.glb"), asset("b", "blob:1", "mug.obj"), asset("c", "blob:gone", "gone.ply"),
+    { type: "setMaterial", id: "b", roughness: 1 },
+  ];
+  const viewer: Record<string, string> = { "blob:1": "mtllib mug.mtl\n", "mug.mtl": "newmtl a\n" };
+  const read = async (url: string, beside?: string) => {
+    const text = beside === undefined || beside === "blob:1" ? viewer[url] : undefined;
+    if (text === undefined) throw new Error("gone");
+    return new Blob([text]);
+  };
+  const file = path.join(dir, "scene.json");
+  const saved = await writeScene(scene, file, read);
+  assert.deepEqual([saved.written, saved.missing], [2, ["blob:gone"]]);
+  const reopened = parseScene(fs.readFileSync(file, "utf8"), pathToFileURL(file).href);
+  const [disk, mug] = reopened.flatMap(filesIn);
+  assert.deepEqual([disk, fs.readFileSync(mug, "utf8"), fs.readFileSync(path.join(path.dirname(mug), "mug.mtl"), "utf8")], [path.join(dir, "disk.glb"), "mtllib mug.mtl\n", "newmtl a\n"]);
+  assert.equal(fs.readFileSync(path.join(dir, "files", "mug.obj"), "utf8"), "another");
+  assert.equal((await writeScene(saved.scene.filter((m) => !("id" in m) || m.id !== "c"), file, read)).written, 0);
+
+  // Another scene in its place meanwhile: what is in the file stays.
+  const before = fs.readFileSync(file, "utf8"), other = () => { throw new Error("another scene"); };
+  await assert.rejects(writeScene([], file, read, other), /another scene/);
+  assert.equal(fs.readFileSync(file, "utf8"), before);
+
+  const zip = path.join(dir, "street.zip"), names: string[] = [];
+  assert.deepEqual(await writeArchive(saved.scene.slice(0, 2), zip, read, (name) => names.push(name)), []);
+  assert.ok(names.includes("mug.mtl") && !fs.existsSync(`${zip}.part`));
+  const archive = await readArchive(zip);
+  await extract(archive.files, path.join(dir, "street"), () => undefined);
+  const inside = path.join(dir, "street", archive.scene!);
+  const [d, m] = parseScene(fs.readFileSync(inside, "utf8"), pathToFileURL(inside).href).flatMap(filesIn);
+  assert.deepEqual([d, m].map((f) => [f.startsWith(path.join(dir, "street")), fs.readFileSync(f, "utf8")]), [[true, "disk"], [true, "mtllib mug.mtl\n"]]);
+  await assert.rejects(extract(new Map([["../out.txt", async () => new Blob(["x"])]]), path.join(dir, "street"), () => undefined), /outside/);
+  assert.ok(!fs.existsSync(path.join(dir, "out.txt")));
 });

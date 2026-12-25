@@ -115,8 +115,8 @@ const API: Record<string, string> = {
   renderCameraPath: "renderVideo",
   renderTimeline: "renderTimeline",
   cancelVideo: "cancelVideo",
+  clear: "openScene",
   manifest: "exportManifest",
-  saveManifest: "exportManifest",
   setTimeline: "setTimeline",
   editTimeline: "setTimeline",
   writeKeys: "setTimeline",
@@ -147,12 +147,12 @@ const PANEL_ONLY: Record<string, string> = {
 
 /** Plumbing between the modules: nothing a person does. */
 const INTERNAL = new Set([
-  "getState", "settings", "isRenderingVideo", "isWalking", "projectionMode", "pointerScreen", "rendererUp",
-  "pointAtFocus", "photosOf", "hostsFor", "frameFor", "animatable", "animated", "hasKeys", "pauseForKey", "sceneCenter", "orbitCenter", "tracksCamera", "canItemCamera", "sceneTimeline", "cover", "shotFrames", "shotPanes", "showTimelinePaths", "expectItem", "whenLoaded", "willJoin", "picturesTaken", "rememberModel", "fail", "figureKind", "savedLights", "savedEnvironment", "savedSplit", "savedPrimitives",
+  "getState", "settings", "isReading", "isRenderingVideo", "isWalking", "projectionMode", "pointerScreen", "rendererUp",
+  "pointAtFocus", "photosOf", "hostsFor", "frameFor", "animatable", "animated", "hasKeys", "pauseForKey", "sceneCenter", "orbitCenter", "tracksCamera", "canItemCamera", "sceneTimeline", "cover", "shotFrames", "shotPanes", "showTimelinePaths", "expectItem", "whenLoaded", "willJoin", "picturesTaken", "rememberFiles", "itemIds", "fail", "figureKind", "savedLights", "savedEnvironment", "savedSplit", "savedPrimitives",
 ]);
 
 const used = new Set(
-  ["main.ts", ...readdirSync(resolve(SRC, "webview/ui")).map((f) => `ui/${f}`)]
+  ["main.ts", "sceneDocument.ts", ...readdirSync(resolve(SRC, "webview/ui")).map((f) => `ui/${f}`)]
     .flatMap((f) => [...read(`webview/${f}`).matchAll(/\bviewer\.(\w+)/g)].map((m) => m[1]))
     .filter((name) => !/^on[A-Z]/.test(name)) // callbacks the Viewer makes, not calls into it
 );

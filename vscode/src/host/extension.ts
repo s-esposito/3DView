@@ -2,10 +2,11 @@ import * as vscode from "vscode";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { assetsAmong, ASSET_EXTS, ASSET_KIND_EXTS, ASSET_KIND_LABELS, type AssetKind } from "@3dview/core";
-import { openInTab, registerEditors, setDefaultViewer } from "./editors";
+import { keepSceneDefault, openInTab, registerEditors, setDefaultViewer } from "./editors";
 import { ViewerPanel, nextId, reveal, viewerTheme, type Kept } from "./panel";
 import { addMessage, group, isEnvironmentFile, isSceneFile, labelOf, pathOf, type AddMessage, type OpenTarget } from "./scene";
 import { findModelDirs, findImagesDir } from "./colmapLoad";
+import { extract, readArchive } from "./saving";
 import { RecentsProvider } from "./recents";
 
 /** The asset kind a picker was opened for, or undefined for "any asset" (the
@@ -28,19 +29,17 @@ export function activate(context: vscode.ExtensionContext) {
     ...registerEditors(context, recents),
     vscode.window.registerWebviewPanelSerializer(ViewerPanel.viewType, {
       async deserializeWebviewPanel(panel, state?: Kept) {
-        ViewerPanel.share(context, panel, state?.scene ?? []);
+        ViewerPanel.share(context, panel, state ?? { scene: [] });
       },
     }),
     vscode.window.onDidChangeActiveColorTheme(() => ViewerPanel.all.forEach((v) => v.post({ type: "configure", theme: viewerTheme() }))),
     command("openReconstruction", () => openReconstruction(recents, shared)),
     command("openAsset", () => openAsset(recents, shared)),
     command("openAssetFolder", () => openAssetFolder(recents, shared)),
-    command("openScene", async () => {
-      const picked = await vscode.window.showOpenDialog({
-        openLabel: "Open Scene", title: "Select a scene saved by 3DView (scene.json)", filters: { "3DView scene": ["json"] },
-      });
-      if (picked) openInTab(picked[0]);
-    }),
+    command("openScene", openScene),
+    command("newScene", () => shared().act("new")),
+    command("saveScene", () => ViewerPanel.active?.act("save")),
+    command("saveSceneFiles", () => ViewerPanel.active?.act("saveFiles")),
     command("openViewer", shared),
     // Explorer right-click. VS Code passes the clicked resource plus the whole selection, so a
     // multi-select opens as one action.
@@ -62,12 +61,49 @@ export function activate(context: vscode.ExtensionContext) {
   };
   ViewerPanel.onOpenUris = (viewer, uris) => void openUris(uris.map((u) => vscode.Uri.parse(u)), () => viewer);
 
+  void keepSceneDefault();
+  ViewerPanel.onOpenScene = () => void openScene();
+  ViewerPanel.onSaved = (file) => recents.add({ kind: "scene", file });
+
   // What the integration test (scripts/verify-vscode.mjs) looks at.
-  return context.extensionMode === vscode.ExtensionMode.Production ? undefined : { ViewerPanel, recents };
+  return context.extensionMode === vscode.ExtensionMode.Production ? undefined : { ViewerPanel, recents, openSceneFile };
 }
 
 /** The viewer to add to, brought up when it is needed: not before a picker was answered. */
 type Into = () => ViewerPanel;
+
+async function openScene() {
+  const picked = await vscode.window.showOpenDialog({
+    openLabel: "Open Scene", title: "Select a scene saved by 3DView: a scene.json, or a .zip with its files", filters: { "3DView scene": ["json", "zip"] },
+  });
+  if (picked) await openSceneFile(picked[0].fsPath);
+}
+
+/** Open a scene in a tab of its own. One in a .zip is unpacked beside it first, once a person agreed: it then saves in place. */
+export async function openSceneFile(file: string, unpack?: boolean) {
+  if (!/\.zip$/i.test(file)) return openInTab(vscode.Uri.file(file));
+  const name = path.basename(file), dir = file.replace(/\.zip$/i, "");
+  try {
+    const { files, scene } = await readArchive(file);
+    if (scene === undefined) throw new Error("there is no 3DView scene in it (a scene.json)");
+    const there = path.join(dir, scene), open = () => openInTab(vscode.Uri.file(there));
+    if (fs.existsSync(there)) {
+      const again = await vscode.window.showInformationMessage(`${name} is unpacked already.`,
+        { modal: true, detail: `Its scene is in the folder "${path.basename(dir)}" beside it.` }, "Open That One");
+      if (again) open();
+      return;
+    }
+    if (fs.existsSync(dir)) throw new Error(`there is something else called "${path.basename(dir)}" beside it, where it would be unpacked`);
+    unpack ??= (await vscode.window.showInformationMessage(`Unpack ${name} to open its scene?`,
+      { modal: true, detail: `Its ${files.size} files go to a new folder "${path.basename(dir)}" beside it, where the scene can be changed and saved.` }, "Unpack")) !== undefined;
+    if (!unpack) return;
+    await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Unpacking ${name}` },
+      (progress) => extract(files, dir, (message) => progress.report({ message })));
+    open();
+  } catch (err) {
+    void vscode.window.showErrorMessage(`3DView: ${name} could not be opened: ${(err as Error).message}`);
+  }
+}
 
 /** Open again what Recents lists; what the shared viewer already has is selected there. */
 async function openRecent(recents: RecentsProvider, into: Into, t: OpenTarget) {
@@ -263,13 +299,13 @@ async function openDropped(recents: RecentsProvider, uris: vscode.Uri[], into: I
   const dirs = found.filter((f) => f.dir).map((f) => f.file);
   const assets = assetsAmong(files, (f) => f, () => false);
   const environments = files.filter(isEnvironmentFile);
-  const scenes = files.filter(isSceneFile);
+  const scenes = files.filter((f) => isSceneFile(f) || /\.zip$/i.test(f));
   if (assets.length + environments.length + scenes.length + dirs.length === 0) {
     // Nothing here was ours: an unreadable path, a resource with no file behind it
     // (an untitled tab, a diff, a link), or a file of a kind we don't load. The
     // webview stays quiet about a drop it handed over, so say so here.
     void vscode.window.showErrorMessage(
-      `3DView: nothing to open there — a folder (a COLMAP reconstruction), an asset file (${ASSET_EXTS.map((e) => `.${e}`).join(" / ")}), an environment (.hdr / .exr) or a scene.json.`
+      `3DView: nothing to open there — a folder (a COLMAP reconstruction), an asset file (${ASSET_EXTS.map((e) => `.${e}`).join(" / ")}), an environment (.hdr / .exr) or a scene (scene.json / .zip).`
     );
     return;
   }
@@ -281,7 +317,7 @@ async function openDropped(recents: RecentsProvider, uris: vscode.Uri[], into: I
     targets.forEach((t) => recents.add(t));
     into().add(targets.map((t): AddMessage => addMessage(t, nextId("env"))));
   }
-  scenes.forEach((file) => openInTab(vscode.Uri.file(file)));
+  for (const file of scenes) await openSceneFile(file);
   for (const dir of dirs) {
     await openReconstructionFromRoot(recents, into, dir);
   }
