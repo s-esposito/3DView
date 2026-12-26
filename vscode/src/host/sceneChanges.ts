@@ -7,6 +7,12 @@ import { urlsIn } from "./scene";
 type Fields = Record<string, unknown>;
 type Message = Fields & { type: string; id?: string };
 
+/** The message that adds an item, and those that set something of it. */
+interface Item {
+  add: Message;
+  set: Map<string, Message>;
+}
+
 /** What changed, by what it is about: an item's id, or `:` and the setting of the whole scene. */
 export type SceneChanges = Map<string, HostToWebview[]>;
 
@@ -15,9 +21,9 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const isFields = (v: unknown): v is Fields => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** A scene's messages by what they are about; several of a kind are one, as they merge. */
-function parts(scene: readonly HostToWebview[]): { items: Map<string, { add: Message; set: Map<string, Message> }>; config: Fields; rest: Map<string, Message[]> } {
+function parts(scene: readonly HostToWebview[]): { items: Map<string, Item>; config: Fields; rest: Map<string, Message[]> } {
   const messages = scene as readonly unknown[] as readonly Message[];
-  const items = new Map(messages.filter((m) => ADDS.test(m.type)).map((m) => [m.id!, { add: m, set: new Map<string, Message>() }]));
+  const items = new Map<string, Item>(messages.filter((m) => ADDS.test(m.type)).map((m) => [m.id!, { add: m, set: new Map() }]));
   let config: Fields = merged({}, SCENE_DEFAULTS as ViewerConfig as Fields);
   const rest = new Map<string, Message[]>();
   for (const m of messages) {
@@ -28,7 +34,8 @@ function parts(scene: readonly HostToWebview[]): { items: Map<string, { add: Mes
       continue;
     }
     const item = m.id === undefined ? undefined : items.get(m.id);
-    if (item) item.set.set(m.type + String(m.node ?? ""), { ...item.set.get(m.type + String(m.node ?? "")), ...m });
+    const key = m.type + String(m.node ?? "");
+    if (item) item.set.set(key, { ...item.set.get(key), ...m });
     else rest.set(m.type, [...(rest.get(m.type) ?? []), m]);
   }
   return { items, config, rest };
@@ -55,6 +62,11 @@ export function sceneChanges(from: readonly HostToWebview[], to: readonly HostTo
     const messages = before ? changed(before, { add, set }) : [add, ...set.values()];
     if (messages.length > 0) changes.set(id, messages);
   }
+  // One attached where it is stays there when the other is somewhere else, as when the scene is opened.
+  for (const [id, item] of is.items) {
+    const at = item.set.get("setParent");
+    if (at && at.keepPlace !== false && changes.has(at.parent as string) && !changes.has(id)) changes.set(id, placing(item));
+  }
   for (const [key, value] of Object.entries(is.config)) {
     const had = was.config[key];
     if (isFields(value)) for (const [k, v] of Object.entries(value)) {
@@ -72,29 +84,44 @@ export function sceneChanges(from: readonly HostToWebview[], to: readonly HostTo
 }
 
 /** What makes an item what it is to be: its new settings, or itself anew, where one is gone. */
-function changed(was: { add: Message; set: Map<string, Message> }, is: { add: Message; set: Map<string, Message> }): unknown[] {
-  const id = is.add.id!, settings = [...is.set.values()];
-  const parentGone = was.set.has("setParent") && !is.set.has("setParent") ? [{ type: "setParent", id, parent: null }] : [];
+function changed(was: Item, is: Item): unknown[] {
+  const id = is.add.id!, attached = was.set.has("setParent") || is.set.has("setParent");
+  const others = [...is.set].filter(([key]) => !attached || !PLACING.has(key)), settings = [...others.map(([, m]) => m), ...(attached ? placing(is) : [])];
   const dropped = [...was.set].some(([key, m]) => key !== "setParent" && Object.keys(m).some((field) => !(field in (is.set.get(key) ?? {}))));
-  if (same(was.add, is.add) && !dropped) return [...parentGone, ...settings.filter((m) => !same(m, was.set.get(m.type + String(m.node ?? ""))))];
-  if (is.add.type === "groupItems") return [...parentGone, ...outOf(was.add, is.add), is.add, ...settings];
+  if (same(was.add, is.add) && !dropped) {
+    const moved = attached && [...PLACING].some((key) => !same(was.set.get(key), is.set.get(key)));
+    return [...others.filter(([key, m]) => !same(m, was.set.get(key))).map(([, m]) => m), ...(moved ? placing(is) : [])];
+  }
+  if (is.add.type === "groupItems") return [...outOf(was.add, is.add), is.add, ...settings];
   if (is.add.type === "addEnvironment" && was.add.type === "addEnvironment" && !dropped) return [{ ...is.add, type: "setEnvironment" }, ...settings];
   // One read from files takes the place of another by itself, once it is there.
   const read = urlsIn(is.add as unknown as HostToWebview).length > 0 && is.add.type !== "addEnvironment";
-  return [...parentGone, ...(read ? [] : [{ type: "removeItem", id, replaced: true }]), is.add, ...settings];
+  return [...(read ? [] : [{ type: "removeItem", id, replaced: true }]), is.add, ...settings];
 }
+
+const PLACING = new Set(["setTransform", "setParent"]);
+
+/** Where an attached item is: its numbers count in the scene's frame or in the other's, depending on which message is first. */
+const placing = ({ add: { id }, set }: Item): Message[] => [{ type: "setParent", id, parent: null }, ...[...set].filter(([key]) => PLACING.has(key)).map(([, m]) => m)];
 
 /** What a group's message no longer names leaves it. */
 const outOf = (was: Message, is: Message) =>
   ((was.items ?? []) as string[]).filter((id) => !((is.items ?? []) as string[]).includes(id)).map((id) => ({ type: "setParent", id, parent: null }));
 
-/** Of what is about several things, what comes after all else: they are to be there. */
-const LAST = ["setParent", "lookThrough", "setTimeline", "timeline", "frameItems"];
+/** Of what is about several things, what comes after all else and after an item's attaching: they are to be there. */
+const LAST = ["lookThrough", "setTimeline", "timeline", "frameItems"];
 
 /** The messages of these changes, in the order to send them. */
 export function inOrder(changes: Iterable<HostToWebview[]>): HostToWebview[] {
-  const at = (m: HostToWebview) => LAST.indexOf(m.type);
-  return [...changes].flat().sort((a, b) => at(a) - at(b));
+  const phases: HostToWebview[][] = [[], [], ...LAST.map(() => [])];
+  for (const messages of changes) {
+    let attaching = false; // from there on the place it has is in the other's frame
+    for (const m of messages) {
+      attaching ||= m.type === "setParent" && m.parent !== null;
+      phases[attaching && PLACING.has(m.type) ? 1 : LAST.includes(m.type) ? 2 + LAST.indexOf(m.type) : 0].push(m);
+    }
+  }
+  return phases.flat();
 }
 
 /** `scene` with these things in it as `now` has them. */

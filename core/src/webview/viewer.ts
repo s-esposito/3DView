@@ -511,10 +511,6 @@ export class Viewer {
   /** Created with the first light that casts shadows. */
   private shadows?: LightShadows;
   /** Bounded undo/redo stack for reversible scene edits (transforms, lights, materials, visibility, rename). */
-  /** How many times a person changed something: more than before, if they did meanwhile. */
-  get edits(): number {
-    return this.history.edits;
-  }
   private readonly history = new HistoryStack({
     later: (of, run) => {
       const loading = of.find((o) => o.startsWith(EDITS) && this.loading.has(o.slice(EDITS.length)));
@@ -5346,6 +5342,11 @@ export class Viewer {
     };
   }
 
+  /** How many times a person changed something: more than before, if they did meanwhile. */
+  get edits(): number {
+    return this.history.edits;
+  }
+
   /** What is in the items (default: all of them) and what is wrong with them (the `getReport` reply). */
   report(ids?: readonly string[]): ItemReport[] {
     return this.atOwn(() => {
@@ -6811,10 +6812,10 @@ async function cutOut(canvas: HTMLCanvasElement, parts: number[][]): Promise<str
   });
 }
 
-/** The layer an item draws: itself, or a temporal item's frame on screen. */
 /** Of what is about the scene, and has no geometry of its own. */
 const NO_FACTS: Facts = { contents: {}, problems: [] };
 
+/** The layer an item draws: itself, or a temporal item's frame on screen. */
 function drawnOf(item: SceneLayer): SceneLayer | undefined {
   return item instanceof TemporalLayer ? item.drawnFrame : item;
 }

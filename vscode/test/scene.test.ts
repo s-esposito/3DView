@@ -130,8 +130,9 @@ test("of a scene written again while it is open, only what differs is sent", () 
   assert.deepEqual(sent(having([0, { type: "configure", show: { grid: true, axes: false } }])).length, 2); // axes, and ambient as by default
   // Attached to what comes after it: that is there first.
   const lamp = { type: "addLight", id: "lamp" }, hung = { type: "setParent", id: "box", parent: "lamp" };
-  assert.deepEqual(sent([...having([2, at("box", 1), hung]), lamp]), [lamp, hung, fit]);
-  assert.deepEqual(inOrder(diff([...base, lamp, hung], [...base, lamp]).values()), [{ type: "setParent", id: "box", parent: null }, fit]);
+  assert.deepEqual(sent([...having([2, at("box", 1), hung]), lamp]), [{ type: "setParent", id: "box", parent: null }, at("box", 1), lamp, hung, fit]);
+  assert.deepEqual(inOrder(diff([...base, lamp, hung], [...base, lamp]).values()), [{ type: "setParent", id: "box", parent: null }, at("box", 1), fit]);
+  assert.deepEqual(inOrder(diff([...base, lamp, hung], [...base, lamp, at("lamp", 3), hung]).values()), [at("lamp", 3), { type: "setParent", id: "box", parent: null }, at("box", 1), hung, fit]); // where it was
 
   const now = having([2, at("box", 9)], [4, at("mug", 9)]) as HostToWebview[];
   assert.deepEqual([...diff(taking(base as HostToWebview[], now, new Set(["box"])), now).keys()], ["mug", ":frameItems"]);

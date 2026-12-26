@@ -104,11 +104,11 @@ export class EmbeddedViewer {
   setStandardView(view: StandardView): void {
     this.send({ type: "setStandardView", view });
   }
-  /** Go back to the home view, or frame one item. */
   /** Place a camera item, or the view, so that items (default: all) just fill its picture. */
   frameItems(options: Omit<FrameItemsMsg, "type"> = {}): void {
     this.send({ type: "frameItems", ...options });
   }
+  /** Go back to the home view, or frame one item. */
   resetView(id?: string): void {
     this.send({ type: "resetView", id });
   }
