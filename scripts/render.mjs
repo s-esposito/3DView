@@ -13,13 +13,13 @@ import { SOFTWARE_GL, launchChrome } from "./chrome.mjs";
 
 const HELP = `Render a scene to a picture or a video.
 
-  node scripts/render.mjs <scene.json | files…> -o <out.png | out.mp4 | out.webm>
-  node scripts/render.mjs <scene.json | files…> --report
+  node scripts/render.mjs <scene.json | files… | folder> -o <out.png | out.mp4 | out.webm>
+  node scripts/render.mjs <scene.json | files… | folder> --report
 
   --report               no picture: say what is in each item, where it is, and what is wrong with it: nothing in it,
                          NaN, inside out, far off, not to be loaded. With -o <out.json>: all of it, photos too
 
-  -o, --output <file>    .png: a picture. .mp4, .webm: a video of the scene's timeline, or with --cameras
+  -o, --output <file>    .png: a picture. .mp4, .webm: a video of the scene's timeline, or with --turntable or --cameras
       --camera <id>      the camera of the scene that it is taken or filmed with; the view.
                          <reconstruction>/<image's name>: the camera of that photo
       --camera all       a picture with each of them: -o is then a folder, and they are its <id>.png
@@ -30,14 +30,19 @@ const HELP = `Render a scene to a picture or a video.
       --transparent      a picture without its background
       --background <css> the background's color
       --view <px,py,pz,tx,ty,tz>  the camera's position and the point it looks at, in the scene's frame
+      --frame <ids>      place the view, or --camera, so that these items (a,b; or all) just fill the picture
+      --from <x,y,z>     and from which side: the direction from them to it. 0,0,-1: the front; 0,-1,0: above
       --time <s>         where in the timeline a picture is taken, in seconds; 0
       --fps <n>          a video's frames per second; 30
+      --turntable <s>    a video, this long, of one turn about the scene, or the items of --frame
       --cameras <id>     a video flying through the cameras of this COLMAP reconstruction, at --scale times their images
+      --y-up             the files have y up, as most .glb and .obj do; else they are taken as COLMAP's: y down
       --root <folder>    the folder the scene may read files from; its own
       --gpu              draw on the GPU: faster, but not the same to the last bit on every machine
-      --timeout <s>      give up after this long; 300
+      --timeout <s>      give up after this long without a sign of progress; 300
 
-Files that are no scene.json are one scene together. If anything cannot be loaded, it says what, writes nothing and
+Files that are no scene.json are one scene together, each an item called as its file. A folder is a COLMAP
+reconstruction, with its images if they are there. If anything cannot be loaded, it says what, writes nothing and
 exits with 1.`;
 
 /** What is wrong with the command or the scene: said without a stack trace. */
@@ -50,8 +55,10 @@ const TYPES = { ".html": "text/html", ".js": "text/javascript", ".json": "applic
 function readArguments() {
   // A value that starts with a minus is an option to parseArgs, unless it is joined to its own.
   const args = process.argv.slice(2);
-  const at = args.indexOf("--view");
-  if (at >= 0 && at + 1 < args.length) args.splice(at, 2, `--view=${args[at + 1]}`);
+  for (const name of ["--view", "--from"]) {
+    const at = args.indexOf(name);
+    if (at >= 0 && at + 1 < args.length) args.splice(at, 2, `${name}=${args[at + 1]}`);
+  }
   const text = { type: "string" }, flag = { type: "boolean" };
   let parsed;
   try {
@@ -59,7 +66,7 @@ function readArguments() {
       args, allowPositionals: true,
       options: {
         output: { type: "string", short: "o" }, size: text, scale: text, samples: text, transparent: flag, background: text, view: text,
-        time: text, fps: text, camera: text, cameras: text, root: text, gpu: flag, report: flag, timeout: text, help: { type: "boolean", short: "h" },
+        time: text, fps: text, camera: text, cameras: text, frame: text, from: text, turntable: text, "y-up": flag, root: text, gpu: flag, report: flag, timeout: text, help: { type: "boolean", short: "h" },
       },
     });
   } catch (err) {
@@ -70,8 +77,8 @@ function readArguments() {
   if (inputs.length === 0) throw new Problem("Which scene? (--help)");
   if (values.report) {
     if (values.output && !/\.json$/i.test(values.output)) throw new Problem(`--report goes to a .json, not ${values.output}`);
-    const { root, gpu, output, timeout = "300" } = values; // the rest is of pictures
-    return { report: true, inputs, root, gpu, output, timeout: Number(timeout) || 300 };
+    const { root, gpu, output, timeout = "300", "y-up": yUp } = values; // the rest is of pictures
+    return { report: true, inputs, root, gpu, output, yUp, timeout: Number(timeout) || 300 };
   }
   if (!values.output) throw new Problem("Where to? (-o out.png)");
   const extension = path.extname(values.output).toLowerCase().slice(1);
@@ -93,16 +100,22 @@ function readArguments() {
     ...values, inputs, kind, video, all,
     size: numbers("size", /^[1-9]\d*x[1-9]\d*$/, "1280x720") ?? (values.camera !== undefined ? undefined : video ? [1920, 1080] : [1280, 720]),
     view: numbers("view", /^[^,]+(,[^,]+){5}$/, "0,-1,-4,0,0,0"),
+    from: numbers("from", /^[^,]+(,[^,]+){2}$/, "0,0,-1"), turntable: positive("turntable", "6"), yUp: values["y-up"],
     time: numbers("time", /^[\d.]+$/, "2.5")?.[0],
     scale: positive("scale", "2"), samples: positive("samples", "64"), fps: positive("fps", "30"), timeout: positive("timeout", "300") ?? 300,
   };
-  const pictures = ["transparent", "time"], videos = ["fps", "cameras"];
+  const pictures = ["transparent", "time"], videos = ["fps", "cameras", "turntable"];
   for (const name of video ? pictures : videos) {
     if (values[name] !== undefined) throw new Problem(`--${name} is for a ${video ? "picture" : "video"}`);
   }
   for (const name of ["view", "cameras"]) {
     if (values.camera !== undefined && values[name] !== undefined) throw new Problem(`--camera or --${name}, not both`);
   }
+  for (const [a, ...others] of [["view", "frame", "from", "turntable"], ["cameras", "frame", "from", "turntable"], ["turntable", "camera"]]) {
+    const b = values[a] !== undefined && others.find((name) => values[name] !== undefined);
+    if (b) throw new Problem(`--${a} or --${b}, not both`);
+  }
+  if (all && (values.frame ?? values.from) !== undefined) throw new Problem("--frame is for one camera, not --camera all");
   if (video && values.cameras !== undefined && values.size) throw new Problem("--cameras has the size of their images: --scale, not --size");
   if (values.cameras !== undefined && values.samples) throw new Problem("--samples is for a picture or the timeline's video");
   if (video && values.cameras === undefined && values.scale) throw new Problem("A timeline's video has --size, not --scale");
@@ -110,14 +123,18 @@ function readArguments() {
 }
 
 /** The scene as manifest messages, the folder its files may come from, and the file its paths are relative to. */
-function readScene({ inputs, root, view, background }) {
+function readScene({ inputs, root, view, background, yUp }) {
   const files = inputs.map((file) => path.resolve(file));
-  for (const [i, file] of files.entries()) {
+  const folders = files.filter((file) => fs.statSync(file, { throwIfNoEntry: false })?.isDirectory());
+  if (folders.length > 0 && files.length > 1) throw new Problem("One folder, by itself");
+  for (const [i, file] of folders.length > 0 ? [] : files.entries()) {
     if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) throw new Problem(`No such file: ${inputs[i]}`);
   }
   let base = files[0], sources;
-  if (/\.zip$/i.test(base)) throw new Problem(`Unzip ${inputs[0]} first, and give the scene.json in it`);
-  if (base.toLowerCase().endsWith(".json")) {
+  if (folders.length > 0) [base, sources] = [path.join(base, "scene.json"), [NO_HELPERS, colmapIn(base)]];
+  else if (/\.zip$/i.test(base)) throw new Problem(`Unzip ${inputs[0]} first, and give the scene.json in it`);
+  else if (base.toLowerCase().endsWith(".json")) {
+    if (yUp) throw new Problem('--y-up is for files; in a scene.json it is { "type": "configure", "upright": false }');
     if (files.length > 1) throw new Problem("One scene.json at a time");
     try {
       ({ sources } = JSON.parse(fs.readFileSync(base, "utf8")));
@@ -129,16 +146,37 @@ function readScene({ inputs, root, view, background }) {
     let folder = path.dirname(files[0]);
     while (!files.every((file) => isIn(file, folder))) folder = path.dirname(folder);
     base = path.join(folder, "scene.json");
-    sources = [{ type: "configure", show: { grid: false, axes: false, box: false } }, ...files.map((file, i) => ({
-      type: "addAsset", id: `item-${i + 1}`, label: path.basename(file),
+    const names = files.map((file) => path.parse(file).name);
+    sources = [NO_HELPERS, ...files.map((file, i) => ({
+      type: "addAsset", id: names.indexOf(names[i]) === i ? names[i] : `${names[i]}-${i + 1}`, label: path.basename(file),
       asset: { uri: toUrl(path.relative(folder, file)), name: path.basename(file) },
     }))];
   }
+  if (yUp) sources.push({ type: "configure", upright: false });
   root = root ? path.resolve(root) : path.dirname(base);
   if (!isIn(base, root)) throw new Problem(`${base} is not in --root ${root}`);
   if (background) sources.push({ type: "configure", background });
   if (view) sources.push({ type: "setView", position: view.slice(0, 3), target: view.slice(3) });
   return { sources, root, base };
+}
+
+const NO_HELPERS = { type: "configure", show: { grid: false, axes: false, box: false } };
+
+/** The COLMAP reconstruction in a folder, as a message whose paths are relative to it. */
+function colmapIn(folder) {
+  const inside = (dir) => (fs.existsSync(path.join(folder, dir)) ? fs.readdirSync(path.join(folder, dir), { withFileTypes: true }) : [])
+    .filter((e) => e.isDirectory()).map((e) => path.join(dir, e.name));
+  const has = (dir, format) => ["cameras", "images", "points3D"].every((stem) => fs.existsSync(path.join(folder, dir, `${stem}.${format}`)));
+  const models = [...new Set([".", ...inside("."), ...inside("sparse")])].filter((dir) => has(dir, "bin") || has(dir, "txt"));
+  if (models.length === 0) throw new Problem(`No COLMAP reconstruction in ${folder}: cameras, images and points3D, .bin or .txt, there or in sparse/0`);
+  if (models.length > 1) throw new Problem(`Several reconstructions in ${folder}: name one of ${models.join(", ")}`);
+  const [model] = models, format = has(model, "bin") ? "bin" : "txt", file = (stem) => toUrl(path.join(model, `${stem}.${format}`));
+  const images = ["images", path.join(model, "images")].find((dir) => fs.existsSync(path.join(folder, dir)));
+  const name = path.basename(folder);
+  return {
+    type: "loadColmap", id: name, label: name, format, urls: { cameras: file("cameras"), images: file("images"), points3d: file("points3D") },
+    ...(images && { imageBaseUrl: `${toUrl(images)}/` }),
+  };
 }
 
 const isIn = (file, folder) => file === folder || !/^\.\.([/\\]|$)/.test(path.relative(folder, file)) && !path.isAbsolute(path.relative(folder, file));
@@ -189,9 +227,9 @@ async function serve({ sources, root, base }, missing) {
 const PAGE = `<!doctype html><style>html,body,iframe{margin:0;width:100%;height:100%;border:0;display:block;overflow:hidden}</style>
 <script>
 const events = [], waiting = new Map();
-let asked = 0, error = "";
+let asked = 0, error = "", progress = null;
 addEventListener("message", ({ data }) => {
-  if (data.type === "videoProgress") return;
+  if (data.type === "videoProgress") return void (progress = data);
   if (waiting.has(data.requestId)) waiting.get(data.requestId)(data);
   else events.push(data);
 });
@@ -287,9 +325,21 @@ async function render(options) {
   if (missing.length > 0 && failed.length === 0) console.error(`Not found, so left out: ${missing.join(", ")}\n${hint}`); // no item failed for want of them
 
   const { items } = await call("ask", { type: "getReport" });
-  if (options.report) return report(items, failed.map((e) => ({ ...e, message: plain(e.message) })), options.output);
+  if (options.report) return report(items, failed.map((e) => ({ ...e, message: plain(e.message) })), options);
   for (const { id, label, problems } of items) {
     for (const { kind, message } of problems) if (["empty", "notFinite"].includes(kind)) console.error(`${id} (${label}): ${message}`);
+  }
+  const { frame, from, turntable, camera: placed } = options;
+  if (turntable) {
+    const keys = [{ t: 0, value: 0, ease: "linear" }, { t: turntable, value: 360 }];
+    await call("say", { type: "setTimeline", timeline: { duration: turntable, tracks: [{ property: "cameraOrbit", keys }] } });
+  }
+  if (frame ?? from ?? turntable) {
+    const known = items.map((i) => i.id), ids = !frame || frame === "all" ? undefined : frame.split(",").map((id) => id.trim());
+    const unknown = ids?.find((id) => !known.includes(id));
+    if (unknown !== undefined) throw new Problem(`--frame: no item "${unknown}" (${known.join(", ")})`);
+    if (placed !== undefined && items.find((i) => i.id === placed)?.type !== "camera") throw new Problem(`--frame: "${placed}" is no camera of the scene that can be moved`);
+    await call("say", { type: "frameItems", items: ids, camera: placed, from, turn: !!turntable });
   }
   const state = (await call("ask", { type: "getState" })).state;
   if (options.view && state.timeline?.view === "camera") { // which is where that camera is, with its lens
@@ -318,7 +368,9 @@ async function render(options) {
     }
     return;
   }
+  const watching = options.video && setInterval(() => run("progress && [progress.frame, progress.frames]").then(tellProgress, () => {}), 1000);
   const { data, extension } = await take(options.video ? video(options, state) : picture(options, state));
+  clearInterval(watching);
   const file = extension && extension !== kind ? output.replace(/\.\w+$/, `.${extension}`) : output;
   if (file !== output) console.error(`This Chrome makes no .${kind}, so it is a .${extension}`);
   fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
@@ -326,15 +378,25 @@ async function render(options) {
   console.log(file);
 }
 
+/** When there last was progress, how far the video was then, and when that was last said. */
+let alive = Date.now(), made = 0, told = Date.now();
+function tellProgress(progress) {
+  if (!progress || progress[0] === made) return;
+  [made, alive] = [progress[0], Date.now()];
+  if (alive - told < 10_000) return;
+  told = alive;
+  console.error(`frame ${made} of ${progress[1]}`);
+}
+
 /** Say what is in the scene, or write it to `file`; `failed`: what could not be loaded, as events. */
-function report(items, failed, file) {
+function report(items, failed, { output: file, yUp }) {
   if (file) {
     fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
     fs.writeFileSync(file, JSON.stringify({ items, failed: failed.map(({ id, message }) => ({ id, message })) }, null, 1));
     return console.log(file);
   }
   const at = (v) => `(${v.map((x) => Number(x.toPrecision(4))).join(", ")})`;
-  console.log("Boxes are in the scene's frame: x right, y down, z forward.");
+  console.log(`Boxes are in the scene's frame, where ${yUp ? "+y" : "-y"} is up.`);
   for (const { id, label, type, visible, parent, bounds, contents, problems } of items) {
     const counts = Object.entries(contents).map(([what, n]) => `${n} ${what}`);
     const box = bounds && `from ${at(bounds.min)} to ${at(bounds.max)}, size ${at(bounds.max.map((x, i) => x - bounds.min[i]))}`;
@@ -407,8 +469,9 @@ try {
   const options = readArguments();
   if (!options) console.log(HELP);
   else {
-    const late = new Promise((_, reject) =>
-      setTimeout(() => reject(new Problem(`Not done after ${options.timeout} s (--timeout)`)), options.timeout * 1000).unref());
+    const late = new Promise((_, reject) => setInterval(() => {
+      if (Date.now() - alive > options.timeout * 1000) reject(new Problem(`No progress for ${options.timeout} s (--timeout)`));
+    }, 500).unref());
     const interrupted = new Promise((_, reject) => process.once("SIGINT", () => reject(new Problem("Stopped"))));
     await Promise.race([render(options), late, interrupted]);
   }

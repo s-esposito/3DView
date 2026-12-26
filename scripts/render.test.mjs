@@ -82,6 +82,12 @@ test("the camera of a reconstruction's photo", async () => {
   assert.equal(await run("m/left/a.jpg"), "");
   assert.deepEqual(sizeOf(fs.readFileSync(file("photo.png"))), [200, 100]);
   assert.match(await run("m/b.jpg"), /No photo "b\.jpg" in "m"/);
+  // As a folder: the same reconstruction, called as that.
+  fs.mkdirSync(file("garden/sparse/0"), { recursive: true });
+  for (const name of ["cameras", "images", "points3D"]) fs.copyFileSync(file(`${name}.txt`), file(`garden/sparse/0/${name}.txt`));
+  const [folder, none] = await Promise.all([render(file("garden"), "--report"), render(path.join(here, "../docs"), "--report")]);
+  assert.match(folder.stdout, /^garden: reconstruction, 1 points, 1 photos/m);
+  assert.match(none.stderr, /No COLMAP reconstruction in/);
 });
 
 test("each camera of the scene, into a folder", async () => {
@@ -105,6 +111,18 @@ test("a report: what is in the items, and what is wrong with them; a picture war
   assert.deepEqual([items.map((i) => [i.id, i.bounds, i.problems.length]), failed.map((f) => f.id)],
     [[["points", { min: [0, 0, 0], max: [1, 2, 3] }, 1], ["none", null, 1]], ["nope"]]);
   assert.match(picture.stderr, /points\.ply\): 1 of its 3 .*NaN[^]*none\.ply\): There is nothing in it/);
+});
+
+test("placed by what is to be in the picture, for a turn too; and what does not go together", async () => {
+  const from = file("grid 1.npy");
+  const [near, turn, unknown, both] = await Promise.all([
+    render(from, "--y-up", "--frame", "all", "--from", "0,0,-1", "-o", file("near.png")), render(from, "--turntable", "0.3", "--fps", "10", "-o", file("turn.mp4")),
+    render(from, "--frame", "gird", "-o", file("x.png")), render(from, "--view", "0,0,0,1,1,1", "--frame", "all", "-o", file("x.png")),
+  ]);
+  for (const { code, stderr } of [near, turn]) assert.equal(code, 0, stderr);
+  assert.ok(fs.statSync(turn.stdout.trim()).size > 500);
+  assert.match(unknown.stderr, /no item "gird" \(grid 1\)/);
+  assert.match(both.stderr, /--view or --frame, not both/);
 });
 
 test("what cannot be loaded is said, with exit code 1 and no output", async () => {
