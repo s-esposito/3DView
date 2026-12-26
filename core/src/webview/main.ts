@@ -733,6 +733,7 @@ function act(msg: HostToWebview) {
       break;
     case "configure":
       viewer.configure(msg);
+      scene.configured();
       updateStatus(); // the empty-scene hint follows interaction.edit
       break;
     // The item and physics messages are the panel's own actions; the panel follows where the

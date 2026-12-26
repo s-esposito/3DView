@@ -6,7 +6,7 @@ import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { HostToWebview } from "@3dview/core";
 import { addMessage, addsIn, colmapDirs, filesIn, group, isSceneFile, localize, parseScene, relativize, restorable, type AddMessage } from "../src/host/scene";
-import { inOrder, sceneChanges, taking } from "../src/host/sceneChanges";
+import { clashes, inOrder, sceneChanges, taking } from "../src/host/sceneChanges";
 import { extract, readArchive, writeArchive, writeScene } from "../src/host/saving";
 
 const byId = (...adds: AddMessage[]) => new Map(adds.flatMap((m) =>
@@ -35,6 +35,10 @@ test("a scene saved from the viewer opens again from its folder, wherever that i
   // Undone, an item is read from another file again than the last message of it said.
   const old: HostToWebview = { type: "addAsset", id: "asset-1", label: "mug.glb", asset: { uri: "file:///data/old.glb", name: "old.glb" } };
   assert.deepEqual(localize([old], byId(mesh), (url) => url), [old]);
+  // Two models of one folder, with other photos.
+  const masks = addMessage({ kind: "colmap", modelDir: "/data/garden/sparse/0", imagesDir: "/data/garden/masks" }, "colmap-2"), dir = "/data/garden/sparse/0";
+  const both = [model, masks].map((m) => ({ ...m, source: dir }) as HostToWebview);
+  assert.deepEqual(localize(both, new Map([...byId(model, masks), [dir, masks]]), () => undefined).map((m) => m.type === "loadColmap" && m.imageBaseUrl), [model, masks].map((m) => m.type === "loadColmap" && m.imageBaseUrl));
   const saved = relativize(local, "/data/scenes");
   const text = JSON.stringify({ version: 2, sources: saved });
   assert.ok(!text.includes("vscode") && !text.includes("/data/"), text);
@@ -139,6 +143,19 @@ test("of a scene written again while it is open, only what differs is sent", () 
   // What it looked at is there again: a camera takes it up.
   const eye = { type: "addCamera", id: "eye", lookAt: { item: "lamp" }, autofocus: true, focus: 2 }, { id, lookAt, autofocus, focus } = eye;
   assert.deepEqual(inOrder(diff([...base, eye], [...base, lamp, eye]).values()).slice(0, 2), [lamp, { type: "setCamera", id, focus, lookAt, autofocus }]);
+
+  // A text too; it went with that.
+  const text = { type: "addText", id: "note", text: "Fragile", item: "lamp" };
+  assert.deepEqual(inOrder(diff([...base, text], [...base, lamp, text]).values()).slice(0, 2), [lamp, text]);
+  // What is left out is back at nothing: a group shown again, an environment turned back.
+  const group = { type: "groupItems", id: "g", label: "Pallet" }, sky = { type: "addEnvironment", id: "sky", label: "Sky", source: "sunset" };
+  assert.deepEqual(inOrder(diff([group, { type: "setItemVisible", id: "g", visible: false }], [group]).values()), [{ type: "removeItem", id: "g", replaced: true }, group]);
+  assert.deepEqual(inOrder(diff([{ ...sky, rotation: 90 }], [{ ...sky, label: "Dusk" }]).values()), [{ ...sky, rotation: 0, label: "Dusk", type: "setEnvironment" }, { type: "setItemLabel", id: "sky", label: "Dusk" }]);
+  // What a person has, not saved yet, and what the file changes under it: its item gone, their camera placed anew.
+  const clash = (mine: object[], next: object[]) => clashes(diff(base, next), diff(base, mine), mine as HostToWebview[], next as HostToWebview[]);
+  assert.deepEqual(clash([...base, { ...text, item: "box" }], having([1], [2])), ["box"]);
+  assert.deepEqual(clash([...base, { ...text, item: "box" }], having([2, at("box", 5)])), []);
+  assert.deepEqual(clash([...base, at("cam", 3)], having([4, at("mug", 3)])), [":frameItems"]);
 
   const now = having([2, at("box", 9)], [4, at("mug", 9)]) as HostToWebview[];
   assert.deepEqual([...diff(taking(base as HostToWebview[], now, new Set(["box"])), now).keys()], ["mug", ":frameItems"]);

@@ -146,9 +146,14 @@ function readScene({ inputs, root, view, background, yUp }) {
     let folder = path.dirname(files[0]);
     while (!files.every((file) => isIn(file, folder))) folder = path.dirname(folder);
     base = path.join(folder, "scene.json");
-    const names = files.map((file) => path.parse(file).name);
+    const names = files.map((file) => path.parse(file).name), ids = [];
+    names.forEach((name, i) => {
+      let id = name;
+      for (let n = i + 1; ids.includes(id) || (id !== name && names.includes(id)); n++) id = `${name}-${n}`;
+      ids.push(id);
+    });
     sources = [NO_HELPERS, ...files.map((file, i) => ({
-      type: "addAsset", id: names.indexOf(names[i]) === i ? names[i] : `${names[i]}-${i + 1}`, label: path.basename(file),
+      type: "addAsset", id: ids[i], label: path.basename(file),
       asset: { uri: toUrl(path.relative(folder, file)), name: path.basename(file) },
     }))];
   }

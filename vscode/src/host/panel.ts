@@ -6,7 +6,7 @@ import type { AddEnvironmentMsg, AddItem, AddKind, HostToWebview, ModelData, Rea
 import { buildModelData } from "./modelData";
 import { addsIn, colmapDirs, filesIn, localize, parseScene, restorable, sourceOf, urlsIn, type AddMessage } from "./scene";
 import { sceneText, writeArchive, writeScene } from "./saving";
-import { inOrder, sceneChanges, taking, type SceneChanges } from "./sceneChanges";
+import { clashes, inOrder, sceneChanges, taking, type SceneChanges } from "./sceneChanges";
 
 /** How long a file must have been left alone before it is read again: it may still be being written. */
 const SETTLE_MS = 1000;
@@ -190,7 +190,7 @@ export class ViewerPanel {
       if (m.type === "loadColmap") this.added.set(colmapDirs(m).modelDir, m);
     }
     let known = true;
-    for (const uri of messages.flatMap(urlsIn).filter((u) => u.includes(":")).map((u) => vscode.Uri.parse(u))) {
+    for (const uri of [...messages.flatMap(urlsIn).filter((u) => u.includes(":")).map((u) => vscode.Uri.parse(u)), ...(this.file ? [vscode.Uri.file(this.file)] : [])]) {
       const root = uri.scheme === "file"
         ? vscode.Uri.file(path.parse(uri.fsPath).root)
         : uri.with({ path: "/", query: "", fragment: "" });
@@ -241,7 +241,10 @@ export class ViewerPanel {
         this.reading.delete(String(msg.requestId));
         break;
       case "itemFailed":
-        if (this.about.has(msg.id)) this.failed.add(msg.id);
+        this.hasFailed(msg.id);
+        break;
+      case "itemLoaded":
+        this.failed.delete(msg.id);
         break;
       case "requestAdd":
         ViewerPanel.onRequestAdd?.(this, msg.kind);
@@ -260,8 +263,17 @@ export class ViewerPanel {
     this.queue = this.queue.then(work).catch((err) => this.reportError(err));
   }
 
+  /** An item could not be read. One that its file has stays in the scene, for when it can be. */
+  private hasFailed(id: string): void {
+    const of = (this.about.get(id) ?? this.inFile ?? []).filter((m) => "id" in m && m.id === id);
+    if (addsIn(of).length === 0) return;
+    this.about.set(id, of);
+    this.failed.add(id);
+  }
+
   private keep(sources: HostToWebview[], unsaved: boolean): void {
     this.whole = localize(sources, this.added, (url) => this.saved.get(url) ?? fileOf(url), this.savedItems);
+    for (const id of this.failed) if (!this.whole.some((m) => "id" in m && m.id === id)) this.whole.push(...this.about.get(id)!);
     spend(this.whole);
     this.scene = restorable(this.whole);
     this.unsaved = unsaved;
@@ -337,9 +349,11 @@ export class ViewerPanel {
     }))?.fsPath;
     if (!file) return false;
     const before = this.whole, state = await this.write(file);
-    this.file = file;
-    this.written = writtenAt(file);
-    this.watchScene(before);
+    if (file !== this.file) {
+      this.file = file;
+      this.written = writtenAt(file);
+      this.watchScene(before);
+    }
     this.post({ type: "sceneFile", path: file, state });
     ViewerPanel.onSaved?.(file);
     return true;
@@ -349,8 +363,11 @@ export class ViewerPanel {
    *  Gives whether it changed meanwhile. */
   async write(file: string): Promise<"saved" | "changed"> {
     await this.mayReplace(file);
-    const before = this.whole;
-    const { scene, written, missing } = await writeScene(before, file, this.readDropped, this.sameScene());
+    const before = this.whole, there = writtenAt(file), sameScene = this.sameScene();
+    const { scene, written, missing } = await writeScene(before, file, this.readDropped, () => {
+      sameScene();
+      if (file === this.file && writtenAt(file) !== there) throw new Error(`${path.basename(file)} was changed by something else while it was saved: save it again`);
+    });
     if (file === this.file) {
       this.written = writtenAt(file);
       this.watchScene(before);
@@ -403,7 +420,7 @@ export class ViewerPanel {
   /** The text of its scene.json, to be brought back after a crash or a restart. */
   backup(): string {
     if (this.whole.length !== this.scene.length) throw new Error("the scene has files that were dropped into the viewer: save it to keep them");
-    return sceneText(this.scene, path.dirname(this.file!));
+    return JSON.stringify({ ...JSON.parse(sceneText(this.scene, path.dirname(this.file!))), written: this.written });
   }
 
   /** Save the scene with every file it needs, as a .zip. */
@@ -502,6 +519,7 @@ export class ViewerPanel {
       return { type: "addReconstruction", id: m.id, label: m.label, data, source: modelDir, ...(m.panes && { panes: m.panes }) };
     } catch (err) {
       if (undo) return undefined;
+      this.hasFailed(m.id);
       this.unsynced.delete(m.id);
       this.reportError(err);
       return undefined;
@@ -580,16 +598,22 @@ export class ViewerPanel {
       this.restart({ scene: next, file });
       return this.tab?.onRead();
     }
-    const changes = sceneChanges(was, next), mine = this.unsaved ? sceneChanges(this.clean ?? was, this.whole) : new Map<string, unknown>();
+    const changes = sceneChanges(was, next), mine: SceneChanges = this.unsaved ? sceneChanges(this.clean ?? was, this.whole) : new Map();
+    const clash = clashes(changes, mine, this.whole, next).filter((key) => !VIEWING.has(key));
+    const reframed = same(framing(was), framing(next)); // a camera is only to fit items again: one that the person moved stays
+    if (reframed && clash.includes(":frameItems")) {
+      clash.splice(clash.indexOf(":frameItems"), 1);
+      changes.delete(":frameItems");
+    }
     // One not answered yet is still one, unless the file has it as it is here by now.
     const open = this.conflict ? sceneChanges(this.whole, next) : new Map<string, unknown>();
     const both = [...new Set([...changes.keys(), ...(this.conflict?.keys ?? [])])]
-      .filter((key) => (mine.has(key) && changes.has(key) && !VIEWING.has(key)) || (this.conflict?.keys.includes(key) && open.has(key)));
+      .filter((key) => clash.includes(key) || (this.conflict?.keys.includes(key) && open.has(key)));
     [this.inFile, this.written] = [next, written];
     const label = (id: string) => ([...this.whole, ...next].find((m) => "id" in m && m.id === id && "label" in m) as { label?: string } | undefined)?.label ?? id;
     const names = both.map((key) => (key.startsWith(":") ? key.replace(/^:(configure\.|set)?/, "").toLowerCase() : label(key)));
     this.conflict = both.length > 0 ? { next, keys: both, names } : undefined;
-    await this.take(was, next, (key) => !both.includes(key));
+    await this.take(was, next, (key) => !both.includes(key) && changes.has(key));
   }
 
   /** Change here what `which` picks of what differs between two scenes, as one step that a person can undo. */
@@ -599,9 +623,13 @@ export class ViewerPanel {
     if (keys.size === 0) return;
     // Changed here, or saved over it since: there is something to save after it.
     const { unsaved, file, written } = this, state = unsaved || this.inFile !== to ? "changed" : "opened";
-    const tell = () => state === "opened" && this.post({ type: "sceneFile", path: file!, state });
-    const messages = inOrder(changes.values()), undo = inOrder([...pick(sceneChanges(to, from))].filter(([key]) => !VIEWING.has(key)).map(([, m]) => m));
-    tell(); // before it, too: what of it is reported early is no change to save
+    const tell = () => this.post({ type: "sceneFile", path: file!, state });
+    for (const key of keys) for (const seen of [this.about, this.failed]) seen.delete(key);
+    const messages = inOrder(changes.values()), back = [...pick(sceneChanges(to, from))].filter(([key]) => !VIEWING.has(key) && key !== ":frameItems").map(([, m]) => m);
+    // Cameras that are placed anew go back to where they are now.
+    const placed = new Set(messages.flatMap((m) => (m.type === "frameItems" && m.camera && !keys.has(m.camera) ? [m.camera] : [])));
+    const undo = inOrder([...back, this.whole.filter((m) => "id" in m && placed.has(m.id!)).map((m) => (m.type === "addCamera" ? { ...m, type: "setCamera" } : m) as HostToWebview)]);
+    if (state === "opened") tell(); // before it, too: what of it is reported early is no change to save
     if (this.note(messages)) {
       this.enqueue(async () => {
         const ready = await this.ready(messages);
@@ -609,18 +637,22 @@ export class ViewerPanel {
         else this.post({ type: "step", label: `Changes to ${path.basename(file!)}`, messages: ready, undo: await this.ready(undo, true) });
         tell();
       });
-    } else this.restart({ scene: taking(this.whole, to, keys), file, unsaved: state === "changed", written }); // the webview starts over
+    } else {
+      const { conflict } = this;
+      this.restart({ scene: taking(this.whole, to, keys), file, unsaved: state === "changed", written }); // the webview starts over
+      this.conflict = conflict;
+    }
     await this.queue;
     await this.now();
     if (unsaved && this.inFile === to && this.clean) this.clean = taking(this.clean, this.whole, keys); // that is no change of the person's
   }
 
-  /** Have a person say whose is to be what both changed, if anything is; `saving`: before that goes on, or (false) not at all. */
+  /** Have a person say whose is to be what both changed, if anything is; `saving`: before that goes on. False: they did not say. */
   private async settle(saving = false): Promise<boolean> {
     const { conflict, scenes } = this;
     if (!conflict) return true;
     const theirs = await this.wantsTheirs(conflict.names, saving);
-    if (theirs === undefined && saving) return false;
+    if (theirs === undefined) return false; // saving asks again
     if (this.conflict !== conflict || this.scenes !== scenes) return !this.conflict; // answered elsewhere, or there is more by now
     this.conflict = undefined;
     if (!theirs) return true;
@@ -642,12 +674,10 @@ export class ViewerPanel {
     this.enqueue(async () => {
       const scene = this.current();
       const view = scene.find((m) => m.type === "setView");
-      const inScene = new Set(addsIn(scene).map((m) => m.id));
-      const failed = [...this.failed].filter((id) => !inScene.has(id)).map((id) => this.about.get(id)![0] as AddMessage);
-      for (const m of [...addsIn(scene), ...failed].filter((m) => urlsIn(m).length > 0 && which(m))) {
-        const about = inScene.has(m.id) ? scene.filter((x) => "id" in x && x.id === m.id) : this.about.get(m.id)!;
+      const inScene = new Set(addsIn(scene).map((m) => m.id).filter((id) => !this.failed.has(id)));
+      for (const m of addsIn(scene).filter((m) => urlsIn(m).length > 0 && which(m))) {
+        const about = scene.filter((x) => "id" in x && x.id === m.id);
         this.about.set(m.id, about);
-        this.failed.delete(m.id);
         for (const url of urlsIn(m)) this.reads.set(url, (this.reads.get(url) ?? 0) + 1);
         if (m.type === "addEnvironment" && inScene.has(m.id)) { // added again it would take every pane
           const { source, name } = this.addressed(m) as AddEnvironmentMsg;
@@ -782,6 +812,9 @@ export class ViewerPanel {
 </html>`;
   }
 }
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const framing = (scene: readonly HostToWebview[]) => scene.filter((m) => m.type === "frameItems");
 
 /** Whether what is written to the files of a scene, or to it, is to show. */
 const autoReload = () => vscode.workspace.getConfiguration("3dview").get("autoReload", true);

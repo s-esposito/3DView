@@ -289,6 +289,17 @@ async function first(dir) {
     await outside("key", "s"); // the file is known: nothing to overwrite
     await until("the mark gone", () => !sceneTab().isDirty);
 
+    // An item before its file is there: it is kept, and shows once that is.
+    edit((sources) => sources.push({ type: "addAsset", id: "late", label: "Late", asset: { uri: "late.glb", name: "late.glb" } }));
+    await until("the item kept", () => v.failed.has("late"));
+    await outside("key", "s");
+    await sleep(500);
+    equal(JSON.parse(fs.readFileSync(file, "utf8")).sources.some((m) => m.id === "late"), true);
+    fs.copyFileSync(path.join(dir, "cube.glb"), path.join(dir, "saved", "late.glb"));
+    await until("the late item", async () => (await state(v)).items.some((i) => i.id === "late" && i.bounds));
+    edit((sources) => sources.splice(sources.findIndex((m) => m.id === "late"), 1));
+    await until("it gone", async () => !(await state(v)).items.some((i) => i.id === "late"));
+
     // Both at once: what is saved has both.
     v.post({ type: "setTransform", id: "crate", matrix: moved(8) });
     await until("the mark of the crate", () => sceneTab().isDirty);

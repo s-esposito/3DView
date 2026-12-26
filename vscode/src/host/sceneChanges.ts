@@ -67,6 +67,10 @@ export function sceneChanges(from: readonly HostToWebview[], to: readonly HostTo
     const at = item.set.get("setParent");
     if (at && at.keepPlace !== false && changes.has(at.parent as string) && !changes.has(id)) changes.set(id, placing(item));
   }
+  // A text went with what it is attached to, and comes back with that.
+  for (const [id, { add, set }] of is.items) {
+    if (add.type === "addText" && typeof add.item === "string" && is.items.has(add.item) && !was.items.has(add.item)) changes.set(id, [add, ...set.values()]);
+  }
   // A camera let go of what it looked at when that went: it takes it up again.
   for (const [id, { add, set }] of is.items) {
     const at = (add.lookAt as { item?: string } | null | undefined)?.item;
@@ -90,6 +94,15 @@ export function sceneChanges(from: readonly HostToWebview[], to: readonly HostTo
   return changes as SceneChanges;
 }
 
+/** Of `changes` to `next`, those that would undo what a person has `mine` in `scene`: of the same things, of an item that something
+ *  of theirs is attached to or looks at and that goes, of a camera of theirs that is placed anew. */
+export function clashes(changes: SceneChanges, mine: SceneChanges, scene: readonly HostToWebview[], next: readonly HostToWebview[]): string[] {
+  const there = new Set(parts(next).items.keys()), theirs = parts(scene.filter((m) => mine.has((m as Message).id ?? ""))).items;
+  const named = new Set([...theirs.values()].flatMap(({ add, set }) => [add.item, set.get("setParent")?.parent, (add.lookAt as { item?: string } | null | undefined)?.item]));
+  const placed = (parts(next).rest.get("frameItems") ?? []).some((m) => mine.has(m.camera as string));
+  return [...changes.keys()].filter((key) => (key === ":frameItems" ? placed : mine.has(key) || (named.has(key) && !there.has(key))));
+}
+
 /** What makes an item what it is to be: its new settings, or itself anew, where one is gone. */
 function changed(was: Item, is: Item): unknown[] {
   const id = is.add.id!, attached = was.set.has("setParent") || is.set.has("setParent");
@@ -99,11 +112,14 @@ function changed(was: Item, is: Item): unknown[] {
     const moved = attached && [...PLACING].some((key) => !same(was.set.get(key), is.set.get(key)));
     return [...others.filter(([key, m]) => !same(m, was.set.get(key))).map(([, m]) => m), ...(moved ? placing(is) : [])];
   }
-  if (is.add.type === "groupItems") return [...outOf(was.add, is.add), is.add, ...settings];
-  if (is.add.type === "addEnvironment" && was.add.type === "addEnvironment" && !dropped) return [{ ...is.add, type: "setEnvironment" }, ...settings];
+  if (is.add.type === "addEnvironment" && was.add.type === "addEnvironment" && !dropped) {
+    const { label } = is.add, renamed = label !== undefined && label !== was.add.label;
+    return [{ rotation: 0, ...is.add, type: "setEnvironment" }, ...(renamed ? [{ type: "setItemLabel", id, label }] : []), ...settings];
+  }
   // One read from files takes the place of another by itself, once it is there.
   const read = urlsIn(is.add as unknown as HostToWebview).length > 0 && is.add.type !== "addEnvironment";
-  return [...(read ? [] : [{ type: "removeItem", id, replaced: true }]), is.add, ...settings];
+  const left = is.add.type === "groupItems" && was.add.type === "groupItems" ? outOf(was.add, is.add) : [];
+  return [...left, ...(read ? [] : [{ type: "removeItem", id, replaced: true }]), is.add, ...settings];
 }
 
 const PLACING = new Set(["setTransform", "setParent"]);

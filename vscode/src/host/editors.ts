@@ -63,8 +63,9 @@ class SceneEditor implements vscode.CustomEditorProvider<SceneFile> {
   async resolveCustomEditor(document: SceneFile, panel: vscode.WebviewPanel): Promise<void> {
     const { uri, backup } = document;
     if (uri.scheme === "file") this.recents.add({ kind: "scene", file: uri.fsPath });
+    const written = backup && (await writtenBefore(backup)); // another program may have changed the file since
     document.viewer = new ViewerPanel(this.context, panel, await readScene(document, backup), false,
-      { onEdit: () => this.edits.fire({ document }), onRead: () => (document.unread = undefined), live: uri.scheme === "file" }, { file: uri.fsPath, unsaved: backup !== undefined });
+      { onEdit: () => this.edits.fire({ document }), onRead: () => (document.unread = undefined), live: uri.scheme === "file" }, { file: uri.fsPath, unsaved: backup !== undefined, written });
   }
 
   async saveCustomDocument({ uri, viewer, unread }: SceneFile): Promise<void> {
@@ -86,6 +87,15 @@ class SceneEditor implements vscode.CustomEditorProvider<SceneFile> {
     if (unread) throw new Error("its file could not be read"); // brought back, it would be saved over that
     await vscode.workspace.fs.writeFile(destination, Buffer.from(viewer!.backup()));
     return { id: destination.toString(), delete: () => void vscode.workspace.fs.delete(destination).then(undefined, () => undefined) };
+  }
+}
+
+/** When the scene's file had been written last, as the `copy` of its unsaved changes says. */
+async function writtenBefore(copy: vscode.Uri): Promise<number | undefined> {
+  try {
+    return (JSON.parse(Buffer.from(await vscode.workspace.fs.readFile(copy)).toString("utf8")) as { written?: number }).written;
+  } catch {
+    return undefined; // readScene says so
   }
 }
 

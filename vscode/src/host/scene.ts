@@ -113,7 +113,8 @@ export function localize(
   saved: ReadonlyMap<string, HostToWebview> = new Map()
 ): HostToWebview[] {
   const addedAs = (m: AddMessage) => {
-    const from = added.get((m.type === "loadColmap" && m.source) || m.id) ?? added.get(m.id), file = m.type === "addAsset" ? toFile(m.asset.uri) : undefined;
+    const dir = m.type === "loadColmap" ? m.source : undefined, folder = (x?: AddMessage) => (x?.type === "loadColmap" ? colmapDirs(x).modelDir : undefined);
+    const from = dir !== undefined && folder(added.get(m.id)) !== dir ? added.get(dir) ?? added.get(m.id) : added.get(m.id), file = m.type === "addAsset" ? toFile(m.asset.uri) : undefined;
     return from?.type === "addAsset" && file !== undefined && !samePath(file, from.asset.uri) ? undefined : from;
   };
   const local = (m: HostToWebview): HostToWebview => {

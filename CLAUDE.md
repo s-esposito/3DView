@@ -934,7 +934,8 @@ routinely carries `dense/fused.ply` and friends.
 - **What VS Code takes from a scene.json written elsewhere is one step too** (the `step` message, `Viewer.step`, `HistoryStack.take`): its
   messages with those that undo them, both from `sceneChanges`. It is no edit of the person's (`edits`), and while a step runs nothing is dropped
   from undo: it is undone before what came earlier. A save merges the file first (`ViewerPanel.mayReplace` → `follow`), and asks only of what both
-  changed (`conflict`) or what cannot be read.
+  changed (`conflict`, by `clashes`) or what cannot be read; a question closed without an answer is asked again by the next save. An item whose file
+  is not there (`failed`) stays in the scene that is saved, and is read once the file is.
 - **What changes many items goes through `Viewer.asOne`** (`together`, `discard`, `adding`, undo and redo do): the panel (`panelWaits`) and the grid
   are built once, at the end, not once per item.
 - **The selection is a list** (`Viewer.picked`, changed by `select`); `selectedId`, its last one, is what the Inspector, L, 0 and keys for one item

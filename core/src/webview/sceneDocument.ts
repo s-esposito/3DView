@@ -56,6 +56,8 @@ export class SceneDocument {
   private settling = false;
   /** How many edits a person had made (`Viewer.edits`) when there last was nothing to save. */
   private edits = 0;
+  /** The settings of the scene when it was opened, or as its host set them since: no edits, but a person's to change. */
+  private settings = "";
 
   constructor(private readonly viewer: Viewer, private readonly ways: SceneWays) {
     this.key = this.last = contentKey(viewer.manifest().sources);
@@ -76,6 +78,7 @@ export class SceneDocument {
     this.name = sceneName(path);
     this.inFile = path !== "";
     this.settling = state === "opened";
+    if (this.settling) this.configured();
     this.key = state === "changed" ? "" : this.last;
     this.unsaved = state !== "opened" && contentKey(this.viewer.manifest().sources) !== this.key;
     this.ways.changed();
@@ -84,10 +87,20 @@ export class SceneDocument {
   /** The scene is `manifest` now, with nothing loading. */
   is(manifest: SceneManifest): void {
     const key = (this.last = contentKey(manifest.sources));
-    if (this.settling) this.key = this.edited ? "" : key;
+    if (this.settling) this.key = this.edited || (this.inFile && this.settings !== this.shownSettings()) ? "" : key;
     this.settling = false;
     this.mark(key !== this.key);
     if (!this.unsaved) this.edits = this.viewer.edits;
+  }
+
+  /** The host set the scene's settings. */
+  configured(): void {
+    this.settings = this.shownSettings();
+  }
+
+  private shownSettings(): string {
+    const { environment, envRotation, camera, ui, interaction, theme, ...settings } = this.viewer.snapshot().config as Record<string, unknown>;
+    return JSON.stringify(settings);
   }
 
   /** Whether a person changed it since there last was nothing to save. */
