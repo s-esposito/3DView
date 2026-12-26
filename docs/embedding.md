@@ -276,6 +276,7 @@ holds messages until then for you.
 | 19 | 2.22 | [attached items and groups](#attached-items-and-groups): [`setParent`](#setparent), [`groupItems`](#groupitems), item type `"group"`, `items[].parent`, `items[].sceneMatrix`; [`removeItem`](#removeitem): `withChildren` |
 | 20 | 2.23 | whole scenes: [`openScene`](#openscene), [`sceneOpened`](#sceneopened), and `files` on [`exportManifest`](#exportmanifest): a scene and its files as one `.zip`, which `manifest=` and the SDK's `manifest` option open too |
 | 21 | 2.24 | editing: [`duplicateItem`](#duplicateitem), [`orderItem`](#orderitem), several items selected (`ids` of [`selectItem`](#selectitem) and [`selected`](#selected), `selection` in the [state](#state)) |
+| 22 | 2.25 | [`getReport`](#getreport): what is in the items, and what is wrong with them; [`frameItems`](#frameitems): a camera, or the view, so that items just fill its picture; [`removeItem`](#removeitem): `replaced`; [`step`](#step): your changes as one step that a person can undo |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -358,6 +359,7 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `configure(config)` | changes the configuration; the fields given merge in |
 | `setView(position, target, once?)` | moves the camera; also the home view, unless `once` (API 11) |
 | `setStandardView(view)` | looks along an axis: `"front"`, `"top"`, ... (API 3) |
+| `frameItems(options?)` | places a camera, or the view, so that items just fill its picture ([`frameItems`](#frameitems), API 22) |
 | `resetView(id?)` | back to the home view, or frames an item (API 3) |
 | `setTransform(id, matrix, node?)` | places an item (or a named node of a glTF) |
 | `setParent(id, parent, keepPlace?)` | attaches an item to another, or to none ([`setParent`](#setparent), API 19) |
@@ -390,6 +392,8 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `setTimeline(timeline \| null)` | give the scene a timeline, or none ([`setTimeline`](#settimeline), API 12) |
 | `timeline(action?, time?, view?)` | `"play"` or `"pause"` it, go to a time in it, free the view from its camera or go back to it ([`timeline`](#timeline), API 12; `view`: API 13) |
 | `getState() → Promise<ViewerSnapshot>` | the viewer's state |
+| `step(label, messages, undo)` | sends messages as one step that a person can undo ([`step`](#step), API 22) |
+| `getReport(ids?) → Promise<ItemReport[]>` | what is in the items, and what is wrong with them ([`getReport`](#getreport), API 22) |
 | `capture(options?) → Promise<dataURL>` | a PNG of the view, or of a camera; `{ scale?, transparent?, camera?, width?, height?, pane? }` ([`capture`](#capture)) |
 | `renderVideo(id, options?, onProgress?) → Promise<{ data, extension }>` | a video through a reconstruction's cameras ([`renderVideo`](#rendervideo)); `onProgress(frame, frames)` (API 3) |
 | `renderTimeline(options?, onProgress?) → Promise<{ data, extension }>` | the timeline as a video ([`renderTimeline`](#rendertimeline), API 12) |
@@ -529,6 +533,22 @@ messages, put in natural order by label.
 
 Answered by `removed`. An item still loading is removed too: it never appears. What is [attached](#attached-items-and-groups)
 to it stays where it is; `"withChildren": true` (API 19) removes that too, with a `removed` for each.
+`"replaced": true` (API 22) says that you add another item of that id next, in its place: the selection, the view, what is attached
+to it and what looks at it stay.
+
+#### `step`
+
+API 22. Several messages at once, as one step that a person can undo.
+
+```json
+{ "type": "step", "label": "Arrange",
+  "messages": [{ "type": "setItemVisible", "id": "mug", "visible": false }, { "type": "removeItem", "id": "lamp" }],
+  "undo": [{ "type": "addLight", "id": "lamp", "kind": "point", "position": [0, -2, 0] }, { "type": "setItemVisible", "id": "mug", "visible": true }] }
+```
+
+`messages` are handled in their order, as if sent one by one. **Ctrl+Z** then sends `undo`, which is yours to give: what puts back
+what `messages` change. **Ctrl+Shift+Z** sends `messages` again. What the person did before can still be undone after it, also
+to an item that the step removed. The messages of a page without `step` are no step: undo passes over them.
 
 #### `setParent`
 
@@ -1095,6 +1115,27 @@ API 3. Look along an axis, at the point the camera looks at now: `"front"`, `"ba
 API 3. Go back to the home view: `setView`'s, else one that shows the whole scene. With an `id`,
 frame that item instead, from the current direction.
 
+#### `frameItems`
+
+```json
+{ "type": "frameItems", "items": ["vase", "lamp"], "camera": "front" }
+{ "type": "frameItems", "camera": "film", "from": [0, -0.3, -1], "turn": true }
+```
+
+API 22. Place a [camera](#addcamera), or without `camera` the view, so that items just fill its picture. It keeps its lens and its
+picture's size. In a [manifest](#a-demo-scene-as-a-manifest), put it after what places the items.
+
+| Field | Default | |
+|---|---|---|
+| `items` | all of the scene that shows | the ids of those to be in the picture; what is attached to them is too |
+| `camera` | the view | the id of the camera to place. One that looks at something (`lookAt`) goes on doing so, and only comes nearer or goes farther |
+| `from` | as it looks now | from which side: the direction from them to the camera, in the [scene's frame](#the-scenes-frame): `[0, 0, -1]` from the front, `[0, -1, 0]` from above |
+| `turn` | `false` | they also stay in the picture for a whole turn about the upright axis through their middle, as for a turntable |
+| `margin` | `0.05` | what stays free on each side, as a share of the picture (0 to 0.45) |
+
+It goes by the points of meshes, clouds and splats (their centres, without the few far away), else by the item's box: a sequence's, a moving
+glTF's. Held until the items are in; an unknown one is ignored.
+
 #### `configure`
 
 ```json
@@ -1271,6 +1312,17 @@ Each answers with a reply carrying the same `requestId` (a string or a number of
 ```
 
 Answered by [`state`](#state).
+
+#### `getReport`
+
+API 22. Ask what is in the scene's items, or in those of `ids`, and what is wrong with them:
+
+```json
+{ "type": "getReport", "requestId": 2, "ids": ["mesh"] }
+```
+
+Answered by [`report`](#report). The first time it reads all of their geometry, which takes a moment for large files. Ask once
+they are loaded ([`itemLoaded`](#itemloaded)).
 
 #### `capture`
 
@@ -1477,6 +1529,24 @@ on lit and relit splat items (API 2; the last two, where set, API 9), `primitive
 shadowOnly?, shadowStrength? }` (a field at its default left out) on primitives (API 7), `material: { color?, roughness?,
 metalness?, opacity?, textures? }` on meshes, heads and bodies (what `setMaterial` changed, absent when nothing; API 9), and `environment: { source, name?, rotation }` on `"environment"` items, whose
 `visible` says which one is in use (API 3). `config` includes `show.studio`, `ambient` and `toneMapping`.
+
+#### `report`
+
+```json
+{ "type": "report", "requestId": 2, "items": [
+  { "id": "mesh", "label": "mesh.ply", "type": "mesh", "visible": true,
+    "bounds": { "min": [-0.3, -0.2, -0.5], "max": [0.3, 0.2, 0.5] },
+    "contents": { "triangles": 5120, "vertices": 2562 },
+    "problems": [ { "kind": "notFinite", "message": "3 of its 2562 vertices are NaN or infinite" } ] } ] }
+```
+
+The reply to [`getReport`](#getreport) (API 22), in the Scene list's order.
+- `contents`: what applies of `triangles`, `vertices`, `points`, `splats`, `tracks`, `voxels`, `photos`; of a sequence, in the frame it shows.
+- `bounds`: in the [scene's frame](#the-scenes-frame); of the positions that are numbers. `null`: it has none.
+- `problems`, each with a `message` to read and a `kind`: `empty`; `notFinite`, positions that are NaN or infinite; `insideOut`, a closed mesh whose
+  faces look inwards (as they should in a room to be seen from within); `farOff`, far away from all the others, of four items or more.
+- `photos`: of a reconstruction, where each was taken and which way it looks, in the scene's frame: `{ image, position, direction }`.
+- `parent`: the item it is [attached](#attached-items-and-groups) to, if any.
 
 #### `captured`
 

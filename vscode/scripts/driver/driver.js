@@ -21,15 +21,19 @@ async function until(what, test, ms = 20000) {
     }
     await sleep(150);
   }
+  if (/loaded|mark/.test(what)) for (const v of V.all) results.push(`  ${v.panel.title}: ${JSON.stringify(await state(v).then((s) => s.items.map((i) => [i.id, i.type, i.loaded, !!i.bounds]), (e) => e.message))} heard ${JSON.stringify(hear(v).filter((m) => /Failed|error/.test(m.type)).slice(-3))}`);
   throw new Error(`${what}: not within ${ms / 1000} s (last: ${JSON.stringify(last)})`);
 }
 async function check(name, run) {
+  if (process.env.VERIFY_ONLY && !new RegExp(process.env.VERIFY_ONLY).test(name)) return;
+  const start = Date.now();
   try {
     await run();
-    results.push(`PASS ${name}`);
+    results.push(`PASS ${name} (${Math.round((Date.now() - start) / 1000)} s)`);
   } catch (err) {
     results.push(`FAIL ${name}: ${err.stack.split("\n").slice(0, 3).join(" ")}`);
   }
+  fs.writeFileSync(`${process.env.VERIFY_OUT}.partial`, results.join("\n"));
 }
 const equal = (a, b) => {
   if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`got ${JSON.stringify(a)}, expected ${JSON.stringify(b)}`);
@@ -168,6 +172,7 @@ async function first(dir) {
     equal(Math.round(s.items.find((i) => i.type === "mesh").matrix[3]), 5);
     await sleep(1500);
     equal(sceneTab().isDirty, false);
+    v.file = undefined; // else it follows what the tab saves
   });
   await check("a change marks its tab, Ctrl+S saves it there, and Revert goes back to the file", async () => {
     const file = path.join(dir, "saved", "scene.json"), saved = () => JSON.parse(fs.readFileSync(file, "utf8")).sources;
@@ -221,7 +226,9 @@ async function first(dir) {
 
     v.post({ type: "removeItem", id: "one" });
     await until("the mark again", () => sceneTab().isDirty);
-    const theirs = fs.readFileSync(file, "utf8") + "\n";
+    const changed = JSON.parse(fs.readFileSync(file, "utf8")); // what is gone here is somewhere else there
+    changed.sources.push({ type: "setTransform", id: "one", matrix: [1, 0, 0, 3, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] });
+    const theirs = JSON.stringify(changed);
     fs.writeFileSync(file, theirs);
     await outside("key", "s");
     await outside("shot", "scene-overwrite");
@@ -238,6 +245,85 @@ async function first(dir) {
     await vscode.commands.executeCommand("workbench.action.files.revert");
     await until("the first scene back", async () => { const { items } = await state(v); return items.some((i) => i.id === "crate") && !items.some((i) => i.id === "three"); });
     equal(sceneTab().isDirty, false);
+  });
+  await check("a scene.json written by something else changes only what differs: the view, and what is not saved yet, stay", async () => {
+    const file = path.join(dir, "saved", "scene.json"), v = [...V.all].find((x) => x.panel.viewType === "3dview.scene");
+    const edit = (change) => { const scene = JSON.parse(fs.readFileSync(file, "utf8")); change(scene.sources); fs.writeFileSync(file, JSON.stringify(scene)); };
+    const moved = (x) => [1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    const at = async (id) => Math.round((await state(v)).items.find((i) => i.id === id)?.matrix[3]);
+    await sleep(1500); // what comes with the scene is no change
+    v.post({ type: "setView", position: [3, -4, -12], target: [0, 0, 0], once: true });
+    await synced(v, (s) => s.some((m) => m.type === "setView" && Math.abs(m.position[2] + 12) < 0.01));
+    edit((sources) => sources.push({ type: "addPrimitive", id: "ball", shape: "sphere", label: "Ball" }, { type: "setTransform", id: "ball", matrix: moved(2) }));
+    await until("the ball", async () => (await at("ball")) === 2);
+    await sleep(2000);
+    equal([sceneTab().isDirty, (await state(v)).camera.position.map(Math.round)], [false, [3, -4, -12]]);
+
+    v.post({ type: "setTransform", id: "crate", matrix: moved(7) });
+    await until("the mark", () => sceneTab().isDirty);
+    edit((sources) => (sources.find((m) => m.id === "ball" && m.type === "setTransform").matrix = moved(4)));
+    await until("the ball moved", async () => (await at("ball")) === 4);
+    await sleep(2500);
+    equal([await at("crate"), sceneTab().isDirty], [7, true]);
+    // It is a step that a person can undo.
+    const focus = ((doc) => {
+      const row = [...doc.querySelectorAll(".viewer-scene-item")].find((r) => r.querySelector(".label").textContent === "Ball");
+      row?.querySelector(".label").focus();
+      return !!row;
+    }).toString();
+    await outside("within", focus);
+    await outside("key", "z");
+    await until("the ball back", async () => (await at("ball")) === 2);
+    equal(await at("crate"), 7);
+    await outside("within", focus);
+    await outside("key", "y");
+    await until("the ball there again", async () => (await at("ball")) === 4);
+
+    // Both changed the crate: a person says whose it is to be.
+    const asked = [];
+    v.wantsTheirs = async (names) => (asked.push(...names), true);
+    edit((sources) => sources.push({ type: "setTransform", id: "crate", matrix: moved(5) }));
+    await until("the file's crate", async () => (await at("crate")) === 5);
+    equal([asked.length, await at("ball")], [1, 4]);
+    await sleep(1500);
+    await outside("key", "s"); // the file is known: nothing to overwrite
+    await until("the mark gone", () => !sceneTab().isDirty);
+
+    // An item before its file is there: it is kept, and shows once that is.
+    edit((sources) => sources.push({ type: "addAsset", id: "late", label: "Late", asset: { uri: "late.glb", name: "late.glb" } }));
+    await until("the item kept", () => v.failed.has("late"));
+    await outside("key", "s");
+    await sleep(500);
+    equal(JSON.parse(fs.readFileSync(file, "utf8")).sources.some((m) => m.id === "late"), true);
+    fs.copyFileSync(path.join(dir, "cube.glb"), path.join(dir, "saved", "late.glb"));
+    await until("the late item", async () => (await state(v)).items.some((i) => i.id === "late" && i.bounds));
+    edit((sources) => sources.splice(sources.findIndex((m) => m.id === "late"), 1));
+    await until("it gone", async () => !(await state(v)).items.some((i) => i.id === "late"));
+
+    // Both at once: what is saved has both.
+    v.post({ type: "setTransform", id: "crate", matrix: moved(8) });
+    await until("the mark of the crate", () => sceneTab().isDirty);
+    edit((sources) => (sources.find((m) => m.id === "ball" && m.type === "setTransform").matrix = moved(3)));
+    await outside("key", "s");
+    await until("the mark gone with both", () => !sceneTab().isDirty);
+    const placed = (id) => JSON.parse(fs.readFileSync(file, "utf8")).sources.find((m) => m.type === "setTransform" && m.id === id).matrix[3];
+    equal([placed("crate"), placed("ball"), await at("ball")], [8, 3, 3]);
+
+    // A person who is quick after it: theirs is still to be saved.
+    edit((sources) => (sources.find((m) => m.id === "ball" && m.type === "setTransform").matrix = moved(6)));
+    await until("the ball moved again", async () => (await at("ball")) === 6);
+    await outside("within", ((doc) => {
+      const row = [...doc.querySelectorAll(".viewer-scene-item")].find((r) => r.querySelector(".label").textContent === "Ball");
+      if (!row) return false;
+      row.querySelector(".label").focus();
+      [...row.querySelectorAll("button")].find((b) => b.textContent === "✕").click();
+      return true;
+    }).toString());
+    await until("the mark of a quick edit", () => sceneTab().isDirty);
+    await sleep(1500);
+    await outside("key", "s");
+    await until("the mark gone again", () => !sceneTab().isDirty);
+    equal(JSON.parse(fs.readFileSync(file, "utf8")).sources.some((m) => m.id === "ball"), false);
   });
   await check("a scene saved with its files unpacks into a folder of its own, and opens there", async () => {
     void V.shared.writeZip(path.join(dir, "street.zip"));

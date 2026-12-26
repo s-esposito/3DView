@@ -13,7 +13,7 @@ import type {
   PanelName, ShowName, SplitMode, AppearanceParams, LightParams, MaterialParams, ToneMappingMode, PlaybackMode, SavedLight,
   EnvironmentParams, AddEnvironmentMsg, ConfigureMsg, SetItemPanesMsg, PhysicsParams, SceneManifest, ColmapModelRef,
   AddPrimitiveMsg, AddLightStringMsg, AddTextMsg, TextParams, LightStringParams, TimelineVideoOptions, PrimitiveShape, SceneTimeline, TimelineProperty, TimelineView,
-  SetTransformMsg, SetItemVisibleMsg, BodyParams, AddCameraMsg, CameraParams, CameraRef, CaptureMsg, PhotoRef, HostToWebview, AddItem, AddReconstructionMsg,
+  SetTransformMsg, SetItemVisibleMsg, BodyParams, AddCameraMsg, CameraParams, CameraRef, CaptureMsg, FrameItemsMsg, ItemReport, PhotoRef, HostToWebview, AddItem, AddReconstructionMsg,
 } from "../shared/messages";
 import { API_VERSION, PRIMITIVE_SHAPES, isEnvironmentPreset } from "../shared/messages";
 import { buildSceneManifest, type ManifestItemSource } from "../shared/manifest";
@@ -63,6 +63,8 @@ import { DEFAULT_LIGHT_STRING, LightString, lightStringFields, mergeLightString,
 import { DEFAULT_TEXT, TextLayer, above, mergeText, textFields, type TextSettings } from "./textLayer";
 import { Averager } from "./averager";
 import { surfaceAt } from "./pick";
+import { farOff, type Facts } from "./contents";
+import { frame } from "./framing";
 import { blurs, lensOf, lensPoint, SAMPLES, samplesOf, toLensPoint } from "./lens";
 import { aim, middleOf, turnTo } from "./aim";
 import { GroupLayer, evenScale } from "./groupLayer";
@@ -182,6 +184,23 @@ function itemBounds(l: SceneLayer): Bounds | null {
 function boxOf(layers: readonly SceneLayer[]): Bounds | null {
   const parts = layers.filter((l) => !l.aside).map(itemBounds).filter((b): b is Bounds => b !== null);
   return parts.length > 0 ? unionBounds(parts) : null;
+}
+
+const middleOfBox = ({ min, max }: Bounds) => new THREE.Vector3(...min).add(new THREE.Vector3(...max)).multiplyScalar(0.5);
+
+/** The points that an item fills the view with, in the scene's frame: its own, or its box's corners. */
+function outlineOf(l: SceneLayer): Float32Array {
+  const own = l instanceof AssetLayer || l instanceof ReconstructionLayer ? l.outline : null, box = l.bounds();
+  const points = own ?? Float32Array.from(box ? [0, 1, 2, 3, 4, 5, 6, 7].flatMap((i) => [0, 1, 2].map((k) => ((i >> k) & 1 ? box.max : box.min)[k])) : []);
+  const place = placeInScene(l.object), p = new THREE.Vector3(), out = new Float32Array(points.length);
+  for (let i = 0; i < points.length; i += 3) out.set(p.fromArray(points, i).applyMatrix4(place).toArray(), i);
+  return out;
+}
+
+function joined(parts: readonly Float32Array[]): Float32Array {
+  const all = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
+  parts.reduce((at, p) => (all.set(p, at), at + p.length), 0);
+  return all;
 }
 
 /** A matrix as messages have it: row by row. */
@@ -1052,16 +1071,20 @@ export class Viewer {
   expectItem(id: string): AbortSignal {
     const again = this.loading.has(id);
     if (!again && !this.byId.has(id)) this.enters(id);
-    else {
-      const panes = this.panes.get(id), inPlace = !again || this.inPlace.has(id);
-      if (this.picked.includes(id)) this.reselect ??= this.picked;
-      this.removeItem(id, { again, back: true });
-      if (panes !== undefined) this.panes.set(id, panes);
-      if (inPlace) this.inPlace.add(id);
-    }
+    else this.makeWay(id, again);
     const load = new AbortController();
     this.loading.set(id, load);
     return load.signal;
+  }
+
+  /** Take an item out for another of its id, which is added next: it takes over the selection, the panes, what is attached
+   *  to it and what looks at it, and the view stays. */
+  makeWay(id: string, again = false): void {
+    const panes = this.panes.get(id), inPlace = !again || this.inPlace.has(id);
+    if (this.picked.includes(id)) this.reselect ??= this.picked;
+    this.removeItem(id, { again, back: true });
+    if (panes !== undefined) this.panes.set(id, panes);
+    if (inPlace) this.inPlace.add(id);
   }
 
   /** Hold ``run`` until item ``id`` is loaded, if it is on its way; false when there is nothing to
@@ -2115,10 +2138,10 @@ export class Viewer {
     this.lookThrough(shot.id);
   }
 
-  /** Put a camera where the view is, with its lens; what the timeline has keys for takes them at the playhead. `key`: it
+  /** Put a camera where the view is (or `to`), with its lens; what the timeline has keys for takes them at the playhead. `key`: it
    *  gets keys for its place and where it looks, too. */
-  private moveShot(shot: ShotLayer, key = false): void {
-    const { position, quaternion, settings: { focus, fov, orthoHeight, projection } } = this.shotOfView(), { object, id } = shot;
+  private moveShot(shot: ShotLayer, key = false, to = this.shotOfView()): void {
+    const { position, quaternion, settings: { focus, fov, orthoHeight, projection } } = to, { object, id } = shot;
     const { lookAt } = shot.settings, ahead = new THREE.Vector3(0, 0, 1).applyQuaternion(quaternion);
     const seen = this.asDrawn(() => this.lookedAt(shot));
     const change = (part: Pick<CameraParams, "focus" | "fov"> & { lookAt?: Vec3 }) => this.writeKeys(id, part) || this.setCamera(id, part);
@@ -3840,6 +3863,42 @@ export class Viewer {
     this.asOne(() => this.history.together(label, edit));
   }
 
+  /** What a page or a host changes by `messages`, as one step that a person can undo: by those of `undo`. */
+  step(label: string, messages: readonly HostToWebview[], undo: readonly HostToWebview[]): void {
+    const about = (m: HostToWebview) => (m.type === "setTimeline" ? "timeline" : "id" in m && m.id ? itemEdits(String(m.id)) : "");
+    const others = new Set<string>(), of = [...new Set([...messages, ...undo].map(about))].filter((o) => o !== "");
+    const send = (all: readonly HostToWebview[]) => this.onMessages?.(all.filter((m) => !others.has(about(m))));
+    const { order, timeline: { timeline } } = this;
+    let first = true, changed = timeline;
+    const again = (all: readonly HostToWebview[], was: readonly string[]) => { // the view stays, and what comes back is where it was
+      const ids = all.flatMap((m) => (ADDS.test(m.type) && "id" in m && m.id ? [String(m.id)] : []));
+      ids.forEach((id) => this.inPlace.add(id));
+      this.order = tree.putBack(this.order, was, ids);
+      send(all);
+    };
+    let after = order;
+    this.asOne(() => this.history.take({
+      label, of, atOnce: true,
+      redo: () => {
+        if (first) send(messages);
+        else again(messages, after);
+        first = false;
+        [changed, after] = [this.timeline.timeline, this.order];
+      },
+      undo: () => {
+        const same = this.timeline.timeline === changed;
+        again(undo, order);
+        if (same && changed !== timeline) this.putTimeline(timeline, true); // its keys too that went with an item
+      },
+      without: (what) => {
+        others.add(what);
+        of.splice(0, of.length, ...of.filter((o) => o !== what));
+        return of.length > 0;
+      },
+    }));
+    this.onChange?.();
+  }
+
   /** Undo the most recent reversible scene edit (Ctrl+Z). */
   undo(): boolean {
     const label = this.asOne(() => this.history.undo());
@@ -4124,8 +4183,8 @@ export class Viewer {
     }
     const star = !back && this.star === layer;
     if (star) this.freeView(true); // the view stays where it is
-    // A photo looked through stays so while its reconstruction is read again.
-    if (this.look && (this.look.camera === id || (!back && (this.look.camera as PhotoRef).item === id))) this.stopLooking();
+    // What is looked through stays so while it is read again.
+    if (!back && this.look && (this.look.camera === id || (this.look.camera as PhotoRef).item === id)) this.stopLooking();
     if (!back) for (const l of this.shotLayers()) if ((l.settings.lookAt as { item?: string } | null)?.item === id) this.setCamera(l.id, { lookAt: null }, false);
     this.interaction.handleRemoved(id);
     if (layer instanceof TemporalLayer) {
@@ -4831,6 +4890,50 @@ export class Viewer {
     });
   }
 
+  /** What `frame` has to wait for: the items it is about, or all still loading, as any of them may be in a group. */
+  framingWaitsFor({ items, camera }: Omit<FrameItemsMsg, "type">): string[] {
+    const all = !items || items.some((id) => this.byId.get(id) instanceof GroupLayer);
+    return [...(all ? this.loading.keys() : items), ...(camera === undefined ? [] : [camera])];
+  }
+
+  /** Place a camera item, or the view, so that items (default: all that show) just fill its picture (the `frameItems`
+   *  message). `person`: a person did it, who can undo it. */
+  frame({ items, camera, from, turn = false, margin = 0.05 }: Omit<FrameItemsMsg, "type">, person = false): void {
+    const layer = camera === undefined ? undefined : this.byId.get(camera);
+    if (camera !== undefined && !(layer instanceof ShotLayer)) return;
+    const shot = layer as ShotLayer | undefined, up = this.upInScene();
+    const { points, middle, seen, aim } = this.asDrawn(() => {
+      const layers = items ? items.flatMap((id) => [this.byId.get(id), ...this.under(id)]) : this.layers.filter((l) => this.shown(l));
+      const content = [...new Set(layers)].filter((l): l is SceneLayer => !!l && !l.aside && !(l instanceof GroupLayer));
+      const box = boxOf(content), aim = shot && this.lookedAt(shot);
+      return {
+        points: joined(content.map((l) => outlineOf(l))), middle: aim ?? (box ? middleOfBox(box) : new THREE.Vector3()), aim,
+        seen: shot ? this.inScene(this.drawnShot(shot)) : this.shotOfView(),
+      };
+    });
+    const { fov, projection, size } = shot?.settings ?? { fov: this.camera.fov, projection: this.projection, size: [this.camera.aspect, 1] };
+    const eye = new THREE.Object3D();
+    eye.quaternion.copy(seen.quaternion);
+    eye.position.copy(middle).add(from ? new THREE.Vector3(...from) : new THREE.Vector3(0, 0, -1).applyQuaternion(eye.quaternion));
+    if (from || aim) turnTo(eye, middle, up);
+    const framed = frame(points, {
+      turned: eye.quaternion.clone().multiply(TURNED), up, fov: projection === "perspective" ? fov : null, aspect: size[0] / size[1],
+      margin: THREE.MathUtils.clamp(margin, 0, 0.45), middle, straight: !!aim, turn,
+    });
+    if (!framed) return;
+    const { position, focus, height } = framed, ahead = new THREE.Vector3(0, 0, 1).applyQuaternion(eye.quaternion);
+    if (!shot) {
+      const target = position.clone().addScaledVector(ahead, focus);
+      if (projection === "orthographic") position.copy(target).addScaledVector(ahead, -height / heightAt(1, fov)); // which shows as much
+      return this.setHomeView(position.toArray(), target.toArray(), true);
+    }
+    const to = { position, quaternion: eye.quaternion, settings: { ...shot.settings, focus, orthoHeight: height } };
+    if (person) return this.together(`Frame with ${shot.label}`, () => this.moveShot(shot, false, to));
+    putInScene(shot.object, position, eye.quaternion);
+    this.setCamera(shot.id, { orthoHeight: height, ...(!shot.settings.autofocus && { focus }) }, false);
+    this.placed(shot.id, false, false);
+  }
+
   /** Give a camera back what it was set to, and its own turn. */
   private aimAgain(id: string, settings: ShotSettings, turn: THREE.Quaternion): void {
     const layer = this.byId.get(id), { lookAt, autofocus } = settings;
@@ -5275,6 +5378,29 @@ export class Viewer {
     };
   }
 
+  /** How many times a person changed something: more than before, if they did meanwhile. */
+  get edits(): number {
+    return this.history.edits;
+  }
+
+  /** What is in the items (default: all of them) and what is wrong with them (the `getReport` reply). */
+  report(ids?: readonly string[]): ItemReport[] {
+    return this.atOwn(() => {
+      const far = farOff(this.layers.map((l) => (l.aside || l instanceof GroupLayer ? null : itemBounds(l))));
+      return this.layers.flatMap((l, i): ItemReport[] => {
+        if (ids && !ids.includes(l.id)) return [];
+        const drawn = drawnOf(l), parent = this.parentOf(l.id);
+        const { contents, problems } = drawn instanceof AssetLayer || drawn instanceof ReconstructionLayer ? drawn.facts : NO_FACTS;
+        return [{
+          id: l.id, label: l.label, type: itemType(l), visible: l.visible, ...(parent !== null && { parent }),
+          bounds: this.boundsOf(l), contents,
+          problems: far[i] ? [...problems, { kind: "farOff", message: "It is far off all the others" }] : problems,
+          ...(drawn instanceof ReconstructionLayer && { photos: drawn.photos(this.ownPlace(l)) }),
+        }];
+      });
+    });
+  }
+
   /** The chrome and what a person may do, as configured (configure). */
   get settings(): { ui: UiConfig; interaction: InteractionConfig } {
     return { ui: this.ui, interaction: this.allowed };
@@ -5545,7 +5671,7 @@ export class Viewer {
   // --- Scene maintenance ----------------------------------------------------
   /** An item of a new id comes in: the last of the list, unless undo has a place for it, and no other's edits are its. */
   private enters(id: string): void {
-    if (!this.history.isReplaying) this.history.drop(itemEdits(id));
+    this.history.drop(itemEdits(id));
     if (!this.order.includes(id)) this.order.push(id);
   }
 
@@ -6722,6 +6848,9 @@ async function cutOut(canvas: HTMLCanvasElement, parts: number[][]): Promise<str
   });
 }
 
+/** Of what is about the scene, and has no geometry of its own. */
+const NO_FACTS: Facts = { contents: {}, problems: [] };
+
 /** The layer an item draws: itself, or a temporal item's frame on screen. */
 function drawnOf(item: SceneLayer): SceneLayer | undefined {
   return item instanceof TemporalLayer ? item.drawnFrame : item;
@@ -6824,6 +6953,8 @@ const fileOf = ({ uri, name }: { uri: string; name: string }): string => (uri.st
 /** What the undo entries of an item are dropped by. */
 const itemEdits = (id: string): string => EDITS + id;
 const EDITS = "item:";
+/** The messages that add an item. */
+const ADDS = /^(add[A-Z]|load[A-Z]|groupItems$)/;
 
 /** Where an object is, exactly. */
 interface Place { position: THREE.Vector3; quaternion: THREE.Quaternion; scale: THREE.Vector3 }

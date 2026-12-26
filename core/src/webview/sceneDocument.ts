@@ -54,6 +54,10 @@ export class SceneDocument {
   private opened = 0;
   /** What it is once all is loaded is what was opened. */
   private settling = false;
+  /** How many edits a person had made (`Viewer.edits`) when there last was nothing to save. */
+  private edits = 0;
+  /** The settings of the scene when it was opened, or as its host set them since: no edits, but a person's to change. */
+  private settings = "";
 
   constructor(private readonly viewer: Viewer, private readonly ways: SceneWays) {
     this.key = this.last = contentKey(viewer.manifest().sources);
@@ -70,9 +74,11 @@ export class SceneDocument {
 
   /** The host has it in the file at `path` ("": in none): `opened` from there, or `saved` as it last heard of it. */
   isIn(path: string, state: SceneFileState): void {
+    if (state === "opened" && this.edited) state = "changed"; // a person was quicker
     this.name = sceneName(path);
     this.inFile = path !== "";
     this.settling = state === "opened";
+    if (this.settling) this.configured();
     this.key = state === "changed" ? "" : this.last;
     this.unsaved = state !== "opened" && contentKey(this.viewer.manifest().sources) !== this.key;
     this.ways.changed();
@@ -81,9 +87,25 @@ export class SceneDocument {
   /** The scene is `manifest` now, with nothing loading. */
   is(manifest: SceneManifest): void {
     const key = (this.last = contentKey(manifest.sources));
-    if (this.settling) this.key = key;
+    if (this.settling) this.key = this.edited || (this.inFile && this.settings !== this.shownSettings()) ? "" : key;
     this.settling = false;
     this.mark(key !== this.key);
+    if (!this.unsaved) this.edits = this.viewer.edits;
+  }
+
+  /** The host set the scene's settings. */
+  configured(): void {
+    this.settings = this.shownSettings();
+  }
+
+  private shownSettings(): string {
+    const { environment, envRotation, camera, ui, interaction, theme, ...settings } = this.viewer.snapshot().config as Record<string, unknown>;
+    return JSON.stringify(settings);
+  }
+
+  /** Whether a person changed it since there last was nothing to save. */
+  private get edited(): boolean {
+    return this.inFile && this.viewer.edits !== this.edits;
   }
 
   /** It is being saved as it is now: `done` once it is, with the file it is in then. `check` throws if another was opened meanwhile. */
@@ -185,6 +207,7 @@ export class SceneDocument {
       this.inFile = false;
       this.unsaved = false;
       this.settling = true;
+      this.edits = this.viewer.edits;
     }
     this.ways.send(messages, person);
     if (!add) this.ways.replaced();

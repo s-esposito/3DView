@@ -270,6 +270,7 @@ export function buildSceneManifest(
           points3d: `${base}points3D.bin`,
         },
         imageBaseUrl: "images/",
+        ...(asRead && meta?.source && { source: meta.source }),
       });
     } else if (item.primitive) {
       out.push({ type: "addPrimitive", id: item.id, label: item.label, shape: item.primitive.shape, ...roundAll(item.material ?? {}) });

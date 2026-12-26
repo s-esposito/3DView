@@ -57,6 +57,8 @@ const API: Record<string, string> = {
   setShotToView: "setTransform", // and setCamera
   startInPanes: "setItemPanes", // `panes` on the add messages
   removeItem: "removeItem",
+  makeWay: "removeItem", // replaced
+  step: "step",
   discardItems: "removeItem", // and the home view with the last one: a page sets its own again with setView
   removeTree: "removeItem", // withChildren
   ungroup: "removeItem",
@@ -102,6 +104,7 @@ const API: Record<string, string> = {
   resetView: "resetView",
   frameItem: "resetView",
   frameSelected: "resetView",
+  frame: "frameItems",
 
   setPhysicsMode: "setPhysicsMode",
   setPhysicsParams: "setPhysics",
@@ -115,6 +118,7 @@ const API: Record<string, string> = {
   setClickMode: "physics",
 
   snapshot: "getState",
+  report: "getReport",
   picture: "capture",
   saveViewpoint: "capture",
   renderCameras: "capture",
@@ -156,9 +160,9 @@ const PANEL_ONLY: Record<string, string> = {
 
 /** Plumbing between the modules: nothing a person does. */
 const INTERNAL = new Set([
-  "panelWaits",
+  "panelWaits", "edits",
   "getState", "settings", "isReading", "isRenderingVideo", "isWalking", "projectionMode", "pointerScreen", "rendererUp",
-  "pointAtFocus", "photosOf", "hostsFor", "canPlace", "frameFor", "animatable", "animated", "hasKeys", "pauseForKey", "sceneCenter", "orbitCenter", "tracksCamera", "canItemCamera", "sceneTimeline", "cover", "shotFrames", "shotPanes", "showTimelinePaths", "expectItem", "whenLoaded", "noteSent", "willJoin", "picturesTaken", "rememberFiles", "itemIds", "takenIds", "fail", "figureKind", "savedLights", "savedEnvironment", "savedSplit", "savedPrimitives",
+  "pointAtFocus", "photosOf", "hostsFor", "canPlace", "frameFor", "animatable", "animated", "hasKeys", "pauseForKey", "sceneCenter", "orbitCenter", "tracksCamera", "canItemCamera", "sceneTimeline", "cover", "shotFrames", "shotPanes", "showTimelinePaths", "expectItem", "whenLoaded", "framingWaitsFor", "noteSent", "willJoin", "picturesTaken", "rememberFiles", "itemIds", "takenIds", "fail", "figureKind", "savedLights", "savedEnvironment", "savedSplit", "savedPrimitives",
 ]);
 
 const used = new Set(

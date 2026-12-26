@@ -3,10 +3,10 @@
 // over the same messages and events the IDE hosts use (messages.ts), nothing of its own. Each
 // method is named after the message it sends. A plain script that defines the global `ThreeDView`.
 import type {
-  AddCameraMsg, AddOptions, AddPrimitiveMsg, AppearanceParams, BodyParams, CameraParams, CameraRef, CaptureMsg, EnvironmentParams, Facing, HeadParams,
+  AddCameraMsg, AddOptions, AddPrimitiveMsg, AppearanceParams, BodyParams, CameraParams, CameraRef, CaptureMsg, EnvironmentParams, Facing, FrameItemsMsg, HeadParams,
   HostToWebview, LightParams, LightStringParams, MaterialParams, PhysicsMode, PhysicsMsg, PhysicsParams,
   SceneTimeline, TimelineVideoOptions, TimelineView,
-  PrimitiveShape, SceneManifest, SetViewMsg, StandardView, TextParams, VideoOptions, ViewerConfig, ViewerSnapshot, WebviewToHost,
+  PrimitiveShape, ItemReport, SceneManifest, SetViewMsg, StandardView, TextParams, VideoOptions, ViewerConfig, ViewerSnapshot, WebviewToHost,
 } from "../shared/messages";
 import { isEnvironmentPreset } from "../shared/messages";
 import { itemMessage, type EmbedItem } from "./items";
@@ -92,6 +92,10 @@ export class EmbeddedViewer {
     if (w) w.removing = true;
     this.send({ type: "removeItem", id, withChildren });
   }
+  /** Send `messages` as one step that a person can undo (Ctrl+Z): by `undo`, what puts back what they change. */
+  step(label: string, messages: HostToWebview[], undo: HostToWebview[]): void {
+    this.send({ type: "step", label, messages, undo });
+  }
   /** Change the configuration: the fields given merge into the current one. */
   configure(config: ViewerConfig): void {
     this.send({ type: "configure", ...config });
@@ -103,6 +107,10 @@ export class EmbeddedViewer {
   /** Look along an axis ("front", "top", ...), at the point the camera looks at now. */
   setStandardView(view: StandardView): void {
     this.send({ type: "setStandardView", view });
+  }
+  /** Place a camera item, or the view, so that items (default: all) just fill its picture. */
+  frameItems(options: Omit<FrameItemsMsg, "type"> = {}): void {
+    this.send({ type: "frameItems", ...options });
   }
   /** Go back to the home view, or frame one item. */
   resetView(id?: string): void {
@@ -259,6 +267,10 @@ export class EmbeddedViewer {
 
   getState(): Promise<ViewerSnapshot> {
     return this.request({ type: "getState" }).then((r) => (r as EventOf<"state">).state);
+  }
+  /** What is in the scene's items, or in those of `ids`, and what is wrong with them. */
+  getReport(ids?: string[]): Promise<ItemReport[]> {
+    return this.request({ type: "getReport", ids }).then((r) => (r as EventOf<"report">).items);
   }
   /** A PNG data URL of the current view (see messages.ts CaptureMsg). */
   capture(options: Omit<CaptureMsg, "type" | "requestId"> = {}): Promise<string> {

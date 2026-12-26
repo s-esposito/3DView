@@ -1150,7 +1150,7 @@ const api3 = async (base, gpu, part, at) => {
   };
   const lookOf = (state) => Object.fromEntries(Object.keys(want).map((k) => [k, state.config[k]]));
   const viewer = await ThreeDView.mount(box, { src, config: look });
-  expect("apiVersion", viewer.apiVersion, 21);
+  expect("apiVersion", viewer.apiVersion, 22);
   expect("config at startup", lookOf(await viewer.getState()), want);
 
   at("load");
@@ -1585,6 +1585,26 @@ const removeAndUndo = async ({ copy, frame, expect, at }) => {
   copy.duplicateItem("lamp", "box");
   expect("a page's copies", (await copy.getState()).items.filter((i) => i.type === "light").map((i) => [i.id, i.label]), [["lamp", "Lamp"], ["lamp-too", "Lamp 2"], ["lamp-2", "Lamp 3"]]);
   ["lamp-too", "lamp-2"].forEach((id) => copy.removeItem(id));
+  // A page's step: what a person did before it can still be undone, also to what it removed.
+  cross(row("Lid")).click();
+  const less = await scene(), box = was.find((m) => m.id === "box"), names2 = () => rows().map((r) => r.querySelector(".label").textContent);
+  const back = was.filter((m) => m.id === "box" || m.id === "on");
+  copy.step("Tidy", [{ type: "removeItem", id: "box" }, { type: "addPrimitive", id: "marble", shape: "sphere", label: "Marble" }],
+    [{ type: "removeItem", id: "marble" }, box, ...back.filter((m) => m !== box),
+      ...was.filter((m) => m.id === "eye").reverse().map((m) => (m.type === "addCamera" ? { type: "setCamera", id: "eye", focus: m.focus, lookAt: m.lookAt, autofocus: m.autofocus } : m))]);
+  await scene();
+  expect("a step", names2(), names.filter((n) => !["Crate", "Fragile", "Lid"].includes(n)).concat("Marble"));
+  key(false);
+  await same("the step undone", less);
+  key(false);
+  await same("and what was before it", was);
+  key(true);
+  key(true);
+  await scene();
+  expect("done again", names2().includes("Marble") && !row("Crate"), true);
+  key(false);
+  key(false);
+  await same("undone again", was);
   // A page's removal is no step, and what was done to that item is none any more.
   cross(row("Lamp")).click();
   copy.removeItem("lamp");
@@ -2089,6 +2109,11 @@ const timelinePart = async ({ base, src, expect, fails, loaded, item, at }) => {
   film.addPrimitive("ball", "sphere", { color: "#ff00ff" }); // in its place
   film.setTransform("ball", [0.8,0,0,-1, 0,0.8,0,0, 0,0,0.8,0, 0,0,0,1]);
   expect("another ball of that id", [(await cameraNow("eye")).camera.lookAt, await middle()], [{ item: "ball" }, true]);
+  film.frameItems({ items: ["ball"], camera: "eye", from: [1, -1, -1], margin: 0 });
+  const framedBy = await cameraNow("eye"), away = [3, 7, 11].map((k, i) => framedBy.matrix[k] - [-1, 0, 0][i]);
+  expect("just filled by the ball, from that side", [near3(away.map((v) => v / Math.hypot(...away) * Math.sqrt(3)), [1, -1, -1]),
+    Math.abs(Math.hypot(...away) * Math.sin(framedBy.camera.fov * Math.PI / 360) / 0.4 - 1) < 0.02, framedBy.camera.lookAt, framedBy.camera.autofocus, await middle()],
+    [true, true, { item: "ball" }, true, true]);
   film.setItemVisible("cube", true);
   const seenLast = await film.capture({ camera: "eye", transparent: false });
   film.setCamera("eye", { lookAt: null });

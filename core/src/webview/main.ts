@@ -613,6 +613,7 @@ const lastSent: { selection?: HostToWebview; view?: HostToWebview } = {};
 const waitsWith = new Map<string, string>();
 
 function waitsForItem(msg: HostToWebview): boolean {
+  if (msg.type === "frameItems") return viewer.framingWaitsFor(msg).some((id) => viewer.whenLoaded(id, true, () => handleHostMessage(msg), true));
   const sets = LAST_COUNTS[msg.type];
   if (sets) lastSent[sets] = msg;
   const camera = msg.type === "lookThrough" ? msg.camera : msg.type === "addCamera" ? msg.photo : undefined;
@@ -682,13 +683,13 @@ function act(msg: HostToWebview) {
       break;
     case "addAsset":
       loading.done("host");
-      viewer.addAsset(msg.id, msg.label, msg.asset.uri, msg.asset.name); // async; onProgress/onChange/onError
+      viewer.addAsset(msg.id, msg.label ?? msg.asset.name, msg.asset.uri, msg.asset.name); // async; onProgress/onChange/onError
       break;
     case "loadColmap":
       loading.done("host");
       // The host hands us URLs (not parsed data); fetch + parse in-browser, then
       // converge on the same addReconstruction path the inline `data` case uses.
-      loadColmapModel(msg);
+      loadColmapModel({ ...msg, label: msg.label ?? msg.id });
       break;
     case "addGroup":
       loading.done("host");
@@ -732,13 +733,18 @@ function act(msg: HostToWebview) {
       break;
     case "configure":
       viewer.configure(msg);
+      scene.configured();
       updateStatus(); // the empty-scene hint follows interaction.edit
       break;
     // The item and physics messages are the panel's own actions; the panel follows where the
     // viewer call does not re-render it (onChange) itself.
     case "removeItem":
-      if (msg.withChildren) viewer.removeTree(msg.id);
+      if (msg.replaced) viewer.itemIds().has(msg.id) && viewer.makeWay(msg.id);
+      else if (msg.withChildren) viewer.removeTree(msg.id);
       else viewer.removeItem(msg.id);
+      break;
+    case "step":
+      viewer.step(msg.label ?? "Changes", msg.messages, msg.undo);
       break;
     case "setParent":
       viewer.setParent(msg.id, msg.parent, { keepPlace: msg.keepPlace, record: false });
@@ -894,6 +900,9 @@ function act(msg: HostToWebview) {
     case "getState":
       host.postMessage({ type: "state", requestId: msg.requestId, state: viewer.snapshot() });
       break;
+    case "getReport":
+      host.postMessage({ type: "report", requestId: msg.requestId, items: viewer.report(msg.ids) });
+      break;
     case "capture":
       // `ready` comes before the renderer is up: a capture asked at once waits for it. One at a time.
       captures = Promise.all([captures, viewer.rendererUp]).then(async () => {
@@ -956,6 +965,9 @@ function act(msg: HostToWebview) {
       break;
     case "setStandardView":
       viewer.setStandardView(msg.view, false);
+      break;
+    case "frameItems":
+      viewer.frame(msg);
       break;
     case "resetView":
       if (msg.id) viewer.frameItem(msg.id, false);

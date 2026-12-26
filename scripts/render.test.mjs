@@ -1,5 +1,5 @@
 // render.mjs as it is used: the command, on scenes that render and on ones that cannot. Needs the build and a Chrome.
-import { test } from "node:test";
+import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
@@ -25,8 +25,13 @@ const render = (...args) =>
 /** A PNG's width and height. */
 const sizeOf = (png) => [png.readUInt32BE(16), png.readUInt32BE(20)];
 
+describe("render.mjs", { concurrency: 3 }, () => { // each a browser or three
 test("a scene gives the same picture each time, at its size", async () => {
-  const from = scene("scene.json", [asset("grid%201.npy")]);
+  const splat = Buffer.alloc(32); // one Gaussian: where, how large, its colour, how turned
+  [2, 0, 0, 1, 1, 1].forEach((v, i) => splat.writeFloatLE(v, 4 * i));
+  splat.set([255, 0, 0, 255, 255, 128, 128, 128], 24);
+  fs.writeFileSync(file("one.splat"), splat);
+  const from = scene("scene.json", [asset("grid%201.npy"), { type: "addAsset", id: "splat", asset: { uri: "one.splat", name: "one.splat" } }]);
   const runs = await Promise.all(["a.png", "b.png"].map((out) => render(from, "-o", file(out), "--scale", "2")));
   for (const { code, stderr } of runs) assert.equal(code, 0, stderr);
   const [a, b] = ["a.png", "b.png"].map((out) => fs.readFileSync(file(out)));
@@ -77,6 +82,12 @@ test("the camera of a reconstruction's photo", async () => {
   assert.equal(await run("m/left/a.jpg"), "");
   assert.deepEqual(sizeOf(fs.readFileSync(file("photo.png"))), [200, 100]);
   assert.match(await run("m/b.jpg"), /No photo "b\.jpg" in "m"/);
+  // As a folder: the same reconstruction, called as that.
+  fs.mkdirSync(file("garden/sparse/0"), { recursive: true });
+  for (const name of ["cameras", "images", "points3D"]) fs.copyFileSync(file(`${name}.txt`), file(`garden/sparse/0/${name}.txt`));
+  const [folder, none] = await Promise.all([render(file("garden"), "--report"), render(path.join(here, "../docs"), "--report")]);
+  assert.match(folder.stdout, /^garden: reconstruction, 1 points, 1 photos/m);
+  assert.match(none.stderr, /No COLMAP reconstruction in/);
 });
 
 test("each camera of the scene, into a folder", async () => {
@@ -85,6 +96,33 @@ test("each camera of the scene, into a folder", async () => {
   const run = (out) => new Promise((resolve) => execFile(process.execPath, [path.join(here, "render.mjs"), from, "--camera", "all", "-o", file(out)], (err, _, stderr) => resolve(stderr)));
   assert.equal(await run("figures"), "");
   assert.deepEqual(["side.png", "from-above.png"].map((out) => sizeOf(fs.readFileSync(file(`figures/${out}`)))), [[300, 200], [90, 120]]);
+});
+
+test("a report: what is in the items, and what is wrong with them; a picture warns of it", async () => {
+  const ply = (rows) => `ply\nformat ascii 1.0\nelement vertex ${rows.length}\nproperty float x\nproperty float y\nproperty float z\nend_header\n${rows.join("\n")}\n`;
+  fs.writeFileSync(file("points.ply"), ply(["0 0 0", "1 2 3", "nan 0 0"]));
+  fs.writeFileSync(file("none.ply"), ply([]));
+  const from = scene("report.json", ["points.ply", "none.ply", "nope.ply"].map((name) => ({ type: "addAsset", id: name.slice(0, -4), asset: { uri: name, name } })));
+  const good = [file("points.ply"), file("none.ply")];
+  const [text, json, picture] = await Promise.all([render(from, "--report"), render(from, "--report", "-o", file("report.out.json")), render(...good, "-o", file("warned.png"))]);
+  assert.match(text.stdout, /points "points\.ply": points, 3 points, from \(0, 0, 0\) to \(1, 2, 3\)[^!]*! notFinite: 1 of its 3[^!]*none[^!]*! empty[^!]*nope\s+! not loaded: .*404/);
+  assert.equal(json.code, 0, json.stderr);
+  const { items, failed } = JSON.parse(fs.readFileSync(file("report.out.json"), "utf8"));
+  assert.deepEqual([items.map((i) => [i.id, i.bounds, i.problems.length]), failed.map((f) => f.id)],
+    [[["points", { min: [0, 0, 0], max: [1, 2, 3] }, 1], ["none", null, 1]], ["nope"]]);
+  assert.match(picture.stderr, /points\.ply\): 1 of its 3 .*NaN[^]*none\.ply\): There is nothing in it/);
+});
+
+test("placed by what is to be in the picture, for a turn too; and what does not go together", async () => {
+  const from = file("grid 1.npy");
+  const [near, turn, unknown, both] = await Promise.all([
+    render(from, "--y-up", "--frame", "all", "--from", "0,0,-1", "-o", file("near.png")), render(from, "--turntable", "0.3", "--fps", "10", "-o", file("turn.mp4")),
+    render(from, "--frame", "gird", "-o", file("x.png")), render(from, "--view", "0,0,0,1,1,1", "--frame", "all", "-o", file("x.png")),
+  ]);
+  for (const { code, stderr } of [near, turn]) assert.equal(code, 0, stderr);
+  assert.ok(fs.statSync(turn.stdout.trim()).size > 500);
+  assert.match(unknown.stderr, /no item "gird" \(grid 1\)/);
+  assert.match(both.stderr, /--view or --frame, not both/);
 });
 
 test("what cannot be loaded is said, with exit code 1 and no output", async () => {
@@ -100,4 +138,5 @@ test("what cannot be loaded is said, with exit code 1 and no output", async () =
     assert.match(stderr, says);
   }
   assert.ok(!fs.existsSync(out));
+});
 });

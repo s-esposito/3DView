@@ -4,8 +4,10 @@
 // and treats every layer uniformly for
 // visibility, bounds, and disposal.
 import * as THREE from "three";
-import type { ModelData, CameraView, Bounds } from "../shared/messages";
+import type { ModelData, CameraView, Bounds, ItemReport } from "../shared/messages";
+import { countBroken, problemsOf, type Facts } from "./contents";
 import { CameraLayer } from "./cameraLayer";
+import { bulkOf } from "./framing";
 import type { SplatRenderMode } from "./splats";
 import { DEFAULT_TRACK_SMOOTHING, DEFAULT_TRACK_LINE_WIDTH } from "./tracks";
 import { ThumbnailLoader } from "./textures";
@@ -134,6 +136,7 @@ export class ReconstructionLayer implements SceneLayer {
   // change nothing can be skipped (NaN: nothing built yet).
   private builtScale = NaN;
   private builtImages = false;
+  private known?: Facts;
 
   constructor(
     readonly id: string,
@@ -161,6 +164,34 @@ export class ReconstructionLayer implements SceneLayer {
    *  points, in the layer's frame. */
   collisionGeometry(): { points: Float32Array } {
     return { points: this.data.positions };
+  }
+
+  /** What is in it, and what is wrong with it; worked out once. */
+  get facts(): Facts {
+    return (this.known ??= this.look());
+  }
+
+  private look(): Facts {
+    const { count, positions, cameras } = this.data, centers = cameras.flatMap((c) => c.center);
+    const broken = (xyz: ArrayLike<number>) => countBroken(new THREE.BufferAttribute(Float32Array.from(xyz), 3));
+    return {
+      contents: { points: count, photos: cameras.length },
+      problems: [...problemsOf(count + cameras.length, broken(positions), count, "points"), ...problemsOf(1, broken(centers), cameras.length, "photos' places")],
+    };
+  }
+
+  /** The points that it fills the view with, in the layer's frame; null: it has none. */
+  get outline(): Float32Array | null {
+    return this.data.count > 0 ? bulkOf(this.data.positions) : null;
+  }
+
+  /** Where each photo was taken, and which way it looks, with the item at `place`. */
+  photos(place: THREE.Matrix4): NonNullable<ItemReport["photos"]> {
+    return this.data.cameras.map(({ name, center, worldFromCamera: r }) => ({
+      image: name,
+      position: new THREE.Vector3(...center).applyMatrix4(place).toArray(),
+      direction: new THREE.Vector3(r[2], r[5], r[8]).transformDirection(place).toArray(),
+    }));
   }
 
   get pointCount(): number {

@@ -59,6 +59,8 @@ import { isSmplModel } from "./smplx/model";
 import { GnmFigure } from "./gnm/figure";
 import { expressionDecoder } from "./gnm/expressions";
 import { isGnmAnimation } from "./gnm/animation";
+import { factsOf, finiteBox, problemsOf, type Facts } from "./contents";
+import { bulkOf } from "./framing";
 import { GltfClips } from "./gltfClips";
 import { loadPicture, pictureBounds, pictureMesh, turnToCamera } from "./picture";
 import { Video } from "./video";
@@ -83,6 +85,7 @@ export class AssetLayer implements FrameSource {
   private holder?: THREE.Object3D;
   private currentBounds?: Bounds;
   private box?: THREE.Box3Helper;
+  private known?: Facts;
   /** Per-mesh material pairs backing the Shaded / Wireframe toggles; empty for splat points. */
   private shadingPairs: ShadingPair[] = [];
   /** Decoded source data, kept so an option change rebuilds without re-decoding:
@@ -560,6 +563,7 @@ export class AssetLayer implements FrameSource {
     this.opts = { ...opts };
     this.currentBounds = bounds;
     this.attachCurrent(object);
+    if (!bounds) return;
     this.box = buildBox(bounds);
     if (figure) this.box.box = figure.mesh.geometry.boundingBox!; // rewritten in place as it moves
     (this.holder ?? this.object).add(this.box);
@@ -570,6 +574,19 @@ export class AssetLayer implements FrameSource {
   mountOn(holder: THREE.Object3D | undefined): void {
     this.holder = holder;
     for (const o of [this.current, this.box]) if (o) (holder ?? this.object).add(o);
+  }
+
+  /** What is in it, and what is wrong with it; worked out once (a sequence's splats: of the frame shown). */
+  get facts(): Facts {
+    if (this.cloud) {
+      const { count, packedCount } = this.cloud;
+      return { contents: { splats: count }, problems: problemsOf(count, packedCount - count, packedCount, "splats") };
+    }
+    if (this.tracks) return { contents: { tracks: this.tracks.count }, problems: problemsOf(this.tracks.count, 0, 0, "") };
+    if (!this.current || this.bulbs) return { contents: {}, problems: [] };
+    this.known ??= factsOf(this.current);
+    if (this.voxels) return { contents: { ...this.known.contents, voxels: this.voxels.cells.length / 3 }, problems: [] };
+    return this.known;
   }
 
   /** How many splats, vertices or points its collision geometry comes from (cheap: no copy). */
@@ -650,6 +667,14 @@ export class AssetLayer implements FrameSource {
       return { points };
     }
     return null;
+  }
+
+  /** The points that it fills the view with, in the layer's frame; null: its box is what there is to say. */
+  get outline(): Float32Array | null {
+    if (this.clips || this.bulbs || this.voxels) return null; // it moves, or is not where its vertices are
+    const shape = this.collisionGeometry();
+    if (!shape || "grid" in shape) return null;
+    return "points" in shape ? (this.cloud ? bulkOf(shape.points) : shape.points) : shape.positions;
   }
 
   /** Which way a picture or a video faces; undefined for anything else. */
@@ -784,7 +809,8 @@ function toUnlit(mat: THREE.Material): THREE.MeshBasicMaterial {
 
 interface LoadedAsset {
   object: THREE.Object3D;
-  bounds: Bounds;
+  /** Undefined: there is nothing in it. */
+  bounds: Bounds | undefined;
   /** Set only for 3DGS files: the decoded cloud, retained for render-mode switches. */
   cloud?: SplatCloud;
   /** Set only for track files: the decoded trajectories, retained for re-thinning. */
@@ -1055,7 +1081,7 @@ async function buildSplatLayer(
   onProgress?: Progress
 ): Promise<LoadedAsset> {
   const cloud = await decodeSplats(input, name, (phase) => onProgress?.({ phase, fraction: null }));
-  return { object: buildSplatObject(cloud, splatMode), bounds: cloud.bounds, cloud };
+  return { object: buildSplatObject(cloud, splatMode), bounds: cloud.count > 0 ? cloud.bounds : undefined, cloud };
 }
 
 /** Build the right object for a parsed PLY. An uncolored *mesh* keeps the neutral
@@ -1085,7 +1111,9 @@ function plyToObject(
 }
 
 function finalize(object: THREE.Object3D, box = new THREE.Box3().setFromObject(object)): LoadedAsset {
-  return { object, bounds: boundsOf(box) };
+  if (box.isEmpty()) return { object, bounds: undefined };
+  const sound = [...box.min.toArray(), ...box.max.toArray()].every(Number.isFinite) ? box : finiteBox(object);
+  return { object, bounds: sound.isEmpty() ? undefined : boundsOf(sound) };
 }
 
 function boundsOf(box: THREE.Box3): Bounds {

@@ -383,7 +383,7 @@ const quantile = (sorted: number[], q: number) => sorted[Math.round(q * (sorted.
  * detail left, so it is the middle 90% of each axis, grown by half its length each way: all of a
  * compact object, and a scene's centre.
  */
-function bulkBox(axes: number[][]): THREE.Box3 {
+export function bulkBox(axes: number[][]): THREE.Box3 {
   const box = new THREE.Box3();
   if (axes[0].length === 0) {
     return box;

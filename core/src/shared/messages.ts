@@ -456,9 +456,42 @@ export interface ViewerSnapshot {
   timeline?: (SceneTimeline & { time: number; playing: boolean; view?: TimelineView }) | null;
 }
 
+/** How much is in an item: what applies to it. Of a sequence, in the frame it shows. */
+export interface ItemContents {
+  triangles?: number;
+  vertices?: number;
+  points?: number;
+  splats?: number;
+  tracks?: number;
+  voxels?: number;
+  photos?: number;
+}
+
+/** Something wrong with an item: nothing in it; positions that are NaN or infinite; a closed mesh whose faces look
+ *  inwards; or it is far off all the others. */
+export interface ItemProblem {
+  kind: "empty" | "notFinite" | "insideOut" | "farOff";
+  message: string;
+}
+
+/** An item as `getReport` tells of it. */
+export interface ItemReport {
+  id: string;
+  label: string;
+  type: ItemType;
+  visible: boolean;
+  parent?: string;
+  /** Its box in the scene's frame; null: it has none. */
+  bounds: Bounds | null;
+  contents: ItemContents;
+  problems: ItemProblem[];
+  /** A reconstruction's photos: where each was taken and which way it looks, in the scene's frame. */
+  photos?: { image: string; position: [number, number, number]; direction: [number, number, number] }[];
+}
+
 /** The embedding API's version, in `ready`: raised whenever a message, event or field is added
  *  (additions only; an embedder feature-detects with it). */
-export const API_VERSION = 21;
+export const API_VERSION = 22;
 
 /** Remove an item from the scene, or one still loading (it never appears); answered by `removed`. What is attached
  *  to it stays where it is (its texts go), or goes too: `withChildren` (API 19). */
@@ -466,6 +499,19 @@ export interface RemoveItemMsg {
   type: "removeItem";
   id: string;
   withChildren?: boolean;
+  /** Another item of that id is added next, in its place (API 22): the selection, the view, what is attached to it and what
+   *  looks at it stay. */
+  replaced?: boolean;
+}
+
+/** Handle `messages` in their order, as one step that a person can undo (Ctrl+Z), which handles `undo` (API 22). */
+export interface StepMsg {
+  type: "step";
+  /** What the undo button calls it (default "Changes"). */
+  label?: string;
+  messages: HostToWebview[];
+  /** What puts back what `messages` change. */
+  undo: HostToWebview[];
 }
 
 /** Attach an item to another, or to none (`null`): it moves, shows and hides with it (API 19). */
@@ -918,6 +964,22 @@ export interface SetStandardViewMsg {
   view: StandardView;
 }
 
+/** Place a camera item, or the view, so that items just fill its picture (API 22). It keeps its lens and, without `from`, its
+ *  direction. Held until all of them are in. */
+export interface FrameItemsMsg {
+  type: "frameItems";
+  /** Those to be in the picture, with what is attached to them; default: all of the scene that shows. */
+  items?: string[];
+  /** The camera item; default: the view. One that looks at something (`lookAt`) goes on doing so. */
+  camera?: string;
+  /** From which side: a direction in the scene's frame, from them to the camera ([0, 0, -1]: from the front). */
+  from?: [number, number, number];
+  /** They are also to stay in the picture for a whole turn about the upright axis through their middle. */
+  turn?: boolean;
+  /** What stays free on each side, as a share of the picture (0 to 0.45; default 0.05). */
+  margin?: number;
+}
+
 /** Go back to the home view (`setView`'s, else the whole scene); with `id`, frame that item
  *  instead, from the current direction. */
 export interface ResetViewMsg {
@@ -929,6 +991,14 @@ export interface ResetViewMsg {
 export interface GetStateMsg {
   type: "getState";
   requestId?: string | number;
+}
+
+/** Ask what is in the scene's items, or in those of `ids`, and what is wrong with them (API 22). Answered by `report`, in
+ *  the Scene list's order. It reads all of their geometry the first time. */
+export interface GetReportMsg {
+  type: "getReport";
+  requestId?: string | number;
+  ids?: string[];
 }
 
 /** Ask for a PNG of the current view, as Capture > Save viewpoint draws it, or of a camera's: `scale` times its
@@ -1141,6 +1211,7 @@ export type HostToWebview =
   | SetTransformMsg
   | ConfigureMsg
   | RemoveItemMsg
+  | StepMsg
   | SetParentMsg
   | GroupItemsMsg
   | DuplicateItemMsg
@@ -1177,7 +1248,9 @@ export type HostToWebview =
   | SetPhysicsMsg
   | SetStandardViewMsg
   | ResetViewMsg
+  | FrameItemsMsg
   | GetStateMsg
+  | GetReportMsg
   | CaptureMsg
   | RenderVideoMsg
   | RenderTimelineMsg
@@ -1205,9 +1278,10 @@ export type ViewerEvent =
    *  selected, `id` last. */
   | { type: "selected"; id: string | null; ids: string[]; pane?: number };
 
-/** The answers to `getState`, `capture`, `renderVideo`, `exportManifest` and `openScene`, carrying the request's `requestId`. */
+/** The answers to `getState`, `getReport`, `capture`, `renderVideo`, `exportManifest` and `openScene`, carrying the request's `requestId`. */
 export type ViewerReply =
   | { type: "state"; requestId?: string | number; state: ViewerSnapshot }
+  | { type: "report"; requestId?: string | number; items: ItemReport[] }
   // `data`: a PNG data URL; `error` instead when the view could not be drawn.
   | { type: "captured"; requestId?: string | number; data?: string; error?: string }
   | { type: "videoProgress"; requestId?: string | number; frame: number; frames: number }

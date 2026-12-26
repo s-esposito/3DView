@@ -106,20 +106,27 @@ export function colmapDirs(m: Extract<HostToWebview, { type: "loadColmap" }>): {
 export const sourceOf = (m: HostToWebview) => (m.type === "addAsset" ? m.asset.uri : m.type === "loadColmap" ? m.urls.cameras : undefined);
 
 /** The viewer's manifest with its files named by their own URLs: an item by the message that added it
- *  (`added`, by id, a group's members included), one that was dropped into the viewer, whatever its id, by the message it was
+ *  (`added`, by id, a group's members included; undone, it may be read from another file again: that one's), one that was dropped into the viewer, whatever its id, by the message it was
  *  saved as (`saved`, by its `blob:` URL), anything else through `toFile`. */
 export function localize(
   sources: readonly HostToWebview[], added: ReadonlyMap<string, AddMessage>, toFile: (uri: string) => string | undefined,
   saved: ReadonlyMap<string, HostToWebview> = new Map()
 ): HostToWebview[] {
+  const addedAs = (m: AddMessage) => {
+    const dir = m.type === "loadColmap" ? m.source : undefined, folder = (x?: AddMessage) => (x?.type === "loadColmap" ? colmapDirs(x).modelDir : undefined);
+    const from = dir !== undefined && folder(added.get(m.id)) !== dir ? added.get(dir) ?? added.get(m.id) : added.get(m.id), file = m.type === "addAsset" ? toFile(m.asset.uri) : undefined;
+    return from?.type === "addAsset" && file !== undefined && !samePath(file, from.asset.uri) ? undefined : from;
+  };
   const local = (m: HostToWebview): HostToWebview => {
     if (m.type === "addGroup") return { ...m, members: m.members.map((x) => local(x) as AddItem) };
     const source = sourceOf(m);
-    const from = source === undefined ? undefined : source.startsWith("blob:") ? saved.get(source) : added.get((m as AddMessage).id);
+    const from = source === undefined ? undefined : source.startsWith("blob:") ? saved.get(source) : addedAs(m as AddMessage);
     return from ? { ...from, id: (m as AddMessage).id, label: (m as AddMessage).label } as HostToWebview : mapManifestUris(m, (uri) => toFile(uri) ?? uri);
   };
   return sources.map(local);
 }
+
+const samePath = (a: string, b: string) => a === b || (a.startsWith("file:") && b.startsWith("file:") && fileURLToPath(a) === fileURLToPath(b));
 
 /** What of a localized scene can be read again: a file dropped into the viewer from outside VS Code never
  *  said where it is, so its item is left out, with all that is about it. */
