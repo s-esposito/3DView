@@ -499,6 +499,9 @@ export interface RemoveItemMsg {
   type: "removeItem";
   id: string;
   withChildren?: boolean;
+  /** Another item of that id is added next, in its place (API 22): the selection, the view, what is attached to it and what
+   *  looks at it stay. */
+  replaced?: boolean;
 }
 
 /** Attach an item to another, or to none (`null`): it moves, shows and hides with it (API 19). */

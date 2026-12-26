@@ -328,7 +328,7 @@
         "3dview.autoReload": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Read an open file again when it changes on disk, keeping its placement, look and the view. *3DView: Reload Files* does it by hand."
+          "markdownDescription": "Read an open file again when it changes on disk, keeping its placement, look and the view. Of an open `scene.json` only what differs changes, and what you have not saved yet stays. *3DView: Reload Files* reads the files again by hand."
         }
       }
     },

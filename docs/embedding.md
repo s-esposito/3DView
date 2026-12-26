@@ -276,7 +276,7 @@ holds messages until then for you.
 | 19 | 2.22 | [attached items and groups](#attached-items-and-groups): [`setParent`](#setparent), [`groupItems`](#groupitems), item type `"group"`, `items[].parent`, `items[].sceneMatrix`; [`removeItem`](#removeitem): `withChildren` |
 | 20 | 2.23 | whole scenes: [`openScene`](#openscene), [`sceneOpened`](#sceneopened), and `files` on [`exportManifest`](#exportmanifest): a scene and its files as one `.zip`, which `manifest=` and the SDK's `manifest` option open too |
 | 21 | 2.24 | editing: [`duplicateItem`](#duplicateitem), [`orderItem`](#orderitem), several items selected (`ids` of [`selectItem`](#selectitem) and [`selected`](#selected), `selection` in the [state](#state)) |
-| 22 | 2.25 | [`getReport`](#getreport): what is in the items, and what is wrong with them; [`frameItems`](#frameitems): a camera, or the view, so that items just fill its picture |
+| 22 | 2.25 | [`getReport`](#getreport): what is in the items, and what is wrong with them; [`frameItems`](#frameitems): a camera, or the view, so that items just fill its picture; [`removeItem`](#removeitem): `replaced` |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -532,6 +532,8 @@ messages, put in natural order by label.
 
 Answered by `removed`. An item still loading is removed too: it never appears. What is [attached](#attached-items-and-groups)
 to it stays where it is; `"withChildren": true` (API 19) removes that too, with a `removed` for each.
+`"replaced": true` (API 22) says that you add another item of that id next, in its place: the selection, the view, what is attached
+to it and what looks at it stay.
 
 #### `setParent`
 

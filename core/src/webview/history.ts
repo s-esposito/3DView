@@ -46,6 +46,8 @@ export class HistoryStack {
   private readonly now: () => number;
   private readonly later: NonNullable<HistoryOptions["later"]>;
   private replaying = false;
+  /** How many times a person changed something, by an edit, undo or redo. */
+  edits = 0;
   /** The edits of a `together` under way. */
   private group: HistoryEntry[] | null = null;
 
@@ -83,6 +85,7 @@ export class HistoryStack {
       this.group.push(entry);
       return;
     }
+    this.edits++;
     const at = this.now();
     this.redoStack.splice(0).forEach((e) => e.gone?.());
     const top = this.undoStack[this.undoStack.length - 1];
@@ -121,6 +124,7 @@ export class HistoryStack {
   undo(): string | null {
     const entry = this.undoStack.pop();
     if (!entry) return null;
+    this.edits++;
     this.replay(entry, "undo");
     this.redoStack.push(entry);
     return entry.label;
@@ -130,6 +134,7 @@ export class HistoryStack {
   redo(): string | null {
     const entry = this.redoStack.pop();
     if (!entry) return null;
+    this.edits++;
     this.replay(entry, "redo");
     this.undoStack.push(entry);
     return entry.label;

@@ -6,6 +6,7 @@ import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { HostToWebview } from "@3dview/core";
 import { addMessage, addsIn, colmapDirs, filesIn, group, isSceneFile, localize, parseScene, relativize, restorable, type AddMessage } from "../src/host/scene";
+import { inOrder, sceneChanges, taking } from "../src/host/sceneChanges";
 import { extract, readArchive, writeArchive, writeScene } from "../src/host/saving";
 
 const byId = (...adds: AddMessage[]) => new Map(adds.flatMap((m) =>
@@ -110,4 +111,28 @@ test("a scene is saved with what was dropped into the viewer beside it, or whole
   assert.deepEqual([d, m].map((f) => [f.startsWith(path.join(dir, "street")), fs.readFileSync(f, "utf8")]), [[true, "disk"], [true, "mtllib mug.mtl\n"]]);
   await assert.rejects(extract(new Map([["../out.txt", async () => new Blob(["x"])]]), path.join(dir, "street"), () => undefined), /outside/);
   assert.ok(!fs.existsSync(path.join(dir, "out.txt")));
+});
+
+test("of a scene written again while it is open, only what differs is sent", () => {
+  const box = { type: "addPrimitive", id: "box", shape: "box", color: "#ff0000" }, mug = { type: "addAsset", id: "mug", label: "Mug", asset: { uri: "file:///mug.glb", name: "mug.glb" } };
+  const at = (id: string, x: number) => ({ type: "setTransform", id, matrix: [1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] });
+  const fit = { type: "frameItems", camera: "cam", items: ["mug"] }, cam = { type: "addCamera", id: "cam", fov: 40 };
+  const base = [{ type: "configure", show: { grid: true }, ambient: 1 }, box, at("box", 1), mug, at("mug", 2), { type: "setMaterial", id: "mug", roughness: 1 }, cam, fit];
+  const diff = (from: object[], to: object[]) => sceneChanges(from as HostToWebview[], to as HostToWebview[]);
+  const sent = (to: object[]) => inOrder(diff(base, to).values()) as object[];
+  const having = (...changed: [number, ...object[]][]) => base.flatMap((m, i) => changed.find(([k]) => k === i)?.slice(1) as object[] ?? [m]);
+
+  assert.deepEqual(sent(structuredClone(base)), []);
+  assert.deepEqual(sent(having([4, at("mug", 3)])), [at("mug", 3), fit]); // and the camera fits it again
+  assert.deepEqual(sent(having([1, { ...box, color: "#00ff00" }])), [{ type: "removeItem", id: "box", replaced: true }, { ...box, color: "#00ff00" }, at("box", 1), fit]);
+  assert.deepEqual(sent(having([5])), [mug, at("mug", 2), fit]); // its material is the file's again: read anew, in its place
+  assert.deepEqual(sent(having([1], [2])), [{ type: "removeItem", id: "box" }]);
+  assert.deepEqual(sent(having([0, { type: "configure", show: { grid: true, axes: false } }])).length, 2); // axes, and ambient as by default
+  // Attached to what comes after it: that is there first.
+  const lamp = { type: "addLight", id: "lamp" }, hung = { type: "setParent", id: "box", parent: "lamp" };
+  assert.deepEqual(sent([...having([2, at("box", 1), hung]), lamp]), [lamp, hung, fit]);
+  assert.deepEqual(inOrder(diff([...base, lamp, hung], [...base, lamp]).values()), [{ type: "setParent", id: "box", parent: null }, fit]);
+
+  const now = having([2, at("box", 9)], [4, at("mug", 9)]) as HostToWebview[];
+  assert.deepEqual([...diff(taking(base as HostToWebview[], now, new Set(["box"])), now).keys()], ["mug", ":frameItems"]);
 });

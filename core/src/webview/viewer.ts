@@ -511,6 +511,10 @@ export class Viewer {
   /** Created with the first light that casts shadows. */
   private shadows?: LightShadows;
   /** Bounded undo/redo stack for reversible scene edits (transforms, lights, materials, visibility, rename). */
+  /** How many times a person changed something: more than before, if they did meanwhile. */
+  get edits(): number {
+    return this.history.edits;
+  }
   private readonly history = new HistoryStack({
     later: (of, run) => {
       const loading = of.find((o) => o.startsWith(EDITS) && this.loading.has(o.slice(EDITS.length)));
@@ -1071,16 +1075,20 @@ export class Viewer {
   expectItem(id: string): AbortSignal {
     const again = this.loading.has(id);
     if (!again && !this.byId.has(id)) this.enters(id);
-    else {
-      const panes = this.panes.get(id), inPlace = !again || this.inPlace.has(id);
-      if (this.picked.includes(id)) this.reselect ??= this.picked;
-      this.removeItem(id, { again, back: true });
-      if (panes !== undefined) this.panes.set(id, panes);
-      if (inPlace) this.inPlace.add(id);
-    }
+    else this.makeWay(id, again);
     const load = new AbortController();
     this.loading.set(id, load);
     return load.signal;
+  }
+
+  /** Take an item out for another of its id, which is added next: it takes over the selection, the panes, what is attached
+   *  to it and what looks at it, and the view stays. */
+  makeWay(id: string, again = false): void {
+    const panes = this.panes.get(id), inPlace = !again || this.inPlace.has(id);
+    if (this.picked.includes(id)) this.reselect ??= this.picked;
+    this.removeItem(id, { again, back: true });
+    if (panes !== undefined) this.panes.set(id, panes);
+    if (inPlace) this.inPlace.add(id);
   }
 
   /** Hold ``run`` until item ``id`` is loaded, if it is on its way; false when there is nothing to
@@ -4143,8 +4151,8 @@ export class Viewer {
     }
     const star = !back && this.star === layer;
     if (star) this.freeView(true); // the view stays where it is
-    // A photo looked through stays so while its reconstruction is read again.
-    if (this.look && (this.look.camera === id || (!back && (this.look.camera as PhotoRef).item === id))) this.stopLooking();
+    // What is looked through stays so while it is read again.
+    if (!back && this.look && (this.look.camera === id || (this.look.camera as PhotoRef).item === id)) this.stopLooking();
     if (!back) for (const l of this.shotLayers()) if ((l.settings.lookAt as { item?: string } | null)?.item === id) this.setCamera(l.id, { lookAt: null }, false);
     this.interaction.handleRemoved(id);
     if (layer instanceof TemporalLayer) {

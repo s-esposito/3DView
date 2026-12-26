@@ -57,6 +57,7 @@ const API: Record<string, string> = {
   setShotToView: "setTransform", // and setCamera
   startInPanes: "setItemPanes", // `panes` on the add messages
   removeItem: "removeItem",
+  makeWay: "removeItem", // replaced
   discardItems: "removeItem", // and the home view with the last one: a page sets its own again with setView
   removeTree: "removeItem", // withChildren
   ungroup: "removeItem",
@@ -158,7 +159,7 @@ const PANEL_ONLY: Record<string, string> = {
 
 /** Plumbing between the modules: nothing a person does. */
 const INTERNAL = new Set([
-  "panelWaits",
+  "panelWaits", "edits",
   "getState", "settings", "isReading", "isRenderingVideo", "isWalking", "projectionMode", "pointerScreen", "rendererUp",
   "pointAtFocus", "photosOf", "hostsFor", "canPlace", "frameFor", "animatable", "animated", "hasKeys", "pauseForKey", "sceneCenter", "orbitCenter", "tracksCamera", "canItemCamera", "sceneTimeline", "cover", "shotFrames", "shotPanes", "showTimelinePaths", "expectItem", "whenLoaded", "framingWaitsFor", "noteSent", "willJoin", "picturesTaken", "rememberFiles", "itemIds", "takenIds", "fail", "figureKind", "savedLights", "savedEnvironment", "savedSplit", "savedPrimitives",
 ]);

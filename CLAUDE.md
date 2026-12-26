@@ -141,7 +141,8 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          loadColmap / addAsset / addGroup messages
     sceneDocument.ts     SceneDocument: the scene as something with a name that is opened, changed and saved (openScene,
                          a dropped scene, pack, `unsaved`: contentKey differs from when it was opened or saved; looking
-                         around and playing are no change; what a page or host adds is none either, `notMine`)
+                         around and playing are no change; what a page or host adds is none either, `notMine`; an edit of a person's
+                         while an opened scene settles is, `Viewer.edits`)
     viewer.ts            Viewer: scene graph/camera/layers/global display — THE seam
     sceneLayer.ts        SceneLayer interface + ReconstructionLayer + DisplayOptions
                          (a reconstruction's) + AssetOptions (an asset's), both an item's
@@ -605,6 +606,10 @@ vscode/                3dview — VS Code extension (Node + vscode) → out/exte
                          gets no command, menu or setting here
     scene.ts             the one form a scene has in this host: manifest messages with file URLs (opening
                          and saving a scene.json, restoring, reloading an item). Pure, node-tested
+    sceneChanges.ts      a scene.json written by something else while it is open: what differs between two scenes, by item id or
+                         setting, as messages (an item whose add message changed, or that lost a setting, is sent anew in its place:
+                         `removeItem.replaced`). Three-way in `ViewerPanel.follow`: the file as last read (`inFile`), as it is now, and
+                         a person's unsaved changes (`clean` → `whole`); of what both changed they are asked. Pure, node-tested
     saving.ts            a scene to and from the disk, on core's packScene: writeScene (scene.json; what was dropped into the
                          viewer goes to `files/` beside it, never over what is there), writeArchive (.zip), extract. Node-tested
     editors.ts           custom editors: a file in a tab of its own. `3dview.binary` (glb, splat, spz,
@@ -617,7 +622,7 @@ vscode/                3dview — VS Code extension (Node + vscode) → out/exte
                          Webview lifecycle, CSP, URIs, the scene as last reported (`syncScene`), sent
                          again when the webview starts over; saves it (`act`): the shared one asks where once and then has its `file`, one of
                          a scene.json's editor (`tab`) goes through VS Code's Save. `whole` is the scene with dropped files, `scene`
-                         what can be read again. It always asks the webview for the scene as it is now first (`askScene`); watches the scene's files (`3dview.autoReload`)
+                         what can be read again. It always asks the webview for the scene as it is now first (`askScene`); watches the scene's files and its scene.json (`follow`) (`3dview.autoReload`)
                          and re-adds a changed item; injects the VS Code __viewerHost adapter
     modelData.ts         parsed model → render-ready ModelData DTO
     recents.ts           the Activity Bar view: a recents launcher (workspaceState)

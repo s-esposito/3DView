@@ -738,7 +738,8 @@ function act(msg: HostToWebview) {
     // The item and physics messages are the panel's own actions; the panel follows where the
     // viewer call does not re-render it (onChange) itself.
     case "removeItem":
-      if (msg.withChildren) viewer.removeTree(msg.id);
+      if (msg.replaced) viewer.itemIds().has(msg.id) && viewer.makeWay(msg.id);
+      else if (msg.withChildren) viewer.removeTree(msg.id);
       else viewer.removeItem(msg.id);
       break;
     case "setParent":

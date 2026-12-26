@@ -3,7 +3,8 @@
 // comes back after a restart. A VS Code of its own (temporary settings and extensions folders, a virtual
 // display), so nothing of the user's is touched. Needs VS Code ($VSCODE, its program) and `xvfb-run`; run `npm run build` first.
 //
-//   node vscode/scripts/verify-vscode.mjs [--shots <folder>]   # with pictures of the window
+//   node vscode/scripts/verify-vscode.mjs [--shots <folder>] [--only <regexp>]   # pictures of the window; only the checks
+//   of these names (most go on from what those before them left: name these too)
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -12,6 +13,7 @@ import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const shots = process.argv.includes("--shots") ? process.argv[process.argv.indexOf("--shots") + 1] : undefined;
+const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1] : "";
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "3dview-verify-"));
 const dir = path.join(temp, "workspace");
 fs.mkdirSync(path.join(dir, "model"), { recursive: true });
@@ -76,11 +78,11 @@ async function run(phase) {
     "--user-data-dir", user, "--extensions-dir", path.join(temp, "extensions"), "--no-sandbox", "--disable-gpu-sandbox",
     "--enable-unsafe-swiftshader", "--skip-welcome", "--disable-updates", `--remote-debugging-port=${port}`,
     `--extensionDevelopmentPath=${path.resolve(HERE, "..")}`, `--extensionDevelopmentPath=${path.join(HERE, "driver")}`,
-  ], { env: { ...env, VERIFY_PHASE: phase, VERIFY_OUT: out, VERIFY_DIR: dir }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  ], { env: { ...env, VERIFY_PHASE: phase, VERIFY_OUT: out, VERIFY_DIR: dir, VERIFY_ONLY: only }, stdio: ["ignore", "pipe", "pipe"], detached: true });
   let log = "";
   child.stdout.on("data", (d) => (log += d));
   child.stderr.on("data", (d) => (log += d));
-  const end = Date.now() + 100000;
+  const end = Date.now() + 160000;
   while (!fs.existsSync(out) && Date.now() < end && child.exitCode === null) {
     await new Promise((r) => setTimeout(r, 200));
     for (const what of ["key", "press", "shot", "within"]) { // what the driver asks for
@@ -102,7 +104,7 @@ async function run(phase) {
       fs.unlinkSync(file);
     }
   }
-  const result = fs.existsSync(out) ? fs.readFileSync(out, "utf8") : `FAIL ${phase}: no result\n${log.slice(-2000)}\n`;
+  const result = fs.existsSync(out) ? fs.readFileSync(out, "utf8") : `${fs.existsSync(`${out}.partial`) ? fs.readFileSync(`${out}.partial`, "utf8") : log.slice(-2000)}\nFAIL ${phase}: not done in time\n`;
   const cdp = await workbench(port).catch(() => undefined);
   if (cdp) await shoot(cdp, phase);
   // Closed as a person closes it: it saves what it brings back.

@@ -64,7 +64,7 @@ class SceneEditor implements vscode.CustomEditorProvider<SceneFile> {
     const { uri, backup } = document;
     if (uri.scheme === "file") this.recents.add({ kind: "scene", file: uri.fsPath });
     document.viewer = new ViewerPanel(this.context, panel, await readScene(document, backup), false,
-      { onEdit: () => this.edits.fire({ document }) }, { file: uri.fsPath, unsaved: backup !== undefined });
+      { onEdit: () => this.edits.fire({ document }), onRead: () => (document.unread = undefined), live: uri.scheme === "file" }, { file: uri.fsPath, unsaved: backup !== undefined });
   }
 
   async saveCustomDocument({ uri, viewer, unread }: SceneFile): Promise<void> {
