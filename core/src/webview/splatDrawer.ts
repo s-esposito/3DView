@@ -87,6 +87,12 @@ export class SplatDrawer {
     return this.mesh.sortMode === "cpu";
   }
 
+  /** Whether a sort that a draw of `camera`'s view asked for has still to land: until then its splats have an old order,
+   *  and those that just came in are not drawn at all. */
+  sorting(camera: THREE.Camera): boolean {
+    return this.panes.some(({ view }) => this.mesh.views.get(view || camera)?.["autoSorting"]);
+  }
+
   /** Set WebGL2 autoSort thresholds relative to scene radius to avoid readPixels stalls
    *  during sub-pixel damping glides while keeping sorting scale-invariant. */
   setSceneScale(radius: number): void {

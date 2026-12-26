@@ -180,7 +180,8 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          FrameReader (pure, node-tested) decodes a few frames ahead and keeps the first ones, so a loop is back
                          without a wait; one that is behind draws the late frames too, and starts again only at a nearer key frame,
                          or a long file never catches up. A frame may come later than its draw: what needs the exact one (captures, videos) awaits
-                         `Viewer.framesReady` (playback stands still meanwhile); a new way to take a picture of the scene must too. It shows the frame NEAREST to the
+                         `Viewer.framesReady` (playback stands still meanwhile); a new way to take a picture of the scene must too. The same goes
+                         for the order of splats, which WebGL2 has only later, and before the first of which they are not drawn at all (`captureSorted`, `renderSettled`). It shows the frame NEAREST to the
                          time, as an animation with a pose per frame rounds to; it is drawn between its item's frames whatever
                          `interpolate` says (`keepsTime`). VS Code decodes H.264 and VP8, not VP9 / AV1 / HEVC
     gltfClips.ts         GltfClips: a glTF's animations (skinned, morph, node) through three's
