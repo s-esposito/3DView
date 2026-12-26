@@ -58,6 +58,7 @@ const API: Record<string, string> = {
   startInPanes: "setItemPanes", // `panes` on the add messages
   removeItem: "removeItem",
   makeWay: "removeItem", // replaced
+  step: "step",
   discardItems: "removeItem", // and the home view with the last one: a page sets its own again with setView
   removeTree: "removeItem", // withChildren
   ungroup: "removeItem",

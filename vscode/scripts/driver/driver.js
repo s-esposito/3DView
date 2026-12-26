@@ -226,7 +226,9 @@ async function first(dir) {
 
     v.post({ type: "removeItem", id: "one" });
     await until("the mark again", () => sceneTab().isDirty);
-    const theirs = fs.readFileSync(file, "utf8") + "\n";
+    const changed = JSON.parse(fs.readFileSync(file, "utf8")); // what is gone here is somewhere else there
+    changed.sources.push({ type: "setTransform", id: "one", matrix: [1, 0, 0, 3, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] });
+    const theirs = JSON.stringify(changed);
     fs.writeFileSync(file, theirs);
     await outside("key", "s");
     await outside("shot", "scene-overwrite");
@@ -263,6 +265,19 @@ async function first(dir) {
     await until("the ball moved", async () => (await at("ball")) === 4);
     await sleep(2500);
     equal([await at("crate"), sceneTab().isDirty], [7, true]);
+    // It is a step that a person can undo.
+    const focus = ((doc) => {
+      const row = [...doc.querySelectorAll(".viewer-scene-item")].find((r) => r.querySelector(".label").textContent === "Ball");
+      row?.querySelector(".label").focus();
+      return !!row;
+    }).toString();
+    await outside("within", focus);
+    await outside("key", "z");
+    await until("the ball back", async () => (await at("ball")) === 2);
+    equal(await at("crate"), 7);
+    await outside("within", focus);
+    await outside("key", "y");
+    await until("the ball there again", async () => (await at("ball")) === 4);
 
     // Both changed the crate: a person says whose it is to be.
     const asked = [];
@@ -273,6 +288,15 @@ async function first(dir) {
     await sleep(1500);
     await outside("key", "s"); // the file is known: nothing to overwrite
     await until("the mark gone", () => !sceneTab().isDirty);
+
+    // Both at once: what is saved has both.
+    v.post({ type: "setTransform", id: "crate", matrix: moved(8) });
+    await until("the mark of the crate", () => sceneTab().isDirty);
+    edit((sources) => (sources.find((m) => m.id === "ball" && m.type === "setTransform").matrix = moved(3)));
+    await outside("key", "s");
+    await until("the mark gone with both", () => !sceneTab().isDirty);
+    const placed = (id) => JSON.parse(fs.readFileSync(file, "utf8")).sources.find((m) => m.type === "setTransform" && m.id === id).matrix[3];
+    equal([placed("crate"), placed("ball"), await at("ball")], [8, 3, 3]);
 
     // A person who is quick after it: theirs is still to be saved.
     edit((sources) => (sources.find((m) => m.id === "ball" && m.type === "setTransform").matrix = moved(6)));

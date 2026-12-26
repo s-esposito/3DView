@@ -931,6 +931,10 @@ routinely carries `dense/fused.ply` and friends.
   `Viewer.adding` (`main.ts asPerson` for what comes as messages, also after a question); removing through `discardItems` (a group with
   what is in it; `ungroup` without), which leaves earlier edits undoable (`undoable`). A copy (`duplicateItems`) is the same messages
   under free ids (`takenIds`, sceneFiles.ts `freeIds` / `renameItems`), its keys moved along. What a page, an opened scene or a reload does is no step.
+- **What VS Code takes from a scene.json written elsewhere is one step too** (the `step` message, `Viewer.step`, `HistoryStack.take`): its
+  messages with those that undo them, both from `sceneChanges`. It is no edit of the person's (`edits`), and while a step runs nothing is dropped
+  from undo: it is undone before what came earlier. A save merges the file first (`ViewerPanel.mayReplace` → `follow`), and asks only of what both
+  changed (`conflict`) or what cannot be read.
 - **What changes many items goes through `Viewer.asOne`** (`together`, `discard`, `adding`, undo and redo do): the panel (`panelWaits`) and the grid
   are built once, at the end, not once per item.
 - **The selection is a list** (`Viewer.picked`, changed by `select`); `selectedId`, its last one, is what the Inspector, L, 0 and keys for one item

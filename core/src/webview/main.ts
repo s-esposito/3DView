@@ -742,6 +742,9 @@ function act(msg: HostToWebview) {
       else if (msg.withChildren) viewer.removeTree(msg.id);
       else viewer.removeItem(msg.id);
       break;
+    case "step":
+      viewer.step(msg.label ?? "Changes", msg.messages, msg.undo);
+      break;
     case "setParent":
       viewer.setParent(msg.id, msg.parent, { keepPlace: msg.keepPlace, record: false });
       break;

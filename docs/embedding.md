@@ -276,7 +276,7 @@ holds messages until then for you.
 | 19 | 2.22 | [attached items and groups](#attached-items-and-groups): [`setParent`](#setparent), [`groupItems`](#groupitems), item type `"group"`, `items[].parent`, `items[].sceneMatrix`; [`removeItem`](#removeitem): `withChildren` |
 | 20 | 2.23 | whole scenes: [`openScene`](#openscene), [`sceneOpened`](#sceneopened), and `files` on [`exportManifest`](#exportmanifest): a scene and its files as one `.zip`, which `manifest=` and the SDK's `manifest` option open too |
 | 21 | 2.24 | editing: [`duplicateItem`](#duplicateitem), [`orderItem`](#orderitem), several items selected (`ids` of [`selectItem`](#selectitem) and [`selected`](#selected), `selection` in the [state](#state)) |
-| 22 | 2.25 | [`getReport`](#getreport): what is in the items, and what is wrong with them; [`frameItems`](#frameitems): a camera, or the view, so that items just fill its picture; [`removeItem`](#removeitem): `replaced` |
+| 22 | 2.25 | [`getReport`](#getreport): what is in the items, and what is wrong with them; [`frameItems`](#frameitems): a camera, or the view, so that items just fill its picture; [`removeItem`](#removeitem): `replaced`; [`step`](#step): your changes as one step that a person can undo |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -392,6 +392,7 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `setTimeline(timeline \| null)` | give the scene a timeline, or none ([`setTimeline`](#settimeline), API 12) |
 | `timeline(action?, time?, view?)` | `"play"` or `"pause"` it, go to a time in it, free the view from its camera or go back to it ([`timeline`](#timeline), API 12; `view`: API 13) |
 | `getState() → Promise<ViewerSnapshot>` | the viewer's state |
+| `step(label, messages, undo)` | sends messages as one step that a person can undo ([`step`](#step), API 22) |
 | `getReport(ids?) → Promise<ItemReport[]>` | what is in the items, and what is wrong with them ([`getReport`](#getreport), API 22) |
 | `capture(options?) → Promise<dataURL>` | a PNG of the view, or of a camera; `{ scale?, transparent?, camera?, width?, height?, pane? }` ([`capture`](#capture)) |
 | `renderVideo(id, options?, onProgress?) → Promise<{ data, extension }>` | a video through a reconstruction's cameras ([`renderVideo`](#rendervideo)); `onProgress(frame, frames)` (API 3) |
@@ -534,6 +535,20 @@ Answered by `removed`. An item still loading is removed too: it never appears. W
 to it stays where it is; `"withChildren": true` (API 19) removes that too, with a `removed` for each.
 `"replaced": true` (API 22) says that you add another item of that id next, in its place: the selection, the view, what is attached
 to it and what looks at it stay.
+
+#### `step`
+
+API 22. Several messages at once, as one step that a person can undo.
+
+```json
+{ "type": "step", "label": "Arrange",
+  "messages": [{ "type": "setItemVisible", "id": "mug", "visible": false }, { "type": "removeItem", "id": "lamp" }],
+  "undo": [{ "type": "addLight", "id": "lamp", "kind": "point", "position": [0, -2, 0] }, { "type": "setItemVisible", "id": "mug", "visible": true }] }
+```
+
+`messages` are handled in their order, as if sent one by one. **Ctrl+Z** then sends `undo`, which is yours to give: what puts back
+what `messages` change. **Ctrl+Shift+Z** sends `messages` again. What the person did before can still be undone after it, also
+to an item that the step removed. The messages of a page without `step` are no step: undo passes over them.
 
 #### `setParent`
 

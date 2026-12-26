@@ -74,6 +74,9 @@ export class ViewerPanel {
   /** What that file had in it then; and the scene here when there last was nothing in it to save. */
   private inFile: HostToWebview[] | undefined;
   private clean: HostToWebview[] | undefined;
+  /** What both a person and the file (`next`) changed, by `keys`, till they say whose it is to be. */
+  private conflict: { next: HostToWebview[]; keys: string[]; names: string[] } | undefined;
+  private following: Promise<void> = Promise.resolve();
   /** How many scenes it has had: whether one being saved is still the one there. */
   private scenes = 0;
   /** Who waits for the scene as it is now, and for files that only the webview has. */
@@ -84,7 +87,7 @@ export class ViewerPanel {
   private readonly savedItems = new Map<string, HostToWebview>();
   /** What was added since, by id: not in `scene` yet. */
   private readonly unsynced = new Map<string, AddMessage>();
-  /** Every message that added something, by the id of what it added (a group's members too). */
+  /** Every message that added something, by the id of what it added (a group's members too); a model by its folder also. */
   private readonly added = new Map<string, AddMessage>();
   /** The webview listens. What is posted goes through `queue`, one after another. */
   private up = false;
@@ -182,9 +185,9 @@ export class ViewerPanel {
    *  URL. False if a root is new. */
   private note(messages: readonly HostToWebview[]): boolean {
     spend(messages);
-    for (const m of addsIn(messages)) {
+    for (const m of addsIn(messages).flatMap((m) => (m.type === "addGroup" ? [m, ...(m.members as AddMessage[])] : [m]))) {
       this.added.set(m.id, m);
-      if (m.type === "addGroup") for (const member of m.members as AddMessage[]) this.added.set(member.id, member);
+      if (m.type === "loadColmap") this.added.set(colmapDirs(m).modelDir, m);
     }
     let known = true;
     for (const uri of messages.flatMap(urlsIn).filter((u) => u.includes(":")).map((u) => vscode.Uri.parse(u))) {
@@ -306,6 +309,7 @@ export class ViewerPanel {
     this.scene = this.whole = scene;
     this.file = file;
     this.unsaved = unsaved;
+    this.conflict = undefined;
     for (const seen of [this.unsynced, this.about, this.failed]) seen.clear();
     this.note(scene);
     this.watchScene();
@@ -368,8 +372,13 @@ export class ViewerPanel {
     return state;
   }
 
-  /** Its own file may have been written by something else since: a person is asked before that is lost. */
+  /** Its own file may have been written by something else since. That comes in first; where it cannot, a person is asked
+   *  before it is lost. */
   private async mayReplace(file: string): Promise<void> {
+    if (file === this.file && autoReload()) {
+      await this.follow().catch(() => {}); // it cannot be read: asked about below
+      if (this.conflict && !(await this.settle(true))) throw new Error("the scene is not saved");
+    }
     const now = writtenAt(file);
     if (file !== this.file || now === undefined || now === this.written) return;
     const answer = await vscode.window.showWarningMessage(`${path.basename(file)} was changed by something else since it was opened here.`,
@@ -438,23 +447,31 @@ export class ViewerPanel {
   /** Post `messages` in their order, each made ready for the webview; `starting`: they are the whole scene. */
   private send(messages: HostToWebview[], starting = false): void {
     this.enqueue(async () => {
-      for (const m of messages) {
-        const ready = await this.prepare(m, starting);
-        if (ready) this.post(ready);
-      }
+      for (const m of messages) for (const ready of await this.ready([m], false, starting)) this.post(ready);
     });
   }
 
-  /** A message of the scene as the webview takes it, or undefined for a model that could not be read. */
-  private async prepare(m: HostToWebview, starting = false): Promise<HostToWebview | undefined> {
+  private async ready(messages: readonly HostToWebview[], undo = false, starting = false): Promise<HostToWebview[]> {
+    const all: HostToWebview[] = [];
+    for (const m of messages) {
+      const one = await this.prepare(m, starting, undo);
+      if (one) all.push(one);
+      else if (undo) all.push({ type: "error", message: `${(m as AddMessage).label} could not be read when it was changed: it does not come back` });
+    }
+    return all;
+  }
+
+  /** A message of the scene as the webview takes it, or undefined for a model that could not be read. `undo`: only to be
+   *  had back, and nothing is said meanwhile. */
+  private async prepare(m: HostToWebview, starting = false, undo = false): Promise<HostToWebview | undefined> {
     switch (m.type) {
       case "loadColmap":
-        return this.readModel(m);
+        return this.readModel(m, undo);
       case "addGroup": {
         // One after another: a model is parsed into memory here.
         const members: AddItem[] = [];
         for (const member of m.members) {
-          const ready = await this.prepare(member);
+          const ready = await this.prepare(member, false, undo);
           if (ready) members.push(ready as AddItem);
         }
         return members.length > 0 ? { ...m, members } : undefined;
@@ -475,15 +492,16 @@ export class ViewerPanel {
     });
   }
 
-  private async readModel(m: Extract<HostToWebview, { type: "loadColmap" }>): Promise<HostToWebview | undefined> {
+  private async readModel(m: Extract<HostToWebview, { type: "loadColmap" }>, undo: boolean): Promise<HostToWebview | undefined> {
     const { modelDir, imagesDir } = colmapDirs(m);
-    this.post({ type: "loading", message: `Loading ${m.label}…` });
+    if (!undo) this.post({ type: "loading", message: `Loading ${m.label}…` });
     await new Promise((resolve) => setTimeout(resolve)); // the message first: parsing blocks
     try {
       const data = buildModelData(modelDir);
       if (imagesDir) this.attachImageUris(data, imagesDir);
       return { type: "addReconstruction", id: m.id, label: m.label, data, source: modelDir, ...(m.panes && { panes: m.panes }) };
     } catch (err) {
+      if (undo) return undefined;
       this.unsynced.delete(m.id);
       this.reportError(err);
       return undefined;
@@ -515,14 +533,14 @@ export class ViewerPanel {
     if (this.watchers.has(dir)) return;
     const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(dir), "*"));
     const touch = (uri: vscode.Uri) => {
-      if (!vscode.workspace.getConfiguration("3dview").get("autoReload", true)) return;
+      if (!autoReload()) return;
       this.touched.add(uri.fsPath);
       clearTimeout(this.settling);
       this.settling = setTimeout(() => {
         const files = new Set(this.touched);
         this.touched.clear();
         this.reload((m) => filesIn(m).some((f) => files.has(f)));
-        if (this.file && files.has(this.file)) this.follow().catch((err) => this.reportError(err));
+        if (this.file && files.has(this.file)) this.follow().then(() => this.settle()).catch((err) => this.reportError(err));
       }, SETTLE_MS);
     };
     watcher.onDidChange(touch);
@@ -544,46 +562,78 @@ export class ViewerPanel {
   private readScene = (): HostToWebview[] => parseScene(fs.readFileSync(this.file!, "utf8"), vscode.Uri.file(this.file!).toString());
 
   /** Its scene.json was written by something else: what changed in it changes here, and the rest stays as it is, with what is
-   *  not saved yet. Of what both changed, a person is asked whose it is to be. */
-  private async follow(): Promise<void> {
+   *  not saved yet. What both changed is a `conflict`. One after another: a save waits for it too. */
+  private follow(): Promise<void> {
+    const run = this.following.then(() => this.merge());
+    this.following = run.catch(() => {});
+    return run;
+  }
+
+  private async merge(): Promise<void> {
     const { file, scenes } = this;
     if (!this.up || !file || this.tab?.live === false || [undefined, this.written].includes(writtenAt(file))) return;
     await this.now();
-    const written = writtenAt(file), next = this.readScene();
+    const written = writtenAt(file), next = this.readScene(), was = this.inFile;
     if (this.scenes !== scenes || written === this.written) return;
-    if (!this.inFile) { // nothing to tell the difference from
+    if (!was) { // nothing to tell the difference from
       if (this.unsaved) return; // saving asks
       this.restart({ scene: next, file });
       return this.tab?.onRead();
     }
-    const changes = sceneChanges(this.inFile, next), mine = this.unsaved ? sceneChanges(this.clean ?? this.inFile, this.whole) : new Map<string, unknown>();
-    const both = [...changes.keys()].filter((key) => mine.has(key) && !VIEWING.has(key));
+    const changes = sceneChanges(was, next), mine = this.unsaved ? sceneChanges(this.clean ?? was, this.whole) : new Map<string, unknown>();
+    // One not answered yet is still one, unless the file has it as it is here by now.
+    const open = this.conflict ? sceneChanges(this.whole, next) : new Map<string, unknown>();
+    const both = [...new Set([...changes.keys(), ...(this.conflict?.keys ?? [])])]
+      .filter((key) => (mine.has(key) && changes.has(key) && !VIEWING.has(key)) || (this.conflict?.keys.includes(key) && open.has(key)));
     [this.inFile, this.written] = [next, written];
-    const { unsaved } = this, opened = () => unsaved || this.post({ type: "sceneFile", path: file, state: "opened" });
-    const take = async (changes: SceneChanges) => {
-      const keys = new Set(changes.keys()), messages = inOrder(changes.values());
-      opened(); // before it, too: what of it is reported early is no change to save
-      if (this.note(messages)) this.send(messages);
-      else this.restart({ scene: taking(this.whole, this.inFile!, keys), file, unsaved, written }); // the webview starts over
-      this.enqueue(async () => void opened());
-      if (!unsaved || keys.size === 0) return;
-      await this.queue;
-      await this.now();
-      if (this.clean) this.clean = taking(this.clean, this.whole, keys); // that is no change of the person's
-    };
-    await take(new Map([...changes].filter(([key]) => !both.includes(key))));
-    if (both.length === 0) return;
     const label = (id: string) => ([...this.whole, ...next].find((m) => "id" in m && m.id === id && "label" in m) as { label?: string } | undefined)?.label ?? id;
     const names = both.map((key) => (key.startsWith(":") ? key.replace(/^:(configure\.|set)?/, "").toLowerCase() : label(key)));
-    if (!(await this.wantsTheirs(names))) return;
-    await this.now();
-    if (this.scenes === scenes && this.inFile) await take(new Map([...sceneChanges(this.whole, this.inFile)].filter(([key]) => both.includes(key))));
+    this.conflict = both.length > 0 ? { next, keys: both, names } : undefined;
+    await this.take(was, next, (key) => !both.includes(key));
   }
 
-  /** Whether what both a person and the file changed is to be as the file has it. */
-  private async wantsTheirs(names: string[]): Promise<boolean> {
+  /** Change here what `which` picks of what differs between two scenes, as one step that a person can undo. */
+  private async take(from: HostToWebview[], to: HostToWebview[], which: (key: string) => boolean): Promise<void> {
+    const pick = (changes: SceneChanges) => new Map([...changes].filter(([key]) => which(key)));
+    const changes = pick(sceneChanges(from, to)), keys = new Set(changes.keys());
+    if (keys.size === 0) return;
+    // Changed here, or saved over it since: there is something to save after it.
+    const { unsaved, file, written } = this, state = unsaved || this.inFile !== to ? "changed" : "opened";
+    const tell = () => state === "opened" && this.post({ type: "sceneFile", path: file!, state });
+    const messages = inOrder(changes.values()), undo = inOrder([...pick(sceneChanges(to, from))].filter(([key]) => !VIEWING.has(key)).map(([, m]) => m));
+    tell(); // before it, too: what of it is reported early is no change to save
+    if (this.note(messages)) {
+      this.enqueue(async () => {
+        const ready = await this.ready(messages);
+        if (undo.length === 0) ready.forEach((m) => this.post(m)); // only looked at in another way
+        else this.post({ type: "step", label: `Changes to ${path.basename(file!)}`, messages: ready, undo: await this.ready(undo, true) });
+        tell();
+      });
+    } else this.restart({ scene: taking(this.whole, to, keys), file, unsaved: state === "changed", written }); // the webview starts over
+    await this.queue;
+    await this.now();
+    if (unsaved && this.inFile === to && this.clean) this.clean = taking(this.clean, this.whole, keys); // that is no change of the person's
+  }
+
+  /** Have a person say whose is to be what both changed, if anything is; `saving`: before that goes on, or (false) not at all. */
+  private async settle(saving = false): Promise<boolean> {
+    const { conflict, scenes } = this;
+    if (!conflict) return true;
+    const theirs = await this.wantsTheirs(conflict.names, saving);
+    if (theirs === undefined && saving) return false;
+    if (this.conflict !== conflict || this.scenes !== scenes) return !this.conflict; // answered elsewhere, or there is more by now
+    this.conflict = undefined;
+    if (!theirs) return true;
+    await this.now();
+    await this.take(this.whole, conflict.next, (key) => conflict.keys.includes(key));
+    return true;
+  }
+
+  /** Whether what both a person and the file changed is to be as the file has it; undefined: they did not say. */
+  private async wantsTheirs(names: string[], modal: boolean): Promise<boolean | undefined> {
     const text = `${path.basename(this.file!)} was changed by something else, where you changed it too: ${names.join(", ")}.`;
-    return (await vscode.window.showWarningMessage(text, "Keep Mine", "Use the File's")) === "Use the File's";
+    const answer = await vscode.window.showWarningMessage(text, { modal }, "Keep Mine", "Use the File's");
+    return answer && answer === "Use the File's";
   }
 
   /** Read again the items `which` picks (default: all), each keeping its place, look and the view. */
@@ -732,6 +782,9 @@ export class ViewerPanel {
 </html>`;
   }
 }
+
+/** Whether what is written to the files of a scene, or to it, is to show. */
+const autoReload = () => vscode.workspace.getConfiguration("3dview").get("autoReload", true);
 
 /** The viewer's theme closest to VS Code's: what it starts in, its own switcher changes it from there. */
 export function viewerTheme(): "light" | "dark" {

@@ -504,6 +504,16 @@ export interface RemoveItemMsg {
   replaced?: boolean;
 }
 
+/** Handle `messages` in their order, as one step that a person can undo (Ctrl+Z), which handles `undo` (API 22). */
+export interface StepMsg {
+  type: "step";
+  /** What the undo button calls it (default "Changes"). */
+  label?: string;
+  messages: HostToWebview[];
+  /** What puts back what `messages` change. */
+  undo: HostToWebview[];
+}
+
 /** Attach an item to another, or to none (`null`): it moves, shows and hides with it (API 19). */
 export interface SetParentMsg {
   type: "setParent";
@@ -1201,6 +1211,7 @@ export type HostToWebview =
   | SetTransformMsg
   | ConfigureMsg
   | RemoveItemMsg
+  | StepMsg
   | SetParentMsg
   | GroupItemsMsg
   | DuplicateItemMsg

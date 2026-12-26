@@ -67,6 +67,13 @@ export function sceneChanges(from: readonly HostToWebview[], to: readonly HostTo
     const at = item.set.get("setParent");
     if (at && at.keepPlace !== false && changes.has(at.parent as string) && !changes.has(id)) changes.set(id, placing(item));
   }
+  // A camera let go of what it looked at when that went: it takes it up again.
+  for (const [id, { add, set }] of is.items) {
+    const at = (add.lookAt as { item?: string } | null | undefined)?.item;
+    if (at === undefined || !is.items.has(at) || was.items.has(at) || changes.has(id)) continue;
+    const { lookAt, autofocus, focus } = add, place = set.get("setTransform");
+    changes.set(id, [...(place && !set.has("setParent") ? [place] : []), { type: "setCamera", id, focus, lookAt, autofocus }]);
+  }
   for (const [key, value] of Object.entries(is.config)) {
     const had = was.config[key];
     if (isFields(value)) for (const [k, v] of Object.entries(value)) {

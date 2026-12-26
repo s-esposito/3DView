@@ -140,6 +140,14 @@ test("edits made together are one step, undone last to first", () => {
   assert.equal(h.canUndo, false);
 });
 
+test("what a person did before a step of something else can still be undone after it, whatever that does to its items", () => {
+  const h = new HistoryStack(), log: string[] = [];
+  h.push({ label: "Move", of: "item:a", undo: () => void log.push("-move"), redo: () => void log.push("+move") });
+  h.take({ label: "Remove", of: "item:a", undo: () => void log.push("-remove"), redo: () => { log.push("+remove"); h.drop("item:a"); } });
+  assert.deepEqual([h.edits, h.undo(), h.undo(), h.redo(), h.redo()], [1, "Remove", "Move", "Move", "Remove"]);
+  assert.deepEqual(log, ["+remove", "-remove", "-move", "+move", "+remove"]);
+});
+
 test("a step says when it is over, waits for what it is about, and goes on without one of its things", () => {
   const log: string[] = [], held: (() => void)[] = [];
   let loading = true;

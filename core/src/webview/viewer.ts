@@ -3863,6 +3863,42 @@ export class Viewer {
     this.asOne(() => this.history.together(label, edit));
   }
 
+  /** What a page or a host changes by `messages`, as one step that a person can undo: by those of `undo`. */
+  step(label: string, messages: readonly HostToWebview[], undo: readonly HostToWebview[]): void {
+    const about = (m: HostToWebview) => (m.type === "setTimeline" ? "timeline" : "id" in m && m.id ? itemEdits(String(m.id)) : "");
+    const others = new Set<string>(), of = [...new Set([...messages, ...undo].map(about))].filter((o) => o !== "");
+    const send = (all: readonly HostToWebview[]) => this.onMessages?.(all.filter((m) => !others.has(about(m))));
+    const { order, timeline: { timeline } } = this;
+    let first = true, changed = timeline;
+    const again = (all: readonly HostToWebview[], was: readonly string[]) => { // the view stays, and what comes back is where it was
+      const ids = all.flatMap((m) => (ADDS.test(m.type) && "id" in m && m.id ? [String(m.id)] : []));
+      ids.forEach((id) => this.inPlace.add(id));
+      this.order = tree.putBack(this.order, was, ids);
+      send(all);
+    };
+    let after = order;
+    this.asOne(() => this.history.take({
+      label, of, atOnce: true,
+      redo: () => {
+        if (first) send(messages);
+        else again(messages, after);
+        first = false;
+        [changed, after] = [this.timeline.timeline, this.order];
+      },
+      undo: () => {
+        const same = this.timeline.timeline === changed;
+        again(undo, order);
+        if (same && changed !== timeline) this.putTimeline(timeline, true); // its keys too that went with an item
+      },
+      without: (what) => {
+        others.add(what);
+        of.splice(0, of.length, ...of.filter((o) => o !== what));
+        return of.length > 0;
+      },
+    }));
+    this.onChange?.();
+  }
+
   /** Undo the most recent reversible scene edit (Ctrl+Z). */
   undo(): boolean {
     const label = this.asOne(() => this.history.undo());
@@ -5635,7 +5671,7 @@ export class Viewer {
   // --- Scene maintenance ----------------------------------------------------
   /** An item of a new id comes in: the last of the list, unless undo has a place for it, and no other's edits are its. */
   private enters(id: string): void {
-    if (!this.history.isReplaying) this.history.drop(itemEdits(id));
+    this.history.drop(itemEdits(id));
     if (!this.order.includes(id)) this.order.push(id);
   }
 
@@ -6917,6 +6953,8 @@ const fileOf = ({ uri, name }: { uri: string; name: string }): string => (uri.st
 /** What the undo entries of an item are dropped by. */
 const itemEdits = (id: string): string => EDITS + id;
 const EDITS = "item:";
+/** The messages that add an item. */
+const ADDS = /^(add[A-Z]|load[A-Z]|groupItems$)/;
 
 /** Where an object is, exactly. */
 interface Place { position: THREE.Vector3; quaternion: THREE.Quaternion; scale: THREE.Vector3 }

@@ -92,6 +92,10 @@ export class EmbeddedViewer {
     if (w) w.removing = true;
     this.send({ type: "removeItem", id, withChildren });
   }
+  /** Send `messages` as one step that a person can undo (Ctrl+Z): by `undo`, what puts back what they change. */
+  step(label: string, messages: HostToWebview[], undo: HostToWebview[]): void {
+    this.send({ type: "step", label, messages, undo });
+  }
   /** Change the configuration: the fields given merge into the current one. */
   configure(config: ViewerConfig): void {
     this.send({ type: "configure", ...config });

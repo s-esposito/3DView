@@ -95,10 +95,19 @@ export class HistoryStack {
       top.at = at;
       return;
     }
+    this.stack(entry, at);
+  }
+
+  private stack(entry: HistoryEntry, at = this.now()): void {
     this.undoStack.push(Object.assign(entry, { at }));
-    if (this.undoStack.length > this.maxEntries) {
-      this.undoStack.shift()!.gone?.();
-    }
+    if (this.undoStack.length > this.maxEntries) this.undoStack.shift()!.gone?.();
+  }
+
+  /** Do what no person did, but a person can undo, and with it all they did before. */
+  take(entry: HistoryEntry): void {
+    this.redoStack.splice(0).forEach((e) => e.gone?.());
+    this.replay(entry, "redo");
+    this.stack(entry);
   }
 
   /** Record what `edit` pushes as one step: that of the outermost, if one is within another. */
@@ -158,8 +167,10 @@ export class HistoryStack {
     return [...this.undoStack, ...this.redoStack].flatMap(namesOf);
   }
 
-  /** Forget the edits `of` something that is another now: undoing them would bring the old one back. */
+  /** Forget the edits `of` something that is another now: undoing them would bring the old one back. Not while replaying:
+   *  what a step does to it is undone before they are. */
   drop(of: string): void {
+    if (this.replaying) return;
     const gone: StoredEntry[] = [];
     for (const stack of [this.undoStack, this.redoStack]) {
       stack.splice(0, stack.length, ...stack.filter((e) => {

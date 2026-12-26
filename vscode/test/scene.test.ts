@@ -32,6 +32,9 @@ test("a scene saved from the viewer opens again from its folder, wherever that i
   const dropped: HostToWebview = { type: "addAsset", id: "asset-1", label: "new", asset: { uri: "blob:1", name: "d.glb" } }, there = { ...dropped, asset: { uri: "file:///data/files/d.glb", name: "d.glb" } };
   assert.deepEqual(localize([dropped], byId(mesh), () => undefined), [dropped]);
   assert.deepEqual(localize([dropped], byId(mesh), () => undefined, new Map([["blob:1", there]])), [there]);
+  // Undone, an item is read from another file again than the last message of it said.
+  const old: HostToWebview = { type: "addAsset", id: "asset-1", label: "mug.glb", asset: { uri: "file:///data/old.glb", name: "old.glb" } };
+  assert.deepEqual(localize([old], byId(mesh), (url) => url), [old]);
   const saved = relativize(local, "/data/scenes");
   const text = JSON.stringify({ version: 2, sources: saved });
   assert.ok(!text.includes("vscode") && !text.includes("/data/"), text);
@@ -133,6 +136,9 @@ test("of a scene written again while it is open, only what differs is sent", () 
   assert.deepEqual(sent([...having([2, at("box", 1), hung]), lamp]), [{ type: "setParent", id: "box", parent: null }, at("box", 1), lamp, hung, fit]);
   assert.deepEqual(inOrder(diff([...base, lamp, hung], [...base, lamp]).values()), [{ type: "setParent", id: "box", parent: null }, at("box", 1), fit]);
   assert.deepEqual(inOrder(diff([...base, lamp, hung], [...base, lamp, at("lamp", 3), hung]).values()), [at("lamp", 3), { type: "setParent", id: "box", parent: null }, at("box", 1), hung, fit]); // where it was
+  // What it looked at is there again: a camera takes it up.
+  const eye = { type: "addCamera", id: "eye", lookAt: { item: "lamp" }, autofocus: true, focus: 2 }, { id, lookAt, autofocus, focus } = eye;
+  assert.deepEqual(inOrder(diff([...base, eye], [...base, lamp, eye]).values()).slice(0, 2), [lamp, { type: "setCamera", id, focus, lookAt, autofocus }]);
 
   const now = having([2, at("box", 9)], [4, at("mug", 9)]) as HostToWebview[];
   assert.deepEqual([...diff(taking(base as HostToWebview[], now, new Set(["box"])), now).keys()], ["mug", ":frameItems"]);
