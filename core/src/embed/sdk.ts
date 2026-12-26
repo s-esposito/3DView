@@ -3,7 +3,7 @@
 // over the same messages and events the IDE hosts use (messages.ts), nothing of its own. Each
 // method is named after the message it sends. A plain script that defines the global `ThreeDView`.
 import type {
-  AddCameraMsg, AddOptions, AddPrimitiveMsg, AppearanceParams, BodyParams, CameraParams, CameraRef, CaptureMsg, EnvironmentParams, Facing, HeadParams,
+  AddCameraMsg, AddOptions, AddPrimitiveMsg, AppearanceParams, BodyParams, CameraParams, CameraRef, CaptureMsg, EnvironmentParams, Facing, FrameItemsMsg, HeadParams,
   HostToWebview, LightParams, LightStringParams, MaterialParams, PhysicsMode, PhysicsMsg, PhysicsParams,
   SceneTimeline, TimelineVideoOptions, TimelineView,
   PrimitiveShape, ItemReport, SceneManifest, SetViewMsg, StandardView, TextParams, VideoOptions, ViewerConfig, ViewerSnapshot, WebviewToHost,
@@ -105,6 +105,10 @@ export class EmbeddedViewer {
     this.send({ type: "setStandardView", view });
   }
   /** Go back to the home view, or frame one item. */
+  /** Place a camera item, or the view, so that items (default: all) just fill its picture. */
+  frameItems(options: Omit<FrameItemsMsg, "type"> = {}): void {
+    this.send({ type: "frameItems", ...options });
+  }
   resetView(id?: string): void {
     this.send({ type: "resetView", id });
   }

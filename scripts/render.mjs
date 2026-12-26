@@ -215,11 +215,23 @@ const start = (scene) => {
   };
 };
 const still = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const pixels = async (data) => {
+  const image = await createImageBitmap(await (await fetch(data)).blob());
+  const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
+  context.drawImage(image, 0, 0);
+  return context.getImageData(0, 0, image.width, image.height).data;
+};
+/** Whether two pictures are the same; on a GPU but for the last bit of a pixel, which may never keep still. */
+const same = async (a, b, gpu) => {
+  if (a === b || !a || !gpu) return a === b;
+  const [p, q] = await Promise.all([pixels(a), pixels(b)]);
+  return p.every((v, i) => Math.abs(v - q[i]) <= 1);
+};
 /** The picture, once two in a row are the same: splats are sorted, and images come in, after an item has loaded. */
-const picture = async (capture) => {
+const picture = async (capture, gpu) => {
   for (let last; ; await still(150)) {
     const reply = await ask({ type: "capture", ...capture });
-    if (reply.error || reply.data === last) return reply;
+    if (reply.error || await same(last, reply.data, gpu)) return reply;
     last = reply.data;
   }
 };
@@ -361,9 +373,9 @@ async function toStart(call, state, sources, { video, time }) {
   }
 }
 
-function picture({ camera, size, scale = 1, samples, transparent = false }, state) {
-  if (camera === undefined) return `picture(${JSON.stringify({ scale, samples, transparent })})`;
-  return `picture(${JSON.stringify({ camera: knownCamera(camera, state), width: size?.[0], height: size?.[1], scale, samples, transparent })})`;
+function picture({ camera, size, scale = 1, samples, transparent = false, gpu = false }, state) {
+  if (camera === undefined) return `picture(${JSON.stringify({ scale, samples, transparent })}, ${gpu})`;
+  return `picture(${JSON.stringify({ camera: knownCamera(camera, state), width: size?.[0], height: size?.[1], scale, samples, transparent })}, ${gpu})`;
 }
 
 const camerasOf = (state) => state.items.filter((i) => i.type === "camera").map((i) => i.id);

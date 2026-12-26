@@ -119,6 +119,7 @@ export const MANIFEST_MESSAGE_TYPES = new Set([
   "setPhysics",
   "setStandardView",
   "resetView",
+  "frameItems",
 ]);
 
 /** Resolve relative URIs inside one manifest message against `manifestUrl`. */

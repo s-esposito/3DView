@@ -951,6 +951,22 @@ export interface SetStandardViewMsg {
   view: StandardView;
 }
 
+/** Place a camera item, or the view, so that items just fill its picture (API 22). It keeps its lens and, without `from`, its
+ *  direction. Held until all of them are in. */
+export interface FrameItemsMsg {
+  type: "frameItems";
+  /** Those to be in the picture, with what is attached to them; default: all of the scene that shows. */
+  items?: string[];
+  /** The camera item; default: the view. One that looks at something (`lookAt`) goes on doing so. */
+  camera?: string;
+  /** From which side: a direction in the scene's frame, from them to the camera ([0, 0, -1]: from the front). */
+  from?: [number, number, number];
+  /** They are also to stay in the picture for a whole turn about the upright axis through their middle. */
+  turn?: boolean;
+  /** What stays free on each side, as a share of the picture (0 to 0.45; default 0.05). */
+  margin?: number;
+}
+
 /** Go back to the home view (`setView`'s, else the whole scene); with `id`, frame that item
  *  instead, from the current direction. */
 export interface ResetViewMsg {
@@ -1218,6 +1234,7 @@ export type HostToWebview =
   | SetPhysicsMsg
   | SetStandardViewMsg
   | ResetViewMsg
+  | FrameItemsMsg
   | GetStateMsg
   | GetReportMsg
   | CaptureMsg

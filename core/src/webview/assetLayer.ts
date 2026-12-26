@@ -60,6 +60,7 @@ import { GnmFigure } from "./gnm/figure";
 import { expressionDecoder } from "./gnm/expressions";
 import { isGnmAnimation } from "./gnm/animation";
 import { factsOf, finiteBox, problemsOf, type Facts } from "./contents";
+import { bulkOf } from "./framing";
 import { GltfClips } from "./gltfClips";
 import { loadPicture, pictureBounds, pictureMesh, turnToCamera } from "./picture";
 import { Video } from "./video";
@@ -666,6 +667,14 @@ export class AssetLayer implements FrameSource {
       return { points };
     }
     return null;
+  }
+
+  /** The points that it fills the view with, in the layer's frame; null: its box is what there is to say. */
+  get outline(): Float32Array | null {
+    if (this.clips || this.bulbs || this.voxels) return null; // it moves, or is not where its vertices are
+    const shape = this.collisionGeometry();
+    if (!shape || "grid" in shape) return null;
+    return "points" in shape ? (this.cloud ? bulkOf(shape.points) : shape.points) : shape.positions;
   }
 
   /** Which way a picture or a video faces; undefined for anything else. */

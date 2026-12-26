@@ -2089,6 +2089,11 @@ const timelinePart = async ({ base, src, expect, fails, loaded, item, at }) => {
   film.addPrimitive("ball", "sphere", { color: "#ff00ff" }); // in its place
   film.setTransform("ball", [0.8,0,0,-1, 0,0.8,0,0, 0,0,0.8,0, 0,0,0,1]);
   expect("another ball of that id", [(await cameraNow("eye")).camera.lookAt, await middle()], [{ item: "ball" }, true]);
+  film.frameItems({ items: ["ball"], camera: "eye", from: [1, -1, -1], margin: 0 });
+  const framedBy = await cameraNow("eye"), away = [3, 7, 11].map((k, i) => framedBy.matrix[k] - [-1, 0, 0][i]);
+  expect("just filled by the ball, from that side", [near3(away.map((v) => v / Math.hypot(...away) * Math.sqrt(3)), [1, -1, -1]),
+    Math.abs(Math.hypot(...away) * Math.sin(framedBy.camera.fov * Math.PI / 360) / 0.4 - 1) < 0.02, framedBy.camera.lookAt, framedBy.camera.autofocus, await middle()],
+    [true, true, { item: "ball" }, true, true]);
   film.setItemVisible("cube", true);
   const seenLast = await film.capture({ camera: "eye", transparent: false });
   film.setCamera("eye", { lookAt: null });

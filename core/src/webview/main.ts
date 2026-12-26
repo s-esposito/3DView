@@ -613,6 +613,7 @@ const lastSent: { selection?: HostToWebview; view?: HostToWebview } = {};
 const waitsWith = new Map<string, string>();
 
 function waitsForItem(msg: HostToWebview): boolean {
+  if (msg.type === "frameItems") return viewer.framingWaitsFor(msg).some((id) => viewer.whenLoaded(id, true, () => handleHostMessage(msg), true));
   const sets = LAST_COUNTS[msg.type];
   if (sets) lastSent[sets] = msg;
   const camera = msg.type === "lookThrough" ? msg.camera : msg.type === "addCamera" ? msg.photo : undefined;
@@ -959,6 +960,9 @@ function act(msg: HostToWebview) {
       break;
     case "setStandardView":
       viewer.setStandardView(msg.view, false);
+      break;
+    case "frameItems":
+      viewer.frame(msg);
       break;
     case "resetView":
       if (msg.id) viewer.frameItem(msg.id, false);

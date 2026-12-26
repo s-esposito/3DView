@@ -1786,7 +1786,10 @@ export class ControlPanel {
     const look = through
       ? button("Stop looking through it", "Back to the view from before (0)", () => this.viewer.lookThrough(null))
       : button("Look through it", "See what it sees, in a frame as large as its picture (0)", () => this.viewer.lookThrough(id));
-    return section("Camera", [look, ...aim, projection, lens, ...depth, actionRow("Picture", sizes, "The size of its picture: the same in every window."), side("Width", 0), side("Height", 1)]);
+    const framed = lookAt && !Array.isArray(lookAt) ? [lookAt.item] : undefined;
+    const frame = button(framed ? "Fit what it looks at" : "Fit the scene", "Move it nearer or farther, the way it looks now, until its picture is just filled",
+      () => this.viewer.frame({ items: framed, camera: id }, true));
+    return section("Camera", [look, frame, ...aim, projection, lens, ...depth, actionRow("Picture", sizes, "The size of its picture: the same in every window."), side("Width", 0), side("Height", 1)]);
   }
 
   /** A light's own parameters (lightLayer.ts); hold L to place/aim it with the pointer. */

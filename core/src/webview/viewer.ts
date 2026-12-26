@@ -13,7 +13,7 @@ import type {
   PanelName, ShowName, SplitMode, AppearanceParams, LightParams, MaterialParams, ToneMappingMode, PlaybackMode, SavedLight,
   EnvironmentParams, AddEnvironmentMsg, ConfigureMsg, SetItemPanesMsg, PhysicsParams, SceneManifest, ColmapModelRef,
   AddPrimitiveMsg, AddLightStringMsg, AddTextMsg, TextParams, LightStringParams, TimelineVideoOptions, PrimitiveShape, SceneTimeline, TimelineProperty, TimelineView,
-  SetTransformMsg, SetItemVisibleMsg, BodyParams, AddCameraMsg, CameraParams, CameraRef, CaptureMsg, ItemReport, PhotoRef, HostToWebview, AddItem, AddReconstructionMsg,
+  SetTransformMsg, SetItemVisibleMsg, BodyParams, AddCameraMsg, CameraParams, CameraRef, CaptureMsg, FrameItemsMsg, ItemReport, PhotoRef, HostToWebview, AddItem, AddReconstructionMsg,
 } from "../shared/messages";
 import { API_VERSION, PRIMITIVE_SHAPES, isEnvironmentPreset } from "../shared/messages";
 import { buildSceneManifest, type ManifestItemSource } from "../shared/manifest";
@@ -64,6 +64,7 @@ import { DEFAULT_TEXT, TextLayer, above, mergeText, textFields, type TextSetting
 import { Averager } from "./averager";
 import { surfaceAt } from "./pick";
 import { farOff, type Facts } from "./contents";
+import { frame } from "./framing";
 import { blurs, lensOf, lensPoint, SAMPLES, samplesOf, toLensPoint } from "./lens";
 import { aim, middleOf, turnTo } from "./aim";
 import { GroupLayer, evenScale } from "./groupLayer";
@@ -183,6 +184,23 @@ function itemBounds(l: SceneLayer): Bounds | null {
 function boxOf(layers: readonly SceneLayer[]): Bounds | null {
   const parts = layers.filter((l) => !l.aside).map(itemBounds).filter((b): b is Bounds => b !== null);
   return parts.length > 0 ? unionBounds(parts) : null;
+}
+
+const middleOfBox = ({ min, max }: Bounds) => new THREE.Vector3(...min).add(new THREE.Vector3(...max)).multiplyScalar(0.5);
+
+/** The points that an item fills the view with, in the scene's frame: its own, or its box's corners. */
+function outlineOf(l: SceneLayer): Float32Array {
+  const own = l instanceof AssetLayer || l instanceof ReconstructionLayer ? l.outline : null, box = l.bounds();
+  const points = own ?? Float32Array.from(box ? [0, 1, 2, 3, 4, 5, 6, 7].flatMap((i) => [0, 1, 2].map((k) => ((i >> k) & 1 ? box.max : box.min)[k])) : []);
+  const place = placeInScene(l.object), p = new THREE.Vector3(), out = new Float32Array(points.length);
+  for (let i = 0; i < points.length; i += 3) out.set(p.fromArray(points, i).applyMatrix4(place).toArray(), i);
+  return out;
+}
+
+function joined(parts: readonly Float32Array[]): Float32Array {
+  const all = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
+  parts.reduce((at, p) => (all.set(p, at), at + p.length), 0);
+  return all;
 }
 
 /** A matrix as messages have it: row by row. */
@@ -2116,10 +2134,10 @@ export class Viewer {
     this.lookThrough(shot.id);
   }
 
-  /** Put a camera where the view is, with its lens; what the timeline has keys for takes them at the playhead. `key`: it
+  /** Put a camera where the view is (or `to`), with its lens; what the timeline has keys for takes them at the playhead. `key`: it
    *  gets keys for its place and where it looks, too. */
-  private moveShot(shot: ShotLayer, key = false): void {
-    const { position, quaternion, settings: { focus, fov, orthoHeight, projection } } = this.shotOfView(), { object, id } = shot;
+  private moveShot(shot: ShotLayer, key = false, to = this.shotOfView()): void {
+    const { position, quaternion, settings: { focus, fov, orthoHeight, projection } } = to, { object, id } = shot;
     const { lookAt } = shot.settings, ahead = new THREE.Vector3(0, 0, 1).applyQuaternion(quaternion);
     const seen = this.asDrawn(() => this.lookedAt(shot));
     const change = (part: Pick<CameraParams, "focus" | "fov"> & { lookAt?: Vec3 }) => this.writeKeys(id, part) || this.setCamera(id, part);
@@ -4830,6 +4848,50 @@ export class Viewer {
       of: itemEdits(id), key: row ? `camera:${id}` : undefined, label: `Edit ${layer.label}`,
       undo: () => this.aimAgain(id, before, turned), redo: () => this.aimAgain(id, after, turnedNow),
     });
+  }
+
+  /** What `frame` has to wait for: the items it is about, or all still loading, as any of them may be in a group. */
+  framingWaitsFor({ items, camera }: Omit<FrameItemsMsg, "type">): string[] {
+    const all = !items || items.some((id) => this.byId.get(id) instanceof GroupLayer);
+    return [...(all ? this.loading.keys() : items), ...(camera === undefined ? [] : [camera])];
+  }
+
+  /** Place a camera item, or the view, so that items (default: all that show) just fill its picture (the `frameItems`
+   *  message). `person`: a person did it, who can undo it. */
+  frame({ items, camera, from, turn = false, margin = 0.05 }: Omit<FrameItemsMsg, "type">, person = false): void {
+    const layer = camera === undefined ? undefined : this.byId.get(camera);
+    if (camera !== undefined && !(layer instanceof ShotLayer)) return;
+    const shot = layer as ShotLayer | undefined, up = this.upInScene();
+    const { points, middle, seen, aim } = this.asDrawn(() => {
+      const layers = items ? items.flatMap((id) => [this.byId.get(id), ...this.under(id)]) : this.layers.filter((l) => this.shown(l));
+      const content = [...new Set(layers)].filter((l): l is SceneLayer => !!l && !l.aside && !(l instanceof GroupLayer));
+      const box = boxOf(content), aim = shot && this.lookedAt(shot);
+      return {
+        points: joined(content.map((l) => outlineOf(l))), middle: aim ?? (box ? middleOfBox(box) : new THREE.Vector3()), aim,
+        seen: shot ? this.inScene(this.drawnShot(shot)) : this.shotOfView(),
+      };
+    });
+    const { fov, projection, size } = shot?.settings ?? { fov: this.camera.fov, projection: this.projection, size: [this.camera.aspect, 1] };
+    const eye = new THREE.Object3D();
+    eye.quaternion.copy(seen.quaternion);
+    eye.position.copy(middle).add(from ? new THREE.Vector3(...from) : new THREE.Vector3(0, 0, -1).applyQuaternion(eye.quaternion));
+    if (from || aim) turnTo(eye, middle, up);
+    const framed = frame(points, {
+      turned: eye.quaternion.clone().multiply(TURNED), up, fov: projection === "perspective" ? fov : null, aspect: size[0] / size[1],
+      margin: THREE.MathUtils.clamp(margin, 0, 0.45), middle, straight: !!aim, turn,
+    });
+    if (!framed) return;
+    const { position, focus, height } = framed, ahead = new THREE.Vector3(0, 0, 1).applyQuaternion(eye.quaternion);
+    if (!shot) {
+      const target = position.clone().addScaledVector(ahead, focus);
+      if (projection === "orthographic") position.copy(target).addScaledVector(ahead, -height / heightAt(1, fov)); // which shows as much
+      return this.setHomeView(position.toArray(), target.toArray(), true);
+    }
+    const to = { position, quaternion: eye.quaternion, settings: { ...shot.settings, focus, orthoHeight: height } };
+    if (person) return this.together(`Frame with ${shot.label}`, () => this.moveShot(shot, false, to));
+    putInScene(shot.object, position, eye.quaternion);
+    this.setCamera(shot.id, { orthoHeight: height, ...(!shot.settings.autofocus && { focus }) }, false);
+    this.placed(shot.id, false, false);
   }
 
   /** Give a camera back what it was set to, and its own turn. */
