@@ -26,7 +26,11 @@ const render = (...args) =>
 const sizeOf = (png) => [png.readUInt32BE(16), png.readUInt32BE(20)];
 
 test("a scene gives the same picture each time, at its size", async () => {
-  const from = scene("scene.json", [asset("grid%201.npy")]);
+  const splat = Buffer.alloc(32); // one Gaussian: where, how large, its colour, how turned
+  [2, 0, 0, 1, 1, 1].forEach((v, i) => splat.writeFloatLE(v, 4 * i));
+  splat.set([255, 0, 0, 255, 255, 128, 128, 128], 24);
+  fs.writeFileSync(file("one.splat"), splat);
+  const from = scene("scene.json", [asset("grid%201.npy"), { type: "addAsset", id: "splat", asset: { uri: "one.splat", name: "one.splat" } }]);
   const runs = await Promise.all(["a.png", "b.png"].map((out) => render(from, "-o", file(out), "--scale", "2")));
   for (const { code, stderr } of runs) assert.equal(code, 0, stderr);
   const [a, b] = ["a.png", "b.png"].map((out) => fs.readFileSync(file(out)));

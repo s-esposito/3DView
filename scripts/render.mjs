@@ -247,9 +247,9 @@ async function render(options) {
   };
   const call = (name, ...values) => run(`${name}(${values.map((v) => JSON.stringify(v)).join(",")})`);
 
-  let requests = 0; // of files under way
-  chrome.on("Network.requestWillBeSent", ({ redirectResponse }) => void (redirectResponse || requests++));
-  for (const end of ["Network.loadingFinished", "Network.loadingFailed"]) chrome.on(end, () => void requests--);
+  const requests = new Set(); // of files under way; not a worker's own script (blob:), whose end is never told
+  chrome.on("Network.requestWillBeSent", ({ requestId, request }) => void (request.url.startsWith("blob:") || requests.add(requestId)));
+  for (const end of ["Network.loadingFinished", "Network.loadingFailed"]) chrome.on(end, ({ requestId }) => void requests.delete(requestId));
   await chrome.send("Network.enable");
   await chrome.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
   await chrome.send("Page.navigate", { url: `${url}/page.html` });
@@ -257,7 +257,7 @@ async function render(options) {
   await call("start", url + sceneUrl);
 
   const hint = `(Files are read from ${scene.root}; --root changes that.)`;
-  await loaded(run, scene.sources.filter((m) => ADDS.test(m.type)).map((m) => m.id), () => requests).catch((err) => {
+  await loaded(run, scene.sources.filter((m) => ADDS.test(m.type)).map((m) => m.id), () => requests.size).catch((err) => {
     if (!(err instanceof Problem)) throw err;
     const text = err.message.replaceAll(`${url}/files/`, "").replaceAll(`${url}/`, "../");
     throw new Problem(missing.length > 0 || text !== err.message ? `${text}\n${hint}` : text);
