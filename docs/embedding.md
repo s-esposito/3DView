@@ -276,6 +276,7 @@ holds messages until then for you.
 | 19 | 2.22 | [attached items and groups](#attached-items-and-groups): [`setParent`](#setparent), [`groupItems`](#groupitems), item type `"group"`, `items[].parent`, `items[].sceneMatrix`; [`removeItem`](#removeitem): `withChildren` |
 | 20 | 2.23 | whole scenes: [`openScene`](#openscene), [`sceneOpened`](#sceneopened), and `files` on [`exportManifest`](#exportmanifest): a scene and its files as one `.zip`, which `manifest=` and the SDK's `manifest` option open too |
 | 21 | 2.24 | editing: [`duplicateItem`](#duplicateitem), [`orderItem`](#orderitem), several items selected (`ids` of [`selectItem`](#selectitem) and [`selected`](#selected), `selection` in the [state](#state)) |
+| 22 | 2.25 | [`getReport`](#getreport): what is in the items, and what is wrong with them |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -390,6 +391,7 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `setTimeline(timeline \| null)` | give the scene a timeline, or none ([`setTimeline`](#settimeline), API 12) |
 | `timeline(action?, time?, view?)` | `"play"` or `"pause"` it, go to a time in it, free the view from its camera or go back to it ([`timeline`](#timeline), API 12; `view`: API 13) |
 | `getState() → Promise<ViewerSnapshot>` | the viewer's state |
+| `getReport(ids?) → Promise<ItemReport[]>` | what is in the items, and what is wrong with them ([`getReport`](#getreport), API 22) |
 | `capture(options?) → Promise<dataURL>` | a PNG of the view, or of a camera; `{ scale?, transparent?, camera?, width?, height?, pane? }` ([`capture`](#capture)) |
 | `renderVideo(id, options?, onProgress?) → Promise<{ data, extension }>` | a video through a reconstruction's cameras ([`renderVideo`](#rendervideo)); `onProgress(frame, frames)` (API 3) |
 | `renderTimeline(options?, onProgress?) → Promise<{ data, extension }>` | the timeline as a video ([`renderTimeline`](#rendertimeline), API 12) |
@@ -1272,6 +1274,17 @@ Each answers with a reply carrying the same `requestId` (a string or a number of
 
 Answered by [`state`](#state).
 
+#### `getReport`
+
+API 22. Ask what is in the scene's items, or in those of `ids`, and what is wrong with them:
+
+```json
+{ "type": "getReport", "requestId": 2, "ids": ["mesh"] }
+```
+
+Answered by [`report`](#report). The first time it reads all of their geometry, which takes a moment for large files. Ask once
+they are loaded ([`itemLoaded`](#itemloaded)).
+
 #### `capture`
 
 ```json
@@ -1477,6 +1490,24 @@ on lit and relit splat items (API 2; the last two, where set, API 9), `primitive
 shadowOnly?, shadowStrength? }` (a field at its default left out) on primitives (API 7), `material: { color?, roughness?,
 metalness?, opacity?, textures? }` on meshes, heads and bodies (what `setMaterial` changed, absent when nothing; API 9), and `environment: { source, name?, rotation }` on `"environment"` items, whose
 `visible` says which one is in use (API 3). `config` includes `show.studio`, `ambient` and `toneMapping`.
+
+#### `report`
+
+```json
+{ "type": "report", "requestId": 2, "items": [
+  { "id": "mesh", "label": "mesh.ply", "type": "mesh", "visible": true,
+    "bounds": { "min": [-0.3, -0.2, -0.5], "max": [0.3, 0.2, 0.5] },
+    "contents": { "triangles": 5120, "vertices": 2562 },
+    "problems": [ { "kind": "notFinite", "message": "3 of its 2562 vertices are NaN or infinite" } ] } ] }
+```
+
+The reply to [`getReport`](#getreport) (API 22), in the Scene list's order.
+- `contents`: what applies of `triangles`, `vertices`, `points`, `splats`, `tracks`, `voxels`, `photos`; of a sequence, in the frame it shows.
+- `bounds`: in the [scene's frame](#the-scenes-frame); of the positions that are numbers. `null`: it has none.
+- `problems`, each with a `message` to read and a `kind`: `empty`; `notFinite`, positions that are NaN or infinite; `insideOut`, a closed mesh whose
+  faces look inwards (as they should in a room to be seen from within); `farOff`, far away from all the others, of four items or more.
+- `photos`: of a reconstruction, where each was taken and which way it looks, in the scene's frame: `{ image, position, direction }`.
+- `parent`: the item it is [attached](#attached-items-and-groups) to, if any.
 
 #### `captured`
 

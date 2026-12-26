@@ -6,7 +6,7 @@ import type {
   AddCameraMsg, AddOptions, AddPrimitiveMsg, AppearanceParams, BodyParams, CameraParams, CameraRef, CaptureMsg, EnvironmentParams, Facing, HeadParams,
   HostToWebview, LightParams, LightStringParams, MaterialParams, PhysicsMode, PhysicsMsg, PhysicsParams,
   SceneTimeline, TimelineVideoOptions, TimelineView,
-  PrimitiveShape, SceneManifest, SetViewMsg, StandardView, TextParams, VideoOptions, ViewerConfig, ViewerSnapshot, WebviewToHost,
+  PrimitiveShape, ItemReport, SceneManifest, SetViewMsg, StandardView, TextParams, VideoOptions, ViewerConfig, ViewerSnapshot, WebviewToHost,
 } from "../shared/messages";
 import { isEnvironmentPreset } from "../shared/messages";
 import { itemMessage, type EmbedItem } from "./items";
@@ -259,6 +259,10 @@ export class EmbeddedViewer {
 
   getState(): Promise<ViewerSnapshot> {
     return this.request({ type: "getState" }).then((r) => (r as EventOf<"state">).state);
+  }
+  /** What is in the scene's items, or in those of `ids`, and what is wrong with them. */
+  getReport(ids?: string[]): Promise<ItemReport[]> {
+    return this.request({ type: "getReport", ids }).then((r) => (r as EventOf<"report">).items);
   }
   /** A PNG data URL of the current view (see messages.ts CaptureMsg). */
   capture(options: Omit<CaptureMsg, "type" | "requestId"> = {}): Promise<string> {

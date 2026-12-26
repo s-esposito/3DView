@@ -115,6 +115,7 @@ const API: Record<string, string> = {
   setClickMode: "physics",
 
   snapshot: "getState",
+  report: "getReport",
   picture: "capture",
   saveViewpoint: "capture",
   renderCameras: "capture",

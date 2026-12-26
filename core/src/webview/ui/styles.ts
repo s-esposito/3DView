@@ -97,6 +97,7 @@ body[data-viewer-theme="dim"]{--vscode-editor-background:#152433;--vscode-editor
 .viewer-inspector{margin-top:12px;padding-top:10px;border-top:1px solid color-mix(in srgb,var(--vscode-widget-border,#ffffff) 25%,transparent)}
 .viewer-inspector-name{font-weight:600;overflow-wrap:anywhere}
 .viewer-inspector-type{color:var(--vscode-descriptionForeground,#999);font-size:11px}
+.viewer-inspector-problem{color:var(--vscode-editorWarning-foreground,#cca700);font-size:11px}
 .viewer-scene-item .label{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* Row actions (move / rename / remove) appear on hover or keyboard focus, and stay
    while the item's transform fields are open; always shown where nothing hovers. */

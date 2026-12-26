@@ -1150,7 +1150,7 @@ const api3 = async (base, gpu, part, at) => {
   };
   const lookOf = (state) => Object.fromEntries(Object.keys(want).map((k) => [k, state.config[k]]));
   const viewer = await ThreeDView.mount(box, { src, config: look });
-  expect("apiVersion", viewer.apiVersion, 21);
+  expect("apiVersion", viewer.apiVersion, 22);
   expect("config at startup", lookOf(await viewer.getState()), want);
 
   at("load");

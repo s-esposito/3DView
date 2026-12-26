@@ -7,7 +7,7 @@
 // Viewer owns all state.
 import { above, asTree, topmost, type ParentOf } from "../../shared/sceneTree";
 import type { Viewer, ViewerState, SceneItem, ShownAppearance, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
-import type { AppearanceParams, CameraParams, CameraRef, Facing, EnvironmentParams, EnvironmentPreset, BodyParams, LightKind, LightParams, LightStringParams, MaterialParams, TextParams, PanelName, PlaybackMode, SplitMode, TimelineProperty, ToneMappingMode } from "../../shared/messages";
+import type { AppearanceParams, CameraParams, CameraRef, Facing, ItemContents, EnvironmentParams, EnvironmentPreset, BodyParams, LightKind, LightParams, LightStringParams, MaterialParams, TextParams, PanelName, PlaybackMode, SplitMode, TimelineProperty, ToneMappingMode } from "../../shared/messages";
 import { ENVIRONMENT_PRESETS, HEAD_EXPRESSIONS, isEnvironmentPreset, MAX_PANES, PRIMITIVE_SHAPES } from "../../shared/messages";
 import { NEUTRAL, fullFigure, type FigureState } from "../gnm/params";
 import { BODY_POSES, TORSO_CONTROLS, controlValue, limbControls, withControl, type PoseControl } from "../gnm/pose";
@@ -1328,9 +1328,15 @@ export class ControlPanel {
     name.textContent = item.label;
     const what = document.createElement("div");
     what.className = "viewer-inspector-type";
-    what.textContent = itemDescription(item);
+    const [{ contents, problems }] = this.viewer.report([item.id]);
+    what.textContent = [itemDescription(item), ...describeContents(contents)].join(" · ");
     head.title = itemTitle(item);
-    head.append(name, what);
+    head.append(name, what, ...problems.map(({ message }) => {
+      const problem = document.createElement("div");
+      problem.className = "viewer-inspector-problem";
+      problem.textContent = message;
+      return problem;
+    }));
     const gizmo = this.gizmoRow(s,
       item.text ? "A text always faces the view" : item.shot ? "It turns to what it looks at (Look at, below)" : "A point light has no orientation",
       item.text ? "A text's size is below, in pixels" : ["light", "camera"].includes(item.kind)
@@ -2321,6 +2327,10 @@ function itemDescription(item: SceneItem): string {
   if (item.frameCount > 0) return `${type} · ${item.frameCount} frames`;
   return type;
 }
+
+/** How much is in an item, but its photos, which its description has. */
+const describeContents = ({ photos, vertices, ...counts }: ItemContents): string[] =>
+  Object.entries(counts).map(([what, n]) => `${n.toLocaleString("en")} ${what}`);
 
 /** Play / pause, a scrubber, and where it is. Moves in place: a rebuild would lose what is being dragged. */
 function playbackBar({ playing, min, max, step, value, text, onPlay, onScrub }: {

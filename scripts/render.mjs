@@ -14,6 +14,10 @@ import { SOFTWARE_GL, launchChrome } from "./chrome.mjs";
 const HELP = `Render a scene to a picture or a video.
 
   node scripts/render.mjs <scene.json | files…> -o <out.png | out.mp4 | out.webm>
+  node scripts/render.mjs <scene.json | files…> --report
+
+  --report               no picture: say what is in each item, where it is, and what is wrong with it: nothing in it,
+                         NaN, inside out, far off, not to be loaded. With -o <out.json>: all of it, photos too
 
   -o, --output <file>    .png: a picture. .mp4, .webm: a video of the scene's timeline, or with --cameras
       --camera <id>      the camera of the scene that it is taken or filmed with; the view.
@@ -55,7 +59,7 @@ function readArguments() {
       args, allowPositionals: true,
       options: {
         output: { type: "string", short: "o" }, size: text, scale: text, samples: text, transparent: flag, background: text, view: text,
-        time: text, fps: text, camera: text, cameras: text, root: text, gpu: flag, timeout: text, help: { type: "boolean", short: "h" },
+        time: text, fps: text, camera: text, cameras: text, root: text, gpu: flag, report: flag, timeout: text, help: { type: "boolean", short: "h" },
       },
     });
   } catch (err) {
@@ -64,6 +68,11 @@ function readArguments() {
   const { values, positionals: inputs } = parsed;
   if (values.help) return null;
   if (inputs.length === 0) throw new Problem("Which scene? (--help)");
+  if (values.report) {
+    if (values.output && !/\.json$/i.test(values.output)) throw new Problem(`--report goes to a .json, not ${values.output}`);
+    const { root, gpu, output, timeout = "300" } = values; // the rest is of pictures
+    return { report: true, inputs, root, gpu, output, timeout: Number(timeout) || 300 };
+  }
   if (!values.output) throw new Problem("Where to? (-o out.png)");
   const extension = path.extname(values.output).toLowerCase().slice(1);
   const all = values.camera === "all" && !["png", "mp4", "webm"].includes(extension), kind = all ? "png" : extension;
@@ -256,14 +265,20 @@ async function render(options) {
   while (!(await run("document.readyState === 'complete' && typeof start === 'function'"))) await sleep(50);
   await call("start", url + sceneUrl);
 
+  const plain = (text) => text.replaceAll(`${url}/files/`, "").replaceAll(`${url}/`, "../");
   const hint = `(Files are read from ${scene.root}; --root changes that.)`;
-  await loaded(run, scene.sources.filter((m) => ADDS.test(m.type)).map((m) => m.id), () => requests.size).catch((err) => {
+  const failed = await loaded(run, scene.sources.filter((m) => ADDS.test(m.type)).map((m) => m.id), () => requests.size, options.report).catch((err) => {
     if (!(err instanceof Problem)) throw err;
-    const text = err.message.replaceAll(`${url}/files/`, "").replaceAll(`${url}/`, "../");
+    const text = plain(err.message);
     throw new Problem(missing.length > 0 || text !== err.message ? `${text}\n${hint}` : text);
   });
-  if (missing.length > 0) console.error(`Not found, so left out: ${missing.join(", ")}\n${hint}`); // no item failed for want of them
+  if (missing.length > 0 && failed.length === 0) console.error(`Not found, so left out: ${missing.join(", ")}\n${hint}`); // no item failed for want of them
 
+  const { items } = await call("ask", { type: "getReport" });
+  if (options.report) return report(items, failed.map((e) => ({ ...e, message: plain(e.message) })), options.output);
+  for (const { id, label, problems } of items) {
+    for (const { kind, message } of problems) if (["empty", "notFinite"].includes(kind)) console.error(`${id} (${label}): ${message}`);
+  }
   const state = (await call("ask", { type: "getState" })).state;
   if (options.view && state.timeline?.view === "camera") { // which is where that camera is, with its lens
     await call("say", { type: "timeline", view: "free" });
@@ -299,15 +314,35 @@ async function render(options) {
   console.log(file);
 }
 
-/** Wait for every item, and for the files that no item waits for (a camera's image); a Problem if one fails. */
-async function loaded(run, ids, requests) {
-  for (let quiet = 0; quiet < 3; await sleep(100)) {
+/** Say what is in the scene, or write it to `file`; `failed`: what could not be loaded, as events. */
+function report(items, failed, file) {
+  if (file) {
+    fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ items, failed: failed.map(({ id, message }) => ({ id, message })) }, null, 1));
+    return console.log(file);
+  }
+  const at = (v) => `(${v.map((x) => Number(x.toPrecision(4))).join(", ")})`;
+  console.log("Boxes are in the scene's frame: x right, y down, z forward.");
+  for (const { id, label, type, visible, parent, bounds, contents, problems } of items) {
+    const counts = Object.entries(contents).map(([what, n]) => `${n} ${what}`);
+    const box = bounds && `from ${at(bounds.min)} to ${at(bounds.max)}, size ${at(bounds.max.map((x, i) => x - bounds.min[i]))}`;
+    console.log([`${id}${label === id ? "" : ` "${label}"`}: ${type}`, ...counts, parent && `attached to ${parent}`, !visible && "hidden", box].filter(Boolean).join(", "));
+    for (const { kind, message } of problems) console.log(`  ! ${kind}: ${message}`);
+  }
+  for (const { id, message } of failed) console.log(`${id}\n  ! not loaded: ${message}`);
+}
+
+/** Wait for every item, and for the files that no item waits for (a camera's image); a Problem if one fails, but when
+ *  they are `reported`: then it gives those that did. */
+async function loaded(run, ids, requests, reported) {
+  for (let quiet = 0; ; await sleep(100)) {
     const { events, error } = JSON.parse(await run("JSON.stringify({ events, error })"));
     const failed = events.filter((e) => e.type === "itemFailed");
-    if (failed.length > 0) throw new Problem(failed.map((e) => `${e.id}: ${e.message}`).join("\n"));
-    if (error) throw new Problem(error);
-    const done = new Set(events.filter((e) => e.type === "itemLoaded").map((e) => e.id));
+    if (failed.length > 0 && !reported) throw new Problem(failed.map((e) => `${e.id}: ${e.message}`).join("\n"));
+    if (error && !failed.length) throw new Problem(error);
+    const done = new Set(events.filter((e) => e.type === "itemLoaded" || e.type === "itemFailed").map((e) => e.id));
     quiet = events.some((e) => e.type === "ready") && ids.every((id) => done.has(id)) && requests() <= 0 ? quiet + 1 : 0;
+    if (quiet === 3) return failed;
   }
 }
 

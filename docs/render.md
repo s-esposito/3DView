@@ -60,6 +60,18 @@ node scripts/render.mjs scene.json -o fly.mp4 --cameras garden               # t
 
 Some builds of Chromium cannot write `.mp4`: the video is then a `.webm`, and the command says so.
 
+## What is in a scene
+
+```bash
+node scripts/render.mjs results/*.ply --report
+node scripts/render.mjs scene.json --report -o report.json
+```
+
+No picture: a line for each item, with how much is in it (triangles, points, splats, photos), its box in
+[the scene's frame](embedding.md#the-scenes-frame), and what is wrong with it: nothing in it, NaN, a mesh that is inside out,
+an item far off all the others, a file that could not be loaded. A `.json` has all of it, as [`report`](embedding.md#report)
+does, and with that where each photo of a reconstruction was taken. A picture too warns of items that are empty or hold NaN.
+
 ## For both
 
 | Option | Default | |

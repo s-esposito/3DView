@@ -1,5 +1,5 @@
 // render.mjs as it is used: the command, on scenes that render and on ones that cannot. Needs the build and a Chrome.
-import { test } from "node:test";
+import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
@@ -25,6 +25,7 @@ const render = (...args) =>
 /** A PNG's width and height. */
 const sizeOf = (png) => [png.readUInt32BE(16), png.readUInt32BE(20)];
 
+describe("render.mjs", { concurrency: 3 }, () => { // each a browser or three
 test("a scene gives the same picture each time, at its size", async () => {
   const splat = Buffer.alloc(32); // one Gaussian: where, how large, its colour, how turned
   [2, 0, 0, 1, 1, 1].forEach((v, i) => splat.writeFloatLE(v, 4 * i));
@@ -91,6 +92,21 @@ test("each camera of the scene, into a folder", async () => {
   assert.deepEqual(["side.png", "from-above.png"].map((out) => sizeOf(fs.readFileSync(file(`figures/${out}`)))), [[300, 200], [90, 120]]);
 });
 
+test("a report: what is in the items, and what is wrong with them; a picture warns of it", async () => {
+  const ply = (rows) => `ply\nformat ascii 1.0\nelement vertex ${rows.length}\nproperty float x\nproperty float y\nproperty float z\nend_header\n${rows.join("\n")}\n`;
+  fs.writeFileSync(file("points.ply"), ply(["0 0 0", "1 2 3", "nan 0 0"]));
+  fs.writeFileSync(file("none.ply"), ply([]));
+  const from = scene("report.json", ["points.ply", "none.ply", "nope.ply"].map((name) => ({ type: "addAsset", id: name.slice(0, -4), asset: { uri: name, name } })));
+  const good = [file("points.ply"), file("none.ply")];
+  const [text, json, picture] = await Promise.all([render(from, "--report"), render(from, "--report", "-o", file("report.out.json")), render(...good, "-o", file("warned.png"))]);
+  assert.match(text.stdout, /points "points\.ply": points, 3 points, from \(0, 0, 0\) to \(1, 2, 3\)[^!]*! notFinite: 1 of its 3[^!]*none[^!]*! empty[^!]*nope\s+! not loaded: .*404/);
+  assert.equal(json.code, 0, json.stderr);
+  const { items, failed } = JSON.parse(fs.readFileSync(file("report.out.json"), "utf8"));
+  assert.deepEqual([items.map((i) => [i.id, i.bounds, i.problems.length]), failed.map((f) => f.id)],
+    [[["points", { min: [0, 0, 0], max: [1, 2, 3] }, 1], ["none", null, 1]], ["nope"]]);
+  assert.match(picture.stderr, /points\.ply\): 1 of its 3 .*NaN[^]*none\.ply\): There is nothing in it/);
+});
+
 test("what cannot be loaded is said, with exit code 1 and no output", async () => {
   const cases = [
     [scene("missing.json", [asset("nope.npy")]), /nope\.npy.*404[\s\S]*--root/],
@@ -104,4 +120,5 @@ test("what cannot be loaded is said, with exit code 1 and no output", async () =
     assert.match(stderr, says);
   }
   assert.ok(!fs.existsSync(out));
+});
 });

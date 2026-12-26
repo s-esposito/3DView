@@ -682,13 +682,13 @@ function act(msg: HostToWebview) {
       break;
     case "addAsset":
       loading.done("host");
-      viewer.addAsset(msg.id, msg.label, msg.asset.uri, msg.asset.name); // async; onProgress/onChange/onError
+      viewer.addAsset(msg.id, msg.label ?? msg.asset.name, msg.asset.uri, msg.asset.name); // async; onProgress/onChange/onError
       break;
     case "loadColmap":
       loading.done("host");
       // The host hands us URLs (not parsed data); fetch + parse in-browser, then
       // converge on the same addReconstruction path the inline `data` case uses.
-      loadColmapModel(msg);
+      loadColmapModel({ ...msg, label: msg.label ?? msg.id });
       break;
     case "addGroup":
       loading.done("host");
@@ -893,6 +893,9 @@ function act(msg: HostToWebview) {
       break;
     case "getState":
       host.postMessage({ type: "state", requestId: msg.requestId, state: viewer.snapshot() });
+      break;
+    case "getReport":
+      host.postMessage({ type: "report", requestId: msg.requestId, items: viewer.report(msg.ids) });
       break;
     case "capture":
       // `ready` comes before the renderer is up: a capture asked at once waits for it. One at a time.

@@ -13,7 +13,7 @@ import type {
   PanelName, ShowName, SplitMode, AppearanceParams, LightParams, MaterialParams, ToneMappingMode, PlaybackMode, SavedLight,
   EnvironmentParams, AddEnvironmentMsg, ConfigureMsg, SetItemPanesMsg, PhysicsParams, SceneManifest, ColmapModelRef,
   AddPrimitiveMsg, AddLightStringMsg, AddTextMsg, TextParams, LightStringParams, TimelineVideoOptions, PrimitiveShape, SceneTimeline, TimelineProperty, TimelineView,
-  SetTransformMsg, SetItemVisibleMsg, BodyParams, AddCameraMsg, CameraParams, CameraRef, CaptureMsg, PhotoRef, HostToWebview, AddItem, AddReconstructionMsg,
+  SetTransformMsg, SetItemVisibleMsg, BodyParams, AddCameraMsg, CameraParams, CameraRef, CaptureMsg, ItemReport, PhotoRef, HostToWebview, AddItem, AddReconstructionMsg,
 } from "../shared/messages";
 import { API_VERSION, PRIMITIVE_SHAPES, isEnvironmentPreset } from "../shared/messages";
 import { buildSceneManifest, type ManifestItemSource } from "../shared/manifest";
@@ -63,6 +63,7 @@ import { DEFAULT_LIGHT_STRING, LightString, lightStringFields, mergeLightString,
 import { DEFAULT_TEXT, TextLayer, above, mergeText, textFields, type TextSettings } from "./textLayer";
 import { Averager } from "./averager";
 import { surfaceAt } from "./pick";
+import { farOff, type Facts } from "./contents";
 import { blurs, lensOf, lensPoint, SAMPLES, samplesOf, toLensPoint } from "./lens";
 import { aim, middleOf, turnTo } from "./aim";
 import { GroupLayer, evenScale } from "./groupLayer";
@@ -5275,6 +5276,24 @@ export class Viewer {
     };
   }
 
+  /** What is in the items (default: all of them) and what is wrong with them (the `getReport` reply). */
+  report(ids?: readonly string[]): ItemReport[] {
+    return this.atOwn(() => {
+      const far = farOff(this.layers.map((l) => (l.aside || l instanceof GroupLayer ? null : itemBounds(l))));
+      return this.layers.flatMap((l, i): ItemReport[] => {
+        if (ids && !ids.includes(l.id)) return [];
+        const drawn = drawnOf(l), parent = this.parentOf(l.id);
+        const { contents, problems } = drawn instanceof AssetLayer || drawn instanceof ReconstructionLayer ? drawn.facts : NO_FACTS;
+        return [{
+          id: l.id, label: l.label, type: itemType(l), visible: l.visible, ...(parent !== null && { parent }),
+          bounds: this.boundsOf(l), contents,
+          problems: far[i] ? [...problems, { kind: "farOff", message: "It is far off all the others" }] : problems,
+          ...(drawn instanceof ReconstructionLayer && { photos: drawn.photos(this.ownPlace(l)) }),
+        }];
+      });
+    });
+  }
+
   /** The chrome and what a person may do, as configured (configure). */
   get settings(): { ui: UiConfig; interaction: InteractionConfig } {
     return { ui: this.ui, interaction: this.allowed };
@@ -6723,6 +6742,9 @@ async function cutOut(canvas: HTMLCanvasElement, parts: number[][]): Promise<str
 }
 
 /** The layer an item draws: itself, or a temporal item's frame on screen. */
+/** Of what is about the scene, and has no geometry of its own. */
+const NO_FACTS: Facts = { contents: {}, problems: [] };
+
 function drawnOf(item: SceneLayer): SceneLayer | undefined {
   return item instanceof TemporalLayer ? item.drawnFrame : item;
 }

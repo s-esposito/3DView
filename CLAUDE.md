@@ -346,6 +346,10 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          as it needs where both ended up, taken back like them. So its own rotation and focus stay as they were set, and
                          whoever wants a camera as it is drawn (pose and lens: the timeline animates that too) asks `Viewer.drawnShot`,
                          never `shot.settings`. `hold` reads the drawn place without it (`asDrawn(…, false)`): it is no turn of the hand
+    contents.ts          what is in an item (triangles, points…) and what is wrong with it: empty, NaN, inside out (a closed mesh of negative
+                         volume), far off. `Viewer.report` (the `getReport` message, `render.mjs --report`) and the Inspector's head.
+                         Read on demand, once per layer (`facts`), never in `getState`. An empty item has no bounds, one with NaN
+                         those of its numbers (`finalize`), so neither spoils the scene's
     pick.ts              surfaceAt(): the point that a ray meets first in what is drawn, whatever it is: meshes by triangle, points, lines
                          and bulbs by reach, 3DGS by what the ray takes from each Gaussian (packed data; 20 ms a million). Where half of all it
                          shows is in front, so no floater counts. `Viewer.surfaceAt` gives it a pane's items, as drawn; the
@@ -578,7 +582,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          sss decode), lights.test.ts (light param merge + defaults),
                          tracks.test.ts (NumPy reader + track polylines),
                          split.test.ts, naming.test.ts, uriList.test.ts, temporal.test.ts,
-                         cameraPath.test.ts, sideFiles.test.ts, shadows.test.ts, primitives.test.ts, surface.test.ts, text.test.ts, shot.test.ts, lens.test.ts, pick.test.ts, aim.test.ts, zip.test.ts, sceneFiles.test.ts (a scene packed and opened again), picture.test.ts (pictures and the video reader), voxels.test.ts (fixtures/voxels: as NumPy saves them), config.test.ts, embed.test.ts,
+                         cameraPath.test.ts, sideFiles.test.ts, shadows.test.ts, primitives.test.ts, surface.test.ts, text.test.ts, shot.test.ts, lens.test.ts, pick.test.ts, contents.test.ts, aim.test.ts, zip.test.ts, sceneFiles.test.ts (a scene packed and opened again), picture.test.ts (pictures and the video reader), voxels.test.ts (fixtures/voxels: as NumPy saves them), config.test.ts, embed.test.ts,
                          embeddingDocs.test.ts, apiCoverage.test.ts (everything the panel and the keys
                          call on the Viewer has an API counterpart, or a reason), physics.test.ts, voxelize.test.ts,
                          rigid.test.ts, chunkedObject.test.ts, tree.test.ts (attached items), gnm.test.ts (GNM Head and its decoder vs
