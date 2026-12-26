@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { HostToWebview, SceneManifest } from "../src/shared/messages";
-import { contentKey, filesBeside, joining, openScene, packScene, sceneIn, type ReadFile } from "../src/shared/sceneFiles";
+import { contentKey, filesBeside, joining, nextName, renameItems, openScene, packScene, sceneIn, type ReadFile } from "../src/shared/sceneFiles";
 import { unzip, zip } from "../src/shared/zip";
 import { setSideFiles, sideFileUrl } from "../src/webview/sideFiles";
 
@@ -109,4 +109,8 @@ test("a scene added to another: its items alone, under ids that are free, still 
     { ...scene[9], panes: [] },
   ]);
   assert.deepEqual(joining(scene, new Set(), { timeline: true, environment: false }), [...scene.slice(2, 7), ...scene.slice(9)]);
+  // A copy's: a model given parsed is as it was, and a name counts on.
+  const data = { positions: new Float32Array(3), images: [{ id: "car" }] };
+  assert.equal(renameItems({ id: "car", data }, new Map([["car", "car-2"]])).data, data);
+  assert.deepEqual(["Crate", "Crate 2"].map((label) => nextName(label, new Set(["Crate", "Crate 2"]))), ["Crate 3", "Crate 3"]);
 });

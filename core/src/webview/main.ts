@@ -13,7 +13,7 @@ import { API_VERSION, isVideo, MAX_PANES } from "../shared/messages";
 import { VIDEO_DEFAULTS } from "../shared/configDefaults";
 import { toDataUrl, type EncodedVideo } from "./videoEncoder";
 import { getHostBridge } from "../shared/hostBridge";
-import { Viewer, GlobalToggle, SENT_AGAIN } from "./viewer";
+import { Viewer, GlobalToggle } from "./viewer";
 import type { TemporalFrame } from "./viewer";
 import { compareNatural, sharedFolderName } from "../shared/naming";
 import { ControlPanel } from "./ui/controlPanel";
@@ -182,7 +182,7 @@ const EMPTY_HINT = isTouchOnly()
   : "Open a reconstruction or asset — drag & drop, or use + in the Scene panel.";
 
 const scene: SceneDocument = new SceneDocument(viewer, {
-  send: handleHostMessage,
+  send: (messages, person) => asPerson(() => messages.forEach(handleHostMessage), person),
   progress: (label, update) => {
     if (update) loading.update("scene", update, label);
     else loading.done("scene");
@@ -267,6 +267,20 @@ window.addEventListener("keydown", (e) => {
   }
   if (panel.timelineKey(e)) {
     e.preventDefault();
+    return;
+  }
+  const removes = key === "delete" || key === "backspace";
+  if (!e.altKey && !e.shiftKey && (ctrl ? key === "d" : removes) && viewer.settings.interaction.edit) {
+    e.preventDefault(); // the browser's bookmark
+    if (e.repeat) return;
+    const { selection } = viewer.getState();
+    if (removes) viewer.discardItems(selection);
+    else viewer.duplicateItems(selection);
+    return;
+  }
+  if (e.altKey && !ctrl && !e.shiftKey && (key === "arrowup" || key === "arrowdown") && viewer.settings.interaction.edit) {
+    e.preventDefault();
+    viewer.stepItems(key === "arrowdown");
     return;
   }
   switch (e.code) {
@@ -576,11 +590,11 @@ function updateStatus() {
  *  manifest does), they are held until it is in the scene. */
 const ITEM_MESSAGES = new Set<HostToWebview["type"]>([
   "setTransform", "setItemVisible", "setItemPanes", "setItemLabel", "setText", "setCamera", "setMaterial", "setHead", "setBody", "setClip", "setFacing", "setAppearance", "selectItem", "setFrame",
-  "setPhysicsMode", "setPhysics", "physics", "resetView", "setPlaying", "setParent",
+  "setPhysicsMode", "setPhysics", "physics", "resetView", "setPlaying", "setParent", "duplicateItem",
 ]);
 /** Those of them that need the item's content: a listed asset may still be loading its own. */
 const CONTENT_MESSAGES = new Set<HostToWebview["type"]>([
-  "setPhysicsMode", "setPhysics", "physics", "resetView", "setHead", "setBody", "setClip", "setFacing", "setFrame", "setPlaying", "setParent",
+  "setPhysicsMode", "setPhysics", "physics", "resetView", "setHead", "setBody", "setClip", "setFacing", "setFrame", "setPlaying", "setParent", "duplicateItem",
 ]);
 
 /** The physics modes asked for so far, applied: building a large item's body takes a moment, and
@@ -609,6 +623,7 @@ function waitsForItem(msg: HostToWebview): boolean {
   const run = () => {
     if (!sets || lastSent[sets] === msg) handleHostMessage(msg);
   };
+  if (msg.type === "selectItem" && msg.ids) return [about, ...msg.ids].some((id) => viewer.whenLoaded(id, false, run, true)); // till all are there
   const other = waitsWith.get(about), item = msg.type === "addCamera" ? msg.id : about;
   if (msg.type === "setParent" && msg.parent !== null && other === undefined) {
     if (viewer.whenLoaded(msg.parent, true, run, true)) {
@@ -621,9 +636,11 @@ function waitsForItem(msg: HostToWebview): boolean {
   }
   const waits = viewer.whenLoaded(other ?? about, content, run, other !== undefined);
   if (waits && msg.type === "addCamera") waitsWith.set(item, about);
+  if (waits && msg.type === "duplicateItem" && msg.as && !viewer.takenIds().has(msg.as)) waitsWith.set(msg.as, about); // what is about the copy
   if (!waits) {
     waitsWith.delete(item);
-    if (msg.type === "setParent" && other !== undefined) return waitsForItem(msg); // of what it is attached to next
+    waitsWith.delete(about);
+    if (other !== undefined) return waitsForItem(msg); // it may be on its way itself, or what it is attached to next
   }
   if (waits && msg.type === "setPhysicsMode" && msg.mode !== "off") viewer.willJoin(msg.id);
   return waits;
@@ -633,7 +650,25 @@ function waitsForItem(msg: HostToWebview): boolean {
 // message channel below) or from an in-webview drag-and-drop (dropZone produces
 // the same host-shaped messages from dropped files). Both converge here.
 function handleHostMessage(msg: HostToWebview) {
-  if (waitsForItem(msg)) return;
+  if (!waitsForItem(msg)) act(msg);
+  viewer.noteSent(msg);
+}
+viewer.onMessages = (messages) => messages.forEach(handleHostMessage);
+
+/** Whether what is being handled is a person's doing: what it adds can be undone. */
+let byPerson = false;
+/** Do what a person asked for, or go on with it (`person`: whether they did). */
+function asPerson(run: () => void, person = true): void {
+  if (!person) return run();
+  byPerson = true;
+  try {
+    viewer.adding(run);
+  } finally {
+    byPerson = false;
+  }
+}
+
+function act(msg: HostToWebview) {
   if ("panes" in msg && msg.type !== "setItemPanes") viewer.startInPanes(msg.id, msg.panes);
   else if (msg.type === "addAsset" || msg.type === "addGroup" || msg.type === "loadColmap") viewer.startInPanes(msg.id);
   switch (msg.type) {
@@ -660,8 +695,9 @@ function handleHostMessage(msg: HostToWebview) {
       // Several items from one user action — ask once what they are.
       void addItems(msg.id, msg.label, msg.members.map((m) => ({ panes: msg.panes, ...m })), msg.grouping);
       break;
-    case "chooseColmap":
+    case "chooseColmap": {
       loading.done("host");
+      const person = byPerson;
       updateStatus();
       // Several models found (e.g. sparse/0, sparse/1); let the user pick which to
       // load. Unselected models' trio URLs are freed so dropped/demo blobs aren't
@@ -679,7 +715,7 @@ function handleHostMessage(msg: HostToWebview) {
           // multi-item path asks — one question per modal, one code path.
           const label = sharedFolderName(picked.map((m) => m.source ?? m.label));
           const members: AddItem[] = picked.map((m) => ({ type: "loadColmap", ...m }));
-          void addItems(nextGroupId(), label ?? picked[0].label, members);
+          asPerson(() => void addItems(nextGroupId(), label ?? picked[0].label, members), person);
         },
         () => {
           msg.models.forEach((m) => revokeColmapTrio(m.urls));
@@ -687,6 +723,7 @@ function handleHostMessage(msg: HostToWebview) {
         }
       );
       break;
+    }
     case "setView":
       viewer.setHomeView(msg.position, msg.target, msg.once);
       break;
@@ -700,7 +737,7 @@ function handleHostMessage(msg: HostToWebview) {
     // The item and physics messages are the panel's own actions; the panel follows where the
     // viewer call does not re-render it (onChange) itself.
     case "removeItem":
-      if (msg.withChildren) viewer.removeTree(msg.id, false);
+      if (msg.withChildren) viewer.removeTree(msg.id);
       else viewer.removeItem(msg.id);
       break;
     case "setParent":
@@ -710,6 +747,12 @@ function handleHostMessage(msg: HostToWebview) {
       loading.done("host");
       viewer.addEmptyGroup({ id: msg.id, label: msg.label });
       for (const id of msg.items ?? []) handleHostMessage({ type: "setParent", id, parent: msg.id });
+      break;
+    case "orderItem":
+      viewer.orderItems([msg.id], msg.before, false);
+      break;
+    case "duplicateItem":
+      viewer.duplicateItems([msg.id], { as: msg.as, person: false });
       break;
     case "setItemVisible":
       viewer.setItemVisible(msg.id, msg.visible);
@@ -820,7 +863,7 @@ function handleHostMessage(msg: HostToWebview) {
       break;
     }
     case "selectItem":
-      viewer.selectItem(msg.id);
+      viewer.select(msg.id === null ? [] : [...(msg.ids ?? []).filter((id) => id !== msg.id), msg.id]);
       break;
     case "setFrame": {
       const shown = viewer.setItemFrame(msg.id, msg.frame);
@@ -896,7 +939,7 @@ function handleHostMessage(msg: HostToWebview) {
     case "openScene":
       loading.done("host");
       waiting = [];
-      scene.open(msg).then(
+      scene.open(msg, byPerson).then(
         (missing) => {
           if (missing.length > 0) showError(lacks(missing));
           host.postMessage({ type: "sceneOpened", requestId: msg.requestId, missing });
@@ -995,7 +1038,13 @@ async function addItems(
   const ordered = [...members].sort((a, b) => compareNatural(a.label, b.label));
   // A video has frames of its own: it is not one of a sequence's.
   const video = (m: AddItem) => m.type === "addAsset" && isVideo(m.asset.name);
-  const answer = ordered.some(video) ? "separate" : grouping ?? (await askTemporalGrouping(ordered.length, label));
+  if (!grouping && !ordered.some(video)) {
+    const person = byPerson, answer = await askTemporalGrouping(ordered.length, label);
+    asPerson(() => void addTogether(groupId, label, ordered, answer), person);
+  } else await addTogether(groupId, label, ordered, ordered.some(video) ? "separate" : grouping!);
+}
+
+async function addTogether(groupId: string, label: string, ordered: AddItem[], answer: GroupingChoice | "cancel") {
   if (answer === "separate") {
     ordered.forEach(handleHostMessage);
     return;
@@ -1006,13 +1055,16 @@ async function addItems(
     return;
   }
   const signal = viewer.expectItem(groupId); // removable while its members are fetched
+  for (const m of ordered) { // theirs from now on: they go with the item, or with the last step that could bring it back
+    if (m.type === "addAsset") viewer.rememberFiles(m.id, m.asset.uri, groupId, m.asset.name);
+    else if (m.type === "loadColmap") viewer.rememberFiles(m.id, m, groupId);
+  }
+  viewer.noteSent({ type: "addGroup", id: groupId, label, members: ordered, grouping: "temporal" });
   const frames: TemporalFrame[] = [], problems: string[] = [];
   for (const m of ordered) {
-    const frame = await toFrame(m, groupId, signal, problems);
-    if (signal.aborted) return signal.reason === SENT_AGAIN ? undefined : ordered.forEach(release);
-    if (frame) {
-      frames.push(frame);
-    }
+    const frame = await toFrame(m, signal, problems);
+    if (signal.aborted) return;
+    if (frame) frames.push(frame);
   }
   await viewer.addTemporal(groupId, label, frames, signal, problems);
 }
@@ -1020,7 +1072,7 @@ async function addItems(
 /** One group member as a frame the Viewer can build, fetching the model first for
  *  the URL-served kind. Undefined when that fetch failed — the sequence goes on
  *  without it, as it does for a frame the Viewer itself can't build. */
-async function toFrame(m: AddItem, item: string, signal: AbortSignal, problems: string[]): Promise<TemporalFrame | undefined> {
+async function toFrame(m: AddItem, signal: AbortSignal, problems: string[]): Promise<TemporalFrame | undefined> {
   const { id, label } = m;
   if (m.type === "addAsset") {
     return { kind: "asset", id, label, uri: m.asset.uri, name: m.asset.name };
@@ -1038,7 +1090,7 @@ async function toFrame(m: AddItem, item: string, signal: AbortSignal, problems: 
       data: await loadColmapData(m, (u) => {
         loading.update(id, u, label);
         updateStatus();
-      }, signal, item),
+      }, signal),
       source: m.source,
     };
   } catch (err) {
@@ -1066,15 +1118,15 @@ function nextGroupId(): string {
   return `web-group-${++groupCounter}`;
 }
 
-/** Fetch + parse a URL-served COLMAP model, of the item or a frame of `item`. */
-function loadColmapData(m: ColmapModelRef, onProgress: ProgressCallback, signal: AbortSignal, item = m.id) {
-  viewer.rememberFiles(m.id, m, item);
+/** Fetch + parse a URL-served COLMAP model. */
+function loadColmapData(m: ColmapModelRef, onProgress: ProgressCallback, signal: AbortSignal) {
   return loadColmapFromUrls(m.urls, m.format, m.imageBaseUrl, m.imageUrls, onProgress, signal);
 }
 
 /** Fetch + parse a URL-served COLMAP model and add it to the scene. */
 function loadColmapModel(m: ColmapModelRef) {
   const signal = viewer.expectItem(m.id); // removable while it is fetched
+  viewer.rememberFiles(m.id, m);
   loading.start(m.id, m.label, "Loading", null);
   updateStatus();
   loadColmapData(m, (u) => {
@@ -1107,9 +1159,10 @@ const ASKS = /^(get|ask|read|export|capture|render|cancel|loading|error|sceneFil
 
 function receive(msg: HostToWebview): void {
   if (waiting) return void waiting.push(msg);
-  if (asked && /^(add|load|choose)/.test(msg.type)) asked = false;
+  const person = asked && (/^(add|load|choose)/.test(msg.type) ? msg.type !== "loading" : msg.type === "openScene" && !!msg.add);
+  if (person) asked = false;
   else if ((!asked || scene.empty) && !ASKS.test(msg.type)) scene.notMine();
-  handleHostMessage(msg);
+  asPerson(() => handleHostMessage(msg), person);
 }
 
 window.addEventListener("message", (event: MessageEvent<HostToWebview>) => receive(event.data));

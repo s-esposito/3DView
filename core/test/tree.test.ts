@@ -2,9 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
 import { evenScale } from "../src/webview/groupLayer";
-import { frameOf, Mount, placeInScene, putInScene, scaleInScene, toItsFrame } from "../src/webview/mount";
-import { above, asTree, below, canHang } from "../src/webview/sceneTree";
+import { frameOf, Mount, placeInScene, putInScene, scaleInScene, toItsFrame, turnOf } from "../src/webview/mount";
+import { above, asTree, below, canHang, moveBefore, putBack } from "../src/shared/sceneTree";
 import { reframe } from "../src/webview/timeline/edit";
+import { dropAt } from "../src/webview/ui/rowDrag";
 
 const PARENTS: Record<string, string> = { wheel: "car", car: "group", lamp: "car" };
 const parentOf = (id: string) => PARENTS[id] ?? null;
@@ -39,6 +40,27 @@ function attached(scaled: boolean) {
   return { root, parent, child };
 }
 
+test("a dragged row: between rows, on one, at the end; and the order it makes", () => {
+  // a, a group g with b and c, d
+  const parents: Record<string, string | null> = { a: null, g: null, b: "g", c: "g", d: null };
+  const rows = Object.keys(parents).map((id, i) => ({ id, parent: parents[id], top: 20 * i, bottom: 20 * i + 20 }));
+  const at = (y: number, can: (parent: string | null) => boolean = () => true) => {
+    const drop = dropAt(rows, y, can);
+    return drop && [drop.how, drop.parent, drop.before];
+  };
+  assert.deepEqual([-5, 2, 10, 18, 38, 58, 78].map((y) => at(y)), [
+    ["before", null, "a"], ["before", null, "a"], ["in", "a", null], ["after", null, "g"], ["after", "g", "b"], ["after", "g", "c"], ["after", "g", null],
+  ]);
+  assert.deepEqual([at(98), at(110)], [["after", null, null], ["end", null, null]]);
+  const notInG = (parent: string | null) => parent !== "g";
+  assert.deepEqual([at(30, notInG), at(45, notInG), at(50, notInG)], [null, ["in", "b", null], ["in", "b", null]]);
+
+  const order = ["a", "g", "b", "c", "d"];
+  assert.deepEqual(moveBefore(order, ["d"], "a"), ["d", "a", "g", "b", "c"]);
+  assert.deepEqual(moveBefore(order, ["c", "a"], null), ["g", "b", "d", "a", "c"]);
+  assert.deepEqual(moveBefore(order, ["b"], "b"), order); // onto its own place
+});
+
 test("an attached item goes along with the other, whatever moves it; in a group at its scale too", () => {
   const { root, parent, child } = attached(false), grouped = attached(true).child;
   near(new THREE.Vector3().setFromMatrixPosition(placeInScene(child)), [1, 2, 2]);
@@ -59,7 +81,7 @@ test("a place in the scene, given to an attached item", () => {
   putInScene(child, new THREE.Vector3(7, 8, 9), turn);
   const place = placeInScene(child);
   near(new THREE.Vector3().setFromMatrixPosition(place), [7, 8, 9]);
-  assert.ok(new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().extractRotation(place)).angleTo(turn) < 1e-6);
+  assert.ok(turnOf(place).angleTo(turn) < 1e-6);
   near(toItsFrame(child, new THREE.Vector3(7, 8, 9)), child.position.toArray());
   assert.equal(evenScale([4, 2, 1]).toFixed(9), "2.000000000"); // a group's one scale: the same volume
 });
@@ -82,4 +104,11 @@ test("keys go to another frame: the item is where it was", () => {
   assert.equal(Math.round((tracks[2].keys![0].value as number[])[1]), 90);
   near(new THREE.Vector3(...(tracks[3].center as [number, number, number])), [3, 0, 0]);
   assert.equal(reframe(timeline, "c", to, [0, 0, 0]), timeline);
+});
+
+test("what comes back is where it was in the list, whatever came or went meanwhile", () => {
+  const was = ["a", "b", "c", "d"];
+  assert.deepEqual(putBack(["a", "d"], was, ["b", "c"]), was);
+  assert.deepEqual(putBack(["d", "new", "a"], was, ["c"]), ["d", "new", "a", "c"]); // after the nearest before it
+  assert.deepEqual(putBack(["d"], was, ["a", "b"]), ["a", "b", "d"]);
 });

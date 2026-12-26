@@ -13,7 +13,7 @@ import type {
   PanelName, ShowName, SplitMode, AppearanceParams, LightParams, MaterialParams, ToneMappingMode, PlaybackMode, SavedLight,
   EnvironmentParams, AddEnvironmentMsg, ConfigureMsg, SetItemPanesMsg, PhysicsParams, SceneManifest, ColmapModelRef,
   AddPrimitiveMsg, AddLightStringMsg, AddTextMsg, TextParams, LightStringParams, TimelineVideoOptions, PrimitiveShape, SceneTimeline, TimelineProperty, TimelineView,
-  SetTransformMsg, SetItemVisibleMsg, BodyParams, AddCameraMsg, CameraParams, CameraRef, CaptureMsg, PhotoRef,
+  SetTransformMsg, SetItemVisibleMsg, BodyParams, AddCameraMsg, CameraParams, CameraRef, CaptureMsg, PhotoRef, HostToWebview, AddItem, AddReconstructionMsg,
 } from "../shared/messages";
 import { API_VERSION, PRIMITIVE_SHAPES, isEnvironmentPreset } from "../shared/messages";
 import { buildSceneManifest, type ManifestItemSource } from "../shared/manifest";
@@ -66,11 +66,12 @@ import { surfaceAt } from "./pick";
 import { blurs, lensOf, lensPoint, SAMPLES, samplesOf, toLensPoint } from "./lens";
 import { aim, middleOf, turnTo } from "./aim";
 import { GroupLayer, evenScale } from "./groupLayer";
-import { Mount, frameOf, placeInScene, putInScene, scaleInScene, toItsFrame, atScale, groupScale } from "./mount";
-import * as tree from "./sceneTree";
+import { Mount, frameOf, placeInScene, putInScene, scaleInScene, toItsFrame, turnOf, atScale, groupScale } from "./mount";
+import { freeIds, nextName, renameItems } from "../shared/sceneFiles";
+import * as tree from "../shared/sceneTree";
 import { DEFAULT_SHOT_SIZE, PLAIN_SHOT, ShotLayer, TURNED, heightAt, frameIn, mergeShot, sizeOf, type Pose, type Shot, type ShotSettings } from "./shotLayer";
 import { DEFAULT_LIGHT, LightLayer, aimed, lightFields, mergeLight, registerLightNodes, type LightSettings } from "./lightLayer";
-import { HistoryStack } from "./history";
+import { HistoryStack, type HistoryEntry } from "./history";
 import { fullFigure, type FigureState } from "./gnm/params";
 import { FigureAnimation } from "./gnm/animation";
 import { buildAtlas } from "./gnm/atlas";
@@ -177,6 +178,15 @@ function itemBounds(l: SceneLayer): Bounds | null {
   return local ? transformBounds(local, placeInScene(l.object)) : null;
 }
 
+/** The box of all of them, what is about the scene aside. */
+function boxOf(layers: readonly SceneLayer[]): Bounds | null {
+  const parts = layers.filter((l) => !l.aside).map(itemBounds).filter((b): b is Bounds => b !== null);
+  return parts.length > 0 ? unionBounds(parts) : null;
+}
+
+/** A matrix as messages have it: row by row. */
+const rowMajor = (m: THREE.Matrix4): number[] => m.clone().transpose().toArray();
+
 /** One entry in the Scene list. */
 export interface SceneItem {
   id: string;
@@ -245,8 +255,6 @@ export interface ShownAppearance extends Partial<Appearance> {
 
 /** The longest frustum the panel offers, as a share of the item's extent. */
 const FRUSTUM_REACH = 0.16;
-/** Why a load was stopped: its item was sent again, maybe with the same files (expectItem). */
-export const SENT_AGAIN = "sent again";
 
 const FRUSTUM_FIELDS = ["frustumScale", "frustumLineWidth", "frustumColor"] as const;
 const TRACK_FIELDS = ["trackTrail", "trackOpacity", "trackDensity", "trackLineWidth", "trackSmoothing"] as const;
@@ -353,6 +361,11 @@ export interface ViewerState {
   physics: PhysicsView | null;
   /** The Scene item the Inspector shows; null when none is selected. */
   selected: string | null;
+  /** All that are selected, `selected` last. */
+  selection: readonly string[];
+  /** What Ctrl+Z would undo, and Ctrl+Shift+Z redo; null: nothing. */
+  undoLabel: string | null;
+  redoLabel: string | null;
   /** The camera whose picture is framed; `held`: the view is where it is. */
   look: { camera: CameraRef; label: string; held: boolean } | null;
   /** What a click in the view does. */
@@ -438,6 +451,8 @@ export class Viewer {
   onPhysics?: (id: string | null, status: string) => void;
   /** Fired when the "+" add action is invoked (the host opens a picker). */
   onRequestAdd?: (kind: AddKind) => void;
+  /** Undo and redo put items back by the messages that made them: main.ts handles these as a host's. */
+  onMessages?: (messages: HostToWebview[]) => void;
   /** Fired with what a host hears about the items (messages.ts ViewerEvent): added, loaded,
    *  failed, removed, selected. */
   onEvent?: (event: ViewerEvent) => void;
@@ -477,9 +492,15 @@ export class Viewer {
   /** Created with the first light that casts shadows. */
   private shadows?: LightShadows;
   /** Bounded undo/redo stack for reversible scene edits (transforms, lights, materials, visibility, rename). */
-  private readonly history = new HistoryStack();
-  private dragBefore: ItemTransform | null = null;
-  private placeLightBefore: ItemTransform | null = null;
+  private readonly history = new HistoryStack({
+    later: (of, run) => {
+      const loading = of.find((o) => o.startsWith(EDITS) && this.loading.has(o.slice(EDITS.length)));
+      return loading !== undefined && this.whenLoaded(loading.slice(EDITS.length), true, run);
+    },
+  });
+  /** What the gizmo is on when it moves several items: a node in their middle, and where that was as the drag began. */
+  private readonly pivot = new THREE.Object3D();
+  private pivotFrom = new THREE.Matrix4();
   /** The light the pointer moves while the L key is held, and where the pointer last was. */
   private placingLight: LightLayer | null = null;
   private lightCount = 0;
@@ -495,8 +516,12 @@ export class Viewer {
   private readonly scratchHi = new THREE.Vector3();
   private readonly scratchCenter = new THREE.Vector3();
   private bounds: Bounds = { min: [-1, -1, -1], max: [1, 1, 1] };
-  /** The item to select again once it is back: it was, when its place was taken (expectItem). */
-  private reselect: string | null = null;
+  /** Environments being put back of which the host was never told (`EnvironmentLayer.quiet`). */
+  private readonly quietly = new Set<string>();
+  /** What is to be built again once many items are changed (`asOne`). */
+  private pending: { panel: boolean; helpers: boolean } | null = null;
+  /** What to select again once it is back: it was, when its place was taken (expectItem). */
+  private reselect: readonly string[] | null = null;
   /** The host's starting viewpoint (see SetViewMsg), in the scene's own frame;
    *  null fits the camera to the scene's bounds instead. */
   private homeView: { position: Vec3; target: Vec3; once: boolean } | null = null;
@@ -540,7 +565,13 @@ export class Viewer {
   private themeName: ThemeName = "dark";
   // Palette turn for the next scene item's fallback color. Taken per ITEM, not per
   // layer — see addTemporal, where one turn covers every frame.
-  private colorTurn = 0;
+  private readonly colorTurns = new Map<string, number>();
+  /** The items' ids as the Scene list has them (but for the tree), from when they are asked for: their downloads end in any order. */
+  private order: string[] = [];
+  /** What was sent about each item still loading: a saved scene does not have it yet. */
+  private readonly sent = new Map<string, HostToWebview[]>();
+  /** The files that a step to undo reads again: they stay readable. */
+  private readonly heldFiles = new Set<string[]>();
   // Temporal items currently playing, and the clock that steps them (shared, so
   // several sequences advance together). Empty is the common case: the clock in
   // `animate` costs one Set size check per frame.
@@ -563,8 +594,8 @@ export class Viewer {
   private followPane = 0;
   /** Whether the physics has a floor (at the scene's bottom: placeFloor). */
   private floorOn = true;
-  /** The Scene item the Inspector shows. */
-  private selectedId: string | null = null;
+  /** The selected items, in the order they were selected. */
+  private picked: readonly string[] = [];
   /** Items given a body on demand (setPhysicsMode): its run, its node, its holder, its mode. */
   private readonly rigid = new Map<string, { run: PhysicsRun; holder: THREE.Object3D }>();
   /** setPhysicsMode calls by item id: one awaiting a big voxelization drops out if a later call
@@ -582,7 +613,7 @@ export class Viewer {
   /** Loading items that take the place of an item that was all there (its file read again). */
   private readonly inPlace = new Set<string>();
   /** What each item, or a sequence's frame, was read from, by its id: a file's URL, or a model's (rememberFiles). */
-  private readonly readFrom = new Map<string, { item: string; from: string | ColmapModelRef }>();
+  private readonly readFrom = new Map<string, { item: string; from: string | ColmapModelRef; name?: string }>();
   /** Deferred setPlaying intents for temporal items that arrived while still loading (e.g. manifests). */
   private readonly pendingPlaying = new Map<string, boolean>();
   /** What is being read for a figure (figureFile), by "kind:id": the last one asked for; for an animation,
@@ -609,8 +640,6 @@ export class Viewer {
   private readonly gizmo: TransformControls;
   private gizmoMode: GizmoMode = "translate";
   private gizmoPressed = false;
-  /** The item's scale when a gizmo drag began (a rigid body is re-voxelized if it changed). */
-  private readonly scaleBefore = new THREE.Vector3();
   private readonly canvas: HTMLCanvasElement;
   private playbackFps = 10;
   private playbackMode: PlaybackMode = "loop";
@@ -619,8 +648,8 @@ export class Viewer {
   private readonly timeline = new TimelinePlayer();
   /** The scene's timeline is at another time, or is another. */
   onTimeline?: (time: number, playing: boolean) => void;
-  /** The item being moved by hand where the timeline has a say in its place (`hold`). */
-  private held: { layer: SceneLayer; own: Place; drawn: Place } | null = null;
+  /** What is being moved by hand (`hold`). `frame`: what its place is in. */
+  private held: { layer: SceneLayer; own: Place; drawn: Place; frame: THREE.Matrix4 }[] | null = null;
   /** The view's own camera as it was when it was freed from the timeline's; null while it is not (freeView). */
   private away: ViewPose | null = null;
   /** The pointer went down on the view, which is free from here once it turns: a click leaves it as it was. */
@@ -788,17 +817,18 @@ export class Viewer {
     }
     // Around the gizmo's own: a drag starts from where the item is by then.
     canvas.addEventListener("pointerdown", (e) => {
-      if (e.button === 0 && this.gizmo.object && this.gizmo.enabled) this.hold(this.byId.get(this.selectedId ?? ""));
+      if (e.button === 0 && this.gizmo.object && this.gizmo.enabled) this.hold(this.movable());
     }, true);
     canvas.addEventListener("pointerdown", () => {
       if (!this.held || this.placingLight) return;
-      if (this.gizmo.dragging) this.pauseForKey();
-      else this.dropHeld();
+      if (!this.gizmo.dragging) this.dropHeld();
+      else if (this.held.some(({ layer }) => this.timeline.places(layer.id))) this.pauseForKey();
     });
     canvas.addEventListener("pointercancel", () => this.gizmo.pointerUp(null)); // it knows of none itself
     this.gizmo.addEventListener("change", () => this.requestRender());
     this.gizmo.addEventListener("objectChange", () => {
-      const layer = this.byId.get(this.selectedId ?? "");
+      if (this.gizmo.object === this.pivot) return this.movePicked();
+      const [layer] = this.movable();
       if (layer) this.keepEven(layer);
     });
     this.gizmo.addEventListener("mouseDown", () => {
@@ -809,20 +839,13 @@ export class Viewer {
       if (!e.value) setTimeout(() => (this.gizmoPressed = false), 0); // after this pointerup's click handler
       const object = this.gizmo.object;
       if (e.value && object) {
-        this.scaleBefore.copy(object.scale);
-        this.dragBefore = readTransform(object);
+        this.pivotFrom.copy(this.pivot.matrix);
       } else if (this.held) {
         this.letGo();
-      } else if (this.selectedId && this.dragBefore) {
-        const id = this.selectedId;
-        const before = this.dragBefore;
-        this.dragBefore = null;
-        this.placed(id, !this.scaleBefore.equals(object?.scale ?? this.scaleBefore));
-        const layer = this.byId.get(id);
-        if (layer) this.recordPlace(layer, before, "Transform");
       }
     });
     this.scene.add(this.gizmo.getHelper());
+    this.root.add(this.pivot);
     canvas.addEventListener("pointermove", (e) => {
       this.pointer.set(e.clientX, e.clientY);
       if (this.orbitButtonDown && !this.gizmoPressed) {
@@ -845,7 +868,7 @@ export class Viewer {
       onPick: (layerId, image) => this.lookThrough({ item: this.itemOf(layerId), image }),
       onSelect: (cam) => this.onSelect?.(cam),
       requestRender: this.requestRender,
-      onMiss: (ray, pane) => this.viewClick(ray, pane),
+      onMiss: (ray, pane, more) => this.viewClick(ray, pane, more),
       takesClick: (ray, pane) => this.focusClick(ray, pane),
       ignoreClick: () => this.gizmoPressed || this.walk.active,
     });
@@ -961,7 +984,10 @@ export class Viewer {
             strength: run.strength, shatterSpeed: run.shatterSpeed }] : [];
         }),
       },
+      undoLabel: this.history.undoLabel,
+      redoLabel: this.history.redoLabel,
       selected: this.selectedId,
+      selection: this.picked,
       look: this.look?.framed ? { camera: this.look.camera, label: this.lookedThrough?.label ?? "", held: this.look.held } : null,
       clickMode: this.clickMode,
       focusing: this.focusing ?? null,
@@ -982,7 +1008,7 @@ export class Viewer {
           physics: this.physicsModes(l),
           visible: l.visible,
           parent: this.parentOf(l.id),
-          panes: l instanceof EnvironmentLayer && !l.visible ? [] : paneNumbers(this.panesOf(l.id)),
+          panes: this.shownIn(l),
           source: l.source,
           transform: readTransform(l.object),
           frameCount: timelineOf(l)?.frameCount ?? 0,
@@ -1025,10 +1051,11 @@ export class Viewer {
    *  again: this one is meant). */
   expectItem(id: string): AbortSignal {
     const again = this.loading.has(id);
-    if (again || this.byId.has(id)) {
+    if (!again && !this.byId.has(id)) this.enters(id);
+    else {
       const panes = this.panes.get(id), inPlace = !again || this.inPlace.has(id);
-      if (this.selectedId === id) this.reselect = id;
-      this.removeItem(id, again, true);
+      if (this.picked.includes(id)) this.reselect ??= this.picked;
+      this.removeItem(id, { again, back: true });
       if (panes !== undefined) this.panes.set(id, panes);
       if (inPlace) this.inPlace.add(id);
     }
@@ -1062,16 +1089,28 @@ export class Viewer {
 
   /** What `id` is read from, itself an item or a frame of `item`: a manifest names it, and it can be read again to save the
    *  scene with its files. A dropped one (blob:) stays readable till its item goes: it is the file on disk, not a copy. */
-  rememberFiles(id: string, from: string | ColmapModelRef, item = id): void {
-    this.readFrom.set(id, { item, from });
+  rememberFiles(id: string, from: string | ColmapModelRef, item = id, name?: string): void {
+    this.readFrom.set(id, { item, from, name });
   }
 
   private forgetFiles(item: string): void {
-    const urls = ({ from }: { from: string | ColmapModelRef }) => (typeof from === "string" ? [from, ...sideFilesOf(from)] : [...Object.values(from.urls), ...Object.values(from.imageUrls ?? {})]);
-    const gone = [...this.readFrom].filter(([, file]) => file.item === item);
-    for (const [id] of gone) this.readFrom.delete(id);
-    const used = new Set([...this.readFrom.values()].flatMap(urls)); // two items may be of one file
-    for (const url of gone.flatMap(([, file]) => urls(file))) {
+    const urls = this.filesOf(item);
+    for (const [id, file] of this.readFrom) if (file.item === item) this.readFrom.delete(id);
+    this.releaseFiles(urls);
+  }
+
+  /** The URLs of all that an item (none given: every one) was read from. */
+  private filesOf(item?: string): string[] {
+    return [...this.readFrom.values()].filter((file) => item === undefined || file.item === item).flatMap(({ from }) =>
+      typeof from === "string" ? [from, ...sideFilesOf(from)] : [...Object.values(from.urls), ...Object.values(from.imageUrls ?? {})]);
+  }
+
+  /** Those of `urls` that neither an item nor a step to undo is of any more need not be readable. */
+  private releaseFiles(urls: string[]): void {
+    urls = urls.filter((url) => url.startsWith("blob:"));
+    if (urls.length === 0) return;
+    const used = new Set([...this.filesOf(), ...[...this.heldFiles].flat()]);
+    for (const url of urls) {
       if (used.has(url)) continue;
       URL.revokeObjectURL(url);
       forgetSideFiles(url);
@@ -1082,15 +1121,17 @@ export class Viewer {
    *  ``again``: its load starts over. */
   private settleLoad(id: string, arrived: boolean, again = false): void {
     this.loading.delete(id);
+    this.sent.delete(id);
     this.inPlace.delete(id);
     this.pendingPlaying.delete(id);
     const waiting = this.afterLoad.get(id) ?? [];
     this.afterLoad.delete(id);
     for (const { run, regardless } of waiting) if (arrived || regardless) run();
     if (!arrived) this.joined(id);
-    if (arrived && this.reselect === id) {
-      this.reselect = null;
-      if (this.selectedId === null) this.selectItem(id);
+    if (arrived && this.reselect?.includes(id)) {
+      const { reselect } = this;
+      this.select(reselect);
+      if (this.picked.length < reselect.length) this.reselect = reselect; // others are being read again too
     }
     if (again) return;
     if (this.playAfterLoad && this.loading.size === 0) this.playPhysics(true, false);
@@ -1111,6 +1152,7 @@ export class Viewer {
     if (signal?.aborted) return;
     this.settleLoad(id, false);
     this.forgetFiles(id);
+    if (!this.byId.has(id)) this.leaves(id);
     this.onProgress?.(id, "", null); // before the message, which it would hide
     if (!this.byId.has(id)) this.panes.delete(id);
     this.onEvent?.({ type: "itemFailed", id, message });
@@ -1147,11 +1189,10 @@ export class Viewer {
 
   addAsset(id: string, label: string, uri: string, name: string): void {
     const signal = this.expectItem(id);
-    this.rememberFiles(id, uri);
-    const layer = new AssetLayer(id, label, fileOf({ uri, name }), cloudColor(this.colorTurn++));
+    this.rememberFiles(id, uri, id, name);
+    const layer = new AssetLayer(id, label, fileOf({ uri, name }), this.colorFor(id));
     layer.onRedraw = () => this.requestRender();
-    this.layers.push(layer);
-    this.byId.set(id, layer);
+    this.list(layer);
     this.hang(layer);
     this.onEvent?.({ type: "itemAdded", id, label });
     this.onProgress?.(id, label, { phase: "Loading", fraction: null });
@@ -1219,10 +1260,17 @@ export class Viewer {
 
   /** The next number after `n` that makes an id of `prefix` not in the scene (a replay may have taken it). */
   private freeNumber(prefix: string, n: number): number {
-    const tracks = this.timeline.timeline?.tracks ?? []; // one gone may still have its own, which would move the new one
-    const taken = (id: string) => this.byId.has(id) || tracks.some((t) => t.items?.includes(id));
-    do n += 1; while (taken(`${prefix}-${n}`));
+    const taken = this.takenIds();
+    do n += 1; while (taken.has(`${prefix}-${n}`));
     return n;
+  }
+
+  /** The ids that a new item, or a frame of one, cannot have. */
+  takenIds(): Set<string> {
+    const tracks = this.timeline.timeline?.tracks ?? []; // one gone may still have its own, which would move the new one
+    const frames = this.layers.flatMap((l) => (l instanceof TemporalLayer ? l.members.map((f) => f.id) : []));
+    const edited = this.history.about.flatMap((of) => (of.startsWith(EDITS) ? of.slice(EDITS.length) : [])); // of one removed, perhaps
+    return new Set([...this.itemIds(), ...frames, ...this.readFrom.keys(), ...tracks.flatMap((t) => t.items ?? []), ...edited]);
   }
 
   /** Add a string of lights (lightString.ts), placed as a primitive is, or, along points given, at the origin. */
@@ -1393,11 +1441,10 @@ export class Viewer {
    * skipped instead of taking the sequence down with it.
    */
   async addTemporal(
-    id: string, label: string, frames: TemporalFrame[], signal = this.expectItem(id),
+    id: string, label: string, frames: TemporalFrame[], signal: AbortSignal,
     /** What went wrong with the frames that could not be: told once the rest are in. */
-    problems: string[] = []
+    problems: string[]
   ): Promise<void> {
-    for (const f of frames) if (f.kind === "asset") this.rememberFiles(f.id, f.uri, id);
     const none = () => this.fail(id, [`${label}: no frame could be loaded.`, ...problems.slice(0, 1)].join(" "), signal);
     if (frames.length === 0) return none(); // every member failed to fetch
     const first = frames[0];
@@ -1408,7 +1455,7 @@ export class Viewer {
     const fitWhenLoaded = this.contentCount() === 0 && !this.inPlace.has(id);
     // ONE color for the whole sequence: its frames are timesteps of one capture, so
     // uncolored ones must not change color as the item is scrubbed or played.
-    const color = cloudColor(this.colorTurn++);
+    const color = this.colorFor(id);
 
     // A 3DGS sequence whose frames share a layout is taken in as ONE layer that
     // swaps between them, which is the only way the splat renderer shows a new
@@ -1605,7 +1652,7 @@ export class Viewer {
 
   /** `edit`: another version of the one it has, whose clock goes on. */
   private putTimeline(timeline: SceneTimeline | null, edit: boolean): void {
-    this.dropHeld();
+    this.dropHeld(this.isPlaced);
     const camera = this.timeline.timeline?.camera, own = this.freed;
     const driven = this.layers.filter((l) => this.timeline.drives(l.id));
     if (edit && timeline && this.timeline.timeline) this.timeline.replace(timeline);
@@ -2064,7 +2111,7 @@ export class Viewer {
   setShotToView(): void {
     const shot = this.lookedThrough;
     if (!(shot instanceof ShotLayer) || this.look!.held || !this.allowed.edit) return; // a photo is where it was taken
-    this.history.together(`Set ${shot.label} to the view`, () => this.moveShot(shot));
+    this.together(`Set ${shot.label} to the view`, () => this.moveShot(shot));
     this.lookThrough(shot.id);
   }
 
@@ -2080,12 +2127,12 @@ export class Viewer {
     if (key) this.keyShot(shot);
     if (isPoint(lookAt)) change({ lookAt: keyValue(position.clone().addScaledVector(ahead, focus)) as Vec3 });
     const keyed = this.timeline.places(id), before = readTransform(object);
-    if (keyed) this.hold(shot);
+    if (keyed) this.hold([shot]);
     putInScene(object, position, quaternion);
     if (keyed) this.letGo(); // its keys take it
     else {
       this.placed(id, false);
-      this.recordPlace(shot, before, "Transform");
+      this.recordPlace(shot, before);
     }
     this.setCamera(id, { projection, orthoHeight });
     if (projection === "perspective") change({ fov });
@@ -2133,7 +2180,7 @@ export class Viewer {
     const t = this.pauseForKey();
     if (!this.tracksCamera) {
       this.followShot(); // at that time
-      this.history.together("Key the view", () => this.moveShot(this.star ?? this.addStar(this.shotOfView()), true));
+      this.together("Key the view", () => this.moveShot(this.star ?? this.addStar(this.shotOfView()), true));
       return this.backToCamera();
     }
     const { position, target } = this.drawnView();
@@ -2156,10 +2203,13 @@ export class Viewer {
   private addStar({ position, quaternion, settings }: ReturnType<Viewer["shotOfView"]>, to = (id: string): SceneTimeline => ({ ...this.timeline.timeline!, camera: id })): ShotLayer {
     const middle = new THREE.Vector3(0, 0, settings.focus).applyQuaternion(quaternion).add(position);
     const lookAt = keyValue(middle) as Vec3;
-    this.addCamera({ ...settings, position: position.toArray(), target: lookAt, lookAt, autofocus: true });
-    const star = this.shotLayers().at(-1)!;
-    this.editTimeline(to(star.id), "Give the timeline a camera");
-    return star;
+    const add = () => this.addCamera({ ...settings, position: position.toArray(), target: lookAt, lookAt, autofocus: true });
+    const label = "Give the timeline a camera", star = () => this.shotLayers().at(-1)!;
+    this.together(label, () => {
+      this.adding(add);
+      this.editTimeline(to(star().id), label);
+    });
+    return star();
   }
 
   /** What the timeline's camera tracks are as a camera item's; null when they cannot be: see `asCameraItem`. */
@@ -2288,7 +2338,7 @@ export class Viewer {
 
   playTimeline(on: boolean): void {
     if (on) {
-      this.dropHeld();
+      this.dropHeld(this.isPlaced);
       if (!this.look?.framed) this.backToCamera(); // a camera item may be what plays
     }
     this.timeline.play(on);
@@ -2298,7 +2348,7 @@ export class Viewer {
   }
 
   seekTimeline(time: number): void {
-    this.dropHeld();
+    this.dropHeld(this.isPlaced);
     this.goToTime(time);
   }
 
@@ -2395,62 +2445,103 @@ export class Viewer {
     }
   }
 
-  /** An item is about to be moved by hand (the gizmo, the L key): where the timeline has a say in its place, it
-   *  takes the one it is drawn at, and follows the hand from there. */
-  private hold(layer: SceneLayer | undefined): void {
-    if (this.held || !layer || !this.timeline.places(layer.id)) return;
-    const { object } = layer, own = placeOf(object), drawn = this.asDrawn(() => placeOf(object), false); // how a camera is aimed is no turn of the hand
-    if (layer instanceof LightLayer) layer.home = object.getWorldPosition(new THREE.Vector3()); // its reach goes by it
-    putPlace(object, drawn);
-    this.timeline.held = layer.id;
-    this.held = { layer, own, drawn };
+  /** Items are about to be moved by hand (the gizmo, the L key): they take the place they are drawn at, which may be the
+   *  timeline's, and follow the hand from there. */
+  private hold(layers: SceneLayer[]): void {
+    if (this.held || layers.length === 0) return;
+    const drawn = this.asDrawn(() => layers.map(({ object }) => ({ // how a camera is aimed is no turn of the hand
+      drawn: placeOf(object), frame: frameOf(object)?.clone() ?? new THREE.Matrix4(), home: object.getWorldPosition(new THREE.Vector3()),
+    })), false);
+    this.held = layers.map((layer, i) => {
+      const { home, ...at } = drawn[i], own = placeOf(layer.object);
+      if (layer instanceof LightLayer && this.timeline.places(layer.id)) layer.home = home; // its reach goes by it
+      putPlace(layer.object, at.drawn);
+      return { layer, own, ...at };
+    });
+    this.timeline.held = layers.map((l) => l.id);
+  }
+
+  /** The gizmo has moved the node in the middle of several items: they go along, as one. */
+  private movePicked(): void {
+    const { pivot, gizmoMode: mode } = this;
+    pivot.scale.setScalar(evenScale(pivot.scale.toArray()));
+    pivot.updateMatrix();
+    const moved = pivot.matrix.clone().multiply(this.pivotFrom.clone().invert());
+    for (const { layer, drawn, frame } of this.held ?? []) {
+      const { object } = layer, its = turnOf(frame);
+      object.position.copy(drawn.position).applyMatrix4(frame.clone().invert().multiply(moved).multiply(frame));
+      // Each on its own: taken apart from one matrix, a mirrored item's would come out as others.
+      if (mode === "rotate" && !this.rotateLockedFor(layer)) object.quaternion.copy(its).invert().multiply(pivot.quaternion).multiply(its).multiply(drawn.quaternion);
+      if (mode === "scale") object.scale.copy(drawn.scale).multiplyScalar(pivot.scale.x);
+      object.updateMatrix();
+    }
   }
 
   /** The hand lets go: what it changed goes to the keys at the playhead, or, of what has none, to the item. */
   private letGo(): void {
-    const { layer, own, drawn } = this.held!, { id, object } = layer, to = placeOf(object);
+    const moved = this.held!.map((held) => ({ ...held, to: placeOf(held.layer.object) })), put: string[] = [];
     this.dropHeld();
-    if (this.byId.get(id) !== layer) return; // removed meanwhile
-    // An orbit turns what the keys (or the item) say: the change is made before that turn.
-    const at = this.animated(id, "position")?.value as Vec3 | undefined, angles = this.animated(id, "rotation")?.value;
-    const position = at ? new THREE.Vector3(...at) : own.position;
-    const rotation = angles ? (parseValue("rotation", angles) as THREE.Quaternion) : own.quaternion;
-    const unturn = rotation.clone().multiply(drawn.quaternion.clone().invert());
-    const values: Partial<ItemTransform> = {};
-    if (!to.position.equals(drawn.position)) {
-      values.position = keyValue(to.position.clone().sub(drawn.position).applyQuaternion(unturn).add(position)) as Vec3;
-    }
-    if (!to.quaternion.equals(drawn.quaternion)) values.rotation = keyValue(unturn.multiply(to.quaternion)) as Vec3;
-    if (!to.scale.equals(drawn.scale)) values.scale = keyValue(to.scale) as Vec3;
-    if (Object.keys(values).length === 0) return;
-    this.changePlace(id, values);
+    this.together(`Transform ${this.named(moved.map(({ layer }) => layer.id))}`, () => {
+      for (const { layer, own, drawn, to } of moved) {
+        const { id, object } = layer;
+        if (this.byId.get(id) !== layer) continue; // removed meanwhile
+        if (!this.timeline.places(id)) {
+          const before = readTransform(object);
+          putPlace(object, to);
+          this.recordPlace(layer, before);
+          put.push(id);
+          continue;
+        }
+        // An orbit turns what the keys (or the item) say: the change is made before that turn.
+        const at = this.animated(id, "position")?.value as Vec3 | undefined, angles = this.animated(id, "rotation")?.value;
+        const position = at ? new THREE.Vector3(...at) : own.position;
+        const rotation = angles ? (parseValue("rotation", angles) as THREE.Quaternion) : own.quaternion;
+        const unturn = rotation.clone().multiply(drawn.quaternion.clone().invert());
+        const values: Partial<ItemTransform> = {};
+        if (!to.position.equals(drawn.position)) {
+          values.position = keyValue(to.position.clone().sub(drawn.position).applyQuaternion(unturn).add(position)) as Vec3;
+        }
+        if (!to.quaternion.equals(drawn.quaternion)) values.rotation = keyValue(unturn.multiply(to.quaternion)) as Vec3;
+        if (!to.scale.equals(drawn.scale)) values.scale = keyValue(to.scale) as Vec3;
+        if (Object.keys(values).length > 0) this.changePlace(id, values);
+      }
+    });
+    this.placed(put, moved.some(({ drawn, to }) => !to.scale.equals(drawn.scale)), false);
     this.onChange?.();
   }
 
-  /** The held item is where it was set to be again, and any drag of it over. */
-  private dropHeld(): void {
-    if (!this.held) return;
-    const { layer, own } = this.held;
-    this.held = this.timeline.held = null;
-    putPlace(layer.object, own);
-    if (layer instanceof LightLayer) layer.home = undefined;
-    this.dragBefore = null;
+  /** What is held is where it was set to be again, and any drag of it over; only if some of it is `of` what changes. */
+  private dropHeld(of: (layer: SceneLayer) => boolean = () => true): void {
+    if (!this.held?.some(({ layer }) => of(layer))) return;
+    for (const { layer, own } of this.held) {
+      putPlace(layer.object, own);
+      if (layer instanceof LightLayer) layer.home = undefined;
+      if (this.placingLight === layer) this.stopPlacing();
+    }
+    this.held = null;
+    this.timeline.held = [];
     this.gizmo.dragging = false;
-    if (this.placingLight === layer) this.stopPlacing();
     this.requestRender();
   }
 
-  /** Read or change an item's own place, also while it is held somewhere else. */
-  private atOwn<T>(id: string | undefined, use: () => T): T {
-    const { held } = this;
-    if (!held || held.layer.id !== id) return use();
-    const { object } = held.layer, hand = placeOf(object);
-    putPlace(object, held.own);
+  /** The timeline has a say in its place. */
+  private readonly isPlaced = (layer: SceneLayer): boolean => this.timeline.places(layer.id);
+
+  /** Read or change the items' own places (one's: `id`), also while they are held somewhere else. */
+  private atOwn<T>(use: () => T, id?: string): T {
+    const its = (this.held ?? []).filter((h) => id === undefined || h.layer.id === id);
+    const hands = its.map(({ layer, own }) => {
+      const hand = placeOf(layer.object);
+      putPlace(layer.object, own);
+      return hand;
+    });
     try {
       return use();
     } finally {
-      held.own = placeOf(object);
-      putPlace(object, hand);
+      its.forEach((held, i) => {
+        held.own = placeOf(held.layer.object);
+        putPlace(held.layer.object, hands[i]);
+      });
     }
   }
 
@@ -2589,23 +2680,60 @@ export class Viewer {
     this.requestRender();
   }
 
-  /** Select a Scene item for the Inspector (null: none). A physics object becomes the one the
-   *  camera follows. */
+  /** The last one selected: the Inspector's, the one that keys for one item act on. */
+  private get selectedId(): string | null {
+    return this.picked.at(-1) ?? null;
+  }
+
+  /** Select a Scene item for the Inspector (null: none). */
   selectItem(id: string | null, pane?: number): void {
-    const next = id && this.byId.has(id) ? id : null;
-    if (next === this.selectedId) {
+    this.select(id === null ? [] : [id], pane);
+  }
+
+  /** Add an item to the selection, or take it out. */
+  toggleItem(id: string, pane?: number): void {
+    this.select(this.picked.includes(id) ? this.picked.filter((other) => other !== id) : [...this.picked, id], pane);
+  }
+
+  /** Select items; the last one is the Inspector's, and as a physics object the one that the camera follows. */
+  select(ids: readonly string[], pane?: number): void {
+    this.reselect = null;
+    const next = [...new Set(ids)].filter((id) => this.byId.has(id));
+    if (next.length === this.picked.length && next.every((id, i) => id === this.picked[i])) {
       return; // e.g. a click on empty space with nothing selected: no panel rebuild
     }
-    this.selectedId = next;
-    if (this.focusing !== next) this.focusing = undefined; // its button is in the Inspector
+    this.dropHeld();
+    this.picked = next;
+    if (this.focusing !== this.selectedId) this.focusing = undefined; // its button is in the Inspector
     this.showCursor();
     this.attachGizmo();
-    this.onEvent?.({ type: "selected", id: next, ...(pane !== undefined && { pane: pane + 1 }) });
+    this.onEvent?.({ type: "selected", id: this.selectedId, ids: [...next], ...(pane !== undefined && { pane: pane + 1 }) });
     const run = this.physicsOf(this.selectedId ?? "");
     if (run) {
       this.followRun = run;
     }
     this.onChange?.();
+  }
+
+  /** Of these items, those that are attached to no other of them, which go along with it. */
+  private topmost(ids: readonly string[]): SceneLayer[] {
+    return tree.topmost(ids, this.parentOf).map((id) => this.byId.get(id)!).filter((l) => l && l.kind !== "environment");
+  }
+
+  /** What the gizmo moves. */
+  private movable(): SceneLayer[] {
+    return this.topmost(this.picked);
+  }
+
+  /** The middle of items, in the scene's frame. */
+  private middleOf(layers: SceneLayer[]): THREE.Vector3 {
+    const box = new THREE.Box3();
+    for (const l of layers) {
+      const bounds = l.aside ? null : this.boundsOf(l);
+      if (bounds) box.expandByPoint(new THREE.Vector3(...bounds.min)).expandByPoint(new THREE.Vector3(...bounds.max));
+      else box.expandByPoint(new THREE.Vector3().setFromMatrixPosition(placeInScene(l.object)));
+    }
+    return box.getCenter(new THREE.Vector3());
   }
 
   /** What a click in the view does; anything but Select shows a crosshair. Shoot and Blast need
@@ -2647,7 +2775,7 @@ export class Viewer {
     if (!focus || focus <= 0) return true; // nothing there, or behind it: another click may do
     this.focusing = undefined;
     this.showCursor();
-    this.history.together(`Focus ${shot.label}`, () => {
+    this.together(`Focus ${shot.label}`, () => {
       if (!this.writeKeys(shot.id, { focus })) this.setCamera(shot.id, { focus });
       else if (shot.settings.autofocus) this.setCamera(shot.id, { autofocus: false }); // the keys have it
     });
@@ -2680,15 +2808,20 @@ export class Viewer {
     this.requestRender();
   }
 
-  /** Rotate is locked for what has no way it is turned (a text, a point light), or not its own (a camera that looks at something). */
+  /** Rotate is locked for what has no way it is turned (a text, a point light), or not its own (a camera that looks at
+   *  something); several turn about their middle. */
   private rotateLocked(): boolean {
-    const layer = this.selectedId ? this.byId.get(this.selectedId) : undefined;
+    const layers = this.movable();
+    return layers.length === 1 && this.rotateLockedFor(layers[0]);
+  }
+
+  private rotateLockedFor(layer: SceneLayer): boolean {
     return layer instanceof TextLayer || (layer instanceof ShotLayer && layer.settings.lookAt !== null) || (layer instanceof LightLayer && layer.settings.kind === "point");
   }
 
-  /** The selected item's scale is locked (scaleLockedFor). */
+  /** The scale of something selected is locked (scaleLockedFor). */
   private scaleLocked(): boolean {
-    return this.scaleLockedFor(this.selectedId ? this.byId.get(this.selectedId) : undefined);
+    return this.movable().some((l) => this.scaleLockedFor(l));
   }
 
   /** What has no size (a light, a text, a camera) or a breakable object whose physics is on (welds calibrated to its
@@ -2715,12 +2848,12 @@ export class Viewer {
     }, 300));
   }
 
-  /** The gizmo on the selected item while it is shown, off otherwise; out of scale mode where
+  /** The gizmo on what is selected while it is shown, off otherwise; out of scale mode where
    *  scale is locked. */
   private attachGizmo(): void {
-    const layer = this.selectedId ? this.byId.get(this.selectedId) : undefined;
-    if (layer && layer.kind !== "environment" && this.shown(layer) && this.allowed.edit) this.gizmo.attach(layer.object);
-    else this.gizmo.detach();
+    const layers = this.movable();
+    if (!this.allowed.edit || !layers.some((l) => this.shown(l))) this.gizmo.detach();
+    else this.gizmo.attach(layers.length > 1 ? this.pivot : layers[0].object);
     if ((this.gizmoMode === "rotate" && this.rotateLocked()) || (this.gizmoMode === "scale" && this.scaleLocked())) {
       this.gizmoMode = "translate";
       this.gizmo.setMode("translate");
@@ -2728,15 +2861,13 @@ export class Viewer {
     this.requestRender();
   }
 
-  /** An item was moved (the gizmo, the Inspector's fields, a host): its bounds, the grid, and its
+  /** Items were moved (the gizmo, the Inspector's fields, a host): their bounds, the grid, and their
    *  physics — a body rests where it is placed, whole; a rigid one rescaled gets a new shape. */
-  private placed(id: string, rescaled: boolean, notify = true): void {
-    const layer = this.byId.get(id);
-    if (!layer) {
-      return;
-    }
-    this.unplaced.delete(id); // a placement of its own: it stays there
-    for (const l of [layer, ...this.under(id)]) {
+  private placed(moved: string | string[], rescaled: boolean, notify = true): void {
+    const ids = [moved].flat().filter((id) => this.byId.has(id));
+    if (ids.length === 0) return;
+    ids.forEach((id) => this.unplaced.delete(id)); // a placement of its own: it stays there
+    for (const l of ids.flatMap((id) => [this.byId.get(id)!, ...this.under(id)])) {
       if (rescaled && this.rigid.has(l.id)) {
         this.reshapeSoon(l.id); // voxelized again at the new scale
       } else {
@@ -3020,15 +3151,21 @@ export class Viewer {
    * pieces' current extent), or none. Shoot / Blast: the first chunk on the ray, if the ray
    * crosses a physics object's box — of one on empty space, only the bullet is seen.
    */
-  private viewClick(ray: THREE.Ray, pane: number): void {
+  private viewClick(ray: THREE.Ray, pane: number, more: boolean): void {
+    const pick = (id: string | null) => {
+      const at = this.split > 1 ? pane : undefined;
+      if (!more) {
+        if (id !== null && id === this.selectedId) this.onOpenPanel?.("scene"); // its Inspector, were it closed
+        this.selectItem(id, at);
+      } else if (id !== null) this.toggleItem(id, at);
+    };
     if (this.physics.apart) this.physics.place(pane);
     if (this.clickMode === "select" && this.allowed.select) {
       const point = this.onScreen(ray.at(this.controls.getDistance(), new THREE.Vector3()), pane), hit = this.textAt(point.x, point.y, pane);
       if (hit) {
-        const { text, at, scale } = hit, [width, height] = text.extent.map((v) => v * scale);
-        if (text.id === this.selectedId) this.onOpenPanel?.("scene");
-        this.selectItem(text.id, this.split > 1 ? pane : undefined);
-        this.onClickMark?.({ mode: "select", label: text.label, box: { x: at.x - width / 2, y: at.y - height / 2, width, height } });
+        const { text, at: middle, scale } = hit, [width, height] = text.extent.map((v) => v * scale);
+        pick(text.id);
+        this.onClickMark?.({ mode: "select", label: text.label, box: { x: middle.x - width / 2, y: middle.y - height / 2, width, height } });
         return;
       }
     }
@@ -3049,8 +3186,7 @@ export class Viewer {
     if (this.clickMode === "select") {
       if (!this.allowed.select) return;
       const hit = hits[0];
-      if (hit && hit.layer.id === this.selectedId) this.onOpenPanel?.("scene"); // its Inspector, were it closed
-      this.selectItem(hit?.layer.id ?? null, this.split > 1 ? pane : undefined);
+      pick(hit?.layer.id ?? null);
       if (hit) this.onClickMark?.({ mode: "select", label: hit.layer.label, box: this.boxOnScreen(hit.box, pane) });
       return;
     }
@@ -3267,6 +3403,11 @@ export class Viewer {
     else if (again) this.panes.delete(id);
   }
 
+  /** By number; an environment that is not in use is in none. */
+  private shownIn(l: SceneLayer): number[] {
+    return l instanceof EnvironmentLayer && !l.visible ? [] : paneNumbers(this.panesOf(l.id));
+  }
+
   private panesOf(id: string): PaneSet {
     return this.panes.get(id) ?? ALL_PANES;
   }
@@ -3347,9 +3488,7 @@ export class Viewer {
 
   /** The box of an item in the scene's frame; of a group, of all in it. */
   private boundsOf(layer: SceneLayer): Bounds | null {
-    if (!(layer instanceof GroupLayer)) return itemBounds(layer);
-    const parts = this.under(layer.id).filter((l) => !l.aside).map(itemBounds).filter((b): b is Bounds => b !== null);
-    return parts.length > 0 ? unionBounds(parts) : null;
+    return layer instanceof GroupLayer ? boxOf(this.under(layer.id)) : itemBounds(layer);
   }
 
   /** Whether an item can be in the physics: attached to groups only, as another moves it otherwise. */
@@ -3359,9 +3498,12 @@ export class Viewer {
 
   /** What an item can be attached to: not to what is attached to it, nor to a text or an environment. */
   hostsFor(id: string): string[] {
-    const layer = this.byId.get(id);
-    if (!layer || layer.kind === "environment") return [];
-    return this.layers.filter((l) => l.kind !== "text" && l.kind !== "environment" && tree.canHang(id, l.id, this.parentOf)).map((l) => l.id);
+    return this.layers.map((l) => l.id).filter((other) => this.canHost(other, id));
+  }
+
+  private canHost(parent: string, id: string): boolean {
+    const [layer, host] = [this.byId.get(id), this.byId.get(parent)];
+    return !!layer && !!host && layer.kind !== "environment" && host.kind !== "text" && host.kind !== "environment" && tree.canHang(id, parent, this.parentOf);
   }
 
   /** Attach an item to another (null: to none), to move, show and hide with it. `keepPlace`: it stays where it is
@@ -3371,8 +3513,8 @@ export class Viewer {
     const layer = this.byId.get(id), had = this.parentOf(id);
     if (!layer || had === parent) return;
     // A text may be of an item that is still to come.
-    if (parent !== null && !this.hostsFor(id).includes(parent) && !(layer instanceof TextLayer && !this.byId.has(parent))) return;
-    this.dropHeld();
+    if (parent !== null && !this.canHost(parent, id) && !(layer instanceof TextLayer && !this.byId.has(parent))) return;
+    this.dropHeld((l) => l.id === id || this.wayOf(l.id).includes(id));
     const { object } = layer, state = () => ({
       parent: this.parentOf(id), place: readTransform(object), timeline: this.timeline.timeline,
       modes: [layer, ...this.under(id)].map((l) => [l.id, this.physicsModes(l)?.mode ?? "off"] as const),
@@ -3440,32 +3582,42 @@ export class Viewer {
     return id;
   }
 
-  /** Put an item in a group of its own, for others to join: in its middle, attached to what it was attached to. */
-  groupItem(id: string): void {
-    const layer = this.byId.get(id);
-    if (!layer || layer.kind === "environment") return;
-    const { min, max } = this.boundsOf(layer) ?? { min: [0, 0, 0], max: [0, 0, 0] }, place = new THREE.Vector3().setFromMatrixPosition(placeInScene(layer.object));
-    const middle = layer.aside ? place : new THREE.Vector3(...min).add(new THREE.Vector3(...max)).multiplyScalar(0.5);
-    const group = this.byId.get(this.addEmptyGroup())!;
-    this.setParent(group.id, this.parentOf(id), { keepPlace: false, record: false });
-    putInScene(group.object, middle);
-    this.setParent(id, group.id, { keys: true });
-    if (this.allowed.select) this.selectItem(group.id);
+  /** Put items in a new group, for others to join: in their middle, attached to what they all are attached to. */
+  groupItems(ids: readonly string[]): void {
+    const layers = this.topmost(ids);
+    if (layers.length === 0) return;
+    const middle = this.middleOf(layers), [up, ...others] = new Set(layers.map((l) => this.parentOf(l.id)));
+    this.together(`Group ${this.named(layers.map((l) => l.id))}`, () => {
+      let group = "";
+      this.adding(() => (group = this.addEmptyGroup()));
+      const { object } = this.byId.get(group)!;
+      this.setParent(group, others.length > 0 ? null : up, { keepPlace: false, record: false });
+      putInScene(object, middle);
+      for (const { id } of layers) this.setParent(id, group, { keys: true });
+      if (this.allowed.select) this.selectItem(group);
+    });
+  }
+
+  /** Show or hide items, as one step. */
+  showItems(ids: readonly string[], visible: boolean): void {
+    const layers = ids.map((id) => this.byId.get(id)).filter((l): l is SceneLayer => !!l);
+    this.together(`${visible ? "Show" : "Hide"} ${this.named(layers.map((l) => l.id))}`, () => layers.forEach((l) => this.setItemVisible(l.id, visible)));
+    this.onChange?.();
   }
 
   /** Take an item away with all that is attached to it. */
-  removeTree(id: string, person = true): void {
-    for (const l of this.under(id).reverse()) this.removeItem(l.id);
-    if (person) this.discardItem(id);
-    else this.removeItem(id);
+  removeTree(id: string): void {
+    this.asOne(() => [id, ...this.under(id).map((l) => l.id)].reverse().forEach((other) => this.removeItem(other)));
   }
 
-  /** What goes stays where it is, with what an item was attached to: that is being removed. */
-  private release(id: string): void {
+  /** What is attached to an item that is being removed stays where it is, with what that was attached to. `undoable`: a
+   *  person's removal, which may bring it back. */
+  private release(id: string, undoable = false): void {
     const up = this.parentOf(id);
     for (const l of this.layers.filter((other) => this.parentOf(other.id) === id && !(other instanceof TextLayer))) { // those go with it
       const { timeline } = this.timeline;
       this.setParent(l.id, up, { record: false, keys: true });
+      if (undoable) continue;
       this.history.drop(itemEdits(l.id)); // they are in the frame of what is gone
       if (timeline !== this.timeline.timeline) this.history.drop("timeline");
     }
@@ -3514,7 +3666,7 @@ export class Viewer {
     if (!layer) {
       return;
     }
-    this.atOwn(id, () => this.changeTransform(layer, patch, record));
+    this.atOwn(() => this.changeTransform(layer, patch, record), id);
   }
 
   private changeTransform(layer: SceneLayer, patch: Partial<ItemTransform>, record: boolean): void {
@@ -3535,7 +3687,7 @@ export class Viewer {
     if (layer instanceof LightLayer || (layer instanceof AssetLayer && layer.primitive)) {
       this.onLightsChange?.(); // persist typed coordinates to hosts without rebuilding Inspector
     }
-    if (before) this.recordPlace(layer, before, "Transform", `xform:${id}`);
+    if (before) this.recordPlace(layer, before, `xform:${id}`);
   }
 
   /** A group has one scale. */
@@ -3545,11 +3697,11 @@ export class Viewer {
   }
 
   /** Put an item's move, from `before` to where it is now, on the undo stack. */
-  private recordPlace({ id, label, object }: SceneLayer, before: ItemTransform, what: string, key?: string): void {
+  private recordPlace({ id, label, object }: SceneLayer, before: ItemTransform, key?: string): void {
     const after = readTransform(object);
     if (sameTransform(before, after)) return;
     this.history.push({
-      of: itemEdits(id), key, label: `${what} ${label}`,
+      of: itemEdits(id), key, label: `Transform ${label}`,
       undo: () => this.applyTransformSnapshot(id, before),
       redo: () => this.applyTransformSnapshot(id, after),
     });
@@ -3564,7 +3716,7 @@ export class Viewer {
     const [x, y, z] = xform.rotation.map(THREE.MathUtils.degToRad);
     layer.object.rotation.set(x, y, z);
     if (!this.scaleLockedFor(layer)) {
-      layer.object.scale.fromArray(xform.scale.map((v) => Math.max(MIN_SCALE, v)));
+      layer.object.scale.fromArray(xform.scale); // a mirrored one's too
     }
     this.placed(id, !layer.object.scale.equals(scaleBefore), true);
     if (layer instanceof LightLayer || (layer instanceof AssetLayer && layer.primitive)) {
@@ -3579,7 +3731,7 @@ export class Viewer {
    * the target already has costs nothing, so a host may resend it every pass.
    */
   setItemMatrix(id: string, rowMajor: number[], node?: string): void {
-    this.atOwn(id, () => this.changeMatrix(id, rowMajor, node));
+    this.atOwn(() => this.changeMatrix(id, rowMajor, node), id);
   }
 
   private changeMatrix(id: string, rowMajor: number[], node?: string): void {
@@ -3664,9 +3816,33 @@ export class Viewer {
     this.onChange?.();
   }
 
+  /** Do what changes many items: the panel and the grid, which each change has built again, are built once, at the end. */
+  private asOne<T>(run: () => T): T {
+    if (this.pending) return run();
+    const pending = (this.pending = { panel: false, helpers: false });
+    try {
+      return run();
+    } finally {
+      this.pending = null;
+      if (pending.helpers) this.rebuildHelpers();
+      if (pending.panel) this.onChange?.();
+    }
+  }
+
+  /** Whether the panel is not to be built now: `onChange` comes once all is changed (`asOne`). */
+  panelWaits(): boolean {
+    if (this.pending) this.pending.panel = true;
+    return this.pending !== null;
+  }
+
+  /** What `edit` changes is one step to undo. */
+  private together(label: string, edit: () => void): void {
+    this.asOne(() => this.history.together(label, edit));
+  }
+
   /** Undo the most recent reversible scene edit (Ctrl+Z). */
   undo(): boolean {
-    const label = this.history.undo();
+    const label = this.asOne(() => this.history.undo());
     if (!label) return false;
     this.onChange?.();
     this.requestRender();
@@ -3675,17 +3851,242 @@ export class Viewer {
 
   /** Redo the most recently undone scene edit (Ctrl+Shift+Z / Ctrl+Y). */
   redo(): boolean {
-    const label = this.history.redo();
+    const label = this.asOne(() => this.history.redo());
     if (!label) return false;
     this.onChange?.();
     this.requestRender();
     return true;
   }
 
-  /** A person takes an item away. With the last one goes the home view, which was for what is gone now. */
-  discardItem(id: string): void {
-    this.removeItem(id);
-    if (this.contentCount() === 0 && this.loading.size === 0) this.homeView = null;
+  /** A person takes items away. What is attached to one stays, but its texts; a group goes with all that is in it. */
+  discardItems(ids: readonly string[]): void {
+    const all = new Set(ids.flatMap((id) => [id, ...(this.byId.get(id) instanceof GroupLayer ? this.under(id).map((l) => l.id) : [])]));
+    if (all.size > 0) this.discard([...all], this.named(ids));
+  }
+
+  /** A person takes a group away, not what is in it. */
+  ungroup(id: string): void {
+    this.discard([id], this.nameOf(id));
+  }
+
+  /** Add copies of items, with all that is attached to them, their look, physics and keys. They are beside the items, as in the
+   *  same place two bodies would fly apart: on the right as the view is now, or for a page along x. A person's are selected. */
+  duplicateItems(ids: readonly string[], { as, person = true }: { as?: string; person?: boolean } = {}): void {
+    const layers = this.topmost(ids);
+    if (layers.length === 0) return;
+    const all = layers.flatMap((l) => [l, ...this.under(l.id)]), messages = this.messagesOf(this.inTree(all.map((l) => l.id))), { timeline } = this.timeline;
+    const taken = this.takenIds(), names = freeIds(messages, as ? new Set([...taken, as]) : taken), labels = new Set(this.layers.map((l) => l.label));
+    if (as && !taken.has(as)) names.set(layers[0].id, as);
+    const by = this.beside(all, person);
+    const copies = layers.map(({ id, label, object }) => {
+      const frame = frameOf(object)?.clone() ?? new THREE.Matrix4(), to = frame.clone().invert().multiply(by).multiply(frame);
+      // The first about it is what adds it.
+      const first = messages.findIndex((m) => "id" in m && m.id === id), own = messages.findIndex((m) => m.type === "setTransform" && m.id === id);
+      const place = object.matrix.clone().premultiply(to), position = new THREE.Vector3().setFromMatrixPosition(place).toArray();
+      let added = messages[first];
+      if (added.type === "addText" || added.type === "addLight") added = { ...added, position };
+      if ("label" in added) {
+        added = { ...added, label: nextName(label, labels) } as HostToWebview;
+        labels.add((added as { label: string }).label);
+      }
+      messages[first] = added;
+      const put = { type: "setTransform", id, matrix: rowMajor(place) } as const;
+      if (own >= 0) messages[own] = put;
+      else if (!("position" in added)) messages.splice(first + 1, 0, put);
+      return { id: names.get(id)!, to, center: this.defaultCenter(id) };
+    });
+    const add = () => {
+      this.onMessages?.(renameItems(messages, names));
+      const tracks = (timeline?.tracks ?? []).flatMap((t) => {
+        const items = t.items?.filter((i) => names.has(i)) ?? [];
+        return items.length > 0 ? renameItems([{ ...t, items }], names) : [];
+      });
+      if (tracks.length === 0) return;
+      const moved = copies.reduce<SceneTimeline>((its, { id, to, center }) => reframe(its, id, to, center), { ...timeline!, tracks });
+      this.putTimeline({ ...timeline!, tracks: [...timeline!.tracks, ...moved.tracks] }, true);
+    };
+    if (!person) {
+      const before = this.timeline.timeline;
+      add();
+      if (this.timeline.timeline !== before) this.history.drop("timeline"); // undoing to an earlier one would lose the copy's keys
+      return;
+    }
+    this.adding(add, `Duplicate ${this.named(layers.map((l) => l.id))}`);
+    const made = copies.map((c) => c.id);
+    if (this.allowed.select) this.onMessages?.([{ type: "selectItem", id: made.at(-1)!, ids: made }]);
+  }
+
+  /** What moves `layers` by their own width, along the scene's x or (`seen`) that of its axes that goes most to the right in the view. */
+  private beside(layers: SceneLayer[], seen: boolean): THREE.Matrix4 {
+    const right = new THREE.Vector3(1, 0, 0);
+    if (seen) right.setFromMatrixColumn(this.activeCamera.matrixWorld, 0).transformDirection(this.root.matrixWorld.clone().invert());
+    const axis = Math.abs(right.x) >= Math.abs(right.z) ? 0 : 2;
+    const box = boxOf(layers), width = box ? 1.1 * (box.max[axis] - box.min[axis]) : 0;
+    const by = new THREE.Vector3().setComponent(axis, (width || 0.2 * this.sceneSphere().radius) * (Math.sign(right.getComponent(axis)) || 1));
+    return new THREE.Matrix4().makeTranslation(by);
+  }
+
+  private discard(ids: string[], named: string): void {
+    const texts = this.textLayers().filter((l) => ids.includes(l.settings.item ?? "")).map((l) => l.id);
+    const step = this.itemsStep([...new Set([...ids, ...texts])], `Remove ${named}`);
+    this.asOne(step.away);
+    this.history.push({ ...step.entry, undo: step.back, redo: step.away });
+    this.onChange?.();
+  }
+
+  /** What a person has `add` put in the scene is one step to undo. */
+  adding(add: () => void, label?: string): void {
+    const before = this.itemIds(), environments = this.keepEnvironments(), { timeline } = this.timeline;
+    this.asOne(add);
+    const ids = [...this.itemIds()].filter((id) => !before.has(id));
+    if (ids.length === 0) return;
+    const step = this.itemsStep(ids, label ?? `Add ${this.named(ids)}`);
+    const joined = this.timeline.timeline; // a scene's, joining one without
+    const swap = (from: SceneTimeline | null, to: SceneTimeline | null) => { // not one that a page has set since
+      if (from !== to && this.timeline.timeline === from) this.putTimeline(to, true);
+    };
+    this.history.push({
+      ...step.entry,
+      redo: () => {
+        step.back();
+        swap(timeline, joined);
+      },
+      undo: () => {
+        const lit = ids.some((id) => this.byId.get(id) instanceof EnvironmentLayer);
+        step.away();
+        if (lit) environments(); // those it replaced
+        swap(joined, timeline);
+      },
+    });
+    this.onChange?.();
+  }
+
+  /** How a step to undo calls items. */
+  private named(ids: readonly string[]): string {
+    return ids.length === 1 ? this.nameOf(ids[0]) : `${ids.length} items`;
+  }
+
+  private nameOf(id: string): string {
+    const [first] = this.sent.get(id) ?? [];
+    return this.byId.get(id)?.label ?? ((first && "label" in first && first.label) || "item");
+  }
+
+  /** What was sent about an item, for when it is taken away before it is there. */
+  noteSent(msg: HostToWebview): void {
+    if (!("id" in msg) || !msg.id || !this.loading.has(msg.id)) return;
+    if (/^(add|load)/.test(msg.type)) this.sent.set(msg.id, [msg]);
+    else this.sent.get(msg.id)?.push(msg);
+  }
+
+  /** `ids` as the Scene list has them: what others are attached to before them. */
+  private inTree(ids: readonly string[]): string[] {
+    return tree.asTree(this.order.map((id) => ({ id })), this.parentOf).map(({ item }) => item.id).filter((id) => ids.includes(id));
+  }
+
+  /** The messages that put items there again as they are now: those a saved scene has, their places exact. */
+  private messagesOf(ids: readonly string[]): HostToWebview[] {
+    const { sources } = this.manifest(true);
+    return ids.flatMap((id) => {
+      const layer = this.byId.get(id), sent = this.sent.get(id);
+      if (sent || !layer) return [...(sent ?? []), ...(layer ? this.changedMeanwhile(layer) : [])];
+      const frames = layer instanceof TemporalLayer ? layer.frames : [layer];
+      /** A model that a host gave parsed is read from nowhere. */
+      const given = <M extends AddItem>(m: M): M | AddReconstructionMsg => {
+        const model = this.readFrom.has(m.id) ? undefined : frames.find((f) => f.id === m.id);
+        return model instanceof ReconstructionLayer ? { type: "addReconstruction", id: model.id, label: model.label, data: model.data, source: model.source } : m;
+      };
+      const matrix = rowMajor(layer.object.matrix);
+      return sources.filter((m) => "id" in m && m.id === id).map((m): HostToWebview => {
+        if (m.type === "setTransform") return { ...m, matrix };
+        if (m.type === "addText" || m.type === "addLight") return { ...m, position: [matrix[3], matrix[7], matrix[11]] };
+        if (m.type === "addGroup") return { ...m, members: m.members.map(given) };
+        return m.type === "loadColmap" ? given(m) : m;
+      });
+    });
+  }
+
+  /** What a person may have changed of an item that is listed, but still loading: `sent` does not have it. */
+  private changedMeanwhile(layer: SceneLayer): HostToWebview[] {
+    const { id, label, object, visible } = layer;
+    object.updateMatrix();
+    const placed = !object.matrix.equals(new THREE.Matrix4()); // else it is still to be stood up, or put on the ground
+    return [
+      { type: "setItemLabel", id, label },
+      { type: "setItemVisible", id, visible },
+      { type: "setItemPanes", id, panes: this.shownIn(layer) },
+      { type: "setParent", id, parent: this.parentOf(id), keepPlace: false },
+      ...(placed ? [{ type: "setTransform", id, matrix: rowMajor(object.matrix) } as const] : []),
+    ];
+  }
+
+  /** Items to take `away` and to put `back`, each any number of times: what they are is kept as messages, with what of the
+   *  others and the view went with them. */
+  private itemsStep(some: string[], label: string): { entry: Pick<HistoryEntry, "label" | "of" | "atOnce" | "without" | "gone">; away: () => void; back: () => void } {
+    let ids = some, back = () => {};
+    const of = ids.map(itemEdits), files: string[] = [];
+    const away = () => {
+      this.dropHeld();
+      ids = this.inTree(ids);
+      const went = (id: string | null | undefined) => id != null && ids.includes(id);
+      const gone = ids, quiet = ids.filter((id) => this.byId.has(id) && isQuiet(this.byId.get(id)!));
+      const messages = this.messagesOf(ids), { order, picked, homeView } = this, { timeline } = this.timeline;
+      const attached = this.layers.filter((l) => !went(l.id) && went(this.parentOf(l.id)))
+        .map((l) => ({ id: l.id, parent: this.parentOf(l.id)!, place: placeOf(l.object) }));
+      const aimed = this.shotLayers().flatMap(({ id, settings, object }) => {
+        const { lookAt } = settings, turn = object.quaternion.clone();
+        return !went(id) && lookAt && !isPoint(lookAt) && went(lookAt.item) ? [{ id, at: lookAt.item, settings, turn }] : [];
+      });
+      const camera = this.look?.framed ? this.look.camera : null, through = went(typeof camera === "string" ? camera : camera?.item);
+      const star = went(this.star?.id) ? { id: this.star!.id, own: this.roams ?? this.look?.before ?? this.ownView(), free: !!this.roams } : null;
+      const environments = ids.some((id) => this.byId.get(id) instanceof EnvironmentLayer) ? this.keepEnvironments() : undefined;
+      files.splice(0, files.length, ...ids.flatMap((id) => this.filesOf(id)));
+      this.heldFiles.add(files);
+      if (picked.some(went)) this.select(picked.filter((id) => !went(id))); // told once
+      for (const id of [...ids].reverse()) this.removeItem(id, { undoable: true });
+      if (this.contentCount() === 0 && this.loading.size === 0) this.homeView = null; // it was for what is gone now
+      const rekeyed = this.timeline.timeline;
+      back = () => {
+        this.order = tree.putBack(this.order, order, ids);
+        for (const id of ids) this.inPlace.add(id); // the view stays
+        // Not of one whose id is another's now (`without`).
+        for (const id of quiet) this.quietly.add(id);
+        this.onMessages?.(messages.filter((m) => !("id" in m) || !m.id || ids.includes(m.id)));
+        this.quietly.clear();
+        environments?.();
+        if (rekeyed !== timeline && this.timeline.timeline === rekeyed) this.putTimeline(timeline, true);
+        this.homeView ??= homeView;
+        const once = (id: string, run: () => void) => this.whenLoaded(id, false, run) || run();
+        for (const { id, parent, place } of attached) if (ids.includes(parent)) once(parent, () => {
+          const layer = this.byId.get(id);
+          if (!layer) return;
+          putPlace(layer.object, place);
+          this.link(layer, parent);
+          this.placed(id, true, false);
+        });
+        for (const { id, at, settings, turn } of aimed) if (ids.includes(at)) once(at, () => this.aimAgain(id, settings, turn));
+        if (star) once(star.id, () => { // the timeline's camera has the view again, if it had
+          this.roams = star.own;
+          if (!star.free) this.backToCamera();
+        });
+        const again = picked.filter((id) => !gone.includes(id) || ids.includes(id));
+        if (again.some(went)) this.onMessages?.([{ type: "selectItem", id: again.at(-1)!, ids: again }]);
+        if (through) this.onMessages?.([{ type: "lookThrough", camera }]);
+      };
+    };
+    return {
+      away, back: () => back(),
+      entry: {
+        label, of, atOnce: true,
+        without: (what) => {
+          of.splice(0, of.length, ...of.filter((o) => o !== what));
+          ids = ids.filter((id) => itemEdits(id) !== what);
+          return ids.length > 0;
+        },
+        gone: () => {
+          if (this.heldFiles.delete(files)) this.releaseFiles(files);
+        },
+      },
+    };
   }
 
   /** Take everything away, and what a person could undo with it. */
@@ -3694,6 +4095,7 @@ export class Viewer {
     this.setTimeline(null);
     this.homeView = null;
     this.history.clear();
+    this.colorTurns.clear();
     this.playPhysics(false);
   }
 
@@ -3703,14 +4105,16 @@ export class Viewer {
   }
 
   /** `again`: it was loading, and its load starts over, of which the host does not hear. `back`: another of
-   *  its id takes its place, and its edits can still be undone. */
-  removeItem(id: string, again = false, back = false): void {
-    if (!back) this.history.drop(itemEdits(id)); // a later item of that id is another
+   *  its id takes its place, and its edits can still be undone. `undoable`: a person's removal, which they may undo
+   *  (`itemsStep`), and then what they did before it. */
+  removeItem(id: string, { again = false, back = false, undoable = false }: { again?: boolean; back?: boolean; undoable?: boolean } = {}): void {
+    if (undoable) this.order = this.order.filter((other) => other !== id);
+    else if (!back) this.leaves(id); // a later item of that id is another
     this.onProgress?.(id, "", null);
     const layer = this.byId.get(id), load = this.loading.get(id);
-    load?.abort(again ? SENT_AGAIN : undefined);
+    load?.abort();
     if (!again) this.forgetFiles(id);
-    if (!back) this.release(id);
+    if (!back) this.release(id, undoable);
     if (!layer) {
       this.settleLoad(id, false, again);
       this.panes.delete(id);
@@ -3733,12 +4137,14 @@ export class Viewer {
       this.loads.get(key)?.stop?.abort();
       this.loads.delete(key);
     }
-    if (this.selectedId === id) {
-      this.selectedId = null;
+    const unpicked = this.picked.includes(id);
+    if (unpicked) {
+      this.dropHeld();
+      this.picked = this.picked.filter((other) => other !== id);
       this.focusing = undefined;
       this.showCursor();
       this.gizmo.detach();
-      this.onEvent?.({ type: "selected", id: null });
+      this.onEvent?.({ type: "selected", id: this.selectedId, ids: [...this.picked] });
     }
     const run = this.runOf(layer);
     if (run) {
@@ -3756,6 +4162,7 @@ export class Viewer {
     this.layers = this.layers.filter((l) => l !== layer);
     this.byId.delete(id);
     if (!back) this.parents.delete(id);
+    if (unpicked) this.attachGizmo(); // on what is still selected
     if (star) this.roams = null; // of the next one of that id
     if (layer instanceof EnvironmentLayer) this.applyEnvironment();
     this.looks.delete(id);
@@ -3768,7 +4175,7 @@ export class Viewer {
     this.onChange?.();
     if (!isQuiet(layer) && !again) this.onEvent?.({ type: "removed", id });
     if (back) return;
-    for (const l of this.textLayers()) if (l.settings.item === id) this.removeItem(l.id);
+    for (const l of this.textLayers()) if (l.settings.item === id) this.removeItem(l.id, { undoable });
   }
 
   setGlobal(toggle: GlobalToggle, on: boolean): void {
@@ -4060,10 +4467,10 @@ export class Viewer {
   addEnvironment({ id, label, select = false, quiet = false, ...params }: EnvironmentParams & {
     id?: string; label?: string; select?: boolean; quiet?: boolean;
   } = {}): void {
-    for (let n = 1; id === undefined; n++) if (!this.byId.has(`environment-${n}`)) id = `environment-${n}`;
+    id ??= `environment-${this.freeNumber("environment", 0)}`;
     if (this.byId.has(id)) return;
     const layer = new EnvironmentLayer(id, label, mergeEnvironment(DEFAULT_ENVIRONMENT, params));
-    layer.quiet = quiet;
+    layer.quiet = quiet || this.quietly.has(id);
     layer.replaced = this.keepEnvironments();
     const panes = this.panesOf(id);
     if (!panes) {
@@ -4118,7 +4525,7 @@ export class Viewer {
     if (target) {
       this.setEnvironment(target.id, params);
       this.setItemVisible(target.id, true);
-    } else this.addEnvironment(params);
+    } else this.adding(() => this.addEnvironment(params));
   }
 
   /** Put an environment in use in `panes`; in each of `taken` it replaces the one there. One replaced
@@ -4260,6 +4667,7 @@ export class Viewer {
     this.allowed = { ...this.allowed, ...c.interaction };
     if (!this.allowed.select) this.selectItem(null);
     if (!this.allowed.physics && this.clickMode !== "select") this.setClickMode("select");
+    if (!this.allowed.edit) this.dropHeld();
     this.attachGizmo(); // none without `edit`
     this.onChange?.();
   }
@@ -4369,7 +4777,7 @@ export class Viewer {
   keepPhoto(): void {
     const { photo } = this.interaction;
     if (!photo) return;
-    this.addCamera({ photo: { item: this.itemOf(photo.layerId), image: photo.image }, select: true });
+    this.adding(() => this.addCamera({ photo: { item: this.itemOf(photo.layerId), image: photo.image }, select: true }));
     this.lookThrough(this.shotLayers().at(-1)!.id);
   }
 
@@ -4416,21 +4824,24 @@ export class Viewer {
     if (this.selectedId === id && !before.lookAt !== !after.lookAt) this.attachGizmo(); // whether it can be turned
     this.requestRender();
     if (!record || JSON.stringify(before) === JSON.stringify(after)) return;
-    const put = (settings: ShotSettings, turn: THREE.Quaternion) => {
-      const { lookAt, autofocus } = settings;
-      if (lookAt && !isPoint(lookAt) && !this.byId.has(lookAt.item)) { // it is gone: the camera stays as that left it
-        this.setCamera(id, { ...settings, lookAt: null, focus: autofocus ? layer.settings.focus : settings.focus }, false);
-        return;
-      }
-      this.setCamera(id, settings, false);
-      object.quaternion.copy(turn);
-      object.updateMatrix();
-    };
     const row = before.projection === after.projection && before.lookAt === after.lookAt; // one slider's, perhaps
     this.history.push({
       of: itemEdits(id), key: row ? `camera:${id}` : undefined, label: `Edit ${layer.label}`,
-      undo: () => put(before, turned), redo: () => put(after, turnedNow),
+      undo: () => this.aimAgain(id, before, turned), redo: () => this.aimAgain(id, after, turnedNow),
     });
+  }
+
+  /** Give a camera back what it was set to, and its own turn. */
+  private aimAgain(id: string, settings: ShotSettings, turn: THREE.Quaternion): void {
+    const layer = this.byId.get(id), { lookAt, autofocus } = settings;
+    if (!(layer instanceof ShotLayer)) return;
+    if (lookAt && !isPoint(lookAt) && !this.byId.has(lookAt.item)) { // it is gone: the camera stays as that left it
+      this.setCamera(id, { ...settings, lookAt: null, focus: autofocus ? layer.settings.focus : settings.focus }, false);
+      return;
+    }
+    this.setCamera(id, settings, false);
+    layer.object.quaternion.copy(turn);
+    layer.object.updateMatrix();
   }
 
   /** A camera is about to look at nothing any more: it stays turned, and sharp, as it is. */
@@ -4701,20 +5112,13 @@ export class Viewer {
     const selected = lights.find((l) => l.id === this.selectedId);
     const next = on ? (selected ?? lights[0] ?? null) : null;
     if (next && !was) {
-      this.hold(next);
-      if (this.held) this.pauseForKey();
-      else this.placeLightBefore = readTransform(next.object);
+      this.hold([next]);
+      if (this.timeline.places(next.id)) this.pauseForKey();
     }
     this.placingLight = next;
     this.gizmo.enabled = !next; // it is under the pointer
     if (next) this.placeLight();
     else if (was && this.held) this.letGo();
-    else if (was) {
-      this.placed(was.id, false); // said once, when placed: not on every move
-      const before = this.placeLightBefore;
-      this.placeLightBefore = null;
-      if (before) this.recordPlace(was, before, "Move");
-    }
   }
 
   private stopPlacing(): void {
@@ -4769,7 +5173,7 @@ export class Viewer {
 
   /** The state an embedding host reads (messages.ts ViewerSnapshot, the `getState` reply). */
   snapshot(): ViewerSnapshot {
-    return this.atOwn(this.held?.layer.id, () => this.readSnapshot());
+    return this.atOwn(() => this.readSnapshot());
   }
 
   private readSnapshot(): ViewerSnapshot {
@@ -4793,7 +5197,7 @@ export class Viewer {
           type: itemType(l),
           visible: l.visible,
           panes: paneNumbers(this.panesOf(l.id)),
-          matrix: l.object.matrix.clone().transpose().toArray(),
+          matrix: rowMajor(l.object.matrix),
           ...(parent !== null && { parent, sceneMatrix: [...this.ownPlace(l).transpose().elements] }),
           bounds,
           frameCount: timeline?.frameCount ?? 0,
@@ -4825,6 +5229,7 @@ export class Viewer {
         };
       }),
       selected: this.selectedId,
+      selection: [...this.picked],
       camera: {
         position: inScene(this.projection === "orthographic" ? this.syncedPerspPosition() : this.camera.position),
         target: inScene(this.controls.target),
@@ -5047,19 +5452,23 @@ export class Viewer {
 
   /** Frame the currently selected item (Numpad .), or the entire scene when nothing is selected. */
   frameSelected(): void {
-    this.frameItem(this.selectedId);
+    this.frameItems(this.picked);
   }
 
   /** Frame an item, preserving the viewing direction; falls back to framing the entire scene. */
   frameItem(id: string | null, person = true): void {
+    this.frameItems(id === null ? [] : [id], person);
+  }
+
+  private frameItems(ids: readonly string[], person = true): void {
     if (!this.takeLens(person)) return;
     if (person) this.takeView();
-    const layer = id ? this.byId.get(id) : undefined;
-    const local = layer ? this.asDrawn(() => this.boundsOf(layer)) : undefined;
-    if (!local) {
+    const boxes = this.asDrawn(() => ids.map((id) => this.byId.get(id)).map((l) => l && this.boundsOf(l)).filter((b): b is Bounds => !!b));
+    if (boxes.length === 0) {
       this.fitCamera();
       return;
     }
+    const local = unionBounds(boxes);
     this.root.updateMatrixWorld(true);
     const world = transformBounds(local, this.root.matrixWorld);
     const wMin = new THREE.Vector3().fromArray(world.min);
@@ -5134,10 +5543,79 @@ export class Viewer {
   }
 
   // --- Scene maintenance ----------------------------------------------------
+  /** An item of a new id comes in: the last of the list, unless undo has a place for it, and no other's edits are its. */
+  private enters(id: string): void {
+    if (!this.history.isReplaying) this.history.drop(itemEdits(id));
+    if (!this.order.includes(id)) this.order.push(id);
+  }
+
+  /** An id is no item's any more, for good: what a person can bring back is no longer of it. */
+  private leaves(id: string): void {
+    this.history.drop(itemEdits(id));
+    this.order = this.order.filter((other) => other !== id);
+  }
+
+  private list(layer: SceneLayer): void {
+    this.byId.set(layer.id, layer);
+    this.layers.push(layer);
+    this.sortLayers();
+  }
+
+  private sortLayers(): void {
+    const at = new Map(this.order.map((id, i) => [id, i]));
+    this.layers = [...this.layers].sort((a, b) => at.get(a.id)! - at.get(b.id)!);
+  }
+
+  /** Put an item right before another in the Scene list, among those that are attached to the same (null: last). */
+  orderItems(ids: readonly string[], before: string | null, record = true): void {
+    if (before !== null && !this.order.includes(before)) return;
+    const was = this.order, to = tree.moveBefore(was, ids, before);
+    if (to.every((id, i) => id === was[i])) return;
+    // Those that came since stay where they are, by what is before them.
+    const put = (order: readonly string[]) => {
+      const here = this.order;
+      this.order = tree.putBack(order.filter((id) => here.includes(id)), here, here.filter((id) => !order.includes(id)));
+      this.sortLayers();
+    };
+    put(to);
+    if (record) this.history.push({ label: `Order ${this.nameOf(ids[0])}`, of: ids.map(itemEdits), undo: () => put(was), redo: () => put(to) });
+    this.onChange?.();
+  }
+
+  /** What is selected one `down` or up in the list, among those that are attached to the same. */
+  stepItems(down: boolean): void {
+    if (this.selectedId === null) return;
+    const parent = this.parentOf(this.selectedId), beside = this.order.filter((id) => this.byId.has(id) && this.parentOf(id) === parent);
+    const ids = beside.filter((id) => this.picked.includes(id)), rest = beside.filter((id) => !ids.includes(id));
+    const at = rest.filter((id) => beside.indexOf(id) < beside.indexOf(ids[down ? ids.length - 1 : 0])).length + (down ? 1 : -1);
+    if (at >= 0 && at <= rest.length) this.orderItems(ids, rest[at] ?? null);
+  }
+
+  /** What `placeInList` takes: `parent` null is always a place. */
+  canPlace(ids: readonly string[], parent: string | null): boolean {
+    return ids.every((id) => this.parentOf(id) === parent || parent === null || this.canHost(parent, id));
+  }
+
+  /** A person puts items somewhere in the Scene list: attached to `parent` (null: to nothing), before the item `before` there. */
+  placeInList(ids: readonly string[], parent: string | null, before: string | null): void {
+    if (!this.canPlace(ids, parent)) return;
+    this.together(`Move ${this.named(ids)} in the list`, () => {
+      for (const id of ids) this.setParent(id, parent, { keys: true });
+      this.orderItems(ids, before);
+    });
+  }
+
+  /** The colour of an item's points if they have none: its own for as long as the scene is open, also back from undo. */
+  private colorFor(id: string): number {
+    const turn = this.colorTurns.get(id) ?? this.colorTurns.size;
+    this.colorTurns.set(id, turn);
+    return cloudColor(turn);
+  }
+
   private attach(layer: SceneLayer): void {
     const first = this.counts(layer) && this.contentCount() === 0 && !this.inPlace.has(layer.id);
-    this.layers.push(layer);
-    this.byId.set(layer.id, layer);
+    if (!this.loading.has(layer.id)) this.enters(layer.id);
+    this.list(layer);
     this.hang(layer);
     if (!isQuiet(layer)) this.onEvent?.({ type: "itemAdded", id: layer.id, label: layer.label });
     this.refreshScene(first);
@@ -5239,6 +5717,10 @@ export class Viewer {
   }
 
   private rebuildHelpers(): void {
+    if (this.pending) {
+      this.pending.helpers = true;
+      return;
+    }
     disposeObject(this.grid);
     disposeObject(this.axes);
     this.axes = new THREE.AxesHelper(diagonalOf(this.bounds) * 0.5);
@@ -5307,8 +5789,8 @@ export class Viewer {
     }
     const meta = new Map<string, ManifestItemSource>();
     const read = (id: string) => {
-      const from = this.readFrom.get(id)?.from;
-      return typeof from === "string" ? { uri: from } : { model: from };
+      const { from, name } = this.readFrom.get(id) ?? {};
+      return typeof from === "string" ? { uri: from, name } : { model: from };
     };
     for (const l of this.layers) {
       if (l instanceof TemporalLayer) {
@@ -5880,7 +6362,14 @@ export class Viewer {
     const { center } = this.sceneSphere();
     const { x: width, y: height } = renderer.getSize(new THREE.Vector2());
     const rects = this.rectsIn(width, height), views = this.viewRects(width, height);
-    const selected = this.byId.get(this.selectedId ?? "");
+    const selected = this.byId.get(this.selectedId ?? ""), moves = live ? this.movable() : [];
+    if (moves.length > 1 && !this.gizmo.dragging) { // where the timeline has them now
+      this.pivot.position.copy(this.middleOf(moves));
+      this.pivot.quaternion.identity();
+      this.pivot.scale.setScalar(1);
+      this.pivot.updateMatrix();
+      this.pivot.updateWorldMatrix(false, false);
+    }
 
     // A text keeps its size on screen, so in any other picture its share of it; in a camera item's, its size there.
     const tall = videoRender?.ownPixels ? views[0].height : ofView ? this.textHeight() : this.viewRects()[0].height;
@@ -5911,8 +6400,7 @@ export class Viewer {
         this.turnEnvironment(maps[pane], environments[pane]);
       }
       // Never in a capture.
-      this.gizmo.getHelper().visible = live && this.gizmo.object !== undefined && !!selected && this.shown(selected, pane)
-        && !(this.look?.held && selected.id === this.look.camera);
+      this.gizmo.getHelper().visible = this.gizmo.object !== undefined && moves.some((l) => this.shown(l, pane)) && !this.movesEye();
       if (this.paths) this.paths.item.visible = !!selected && this.shown(selected, pane);
       const here = lights.filter((l) => this.shown(l, pane));
       this.bullets.show(live ? this.physics.shots.filter((shot) => shot.pane === pane) : []);
@@ -6062,17 +6550,21 @@ export class Viewer {
     return { pane, ndc: new THREE.Vector2(((x - r.x) / r.width) * 2 - 1, 1 - ((y - r.y) / r.height) * 2) };
   }
 
+  /** The view is a selected camera's: moving that would move the gizmo under the pointer. */
+  private movesEye(): boolean {
+    return !!this.look?.held && this.picked.includes(this.look.camera as string);
+  }
+
   /** Have the gizmo take the pointer in the pane it is in, and stay with that one through a drag. */
   private aimGizmo(e: PointerEvent): void {
     if (this.gizmo.object) this.asDrawn(() => {}); // it takes its ray from the camera's matrix, which stays the timeline's
     if (this.gizmo.dragging) return;
     this.gizmo.viewport = null;
-    if (this.look?.held && this.look.camera === this.selectedId) this.gizmo.viewport = new THREE.Vector4(1e6, 1e6, 1, 1); // it is in the eye
+    if (this.movesEye()) this.gizmo.viewport = new THREE.Vector4(1e6, 1e6, 1, 1); // it is in the eye
     if (this.split === 1) return;
     const at = this.locate(e.clientX, e.clientY);
-    const item = this.byId.get(this.selectedId ?? "");
-    // Where the item is not, neither is the gizmo: a viewport out of reach.
-    if (!at || !item || !this.shown(item, at.pane)) this.gizmo.viewport = new THREE.Vector4(1e6, 1e6, 1, 1);
+    // Where nothing selected is, neither is the gizmo: a viewport out of reach.
+    if (!at || !this.movable().some((l) => this.shown(l, at.pane))) this.gizmo.viewport = new THREE.Vector4(1e6, 1e6, 1, 1);
     else {
       const r = this.viewRects()[at.pane];
       this.gizmo.viewport = new THREE.Vector4(r.x, this.canvas.clientHeight - r.y - r.height, r.width, r.height); // y up
@@ -6330,7 +6822,8 @@ const noPhoto = ({ item, image }: PhotoRef): string => `No photo "${image}" in "
 /** What an asset is said to come from, and is saved as: of a dropped or picked file only its name says it. */
 const fileOf = ({ uri, name }: { uri: string; name: string }): string => (uri.startsWith("blob:") ? name : uri);
 /** What the undo entries of an item are dropped by. */
-const itemEdits = (id: string): string => `item:${id}`;
+const itemEdits = (id: string): string => EDITS + id;
+const EDITS = "item:";
 
 /** Where an object is, exactly. */
 interface Place { position: THREE.Vector3; quaternion: THREE.Quaternion; scale: THREE.Vector3 }

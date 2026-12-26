@@ -83,7 +83,7 @@ async function run(phase) {
   const end = Date.now() + 100000;
   while (!fs.existsSync(out) && Date.now() < end && child.exitCode === null) {
     await new Promise((r) => setTimeout(r, 200));
-    for (const what of ["key", "press", "shot"]) { // what the driver asks for
+    for (const what of ["key", "press", "shot", "within"]) { // what the driver asks for
       const file = `${out}.${what}`;
       const arg = fs.existsSync(file) && fs.readFileSync(file, "utf8");
       if (!arg) continue;
@@ -94,6 +94,8 @@ async function run(phase) {
         await window("Input.dispatchKeyEvent", { type: "keyUp", ...event });
       } else if (what === "press") {
         for (const type of ["rawKeyDown", "keyUp"]) await window("Input.dispatchKeyEvent", { type, key: arg, code: arg, windowsVirtualKeyCode: 27 });
+      } else if (what === "within") {
+        if (!(await within(port, arg))) continue; // tried again
       } else {
         await shoot(window, arg);
       }
@@ -111,10 +113,23 @@ async function run(phase) {
   return result;
 }
 
+/** Do the function `text` in a viewer, given its document: the first where it says true. Whether one did. */
+async function within(port, text) {
+  for (const target of (await targetsOf(port)).filter((t) => t.url.startsWith("vscode-webview:"))) {
+    const send = await connect(target);
+    const { result } = await send("Runtime.evaluate", { returnByValue: true, expression:
+      `(() => { const doc = document.getElementById("active-frame")?.contentDocument; return !!doc && (${text})(doc) === true; })()` });
+    if (result.value) return true;
+  }
+  return false;
+}
+
+const targetsOf = async (port) => (await fetch(`http://127.0.0.1:${port}/json`)).json();
 /** Send commands to the workbench window over Chrome's debugging protocol. */
-async function workbench(port) {
-  const targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
-  const ws = new WebSocket(targets.find((t) => t.type === "page").webSocketDebuggerUrl);
+const workbench = async (port) => connect((await targetsOf(port)).find((t) => t.type === "page"));
+
+async function connect({ webSocketDebuggerUrl }) {
+  const ws = new WebSocket(webSocketDebuggerUrl);
   await new Promise((r, no) => { ws.onopen = r; ws.onerror = no; });
   let id = 0;
   return (method, params = {}) => new Promise((resolve, reject) => {

@@ -13,6 +13,7 @@ function baseSnapshot(overrides: Partial<ViewerSnapshot> = {}): ViewerSnapshot {
     apiVersion: 2,
     items: [],
     selected: null,
+    selection: [],
     camera: { position: [1.234567, -2, 3], target: [0, 0, 0], fov: 60 },
     config: {
       theme: "dark",
@@ -305,8 +306,8 @@ test("a GNM head's shape and pose are saved as setHead, rounded", () => {
     id: "h", label: "gnm_head.npz", type: "head", visible: true,
     matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
     bounds: null, frameCount: 0, frame: 0, playing: false, physics: null, head: fields,
-  }] }), new Map()).sources.filter((s) => s.type === "setHead");
-  assert.deepEqual(head({}), []);
+  }] }), new Map()).sources.filter((s) => s.type === "setHead" || (s.type === "setTransform" && !fields?.head));
+  assert.deepEqual(head({}).map((m) => m.type), ["setTransform"]); // at the origin too, or it would be stood up
   const saved = head({ expressions: { happy: 0.1234567 }, identity: [0.1234567, 2], head: [10, 0, 0] });
   assert.deepEqual(saved, [{ type: "setHead", id: "h", expressions: { happy: 0.12346 }, identity: [0.12346, 2], head: [10, 0, 0] }]);
   parseManifest({ version: 2, sources: saved }, "https://example.org/scene.json"); // allowed
@@ -319,13 +320,13 @@ test("a head's animation is saved by file name, with its frame, and resolved on 
     bounds: null, frameCount: 30, frame: 7, playing: true, physics: null,
     head: { animation: "blob:https://example.org/1234", animationName: "talk.npz", eyes: [5, 0] },
   }] }), new Map()).sources.filter((s) => "id" in s && s.id === "h" && s.type !== "addAsset");
-  assert.deepEqual(sources, [
+  assert.deepEqual(sources.filter((s) => s.type !== "setTransform"), [
     { type: "setHead", id: "h", eyes: [5, 0], animation: "talk.npz" },
     { type: "setFrame", id: "h", frame: 7 },
     { type: "setPlaying", id: "h", playing: true },
   ]);
   const replayed = parseManifest({ version: 2, sources }, "https://example.org/scenes/scene.json");
-  assert.equal((replayed[0] as { animation: string }).animation, "https://example.org/scenes/talk.npz");
+  assert.equal((replayed.find((m) => m.type === "setHead") as { animation: string }).animation, "https://example.org/scenes/talk.npz");
 });
 
 test("a head's texture tiles are saved by file name and resolved on replay", () => {

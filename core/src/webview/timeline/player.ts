@@ -101,8 +101,8 @@ export class TimelinePlayer {
   private spec: SceneTimeline | null = null;
   private tracks: Track[] = [];
   private shown = false;
-  /** An item being moved by hand: it is where the hand has it. */
-  held: string | null = null;
+  /** Items being moved by hand: they are where the hand has them. */
+  held: readonly string[] = [];
   /** The time an edit cut short: a longer timeline has it again ("1" is typed on the way to "15"), if it has not moved. */
   private cut: { from: number; to: number } | null = null;
 
@@ -227,7 +227,7 @@ export class TimelinePlayer {
         if (entry.of === "item") {
           items.forEach((id, i) => {
             const layer = find(id); // not there (yet): nothing to animate
-            if (layer && entry.has!(layer, stage) && !(id === this.held && isPlace(property))) put(layer, i, items.length);
+            if (layer && entry.has!(layer, stage) && !(this.held.includes(id) && isPlace(property))) put(layer, i, items.length);
           });
         } else if (camera || !entry.camera) put(stage, 0, 1);
       }

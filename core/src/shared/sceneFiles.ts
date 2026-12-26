@@ -176,22 +176,41 @@ export function joining(messages: readonly HostToWebview[], taken: ReadonlySet<s
     if (m.type === "addEnvironment" && has.environment) return [{ ...m, panes: [] }];
     return (m.type === "setItemVisible" || m.type === "setItemPanes") && skies.has(m.id) ? [] : [m];
   });
-  const own = new Set(kept.flatMap((m) => ["id" in m && m.id ? m.id : [], m.type === "addGroup" ? m.members.map((x) => x.id) : []].flat()));
-  const renamed = new Map<string, string>();
+  return renameItems(kept, freeIds(kept, taken));
+}
+
+/** Ids not `taken` for the items (and a sequence's frames) that `messages` are about, where theirs are. */
+export function freeIds(messages: readonly HostToWebview[], taken: ReadonlySet<string>): Map<string, string> {
+  const own = new Set(messages.flatMap((m) => ["id" in m && m.id ? m.id : [], m.type === "addGroup" ? m.members.map((x) => x.id) : []].flat()));
+  const free = new Map<string, string>();
   for (const id of own) {
     if (!taken.has(id)) continue;
+    const base = id.replace(/-\d+$/, "");
     let n = 2;
-    while (taken.has(`${id}-${n}`) || own.has(`${id}-${n}`)) n++;
-    renamed.set(id, `${id}-${n}`);
-    own.add(`${id}-${n}`);
+    while (taken.has(`${base}-${n}`) || own.has(`${base}-${n}`)) n++;
+    free.set(id, `${base}-${n}`);
+    own.add(`${base}-${n}`);
   }
-  if (renamed.size === 0) return kept;
+  return free;
+}
+
+/** `what` (messages, a timeline's tracks) about items of other ids. */
+export function renameItems<T>(what: T, ids: ReadonlyMap<string, string>): T {
   const rename = (v: unknown, item = false): unknown => {
-    if (typeof v === "string") return item ? renamed.get(v) ?? v : v;
+    if (typeof v === "string") return item ? ids.get(v) ?? v : v;
     if (Array.isArray(v)) return v.map((x) => rename(x, item));
-    return v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, rename(x, ITEM_FIELDS.has(k))])) : v;
+    // Not in a parsed model: its photos are no items.
+    return v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === "data" ? x : rename(x, ITEM_FIELDS.has(k))])) : v;
   };
-  return kept.map((m) => rename(m) as HostToWebview);
+  return (ids.size === 0 ? what : rename(what)) as T;
+}
+
+/** What a copy of something called `label` is called: "Crate 2" of "Crate", where none of `names` is that. */
+export function nextName(label: string, names: ReadonlySet<string>): string {
+  const base = label.replace(/ \d+$/, "");
+  let n = 2;
+  while (names.has(`${base} ${n}`)) n++;
+  return `${base} ${n}`;
 }
 
 /** What `get` gives for each of `list`, in its order, with at most `n` asked for at a time. */

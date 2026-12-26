@@ -532,8 +532,8 @@ export interface MenuEntry {
   onClick: () => void;
 }
 
-/** An icon button that opens a small popup menu; closes on outside click. */
-export function menuButton(symbol: string, title: string, entries: MenuEntry[]): HTMLElement {
+/** An icon button that opens a small popup menu; closes on outside click. `entries`: made when it opens, if they change. */
+export function menuButton(symbol: string, title: string, entries: MenuEntry[] | (() => MenuEntry[])): HTMLElement {
   const wrap = document.createElement("div");
   wrap.className = "viewer-menuwrap";
   const menu = document.createElement("div");
@@ -552,7 +552,7 @@ export function menuButton(symbol: string, title: string, entries: MenuEntry[]):
     menu.style.display = "none";
     document.removeEventListener("pointerdown", outside, true);
   };
-  for (const entry of entries) {
+  const entryButton = (entry: MenuEntry) => {
     const item = document.createElement("button");
     item.className = "viewer-menu-item";
     item.textContent = entry.label;
@@ -568,8 +568,8 @@ export function menuButton(symbol: string, title: string, entries: MenuEntry[]):
       close();
       entry.onClick();
     });
-    menu.appendChild(item);
-  }
+    return item;
+  };
 
   const trigger = iconButton(symbol, title, () => {});
   trigger.addEventListener("click", (e) => {
@@ -577,6 +577,7 @@ export function menuButton(symbol: string, title: string, entries: MenuEntry[]):
     const opening = menu.style.display === "none";
     menu.style.display = opening ? "block" : "none";
     if (opening) {
+      menu.replaceChildren(...(typeof entries === "function" ? entries() : entries).map(entryButton));
       menu.scrollIntoView({ block: "nearest" }); // one that is in a list goes on under its end
       document.addEventListener("pointerdown", outside, true);
     } else {

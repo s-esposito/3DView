@@ -443,6 +443,8 @@ export interface ViewerSnapshot {
   apiVersion: number;
   items: ItemState[];
   selected: string | null;
+  /** All the selected items, `selected` last. */
+  selection: string[];
   camera: { position: [number, number, number]; target: [number, number, number]; fov: number };
   /** The configuration in force, every field filled: a `configure` with it restores this look. */
   config: ViewerConfig;
@@ -456,7 +458,7 @@ export interface ViewerSnapshot {
 
 /** The embedding API's version, in `ready`: raised whenever a message, event or field is added
  *  (additions only; an embedder feature-detects with it). */
-export const API_VERSION = 20;
+export const API_VERSION = 21;
 
 /** Remove an item from the scene, or one still loading (it never appears); answered by `removed`. What is attached
  *  to it stays where it is (its texts go), or goes too: `withChildren` (API 19). */
@@ -482,6 +484,22 @@ export interface GroupItemsMsg {
   id: string;
   label?: string;
   items?: string[];
+}
+
+/** Add a copy of an item, with what is attached to it, its look, physics and timeline keys, beside it: by its own width
+ *  along the scene's x. `as`: the copy's id, if that is free. Not of an environment (API 21). */
+export interface DuplicateItemMsg {
+  type: "duplicateItem";
+  id: string;
+  as?: string;
+}
+
+/** Put an item right before the item `before` in the Scene list, among those attached to the same one; null: last. A scene
+ *  is saved in the list's order (API 21). */
+export interface OrderItemMsg {
+  type: "orderItem";
+  id: string;
+  before: string | null;
 }
 
 /** Show or hide an item. A hidden physics item leaves the simulation: nothing hits it. */
@@ -851,6 +869,8 @@ export interface SetItemLabelMsg {
 export interface SelectItemMsg {
   type: "selectItem";
   id: string | null;
+  /** Several: all of these, `id` as the last one, which the Inspector and the keys for one item are about. API 21. */
+  ids?: string[];
 }
 
 /** Show frame `frame` (0-based, clamped) of a sequence item. */
@@ -1123,6 +1143,8 @@ export type HostToWebview =
   | RemoveItemMsg
   | SetParentMsg
   | GroupItemsMsg
+  | DuplicateItemMsg
+  | OrderItemMsg
   | SetItemVisibleMsg
   | SetItemPanesMsg
   | ClosePaneMsg
@@ -1179,8 +1201,9 @@ export type ViewerEvent =
   | { type: "itemLoaded"; id: string; bounds: Bounds | null }
   | { type: "itemFailed"; id: string; message: string }
   | { type: "removed"; id: string } // an item left the scene: the host can forget it
-  /** The selection changed: by selectItem or a click; by a click in a split view, in which pane (1 to 4). */
-  | { type: "selected"; id: string | null; pane?: number };
+  /** The selection changed: by selectItem or a click; by a click in a split view, in which pane (1 to 4). `ids`: all that are
+   *  selected, `id` last. */
+  | { type: "selected"; id: string | null; ids: string[]; pane?: number };
 
 /** The answers to `getState`, `capture`, `renderVideo`, `exportManifest` and `openScene`, carrying the request's `requestId`. */
 export type ViewerReply =

@@ -3,6 +3,7 @@
 import type {
   AddItem, ColmapModelRef, HostToWebview, ItemState, LoadColmapMsg, SceneManifest, ViewerSnapshot,
 } from "./messages";
+import { asTree } from "./sceneTree";
 import { APPEARANCE_DEFAULTS, CONFIG_DEFAULTS, PHYSICS_DEFAULTS } from "./configDefaults";
 import { isEnvironmentPreset, MAX_PANES } from "./messages";
 
@@ -60,10 +61,12 @@ export interface ManifestItemSource {
   source?: string;
   /** The URL its file was read from, also one that means nothing later (blob:). */
   uri?: string;
+  /** What that file is called, which its URL may not say. */
+  name?: string;
   /** How a COLMAP model was asked for. */
   model?: ColmapModelRef;
   /** For temporal sequences: each frame's label and source URI/filename. */
-  frames?: Array<{ id: string; label: string; source?: string; uri?: string; model?: ColmapModelRef }>;
+  frames?: Array<{ id: string; label: string; source?: string; uri?: string; name?: string; model?: ColmapModelRef }>;
 }
 
 /** The message that fetches a model again from where it came. */
@@ -102,7 +105,7 @@ function portableUri(source: string | undefined, fallbackName: string): { uri: s
     const clean = source.split("?")[0];
     return { uri: source, name: basename(clean) || fallbackName };
   }
-  const name = source && !source.startsWith("blob:") ? basename(source) || fallbackName : fallbackName;
+  const name = source && !/^(blob|data):/.test(source) ? basename(source) || fallbackName : fallbackName;
   return { uri: name, name };
 }
 
@@ -132,8 +135,9 @@ export function buildSceneManifest(
   sourcesById: ReadonlyMap<string, ManifestItemSource> = new Map(),
   asRead = false
 ): SceneManifest {
-  const fileUri = (source: string | undefined, name: string, uri = source) => {
-    const file = portableUri(source, name);
+  const fileUri = (of: Pick<ManifestItemSource, "source" | "uri" | "name"> | undefined, fallback: string) => {
+    const file = portableUri(of?.source, of?.name ?? fallback), uri = of?.uri ?? of?.source;
+    if (of?.name) file.name = of.name;
     return asRead && uri ? { ...file, uri } : file;
   };
   const modelOf = (meta?: { model?: ColmapModelRef }) => (meta?.model && (asRead || lasting(meta.model)) ? meta.model : undefined);
@@ -180,15 +184,9 @@ export function buildSceneManifest(
   /** What places the items in the panes of a split, once all are added. */
   const after: HostToWebview[] = [];
   const placed = (item: ItemState) => item.panes !== undefined && item.panes.length < MAX_PANES;
-  // What others are attached to comes before them.
-  const items: ItemState[] = [];
-  const list = (item: ItemState) => {
-    if (items.includes(item)) return;
-    const parent = snapshot.items.find((i) => i.id === item.parent);
-    if (parent) list(parent);
-    items.push(item);
-  };
-  snapshot.items.forEach(list);
+  // As the Scene list has them: what others are attached to comes before them.
+  const parents = new Map(snapshot.items.map((i) => [i.id, i.parent ?? null]));
+  const items = asTree(snapshot.items, (id) => parents.get(id) ?? null).map(({ item }) => item);
   /** After an item's place, which is in the frame of what it is attached to. */
   const attach = (item: ItemState) => {
     if (item.parent !== undefined) out.push({ type: "setParent", id: item.id, parent: item.parent, keepPlace: false });
@@ -246,7 +244,7 @@ export function buildSceneManifest(
         type: "addEnvironment",
         id: item.id,
         label: item.label,
-        source: isEnvironmentPreset(source) ? source : fileUri(source, name ?? "environment.hdr").uri,
+        source: isEnvironmentPreset(source) ? source : fileUri({ source }, name ?? "environment.hdr").uri,
         ...(asRead && name ? { name } : {}),
         ...(rotation ? { rotation: round(rotation) } : {}),
       });
@@ -289,13 +287,13 @@ export function buildSceneManifest(
         members: frames.map((f, idx): AddItem => {
           const model = modelOf(f);
           if (model) return modelMessage(model, f.id, f.label);
-          const { uri, name } = fileUri(f.source, f.label || `frame_${idx}.ply`, f.uri);
+          const { uri, name } = fileUri(f, f.label || `frame_${idx}.ply`);
           return { type: "addAsset", id: f.id, label: f.label, asset: { uri, name } };
         }),
       });
       timeline(item);
     } else {
-      const { uri, name } = fileUri(meta?.source, item.label, meta?.uri);
+      const { uri, name } = fileUri(meta, item.label);
       out.push({
         type: "addAsset",
         id: item.id,
@@ -304,8 +302,8 @@ export function buildSceneManifest(
       });
     }
 
-    // A primitive's or a string of lights' always: without one it would be placed anew, under the content as it then stands.
-    if (!isIdentity(item.matrix) || item.primitive || item.lightString) {
+    // Always of what is placed where it is added without one: a primitive, a string of lights, a head, a body.
+    if (!isIdentity(item.matrix) || item.primitive || item.lightString || item.head || item.body) {
       out.push({ type: "setTransform", id: item.id, matrix: item.matrix.map(round) });
     }
     attach(item);
@@ -328,9 +326,9 @@ export function buildSceneManifest(
       const { animation, animationName, textures, textureNames, ...shape } = figure;
       out.push({
         type: item.head ? "setHead" : "setBody", id: item.id, ...roundDeep(shape),
-        ...(animation && { animation: fileUri(animation, animationName ?? "animation.npz").uri, ...(asRead && { animationName }) }),
+        ...(animation && { animation: fileUri({ source: animation }, animationName ?? "animation.npz").uri, ...(asRead && { animationName }) }),
         ...(textures && { textures: Object.fromEntries(Object.entries(textures).map(([tile, uri]) =>
-          [tile, fileUri(uri, textureNames?.[tile] ?? `${tile}.png`).uri])), ...(asRead && { textureNames }) }),
+          [tile, fileUri({ source: uri }, textureNames?.[tile] ?? `${tile}.png`).uri])), ...(asRead && { textureNames }) }),
       });
       timeline(item); // its animation's
     }

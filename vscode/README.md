@@ -55,10 +55,13 @@ Press **`?`** in the viewer for the live shortcut sheet.
 | Perspective ↔ Orthographic / Frame selected / Fit all | **5** / **.** / **Home** |
 | View pie menu / Walk & Fly mode (WASD + Q/E) | **`** / **Shift+`** |
 | Look through a photo's camera / Back, or cancel render | click frustum / **Esc** |
-| Move / Rotate / Scale selected item (gizmo) | **G** / **R** / **S** |
+| Select one more item · up to one (Scene list) | **Ctrl+click** · **Shift+click** |
+| Move / Rotate / Scale what is selected (gizmo) | **G** / **R** / **S** |
 | Timeline: play / pause · step · next / previous key · add a key | **Space** · **←** / **→** · **↑** / **↓** · **K** |
 | Save the scene | **Ctrl+S** |
-| Undo / Redo scene edits | **Ctrl+Z** / **Ctrl+Shift+Z** |
+| Reorder or attach items (Scene list) | **Drag a row** · **Alt+↑ / ↓** |
+| Duplicate · remove what is selected | **Ctrl+D** · **Delete** |
+| Undo / Redo any change of the scene | **Ctrl+Z** / **Ctrl+Shift+Z** |
 | Move point light (or aim sun light) to pointer | hold **L** |
 | Cycle Gaussians (Splats → Ellipsoids → Points) | **E** |
 | Toggle Shaded / Wireframe / Bounding Box | **Shift+S** / **W** / **B** |

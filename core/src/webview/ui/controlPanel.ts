@@ -5,7 +5,7 @@
 // the scene's timeline while it has one, and the simulation's playback bar while there is something to simulate. All are thin views over
 // the Viewer: they read `getState()` to render and call Viewer setters on interaction; the
 // Viewer owns all state.
-import { above, asTree, below } from "../sceneTree";
+import { above, asTree, topmost, type ParentOf } from "../../shared/sceneTree";
 import type { Viewer, ViewerState, SceneItem, ShownAppearance, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
 import type { AppearanceParams, CameraParams, CameraRef, Facing, EnvironmentParams, EnvironmentPreset, BodyParams, LightKind, LightParams, LightStringParams, MaterialParams, TextParams, PanelName, PlaybackMode, SplitMode, TimelineProperty, ToneMappingMode } from "../../shared/messages";
 import { ENVIRONMENT_PRESETS, HEAD_EXPRESSIONS, isEnvironmentPreset, MAX_PANES, PRIMITIVE_SHAPES } from "../../shared/messages";
@@ -52,11 +52,13 @@ import {
   isTouchOnly,
   hexToNum,
   withKey,
+  type MenuEntry,
   type Showing,
 } from "./components";
-import { ask, showShortcuts } from "./overlays";
+import { showShortcuts } from "./overlays";
 import { TimelineEditor } from "./timelineEditor";
 import { photoRows } from "./photoRows";
+import { dragRows } from "./rowDrag";
 import type { SceneMenu } from "./sceneMenu";
 
 // Inline (themeable, currentColor) eye glyphs for the per-item show/hide toggle.
@@ -200,6 +202,9 @@ export class ControlPanel {
   private readonly folds = new Map<string, boolean>();
   /** The selected item when last drawn: a new one is shown, whatever it is folded away in. */
   private lastSelected: string | null = null;
+  /** A row of the list is being dragged: the panel is built again once it is let go of, if it is `stale`. */
+  private dragging = false;
+  private stale = false;
   /** Which Capture sub-menus are open, kept across panel re-renders. */
   /** New, open and save, and what the scene is called. */
   sceneMenu?: SceneMenu;
@@ -240,6 +245,11 @@ export class ControlPanel {
 
   /** Render (or re-render) the UI from current Viewer state. */
   render(): void {
+    if (this.dragging) {
+      this.stale = true;
+      return;
+    }
+    if (this.viewer.panelWaits()) return;
     hideTooltip();
     this.editor.dropDrag();
     // This rebuilds the UI wholesale — on every rename, remove and load — so a scrolled
@@ -370,7 +380,7 @@ export class ControlPanel {
     switch (id) {
       case "scene":
         return this.panelFrame(id, "Scene", sceneSummary(s), this.buildSceneBody(s), [
-          ...(this.sceneMenu?.offered ? [menuButton("▾", "New, open, save", this.sceneMenu.entries())] : []),
+          ...(this.sceneMenu?.offered ? [menuButton("▾", "New, open, save, undo", () => [...this.sceneMenu!.entries(), ...this.undoEntries()])] : []),
           ...(s.interaction.edit ? [this.buildAddMenu()] : []),
         ], this.sceneMenu?.scene);
       case "display":
@@ -1089,6 +1099,7 @@ export class ControlPanel {
     // filters its file picker — what a file actually is comes from the file itself
     // (a .ply is a mesh, a point cloud or a splat, by what is in it), so a "wrong"
     // entry still loads it.
+    const add = (run: () => void) => () => this.viewer.adding(run); // to undo
     return menuButton("+", "Add to scene", [
       { label: "COLMAP", title: "A reconstruction: its cameras, images and points", onClick: () => this.viewer.requestAdd("colmap") },
       // The same, zipped — only where the host can unzip (a phone can't pick the
@@ -1109,18 +1120,28 @@ export class ControlPanel {
       ...PRIMITIVE_SHAPES.map((shape) => ({
         label: shapeName(shape),
         title: `A ${shape}, to size, place and color`,
-        onClick: () => this.viewer.addPrimitive({ shape, select: true }),
+        onClick: add(() => this.viewer.addPrimitive({ shape, select: true })),
       })),
-      { label: "Group", title: "An empty item to attach others to: they move, turn, resize, show and hide with it", onClick: () => this.viewer.addEmptyGroup({ select: true }) },
-      { label: "Camera", title: "Keeps the current view as a shot, with a picture size of its own", onClick: () => this.viewer.addCamera({ select: true }) },
-      { label: "Text", title: "A label in the scene, on the selected item if there is one", onClick: () => this.addText() },
-      { label: "String of lights", title: "Glowing bulbs along a path; they light nothing themselves", onClick: () => this.viewer.addLightString({ select: true }) },
-      { label: "Point light", title: "A light that shines in all directions", onClick: () => this.viewer.addLight({ kind: "point", select: true }) },
-      { label: "Sun light", title: "Parallel light from far away", onClick: () => this.viewer.addLight({ kind: "directional", select: true }) },
-      { label: "Spot light", title: "A cone of light", onClick: () => this.viewer.addLight({ kind: "spot", select: true }) },
+      { label: "Group", title: "An empty item to attach others to: they move, turn, resize, show and hide with it", onClick: add(() => this.viewer.addEmptyGroup({ select: true })) },
+      { label: "Camera", title: "Keeps the current view as a shot, with a picture size of its own", onClick: add(() => this.viewer.addCamera({ select: true })) },
+      { label: "Text", title: "A label in the scene, on the selected item if there is one", onClick: add(() => this.addText()) },
+      { label: "String of lights", title: "Glowing bulbs along a path; they light nothing themselves", onClick: add(() => this.viewer.addLightString({ select: true })) },
+      { label: "Point light", title: "A light that shines in all directions", onClick: add(() => this.viewer.addLight({ kind: "point", select: true })) },
+      { label: "Sun light", title: "Parallel light from far away", onClick: add(() => this.viewer.addLight({ kind: "directional", select: true })) },
+      { label: "Spot light", title: "A cone of light", onClick: add(() => this.viewer.addLight({ kind: "spot", select: true })) },
       // A preset to begin with; its Inspector has the others, and loads a file.
-      { label: "Environment", title: "What lights the scene from all around: a preset or an .hdr / .exr file", onClick: () => this.viewer.addEnvironment({ select: true }) },
+      { label: "Environment", title: "What lights the scene from all around: a preset or an .hdr / .exr file", onClick: add(() => this.viewer.addEnvironment({ select: true })) },
     ]);
+  }
+
+  /** Undo and redo, with what they do: on a touch screen there are no keys for it. */
+  private undoEntries(): MenuEntry[] {
+    const { undoLabel, redoLabel, interaction } = this.viewer.getState();
+    if (!interaction.edit) return [];
+    return [
+      ...(undoLabel ? [{ label: `Undo ${undoLabel}`, title: "Take the last change back", key: "Ctrl+Z", onClick: () => void this.viewer.undo() }] : []),
+      ...(redoLabel ? [{ label: `Redo ${redoLabel}`, title: "Do again what was undone last", key: "Ctrl+Shift+Z", onClick: () => void this.viewer.redo() }] : []),
+    ];
   }
 
   private buildSceneBody(s: ViewerState): HTMLElement {
@@ -1143,11 +1164,13 @@ export class ControlPanel {
     this.lastSelected = s.selected;
     const photos = (item: SceneItem) => item.cameraCount > 0 && s.interaction.select;
     const anyFolds = s.items.some((i) => photos(i) || holds.has(i.id));
+    const rows = new Map<string, HTMLElement>(); // those in sight
     for (const { item, depth } of asTree(s.items, parentOf)) {
       const up = above(item.id, parentOf);
       if (up.some((id) => this.folds.get(id) === false)) continue;
       const row = document.createElement("div");
       row.className = "viewer-scene-item";
+      rows.set(item.id, row);
       // Under it, what is of it is as deep.
       const add = (element: HTMLElement) => {
         if (depth > 0) element.style.setProperty("--depth", String(Math.min(depth, MAX_INDENT)));
@@ -1165,23 +1188,30 @@ export class ControlPanel {
       kind.setAttribute("aria-label", ITEM_TYPE_LABELS[item.type]);
 
       // A click on the row (not on one of its buttons) selects it for the Inspector, or
-      // deselects it; so does Enter on the focused label.
-      const selected = item.id === s.selected;
+      // deselects it; so does Enter on the focused label. With Ctrl it joins what is selected, with Shift all from there to it.
+      const selected = s.selection.includes(item.id);
       row.classList.toggle("selected", selected);
       if (s.interaction.select) {
         label.tabIndex = 0;
         label.setAttribute("role", "button");
         label.setAttribute("aria-pressed", String(selected));
-        const select = () => this.viewer.selectItem(selected ? null : item.id);
+        const select = (e: MouseEvent | KeyboardEvent) => {
+          if (e.ctrlKey || e.metaKey) this.viewer.toggleItem(item.id);
+          else if (e.shiftKey && s.selected !== null && rows.has(s.selected)) {
+            const listed = [...rows.keys()], from = listed.indexOf(s.selected), to = listed.indexOf(item.id);
+            const range = listed.slice(Math.min(from, to), Math.max(from, to) + 1).filter((id) => id !== s.selected);
+            this.viewer.select([...s.selection.filter((id) => id !== s.selected), ...range, s.selected]); // which the next range starts from too
+          } else this.viewer.selectItem(selected && s.selection.length === 1 ? null : item.id);
+        };
         row.addEventListener("click", (e) => {
           if (!(e.target as HTMLElement).closest("button, input")) {
-            select();
+            select(e);
           }
         });
         label.addEventListener("keydown", (e) => {
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
-            select();
+            select(e);
           }
         });
       } else {
@@ -1224,7 +1254,7 @@ export class ControlPanel {
         actions.className = "viewer-scene-actions";
         actions.append(
           iconButton("✎", "Rename", () => this.startRename(label, item)),
-          iconButton("✕", "Remove", () => void this.discard(item, below(item.id, [...byId.keys()], parentOf).length))
+          iconButton("✕", item.type === "group" && holds.has(item.id) ? "Remove, with what is in it" : "Remove", () => this.viewer.discardItems([item.id]))
         );
         row.append(actions);
       }
@@ -1232,11 +1262,31 @@ export class ControlPanel {
       if (photos(item) && this.folds.get(item.id)) add(this.buildPhotos(item, s));
       if (item.frameCount > 1 && !item.driven) add(this.buildTimeline(item));
     }
+    if (s.interaction.edit) this.makeDraggable(body, rows, parentOf, s);
     const selected = s.items.find((i) => i.id === s.selected);
-    if (selected) {
+    if (s.selection.length > 1) body.append(this.buildSelection(s));
+    else if (selected) {
       body.append(this.buildInspector(selected, s));
     }
     return body;
+  }
+
+  /** Rows can be dragged: a selected one with all that is selected. */
+  private makeDraggable(body: HTMLElement, rows: ReadonlyMap<string, HTMLElement>, parentOf: ParentOf, { selection }: ViewerState): void {
+    dragRows(body, {
+      rows, parentOf,
+      dragged: (id) => (!selection.includes(id) ? [id] : topmost([...rows.keys()].filter((i) => selection.includes(i)), parentOf)),
+      can: (ids, parent) => this.viewer.canPlace(ids, parent),
+      start: () => {
+        hideTooltip();
+        this.dragging = true;
+      },
+      end: (drop) => {
+        this.dragging = false;
+        if (drop && this.viewer.settings.interaction.edit) this.viewer.placeInList(drop.ids, drop.parent, drop.before);
+        if (this.stale) this.render();
+      },
+    });
   }
 
   /** Shows and hides what is under an item's row: a reconstruction's photos, and what is attached to it, which shows until
@@ -1252,18 +1302,6 @@ export class ControlPanel {
     fold.setAttribute("aria-expanded", String(open));
     fold.setAttribute("aria-label", `Under ${label}`);
     return fold;
-  }
-
-  /** Remove an item; of a group with something in it, ask whether that goes too. */
-  private async discard({ id, label, type }: SceneItem, held: number): Promise<void> {
-    if (type !== "group" || held === 0) return this.viewer.discardItem(id);
-    const items = held === 1 ? "the item" : `the ${held} items`;
-    const answer = await ask(`Remove ${label}`, `Keep ${items} in it, or remove ${held === 1 ? "it" : "them"} too? This cannot be undone.`, [
-      { value: "ungroup", label: "Ungroup", title: `Only the group goes: ${items} in it stay where they are` },
-      { value: "all", label: "Remove all", title: `The group goes, with ${items} in it` },
-    ]);
-    if (answer === "all") this.viewer.removeTree(id);
-    else if (answer === "ungroup") this.viewer.discardItem(id);
   }
 
   private buildPhotos({ id }: SceneItem, { look }: ViewerState): HTMLElement {
@@ -1293,19 +1331,11 @@ export class ControlPanel {
     what.textContent = itemDescription(item);
     head.title = itemTitle(item);
     head.append(name, what);
-    const gizmo = choiceRow(GIZMO_MODES.map((g) => ({ ...g, title: `${g.title} (${g.key})` })), s.gizmoMode,
-      (m) => this.viewer.setGizmoMode(m));
-    const gizmoButtons = gizmo.querySelectorAll<HTMLButtonElement>("button");
-    if (s.rotateLocked) {
-      gizmoButtons[1].disabled = true;
-      gizmoButtons[1].title = item.text ? "A text always faces the view" : item.shot ? "It turns to what it looks at (Look at, below)" : "A point light has no orientation";
-    }
-    if (s.scaleLocked) {
-      gizmoButtons[2].disabled = true;
-      gizmoButtons[2].title = item.text ? "A text's size is below, in pixels" : ["light", "camera"].includes(item.kind)
+    const gizmo = this.gizmoRow(s,
+      item.text ? "A text always faces the view" : item.shot ? "It turns to what it looks at (Look at, below)" : "A point light has no orientation",
+      item.text ? "A text's size is below, in pixels" : ["light", "camera"].includes(item.kind)
         ? `A ${item.kind} has no size`
-        : "A breakable object's welds are calibrated to its size: turn its physics Off to scale it";
-    }
+        : "A breakable object's welds are calibrated to its size: turn its physics Off to scale it");
     wrap.append(head);
     if (s.interaction.edit && !item.environment) {
       wrap.append(section("Placement", [gizmo, this.buildTransformEditor(item, s.positionStep, s.rotateLocked, s.scaleLocked), ...this.attachmentRows(item, s.items)]));
@@ -1362,17 +1392,57 @@ export class ControlPanel {
     return wrap;
   }
 
+  /** The gizmo's modes; those that are locked say why. */
+  private gizmoRow(s: ViewerState, noTurn: string, noScale: string): HTMLElement {
+    const row = choiceRow(GIZMO_MODES.map((g) => ({ ...g, title: `${g.title} (${g.key})` })), s.gizmoMode, (m) => this.viewer.setGizmoMode(m));
+    const [, turn, scale] = Array.from(row.querySelectorAll<HTMLButtonElement>("button"));
+    if (s.rotateLocked) [turn.disabled, turn.title] = [true, noTurn];
+    if (s.scaleLocked) [scale.disabled, scale.title] = [true, noScale];
+    return row;
+  }
+
+  /** In the Inspector's place while several items are selected: what can be done with all of them at once. */
+  private buildSelection(s: ViewerState): HTMLElement {
+    const items = s.items.filter((i) => s.selection.includes(i.id)), ids = s.selection, all = `${items.length} items`;
+    const wrap = document.createElement("div");
+    wrap.className = "viewer-inspector";
+    wrap.setAttribute("role", "region");
+    wrap.setAttribute("aria-label", `${all} selected`);
+    const name = document.createElement("div");
+    name.className = "viewer-inspector-name";
+    name.textContent = `${all} selected`;
+    wrap.append(name);
+    if (!s.interaction.edit) return wrap;
+    const visible = items.some((i) => i.visible), placed = items.some((i) => !i.environment);
+    wrap.append(section("Selection", [
+      ...(placed ? [this.gizmoRow(s, "", "Locked by one of them: a light, a camera or a text has no size, and a breakable object keeps its own while its physics is on")] : []),
+      buttons(
+        button(visible ? "Hide" : "Show", `${visible ? "Hide" : "Show"} all of them`, () => this.viewer.showItems(ids, !visible), true),
+        ...(placed ? [
+          button("Group", "Put them in a new group", () => this.viewer.groupItems(ids), true),
+          button("Duplicate", "Add copies beside them, with what is attached to them and their animation (Ctrl+D)", () => this.viewer.duplicateItems(ids), true),
+        ] : []),
+        button("Remove", "Remove all of them (Delete)", () => this.viewer.discardItems(ids), true),
+      ),
+    ]));
+    return wrap;
+  }
+
   /** What an item is attached to, and a group for it to be in. */
   private attachmentRows(item: SceneItem, items: SceneItem[]): HTMLElement[] {
-    const ids = new Set(this.viewer.hostsFor(item.id)), hosts = items.filter((i) => ids.has(i.id)), rows: HTMLElement[] = [];
+    const ids = new Set(this.viewer.hostsFor(item.id)), hosts = items.filter((i) => ids.has(i.id)), rows: HTMLElement[] = [], actions: HTMLElement[] = [];
     if (hosts.length > 0) {
       const on = selectBox("Attached to", ["Nothing", ...hosts.map((i) => i.label)], 1 + hosts.findIndex((i) => i.id === item.parent),
         (at) => this.viewer.setParent(item.id, at === 0 ? null : hosts[at - 1].id, { keys: true }));
       rows.push(actionRow("Attached to", on, item.text ? "It goes along with that item, shows and hides with it, and is removed with it."
         : "It goes along with that item, shows and hides with it. Its position and rotation count from there."));
     }
-    if (!item.text) rows.push(button("Group", "Put it in a new group, which others can then be attached to", () => this.viewer.groupItem(item.id), true));
-    return rows;
+    if (item.type === "group" && items.some((i) => i.parent === item.id)) {
+      actions.push(button("Ungroup", "Remove the group only: what is in it stays where it is", () => this.viewer.ungroup(item.id), true));
+    }
+    if (!item.text) actions.push(button("Group", "Put it in a new group, which others can then be attached to", () => this.viewer.groupItems([item.id]), true));
+    actions.push(button("Duplicate", "Add a copy beside it, with what is attached to it and its animation (Ctrl+D)", () => this.viewer.duplicateItems([item.id]), true));
+    return [...rows, buttons(...actions)];
   }
 
   /** A mesh's material, or a splat's while it is lit (Viewer.setMaterial). */

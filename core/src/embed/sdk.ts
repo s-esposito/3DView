@@ -121,6 +121,14 @@ export class EmbeddedViewer {
   groupItems(id: string, items: string[] = [], label?: string): void {
     this.send({ type: "groupItems", id, items, label });
   }
+  /** Put an item right before another in the Scene list; null: last (API 21). */
+  orderItem(id: string, before: string | null): void {
+    this.send({ type: "orderItem", id, before });
+  }
+  /** Add a copy of an item beside it, with what is attached to it and its timeline keys; `as`: its id (API 21). */
+  duplicateItem(id: string, as?: string): void {
+    this.send({ type: "duplicateItem", id, as });
+  }
   setItemVisible(id: string, visible: boolean): void {
     this.send({ type: "setItemVisible", id, visible });
   }
@@ -218,8 +226,8 @@ export class EmbeddedViewer {
   setAppearance(id: string, params: AppearanceParams): void {
     this.send({ type: "setAppearance", id, ...params });
   }
-  selectItem(id: string | null): void {
-    this.send({ type: "selectItem", id });
+  selectItem(id: string | string[] | null): void {
+    this.send({ type: "selectItem", ...(Array.isArray(id) ? { id: id.at(-1) ?? null, ids: id } : { id }) });
   }
   setFrame(id: string, frame: number): void {
     this.send({ type: "setFrame", id, frame });

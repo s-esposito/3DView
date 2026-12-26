@@ -71,13 +71,21 @@ body[data-viewer-theme="dim"]{--vscode-editor-background:#152433;--vscode-editor
 .viewer-menu-item{display:block;width:100%;text-align:left;padding:7px 12px;cursor:pointer;border:none;background:transparent;color:var(--vscode-menu-foreground,var(--vscode-foreground,#ddd));font:inherit;transition:background .12s ease}
 .viewer-menu-key{float:right;margin-left:18px;opacity:.6}
 .viewer-menu-item:hover{background:var(--vscode-menu-selectionBackground,var(--vscode-list-hoverBackground,rgba(255,255,255,0.08)))}
-.viewer-scene-item{display:flex;align-items:center;gap:6px;margin-top:2px;padding:3px 5px;border-radius:6px;transition:background .15s ease}
+.viewer-scene-item{position:relative;display:flex;align-items:center;gap:6px;margin-top:2px;padding:3px 5px;border-radius:6px;transition:background .15s ease}
 .viewer-scene-item{cursor:pointer;margin-left:calc(var(--depth,0)*14px)}
 .viewer-scene-item.static{cursor:default}
 .viewer-scene-item.static:hover{background:transparent}
 .viewer-scene-item:hover{background:color-mix(in srgb,var(--vscode-list-hoverBackground,#ffffff) 45%,transparent)}
 .viewer-scene-item.selected{background:color-mix(in srgb,var(--vscode-focusBorder,#0e639c) 20%,transparent)}
 .viewer-scene-item .label:focus-visible{outline:2px solid var(--vscode-focusBorder,#0e639c);outline-offset:1px;border-radius:3px}
+.viewer-scene-item .kind{touch-action:none}
+.viewer-body.dragging,.viewer-body.dragging *{cursor:grabbing}
+.viewer-scene-item.dragged{opacity:.45}
+.viewer-scene-item.drop-in{outline:2px solid var(--vscode-focusBorder,#0e639c);outline-offset:-2px}
+.viewer-scene-item:is(.drop-before,.drop-after,.drop-end)::after{content:"";position:absolute;left:0;right:0;height:2px;border-radius:1px;background:var(--vscode-focusBorder,#0e639c);pointer-events:none}
+.viewer-scene-item.drop-before::after{top:-2px}
+.viewer-scene-item:is(.drop-after,.drop-end)::after{bottom:-2px}
+.viewer-scene-item.drop-end::after{left:calc(var(--depth,0)*-14px);bottom:-7px}
 .viewer-fold{flex:none;width:14px;height:18px;padding:0;margin-right:-4px;font-size:10px}
 /* A reconstruction's photos: photoRows.ts builds those in sight, by this height. */
 .viewer-photos{position:relative;margin-left:calc(22px + var(--depth,0)*14px)}

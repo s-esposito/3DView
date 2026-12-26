@@ -27,8 +27,8 @@ export const readFile: ReadFile = async (url, beside) => {
 };
 
 export interface SceneWays {
-  /** Takes a message as from a host. */
-  send(msg: HostToWebview): void;
+  /** Takes messages as from a host; `person`: what they add is a person's doing. */
+  send(messages: HostToWebview[], person: boolean): void;
   progress(label: string, update: ProgressUpdate | null): void;
   /** A person's scene is about to be replaced by, or joined with, another. */
   ask(name: string): Promise<"open" | "add" | "cancel">;
@@ -126,7 +126,7 @@ export class SceneDocument {
   }
 
   /** Files a person gives: a scene, by itself or in a .zip, or anything else there is to add. `file`: where it can be saved again. */
-  async take(files: Files, add?: boolean, file: FileSystemFileHandle | null = null): Promise<string[]> {
+  async take(files: Files, add?: boolean, file: FileSystemFileHandle | null = null, person = add === undefined): Promise<string[]> {
     const [first] = files.keys();
     files = await unpacked(files);
     const path = sceneIn(files);
@@ -134,7 +134,7 @@ export class SceneDocument {
       if (this.empty) this.notMine(); // opened to look at
       const { messages, environment } = await contentOf(files);
       if (environment) this.viewer.placeEnvironment(environment.file, environment.name);
-      messages.forEach(this.ways.send);
+      this.ways.send(messages, person);
       return [];
     }
     const name = sceneName(path) || sceneName(first);
@@ -144,16 +144,16 @@ export class SceneDocument {
       add = answer === "add";
     }
     const { messages, missing } = await openScene(path, files, (file) => URL.createObjectURL(file), setSideFiles);
-    this.put(messages.map((m) => (m.type === "configure" ? { ...m, theme: undefined } : m)), name, add); // the theme is the person's
+    this.put(messages.map((m) => (m.type === "configure" ? { ...m, theme: undefined } : m)), name, add, person && add); // the theme is the person's
     if (!add && missing.length === 0) this.inFile = (this.file = file) !== null; // else saving there would lose what it lacks now
     return missing;
   }
 
   /** `openScene`; gives what it lacks. */
-  async open({ url, manifest, name, add = false }: OpenSceneMsg): Promise<string[]> {
+  async open({ url, manifest, name, add = false }: OpenSceneMsg, person = false): Promise<string[]> {
     const at = new URL(url ?? "", location.href).href;
     if (manifest) {
-      this.put(parseManifest(manifest, at), name ?? "", add);
+      this.put(parseManifest(manifest, at), name ?? "", add, person);
       return [];
     }
     if (url === undefined) throw new Error("openScene needs a url or a manifest");
@@ -161,19 +161,19 @@ export class SceneDocument {
     try {
       const bytes = await fetchBytesWithProgress(at, (u) => this.ways.progress(label, u));
       if (bytes[0] === 0x50 && bytes[1] === 0x4b) { // PK: a .zip
-        const missing = await this.take(new Map([[file.replace(/(\.zip)?$/i, ".zip"), async () => new Blob([bytes])]]), add);
+        const missing = await this.take(new Map([[file.replace(/(\.zip)?$/i, ".zip"), async () => new Blob([bytes])]]), add, null, person);
         if (!add) this.name = label;
         return missing;
       }
-      this.put(parseManifest(JSON.parse(new TextDecoder().decode(bytes)), at), label, add);
+      this.put(parseManifest(JSON.parse(new TextDecoder().decode(bytes)), at), label, add, person);
       return [];
     } finally {
       this.ways.progress(label, null);
     }
   }
 
-  private put(messages: HostToWebview[], name: string, add: boolean): void {
-    if (add) messages = joining(messages, this.viewer.itemIds(), {
+  private put(messages: HostToWebview[], name: string, add: boolean, person = false): void {
+    if (add) messages = joining(messages, this.viewer.takenIds(), {
       timeline: this.viewer.sceneTimeline !== null, environment: this.viewer.getState().items.some((i) => i.environment),
     });
     else {
@@ -186,7 +186,7 @@ export class SceneDocument {
       this.unsaved = false;
       this.settling = true;
     }
-    messages.forEach(this.ways.send);
+    this.ways.send(messages, person);
     if (!add) this.ways.replaced();
     this.ways.changed();
   }

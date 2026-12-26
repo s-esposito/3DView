@@ -73,11 +73,15 @@ export function toItsFrame(object: THREE.Object3D, point: THREE.Vector3): THREE.
   return frame ? point.clone().applyMatrix4(frame.clone().invert()) : point.clone();
 }
 
+/** How a frame is turned, whatever its scale. */
+export const turnOf = (frame: THREE.Matrix4): THREE.Quaternion =>
+  new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().extractRotation(frame));
+
 /** Put an item somewhere in the scene's frame, its scale left as it is. */
 export function putInScene(object: THREE.Object3D, position: THREE.Vector3, quaternion?: THREE.Quaternion): void {
   object.position.copy(toItsFrame(object, position));
   if (!quaternion) return;
   const frame = frameOf(object);
   object.quaternion.copy(quaternion);
-  if (frame) object.quaternion.premultiply(new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().extractRotation(frame)).invert());
+  if (frame) object.quaternion.premultiply(turnOf(frame).invert());
 }
