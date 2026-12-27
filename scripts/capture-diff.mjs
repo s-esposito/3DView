@@ -1116,7 +1116,7 @@ window.runApi3 = (base, gpu, part) => {
   let step = "start";
   return Promise.race([
     api3(base, gpu, part, (name) => (step = name)),
-    new Promise((_, reject) => setTimeout(() => reject(new Error("API 3 timeout at: " + step)), 60000)),
+    new Promise((_, reject) => setTimeout(() => reject(new Error("API 3 timeout at: " + step)), 180000)), // for what hangs: a part takes CI's runner over a minute
   ]);
 };
 const api3 = async (base, gpu, part, at) => {
