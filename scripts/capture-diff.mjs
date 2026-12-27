@@ -1291,19 +1291,23 @@ const api3 = async (base, gpu, part, at) => {
   viewer.configure({ playbackFps: 20 });
   viewer.setPlaying("head", true);
   // A busy computer stalls a second now and then: the best of three. Playback that is slow is slow in all.
-  // A step needs a draw: a computer that draws fewer than 20 a second (CI's, without a GPU) steps at every one.
-  // Its frame is asked for at each draw: asked for at any other pace, a slow computer's steps are missed.
+  // A step needs a draw: a computer that draws too few a second (CI's, without a GPU) is to step at each draw that
+  // comes 1/20 s after the last such one. The frame is asked for at every draw: at any other pace, a slow computer's
+  // steps are missed.
   const page = viewer.iframe.contentWindow;
-  let changes = 0, draws = 0, states = [];
-  const drawn = () => { states.push(viewer.getState()); counting = page.requestAnimationFrame(drawn); };
+  let changes = 0, least = 17, draws = [];
+  const drawn = () => { draws.push([performance.now(), viewer.getState()]); counting = page.requestAnimationFrame(drawn); };
   let counting = page.requestAnimationFrame(drawn);
-  const rate = () => (changes > 0 && changes >= 0.85 * Math.min(20, draws) && changes <= 21 ? "about 20" : changes + " in " + draws + " draws");
+  const rate = () => (changes >= least && changes <= 21 ? "about 20" : changes + " in " + draws.length + " draws");
   for (let take = 0; take < 3 && rate() !== "about 20"; take++) {
-    states = [];
+    draws = [];
     await new Promise((r) => setTimeout(r, 1000));
-    const frames = (await Promise.all(states)).map((s) => item(s, "head").frame);
-    draws = frames.length;
+    const taken = draws.slice(), frames = [];
+    for (const [, state] of taken) frames.push(item(await state, "head").frame);
     changes = frames.filter((f, i) => i > 0 && f !== frames[i - 1]).length;
+    let due = 0, last = taken[0][0];
+    for (const [t] of taken) if (t - last >= 50) { due++; last = t; }
+    least = taken.length >= 40 ? 17 : Math.max(1, due - 1);
   }
   page.cancelAnimationFrame(counting);
   viewer.setPlaying("head", false);
@@ -1518,7 +1522,7 @@ const api3 = async (base, gpu, part, at) => {
   await fails("second video at once", viewer.renderVideo("model"), "already rendering");
   await fails("cancelled video", stopped, "cancelled");
   viewer.destroy();
-  return { frames: seen, extension: video.extension, sources: manifest.sources.length, played: changes + " steps in " + draws + " draws" };
+  return { frames: seen, extension: video.extension, sources: manifest.sources.length, played: changes + " steps in " + draws.length + " draws" };
 };
 // What a person does in the Scene panel and with the keys, and the scene that comes of it.
 const byHand = (copy, frame, expect) => {
