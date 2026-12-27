@@ -1116,7 +1116,7 @@ window.runApi3 = (base, gpu, part) => {
   let step = "start";
   return Promise.race([
     api3(base, gpu, part, (name) => (step = name)),
-    new Promise((_, reject) => setTimeout(() => reject(new Error("API 3 timeout at: " + step)), 60000)),
+    new Promise((_, reject) => setTimeout(() => reject(new Error("API 3 timeout at: " + step)), 180000)), // for what hangs: a part takes CI's runner over a minute
   ]);
 };
 const api3 = async (base, gpu, part, at) => {
@@ -1291,19 +1291,27 @@ const api3 = async (base, gpu, part, at) => {
   viewer.configure({ playbackFps: 20 });
   viewer.setPlaying("head", true);
   // A busy computer stalls a second now and then: the best of three. Playback that is slow is slow in all.
-  const rate = (n) => (n >= 17 && n <= 21 ? "about 20" : n);
-  let changes = 0, last = 2;
-  for (let take = 0; take < 3 && rate(changes) !== "about 20"; take++) {
-    changes = 0;
-    const until = performance.now() + 1000;
-    while (performance.now() < until) {
-      const { frame } = item(await viewer.getState(), "head");
-      if (frame !== last) { changes++; last = frame; }
-      await new Promise((r) => setTimeout(r, 5));
-    }
+  // A step needs a draw: a computer that draws too few a second (CI's, without a GPU) is to step at each draw that
+  // comes 1/20 s after the last such one. The frame is asked for at every draw: at any other pace, a slow computer's
+  // steps are missed.
+  const page = viewer.iframe.contentWindow;
+  let changes = 0, least = 17, draws = [];
+  const drawn = () => { draws.push([performance.now(), viewer.getState()]); counting = page.requestAnimationFrame(drawn); };
+  let counting = page.requestAnimationFrame(drawn);
+  const rate = () => (changes >= least && changes <= 21 ? "about 20" : changes + " in " + draws.length + " draws");
+  for (let take = 0; take < 3 && rate() !== "about 20"; take++) {
+    draws = [];
+    await new Promise((r) => setTimeout(r, 1000));
+    const taken = draws.slice(), frames = [];
+    for (const [, state] of taken) frames.push(item(await state, "head").frame);
+    changes = frames.filter((f, i) => i > 0 && f !== frames[i - 1]).length;
+    let due = 0, last = taken[0][0];
+    for (const [t] of taken) if (t - last >= 50) { due++; last = t; }
+    least = taken.length >= 40 ? 17 : Math.max(1, due - 1);
   }
+  page.cancelAnimationFrame(counting);
   viewer.setPlaying("head", false);
-  expect("plays at the set rate (20 fps, a second)", rate(changes), "about 20");
+  expect("plays at the set rate (20 fps, a second)", rate(), "about 20");
   viewer.setHead("head", { animation: null });
   await new Promise((r) => setTimeout(r, 100));
   expect("taken away", (await timeline()).slice(0, 2), [0, 0]);
@@ -1514,7 +1522,7 @@ const api3 = async (base, gpu, part, at) => {
   await fails("second video at once", viewer.renderVideo("model"), "already rendering");
   await fails("cancelled video", stopped, "cancelled");
   viewer.destroy();
-  return { frames: seen, extension: video.extension, sources: manifest.sources.length };
+  return { frames: seen, extension: video.extension, sources: manifest.sources.length, played: changes + " steps in " + draws.length + " draws" };
 };
 // What a person does in the Scene panel and with the keys, and the scene that comes of it.
 const byHand = (copy, frame, expect) => {
@@ -2566,7 +2574,7 @@ async function main() {
       if (apiRes.exceptionDetails) throw new Error(apiRes.exceptionDetails.exception?.description || "API 3 test failed");
       const api = apiRes.result.value;
       console.log(part === "editing" ? "PASS several items selected, moved and removed; a dropped file undone"
-        : part === "timeline" ? "PASS timeline, texts, attached items and cameras through the SDK" : `PASS API 3 through the SDK, environments (${api.sources} manifest messages reopened, ${api.frames}-frame ${api.extension})`);
+        : part === "timeline" ? "PASS timeline, texts, attached items and cameras through the SDK" : `PASS API 3 through the SDK, environments (${api.sources} manifest messages reopened, ${api.frames}-frame ${api.extension}, played ${api.played})`);
       return;
     }
     if (part === "panel" || opts.mode === "verify-material") {

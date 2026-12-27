@@ -34,7 +34,7 @@ You need **Node 22 or newer**.
 npm run build && npm run lint && npm test && npm run test:render
 ```
 
-CI runs the same on every pull request. If you changed what the viewer draws, also look at it in a browser and put a before / after picture in the pull request.
+CI runs the same on every pull request, with the embedding API's browser tests below and the PyCharm plugin's build. If you changed what the viewer draws, also look at it in a browser and put a before / after picture in the pull request.
 
 The embedding API has browser tests, which need Chrome: `node scripts/capture-diff.mjs verify-embed`. So has what a camera does to a picture (blur, focus, exposure, tone mapping) of each kind of asset: `node scripts/capture-diff.mjs verify-photography`. The pictures in `scripts/baseline/` were made on one machine and can differ on yours; please don't update them in a pull request.
 

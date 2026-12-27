@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - dev
+      - main # a release's commit is a merge on main: scripts/release.mjs asks for its run
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -31,3 +32,57 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run test:render
+
+  # A runner per part: all five browsers on one run into their timeouts.
+  embed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [basics, items, editing, timeline, panel]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - run: npm ci
+      - run: npm run build
+      - run: node scripts/capture-diff.mjs verify-embed --only ${{ matrix.part }}
+
+  pycharm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "8.10.2" # as jetbrains/gradle/wrapper says; the runner's own is 9
+          cache-provider: basic
+      - run: npm ci
+      - run: ./jetbrains_build.sh
+
+  # The one check to require in a ruleset: passes only when every job above did. `always`, since a skipped
+  # check counts as passed.
+  all-checks:
+    needs: [checks, embed, pycharm]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: '[ "$RESULTS" = "success success success" ]'
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}

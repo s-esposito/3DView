@@ -8,8 +8,9 @@ file in the same change.** Roadmap/status lives in [TODO.md](TODO.md); user-faci
 docs live in [README.md](README.md) and [docs/](docs/) (embedding, GNM, cameras, rendering from the command line).
 
 Outside contributors and their agents start at [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md), which also
-say which parts of this file are the maintainer's alone. CI (`.github/workflows/ci.yml`) runs build, lint and tests on
-every pull request and on pushes to `dev`.
+say which parts of this file are the maintainer's alone. CI (`.github/workflows/ci.yml`) runs build, lint, tests,
+`verify-embed` (a runner per part) and the PyCharm plugin's build on every pull request and on pushes to `dev` and `main`; its last job,
+`all-checks`, passes only when all the others did: a new job goes into its `needs` and its count of successes.
 
 ## Working Principles
 
@@ -595,7 +596,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
   scripts/check-boundaries.mjs   boundary guard (run by core's build)
 scripts/               render.mjs (a scene → a picture or video, from the command line: docs/render.md; speaks to embed.html
                        by the public messages alone; `npm run test:render`, in CI) · chrome.mjs (the headless Chrome of
-                       both) · capture-diff.mjs (captures, verify-embed, verify-photography: every photographic effect
+                       both) · release.mjs (publishes a release only if CI passed on its commit) · capture-diff.mjs (captures, verify-embed, verify-photography: every photographic effect
                        on every kind of asset, by photography-page.js and photography-fixtures.mjs; a new kind or effect goes there) + what makes the gallery's own content:
                        make-body-performance.py, make-christmas.py (tree, snowfall, scene.json with its timeline),
                        make-street.py (voxel grids by colour and by class, crates in the physics, scene.json),
@@ -1311,32 +1312,36 @@ Step-by-step playbook for cutting a release `vX.Y.Z` from `dev` to `main`.
    - VS Code: `./vscode_build.sh` (or `cd vscode && npx --yes @vscode/vsce package --no-dependencies --out 3dview-X.Y.Z.vsix`; verify only 10 files ship, both license files among them — no `out/test/`).
    - JetBrains (where Gradle 8.10+ & JDK 21 are installed): `./jetbrains_build.sh` → `jetbrains/build/distributions/colmapview-pycharm-X.Y.Z.zip`.
 
-5. **Merge `dev` → `main` and tag** (real merge, never fast-forward; drop dev-only `CLAUDE.md` on `main`):
+5. **Push `dev`, wait for its CI, then merge `dev` → `main`** (real merge, never fast-forward; drop dev-only `CLAUDE.md` on `main`):
    ```bash
+   git push origin dev
+   node scripts/release.mjs check "$(git rev-parse dev)"    # waits for CI; stop here if it refuses
    git checkout main
    git merge --ff-only origin/main        # make sure local main isn't stale
    git merge --no-ff --no-commit dev      # expect modify/delete conflict on CLAUDE.md
    git rm -f CLAUDE.md
    git commit -m "Merge dev into main: vX.Y.Z"
-   git tag -a vX.Y.Z -m "vX.Y.Z: <one-line summary>"
    npm run lint && npm run check && npm run build && npm test
    git checkout dev
    ```
 
-6. **Push `dev`, `main`, and the tag** (pushing `main` triggers `.github/workflows/deploy-demo.yml`):
+6. **Push `main`, wait for its CI, then tag** (pushing `main` triggers `.github/workflows/deploy-demo.yml`). The tag comes last: once
+   pushed it can be neither moved nor deleted, so one on a commit that fails costs the version number.
    ```bash
-   git push origin dev main vX.Y.Z
+   git push origin main
+   node scripts/release.mjs check "$(git rev-parse main)" \
+     && git tag -a vX.Y.Z -m "vX.Y.Z: <one-line summary>" main && git push origin vX.Y.Z
    ```
    If SSH prompts for a key passphrase in a non-interactive shell and `gh` is logged in (`gh auth status`), push over HTTPS without changing `.git/config`:
    ```bash
    git -c 'credential.helper=!gh auth git-credential' \
        -c 'url.https://github.com/.insteadOf=git@github.com:' \
-       push origin dev main vX.Y.Z
+       push origin <dev, main or vX.Y.Z>
    ```
 
-7. **Publish the GitHub Release**:
+7. **Publish the GitHub Release**, never with `gh release create` itself: the script refuses a tag whose commit has not passed CI.
    ```bash
-   gh release create vX.Y.Z vscode/3dview-X.Y.Z.vsix \
+   node scripts/release.mjs publish vX.Y.Z vscode/3dview-X.Y.Z.vsix \
      --title "3DView vX.Y.Z" \
      --notes-file <notes.md> \
      --latest
