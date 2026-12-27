@@ -235,6 +235,7 @@ const events = [], waiting = new Map();
 let asked = 0, error = "", progress = null;
 addEventListener("message", ({ data }) => {
   if (data.type === "videoProgress") return void (progress = data);
+  if (data.type === "told") return void (error ||= data.text);
   if (waiting.has(data.requestId)) waiting.get(data.requestId)(data);
   else events.push(data);
 });
@@ -250,7 +251,8 @@ const start = (scene) => {
   // What fails and is no item (the scene itself, a head's texture) is only told to the person looking.
   const look = () => {
     const text = frame.contentDocument.querySelector("#status")?.textContent ?? "";
-    if (/^Error: /.test(text)) error ||= text.replace(/^Error: (embed\\.html: )?|✕$/g, "");
+    // By a message, so that it comes after the itemFailed that it may be of.
+    if (/^Error: /.test(text)) postMessage({ type: "told", text: text.replace(/^Error: (embed\\.html: )?|✕$/g, "") }, "*");
   };
   frame.onload = () => {
     look();

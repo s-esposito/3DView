@@ -5960,10 +5960,28 @@ export class Viewer {
     if ([camera, width, height, pane, samples].every((v) => v === undefined)) {
       await this.framesReady();
       this.followShot();
-      if (!this.look?.blurs) return this.capture(scale, transparent);
+      if (!this.look?.blurs) return this.captureSorted(scale, transparent);
     }
     return this.still(options); // the mean of many drawings, perhaps
   }
+
+  /** `capture`, once the splats it shows are sorted: a draw may only ask for that. */
+  private async captureSorted(scale?: number, transparent?: boolean): Promise<string> {
+    let png = this.capture(scale, transparent);
+    this.settling = true;
+    try {
+      while (this.splats?.sorting(this.activeCamera)) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        if (!this.splats?.sorting(this.activeCamera)) png = this.capture(scale, transparent); // which may ask for another
+      }
+    } finally {
+      this.settling = false;
+    }
+    return png;
+  }
+
+  /** While a capture waits for its splats' order the window stands still: its frames would hold that up. */
+  private settling = false;
 
   /** The current view as a PNG data URL, ``scale`` times the view's size, on a transparent
    *  background (``transparent`` false: the viewport's). Throws when it cannot be drawn: no
@@ -6784,8 +6802,8 @@ export class Viewer {
 
   private animate = (): void => {
     requestAnimationFrame(this.animate);
-    if (this.videoRender) {
-      return; // encodeCameraPath owns the canvas until it's done
+    if (this.videoRender || this.settling) {
+      return; // a video or a capture has the canvas until it's done
     }
     const now = performance.now();
     const dtSec = this.lastAnimTime ? Math.min((now - this.lastAnimTime) / 1000, 0.1) : 0;
