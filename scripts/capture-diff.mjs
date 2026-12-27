@@ -1291,19 +1291,23 @@ const api3 = async (base, gpu, part, at) => {
   viewer.configure({ playbackFps: 20 });
   viewer.setPlaying("head", true);
   // A busy computer stalls a second now and then: the best of three. Playback that is slow is slow in all.
-  const rate = (n) => (n >= 17 && n <= 21 ? "about 20" : n);
-  let changes = 0, last = 2;
-  for (let take = 0; take < 3 && rate(changes) !== "about 20"; take++) {
-    changes = 0;
-    const until = performance.now() + 1000;
-    while (performance.now() < until) {
-      const { frame } = item(await viewer.getState(), "head");
-      if (frame !== last) { changes++; last = frame; }
-      await new Promise((r) => setTimeout(r, 5));
-    }
+  // A step needs a draw: a computer that draws fewer than 20 a second (CI's, without a GPU) steps at every one.
+  // Its frame is asked for at each draw: asked for at any other pace, a slow computer's steps are missed.
+  const page = viewer.iframe.contentWindow;
+  let changes = 0, draws = 0, states = [];
+  const drawn = () => { states.push(viewer.getState()); counting = page.requestAnimationFrame(drawn); };
+  let counting = page.requestAnimationFrame(drawn);
+  const rate = () => (changes > 0 && changes >= 0.85 * Math.min(20, draws) && changes <= 21 ? "about 20" : changes + " in " + draws + " draws");
+  for (let take = 0; take < 3 && rate() !== "about 20"; take++) {
+    states = [];
+    await new Promise((r) => setTimeout(r, 1000));
+    const frames = (await Promise.all(states)).map((s) => item(s, "head").frame);
+    draws = frames.length;
+    changes = frames.filter((f, i) => i > 0 && f !== frames[i - 1]).length;
   }
+  page.cancelAnimationFrame(counting);
   viewer.setPlaying("head", false);
-  expect("plays at the set rate (20 fps, a second)", rate(changes), "about 20");
+  expect("plays at the set rate (20 fps, a second)", rate(), "about 20");
   viewer.setHead("head", { animation: null });
   await new Promise((r) => setTimeout(r, 100));
   expect("taken away", (await timeline()).slice(0, 2), [0, 0]);
@@ -1514,7 +1518,7 @@ const api3 = async (base, gpu, part, at) => {
   await fails("second video at once", viewer.renderVideo("model"), "already rendering");
   await fails("cancelled video", stopped, "cancelled");
   viewer.destroy();
-  return { frames: seen, extension: video.extension, sources: manifest.sources.length };
+  return { frames: seen, extension: video.extension, sources: manifest.sources.length, played: changes + " steps in " + draws + " draws" };
 };
 // What a person does in the Scene panel and with the keys, and the scene that comes of it.
 const byHand = (copy, frame, expect) => {
@@ -2566,7 +2570,7 @@ async function main() {
       if (apiRes.exceptionDetails) throw new Error(apiRes.exceptionDetails.exception?.description || "API 3 test failed");
       const api = apiRes.result.value;
       console.log(part === "editing" ? "PASS several items selected, moved and removed; a dropped file undone"
-        : part === "timeline" ? "PASS timeline, texts, attached items and cameras through the SDK" : `PASS API 3 through the SDK, environments (${api.sources} manifest messages reopened, ${api.frames}-frame ${api.extension})`);
+        : part === "timeline" ? "PASS timeline, texts, attached items and cameras through the SDK" : `PASS API 3 through the SDK, environments (${api.sources} manifest messages reopened, ${api.frames}-frame ${api.extension}, played ${api.played})`);
       return;
     }
     if (part === "panel" || opts.mode === "verify-material") {
