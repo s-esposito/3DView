@@ -38,7 +38,7 @@ const PAGE = `<!DOCTYPE html><style>*{margin:0;border:0}iframe{width:100vw;heigh
 const NOTES = `
   window.events = [];
   window.longest = window.drawn = 0;
-  addEventListener("message", (e) => e.data?.type && events.push([e.data.type, performance.now()]));
+  addEventListener("message", (e) => e.data?.type && events.push([e.data.type, performance.now(), e.data.id]));
   new PerformanceObserver((list) => list.getEntries().forEach((e) => (longest = Math.max(longest, e.duration)))).observe({ type: "longtask", buffered: true });
   requestAnimationFrame(function next() { drawn++; requestAnimationFrame(next); });`;
 
@@ -74,18 +74,19 @@ async function measure(id) {
     await chrome.send("Emulation.setCPUThrottlingRate", { rate: slow });
     await chrome.send("Page.navigate", { url: `${base}/page#/embed.html?manifest=${base}/files/${examples.get(id)}` });
 
-    // Open once every item is in, and no more come.
+    // Open once every item that the scene names is in: a group is told of only when all its files are read.
+    const { sources } = await (await fetch(`${base}/files/${examples.get(id)}`)).json();
+    const named = sources.filter((m) => /^(add|loadColmap)/.test(m.type)).map((m) => m.id);
     const deadline = Date.now() + 60_000;
-    let events = [], quiet = Date.now();
-    const times = (type) => events.filter(([t]) => t === type).map(([, at]) => at);
-    for (let items = 0; ; await sleep(100)) {
-      events = (await run("window.events")) ?? [];
-      const now = events.filter(([type]) => type.startsWith("item")).length;
-      if (now !== items) [items, quiet] = [now, Date.now()];
-      if (times("itemFailed").length > 0) throw new Error(`${id}: an item failed to load`);
-      if (items > 0 && times("itemLoaded").length >= times("itemAdded").length && Date.now() - quiet > 600 * slow) break;
+    let events = [];
+    const loaded = () => events.filter(([type]) => type === "itemLoaded");
+    while (!named.every((item) => loaded().some(([, , of]) => of === item))) {
+      if (events.some(([type]) => type === "itemFailed")) throw new Error(`${id}: an item failed to load`);
       if (Date.now() > deadline) throw new Error(`${id}: not open after a minute`);
+      await sleep(100);
+      events = (await run("window.events")) ?? [];
     }
+    await sleep(500 * slow); // its first pictures, and the shaders for them
 
     /** The processor's time per frame, in ms, and frames a second, while `doing`. */
     const during = async (doing) => {
@@ -111,7 +112,7 @@ async function measure(id) {
       await mouse("mouseReleased", 950, 0);
     });
     return {
-      opens: Math.max(...times("itemLoaded")), longest: await run("Math.max(longest, frames[0].longest)"),
+      opens: Math.max(...loaded().map(([, at]) => at)), longest: await run("Math.max(longest, frames[0].longest)"),
       playing: playing.ms, turning: turning.ms, still: still.ms, fps: [playing.fps, turning.fps],
     };
   } finally {
