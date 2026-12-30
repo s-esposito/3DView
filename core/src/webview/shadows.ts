@@ -15,6 +15,7 @@ import { GpuSplatReader } from "@sparkjsdev/radix";
 import type { AnyGpuSplatReader, GpuArrays, TslNode } from "@sparkjsdev/radix";
 import type { LightLayer } from "./lightLayer";
 import type { Sections } from "./sections";
+import { PlacedParts } from "./splatParts";
 import type { SplatObject } from "./splats";
 
 /** The layer splat casters are on: only a light's shadow camera sees it. */
@@ -266,7 +267,7 @@ export class LightShadows {
       }
       const cuts = this.sections.bitsOf(object);
       caster.sync(object, arrays, cuts);
-      this.note(object.id, cuts, object.version, ...object.matrixWorld.elements);
+      this.note(object.id, cuts, object.version, ...object.matrixWorld.elements, ...(object.parts?.numbers ?? []));
     }
   }
 
@@ -311,7 +312,7 @@ export class LightShadows {
       (mesh.castShadow ? this.box : this.reach).union(this.part.copy(box).applyMatrix4(mesh.matrixWorld));
     });
     for (const [object, caster] of this.casters) {
-      if (caster.mesh.visible) this.box.union(this.part.copy(object.extent).applyMatrix4(object.matrixWorld));
+      if (caster.mesh.visible) for (const { box, of } of object.extents) this.box.union(this.part.copy(box).applyMatrix4(of.matrixWorld));
     }
     this.box.getBoundingSphere(this.sphere);
     this.sphere.radius = Math.max(this.sphere.radius, 1e-6) * 1.01;
@@ -388,8 +389,8 @@ export class LightShadows {
 
 /** The world length over which light through `object` fades (SplatReceiver.visibility). */
 export function glowLength(object: SplatObject): number {
-  const { min, max } = object.extent;
-  return (GLOW_DEPTH * min.distanceTo(max) * object.matrixWorld.getMaxScaleOnAxis()) / 2;
+  const size = Math.max(0, ...object.extents.map(({ box, of }) => box.min.distanceTo(box.max) * of.matrixWorld.getMaxScaleOnAxis()));
+  return (GLOW_DEPTH * size) / 2;
 }
 
 /** A map texel's width, in world units. */
@@ -428,6 +429,7 @@ class SplatCaster {
   private readonly reader: AnyGpuSplatReader;
   /** The sections that cut it, as bits. */
   private readonly cuts = uniform(0, "int");
+  private readonly parts = new PlacedParts();
   private arrays?: GpuArrays;
   private version = -1;
 
@@ -453,7 +455,7 @@ class SplatCaster {
     material.positionNode = Fn(() => {
       const index = uint(instanceIndex).mul(BATCH).add(uint(vertexIndex).shiftRight(uint(2))).toVar();
       const v = uint(vertexIndex).bitAnd(uint(3));
-      const splat = reader.loadSplat(index).toVar();
+      const splat = this.parts.place(reader.loadSplat(index), index).toVar();
       const center = vec3(splat.get("center")).toVar();
       const away = center.sub(eye).toVar();
       const isPoint = perspective.greaterThan(0.5);
@@ -495,13 +497,16 @@ class SplatCaster {
   /** Follow `source`: its placement (its matrixWorld up to date) and its data. */
   sync(source: SplatObject, arrays: GpuArrays, cuts: number): void {
     this.cuts.value = cuts;
+    source.parts?.update();
+    this.parts.bind(source.parts);
     if (this.arrays !== arrays || this.version !== source.version) {
       this.arrays = arrays;
       this.version = source.version;
       this.reader.bind(arrays);
       this.mesh.geometry.instanceCount = Math.ceil(arrays.count / BATCH);
     }
-    this.mesh.matrix.copy(source.matrixWorld);
+    if (source.parts) this.mesh.matrix.identity(); // they are placed in the world
+    else this.mesh.matrix.copy(source.matrixWorld);
     this.mesh.matrixWorldNeedsUpdate = true;
   }
 

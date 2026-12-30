@@ -236,10 +236,11 @@ export class SplatDrawer {
     uploaded.refs += 1;
     const arrays = uploaded.arrays;
     const placement = {
-      matrixWorld: () => object.matrixWorld,
+      matrixWorld: () => object.parts?.placement() ?? object.matrixWorld,
       release: () => {
         if (--uploaded.refs === 0) {
           arrays.dispose();
+          object.parts?.poses.dispose();
         }
       },
     };
@@ -259,7 +260,7 @@ export class SplatDrawer {
         ...placement,
       });
     }
-    if (uploaded.worked) {
+    if (uploaded.worked || object.parts) {
       return SplatCollection.object({
         count: arrays.count,
         generator: this.lighting.bakedGenerator,

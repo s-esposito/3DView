@@ -234,6 +234,10 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          outer faces (4 M at most). An AssetLayer mesh in all but its type ("voxels") and its unlit
                          twin (`unlitVoxels`: each side of a cube a shade, or a grid of one colour is a flat shape).
                          Checked before tracks: a new NumPy content that shares its shapes must be told apart in `source`
+    splatParts.ts        SplatParts: a SplatObject whose splats move in parts (a breakable object's chunks) is still one object for Radix, as
+                         each costs a submission to the GPU (100 chunks: 9 fps on a slow processor). Its splats are in their part's frame: whatever reads
+                         them reads `parts` too (pick.ts, `extents`). The shaders place them in the world, by poses in a small texture
+                         (`PlacedParts.place`, in the packed generators and SplatCaster), so to those its matrix is the identity
     splatDrawer.ts       SplatDrawer: the one Radix SplatRenderer (sortBits: 16 for 2-pass
                          GPU / 1-pass CPU sorting, scale-invariant WebGL2 autoSort via
                          setSceneScale, sortFor/endVideo: exact orders for a video
@@ -440,8 +444,8 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
       chunkedObject.ts     a chunked object as an asset: export_chunks.py's .npz (arrays
                            physics_scene = the PhysicsScene as JSON bytes, physics_splats =
                            float32 rows of 14), told apart from point tracks by those keys
-                           (assetLayer's loadNumpy). Built at rest as one SplatObject per
-                           chunk under a group turned 180° about x: the physics runs y-up,
+                           (assetLayer's loadNumpy). Built at rest as one SplatObject turned
+                           180° about x, its `parts` a node per chunk (splatParts.ts): the physics runs y-up,
                            the scene's data frame is COLMAP's (y down) and the root's
                            Upright flip turns it back. Always drawn as splats (the layer's
                            isChunked, not isSplat: the 3DGS render mode does not apply)
@@ -454,7 +458,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                            item matrix M; scale is not simulated — a host matrix with
                            scale draws the pieces scaled about the item's origin, off
                            their boxes; moving the item resets it
-                           there). Bodies' transforms are copied onto the chunk SplatObjects
+                           there). Bodies' transforms are copied onto the chunks' nodes
                            out of the World's frame. While any body is awake the viewer
                            draws and re-sorts the splats (SplatDrawer.requestSort: Radix
                            re-sorts by itself only on camera motion); asleep, it idles. A
@@ -627,7 +631,8 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
 scripts/               render.mjs (a scene → a picture or video, from the command line: docs/render.md; speaks to embed.html
                        by the public messages alone; `npm run test:render`, in CI) · chrome.mjs (the headless Chrome of
                        both) · capture-diff.mjs (captures, verify-embed, verify-photography: every photographic effect
-                       on every kind of asset, by photography-page.js and photography-fixtures.mjs; a new kind or effect goes there) + what makes the gallery's own content:
+                       on every kind of asset, by photography-page.js and photography-fixtures.mjs; a new kind or effect goes there) · perf.mjs (how fast the gallery's
+                       examples open and are drawn on a slow processor, against what was recorded on this machine) + what makes the gallery's own content:
                        make-body-performance.py, make-christmas.py (tree, snowfall, scene.json with its timeline),
                        make-street.py (voxel grids by colour and by class, crates in the physics, scene.json),
                        track-gnm-head.py (a video → a GNM Head animation + its camera, by GNM's own tracker; for anyone's clip)
@@ -1311,9 +1316,10 @@ Step-by-step playbook for cutting a release `vX.Y.Z` from `dev` to `main`.
 1. **Pre-flight on `dev`** — ensure working tree is clean and all checks pass:
    ```bash
    npm run lint && npm run check && npm run build && npm test && npm run test:render
-   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,spot-shadows,room-shadows,light-string,texts,voxels,sections,data,see-through,pictures,environment,environment-hdr,split,primitives,shadow-catcher,materials,splat-materials,gnm-head,gnm-head-textured,gnm-body,gltf-anim --max-diff 1
+   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,spot-shadows,room-shadows,light-string,texts,voxels,sections,data,breakable,see-through,pictures,environment,environment-hdr,split,primitives,shadow-catcher,materials,splat-materials,gnm-head,gnm-head-textured,gnm-body,gltf-anim --max-diff 1
    node scripts/capture-diff.mjs verify-embed
    node scripts/capture-diff.mjs verify-photography        # and with --gpu webgpu; GNM_HEAD and GNM_BODY as below
+   node scripts/perf.mjs         # after the suites, alone: nothing worse than the last release, on a machine doing nothing else; then --record
    ```
    (`gnm-head` and `gnm-head-textured` need `GNM_HEAD=<path to GNM's gnm_head.npz>`, 53 MB, from huggingface.co/google/gnm-v3
    `v3_0/`; without it the scene says SKIP. `gnm-body` likewise needs `GNM_BODY`, gnm-v4's `v4_0/gnm_body.npz`, 79 MB.)

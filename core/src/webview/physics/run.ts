@@ -4,7 +4,7 @@
 // object and only those it shows taking part: what happens in one pane changes nothing in another.
 // They share the clock, the settings and the nodes, which are placed for a pane before it is drawn
 // (PhysicsRuntime.place). A breakable object calibrates its welds once, alone in a world of
-// its own, before it joins; then its Sim moves its nodes (a chunked object's chunk SplatObjects,
+// its own, before it joins; then its Sim moves its nodes (a chunked object's chunks,
 // a rigid asset's one pivot — rigidObject.ts). The nodes live under a group (the turn into the
 // scene's data frame — chunkedObject.ts — under the item's own
 // transform); the World's frame is that turn alone, so an object rests where its item is placed.
