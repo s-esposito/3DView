@@ -33,16 +33,16 @@ export const DEMO_EXAMPLES: readonly DemoExample[] = [
   {
     id: "street",
     title: "Voxel Street",
-    tag: "Voxel grids · Colors | classes · Camera on a taxi · Physics",
+    tag: "Film of 3 shots · Voxel grids · Colors | classes · Physics",
     size: "1 MB",
-    manifest: `${BUCKET}/street/scene-2.22.json`,
+    manifest: `${BUCKET}/street/scene-film.json`,
   },
   {
     id: "garden",
     title: "Garden (COLMAP)",
-    tag: "185 photos · Saved cameras · SfM",
-    size: "12 MB",
-    manifest: `${BUCKET}/garden/scene-2.20.json`,
+    tag: "185 photos | colors by height · Moving section",
+    size: "14 MB",
+    manifest: `${BUCKET}/garden/scene-heights.json`,
   },
   {
     id: "sloth",

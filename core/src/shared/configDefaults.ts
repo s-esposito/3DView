@@ -43,6 +43,9 @@ export const APPEARANCE_DEFAULTS: Required<AppearanceParams> = {
   trackDensity: 1,
   trackLineWidth: 3,
   trackSmoothing: 0.5,
+  colorBy: null,
+  colorMap: "viridis",
+  colorRange: null,
 };
 
 /** A breakable object's glue (PhysicsParams.strength) until changed. */

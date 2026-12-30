@@ -3,7 +3,7 @@
 // over the same messages and events the IDE hosts use (messages.ts), nothing of its own. Each
 // method is named after the message it sends. A plain script that defines the global `ThreeDView`.
 import type {
-  AddCameraMsg, AddOptions, AddPrimitiveMsg, AppearanceParams, BodyParams, CameraParams, CameraRef, CaptureMsg, EnvironmentParams, Facing, FrameItemsMsg, HeadParams,
+  AddCameraMsg, AddOptions, AddSectionMsg, SectionParams, AddPrimitiveMsg, AppearanceParams, BodyParams, CameraParams, CameraRef, CaptureMsg, EnvironmentParams, Facing, FrameItemsMsg, HeadParams,
   HostToWebview, LightParams, LightStringParams, MaterialParams, PhysicsMode, PhysicsMsg, PhysicsParams,
   SceneTimeline, TimelineVideoOptions, TimelineView,
   PrimitiveShape, ItemReport, SceneManifest, SetViewMsg, StandardView, TextParams, VideoOptions, ViewerConfig, ViewerSnapshot, WebviewToHost,
@@ -190,6 +190,14 @@ export class EmbeddedViewer {
   setCamera(id: string, params: CameraParams): void {
     this.send({ type: "setCamera", id, ...params });
   }
+  /** Add a section (an item, API 23): a box or a plane outside or inside which nothing is drawn. Place it with `setTransform`. */
+  addSection(id: string, section: Omit<AddSectionMsg, "type" | "id"> = {}): void {
+    this.send({ type: "addSection", id, ...section });
+  }
+  /** Change a section (the fields given; API 23). */
+  setSection(id: string, params: SectionParams): void {
+    this.send({ type: "setSection", id, ...params });
+  }
   /** Look through a camera, an item or a reconstruction's photo, whose picture is then framed; null: no longer (API 17). */
   lookThrough(camera: CameraRef | null): void {
     this.send({ type: "lookThrough", camera });
@@ -233,6 +241,10 @@ export class EmbeddedViewer {
   /** Change how an item is drawn (the fields given): points, frustums, tracks. */
   setAppearance(id: string, params: AppearanceParams): void {
     this.send({ type: "setAppearance", id, ...params });
+  }
+  /** Give an item values to be coloured by from an .npy or .npz (API 23); null takes them away. */
+  setValues(id: string, uri: string | null, name?: string): void {
+    this.send({ type: "setValues", id, uri: uri && new URL(uri, location.href).href, name });
   }
   selectItem(id: string | string[] | null): void {
     this.send({ type: "selectItem", ...(Array.isArray(id) ? { id: id.at(-1) ?? null, ids: id } : { id }) });

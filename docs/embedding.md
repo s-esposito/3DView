@@ -277,6 +277,7 @@ holds messages until then for you.
 | 20 | 2.23 | whole scenes: [`openScene`](#openscene), [`sceneOpened`](#sceneopened), and `files` on [`exportManifest`](#exportmanifest): a scene and its files as one `.zip`, which `manifest=` and the SDK's `manifest` option open too |
 | 21 | 2.24 | editing: [`duplicateItem`](#duplicateitem), [`orderItem`](#orderitem), several items selected (`ids` of [`selectItem`](#selectitem) and [`selected`](#selected), `selection` in the [state](#state)) |
 | 22 | 2.25 | [`getReport`](#getreport): what is in the items, and what is wrong with them; [`frameItems`](#frameitems): a camera, or the view, so that items just fill its picture; [`removeItem`](#removeitem): `replaced`; [`step`](#step): your changes as one step that a person can undo |
+| 23 | 2.26 | cuts: the [timeline](#settimeline)'s `camera` property, which camera the view goes with from when on; [`renderTimeline`](#rendertimeline) films them; sections: item type `"section"`, [`addSection`](#addsection), [`setSection`](#setsection), `items[].section`; colours by data: [`setAppearance`](#setappearance)'s `colorBy`, `colorMap`, `colorRange`, `items[].values`, `ui.legend`; [`setValues`](#setvalues): values from a file beside an item's own; `mark` on [`askScene` and `syncScene`](#ide-host-messages) |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -376,9 +377,11 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `addLightString(id, string?)`, `setLightString(id, params)` | add a string of lights, change it ([`addLightString`](#addlightstring), API 12) |
 | `addText(id, text, params?)`, `setText(id, params)` | add a text label, change it ([`addText`](#addtext), API 14) |
 | `addCamera(id, camera?)`, `setCamera(id, params)` | keep a shot as a camera, change it ([`addCamera`](#addcamera), API 17) |
+| `addSection(id, section?)`, `setSection(id, params)` | cut the scene open with a box or a plane, change it ([`addSection`](#addsection), API 23) |
 | `lookThrough(camera \| null)` | look through a camera, or no longer ([`lookThrough`](#lookthrough), API 17) |
 | `setMaterial(id, params)` | change an item's material: a splat's (`wrap`, `relight`; API 2; more in API 9), a primitive's (API 7) or a mesh's (API 9) |
 | `setAppearance(id, params)` | change how an item is drawn: points, frustums, tracks ([`setAppearance`](#setappearance), API 3) |
+| `setValues(id, url, name?)` | give an item values to be coloured by, from an `.npy` or `.npz`; `null` takes them away ([`setValues`](#setvalues), API 23) |
 | `setHead(id, params)` | shape and pose a GNM head ([`setHead`](#sethead), API 8) |
 | `setBody(id, params)` | shape and pose a GNM body ([`setBody`](#setbody), API 10) |
 | `setClip(id, clip)` | put another of a glTF's animations on its timeline ([`setClip`](#setclip), API 8) |
@@ -452,6 +455,7 @@ its range is brought to the nearest end of it.
 | `ui.themeSwitcher` | boolean | `true` | the theme switcher in the footer |
 | `ui.help` | boolean | `true` | the "?" shortcuts overlay |
 | `ui.keyboard` | boolean | `true` | keyboard shortcuts; off, keys do nothing in the viewer |
+| `ui.legend` | boolean | `true` | API 23. In each pane, what the [colours by data](#setappearance) in it stand for; never in a capture or a video |
 | `ui.paneLabels` | boolean | `true` | the number in each pane of a split view (API 3); where the `split` or `display` panel is offered, with a button that closes the pane (2.7) |
 | `ui.timeline` | boolean \| `"hidden"` | `true` | the bar at the bottom of the view that plays and scrubs the scene's [timeline](#the-scenes-timeline), while it has one, with a button on the rail that shows and hides it. With `interaction.edit` it unfolds into an editor, and the button is there without a timeline too, to begin one. `"hidden"`: until that button is pressed; `false`: neither bar nor button (API 12, experimental) |
 | `ui.simulation` | boolean \| `"hidden"` | `true` | the simulation's playback bar, in the same way, while an item is in the [physics](#physics) and `interaction.physics` is on (API 12) |
@@ -821,6 +825,43 @@ API 17. Change a camera: the fields of [`addCamera`](#addcamera) given merge in,
 { "type": "setCamera", "id": "front", "size": [2000, 3000] }
 ```
 
+#### `addSection`
+
+API 23. Cut the scene open: a scene item (`type` `"section"`), a box or a plane, with nothing drawn on one side of it. What it
+hides is still there, for the physics, the scene's extent and its files.
+
+```json
+{ "type": "addSection", "id": "cutaway", "shape": "plane", "items": ["house"] }
+{ "type": "setTransform", "id": "cutaway", "matrix": [1,0,0,0, 0,1,0,-1.5, 0,0,1,0, 0,0,0,1] }
+```
+
+| Field | Default | |
+|-------|---------|-|
+| `shape` | `"box"` | or `"plane"`, which has no end |
+| `hide` | `"outside"` | the side that is not drawn. A box: `"outside"` leaves what is in it, `"inside"` cuts a hole. A plane: its inside is where its y axis points, which is below it (the [scene's](#the-scenes-frame) y points down), so `"outside"` takes away what is above |
+| `items` | `null` | the ids of the items it cuts, a [group](#attached-items-and-groups)'s for all in it; `null`: every item |
+
+`itemAdded` and `itemLoaded` come at once. [`setTransform`](#settransform) places it: a box is one unit wide about its place, so
+its scale is its size; a plane goes through its place, across its y axis. Until then it is about the scene's middle, three
+quarters as large as the scene. `position`, `rotation`, `scale` and `visible` can be [animated](#settimeline): a section that moves
+through a scene uncovers it. It is no part of the scene's extent, and captures and videos leave its marker out.
+
+- Meshes, tracks and points of a reconstruction or cloud are cut, their shadows too. A Gaussian splat and a point go whole, by
+  their middle.
+- Not cut: cameras' frustums, lights, strings of lights, texts.
+- At most 4 cut at a time, in the order of the items; several take away what any of them does. In a split view a section cuts in
+  its own [panes](#setitempanes).
+
+A person adds one from the Scene panel's "+" menu (**Section**); *Fit* in its Inspector makes it as large as what it cuts.
+
+#### `setSection`
+
+API 23. Change a section: the fields of [`addSection`](#addsection) given merge in. Not a section: ignored.
+
+```json
+{ "type": "setSection", "id": "cutaway", "hide": "inside" }
+```
+
 #### `lookThrough`
 
 API 17. Look through a [camera](#addcamera), at what its picture shows: that is framed, whole, and the rest of the view is dimmed.
@@ -926,6 +967,50 @@ after the message that adds the item. `getState` gives the fields that apply in 
 | `trackDensity` | `0.01`–`1` | `1` | the fraction of the tracks drawn |
 | `trackLineWidth` | `0.5`–`20` | `3` | width of the tracks' lines, in screen pixels |
 | `trackSmoothing` | `0`–`50` | `0.5` | smoothing of the tracks along time, in steps; `0`: as they are in the file |
+| `colorBy` | see below, or `null` | `null` | API 23. What the item is coloured by, instead of its own colours |
+| `colorMap` | `"viridis"`, `"inferno"`, `"gray"`, `"diverging"`, `"classes"` | `"viridis"` | API 23. All but `"normal"`: in which colours, from the lowest value to the highest; `"diverging"` is blue, white, red. `"classes"`: for whole numbers, a colour for each, the same in every file |
+| `colorRange` | `[from, to]`, `"shared"`, or `null` | `null` | API 23. The values of the first colour and the last (depth and height: in scene units); `null`: measured, without the strays at either end; `"shared"`: from the lowest to the highest measured of all items with the same `colorBy` and `"shared"`, hidden ones too |
+
+**Colours by data** (API 23): `colorBy` is one of
+- `"depth"`: how far in front of the camera it is, along the view. As measured, the range follows the camera: give a `colorRange` to compare views.
+- `"height"`: how high it is in the [scene's frame](#the-scenes-frame), whichever way up it is shown (minus its y).
+- `"normal"`: the way its surface faces, as red, green and blue for x, y and z in the scene's frame, `-1` to `1`. Of a splat, its
+  thinnest axis, turned to the camera. Points and lines face no way and keep their own colours.
+- `{ "value": "<name>" }`: a number that its file has for each vertex, point, splat or voxel. Which ones: `items[].values` in the
+  [state](#state). An item without it keeps its own colours; where there is no number (NaN), it is grey.
+
+| File | Its values |
+|---|---|
+| PLY (mesh, points or splats) | every other property of a vertex that is one number, by its name: `confidence`, `label`… |
+| COLMAP | `error` (reprojection error, in pixels) and `track length` (in how many photos a point was seen) |
+| voxel grid | `label`, where it has classes |
+| glTF | attributes of one number whose name starts with `_`, without that: `_TEMPERATURE` is `temperature` |
+| any but a voxel grid | those of a file beside it: [`setValues`](#setvalues) |
+
+No light or shadow falls on what is coloured so; a [tone mapping](#configuration) other than `"none"` still changes its colours. Each
+splat gets one colour, that of its middle, and they blend: where a near one's edge is over a far one, the mix may be a colour that is
+not in the map. Strings of lights, frustums, texts and lights keep their colours. To compare items, give them the same `colorRange`, or `"shared"`.
+
+#### `setValues`
+
+API 23. Give an item values that it can be [coloured by](#setappearance) from a file beside its own, as an error or a class that you
+computed for it: a mesh, points, splats, a reconstruction, or a sequence of these.
+
+```json
+{ "type": "setValues", "id": "scan", "uri": "scan_error.npy" }
+{ "type": "setAppearance", "id": "scan", "colorBy": { "value": "scan_error" } }
+```
+
+| Field | Values | Meaning |
+|---|---|---|
+| `uri` | URL, or `null` | an `.npy`, one value called as the file is, or an `.npz`, one by the name of each array; `null`: takes them away |
+| `name` | string | what the file is called, where its URL does not say (`blob:`) |
+
+An array has one number for each vertex, point or splat, in the order of the item's file; for a sequence, that (the same in every
+frame) or `(frames, numbers)`. A file that cannot be read, or in which nothing
+fits, leaves the item as it was, and the view says why; an `.npz`'s other arrays are left out. A
+name that the item's own file has too is this one's. Another file replaces the one before. Held until the item is in; `items[].values` in the
+[state](#state) has the names once it is read, and `items[].valuesFile` the file.
 
 #### `setHead`
 
@@ -1175,6 +1260,7 @@ one it had.
 - `camera` (API 18): the id of a [camera](#addcamera) that the view goes with: its place, what it looks at, its lens and
   blur, moved by the tracks that name it in `items`. Its picture fills the view, by its height (looked through with
   [`lookThrough`](#lookthrough), it is framed whole instead). An id that is not in the scene (yet) counts as none.
+  To cut between several cameras, give a `camera` track instead (below), which wins over it.
 - `tracks`: each animates one `property`, of all the `items` named. An id that is not in the scene (yet) is
   skipped, and so is an item without that property.
 
@@ -1194,6 +1280,7 @@ A track has `keys`, a `pattern`, or both.
 | `lookAt` | cameras that look at a point | `[x, y, z]` (API 18), as in [`addCamera`](#addcamera) |
 | `focus`, `fov`, `blur` | perspective cameras (`focus`: without `autofocus`) | a number (API 18), as in [`addCamera`](#addcamera) |
 | `ambient` | the scene (no `items`) | a number, as `configure`'s |
+| `camera` | the scene | the `id` of a [camera](#addcamera) that the view goes with from then on (API 23): a cut at each key |
 | `cameraPosition`, `cameraTarget` | the scene | `[x, y, z]`, as in [`setView`](#setview). These and `cameraOrbit` move the view itself, for scenes without a `camera` for their timeline: rather give it one |
 | `cameraOrbit` | the scene | degrees around what the camera looks at, from where it is |
 
@@ -1206,6 +1293,16 @@ A track has `keys`, a `pattern`, or both.
   keys that have it, without a stop or a corner at each, as a camera flight wants. It starts and ends at rest, unless
   it covers a looping timeline from its start to its end and comes back to its first value: then it just goes on.
 - For a jump in the middle of a movement, give two keys the same `t`. `visible` always jumps.
+
+**Cuts** (API 23): a `camera` track makes one film of several cameras, each of which the other tracks may move:
+
+```json
+{ "property": "camera", "keys": [{ "t": 0, "value": "wide" }, { "t": 4, "value": "close" }] }
+```
+
+The first camera has the view before its key too. The shot of a camera that is not in the scene (yet) stays with the camera
+before it. There is no way from one camera to the next but a cut: `ease`, if given, is `"hold"`. A viewer older than API 23
+refuses a timeline with cuts.
 
 A **pattern** scales a number over and over: the keys' value, or without keys, the value the item has.
 
@@ -1223,6 +1320,9 @@ A person plays, pauses and scrubs it in the bar at the bottom of the view (`conf
 `presentation` preset has none), which its button on the rail shows and hides. Where they may edit
 (`interaction.edit`, API 13), the bar unfolds into an editor of its tracks and keys, and in a scene without a
 timeline the button begins one. `getState` and the scene manifest have the timeline as they left it.
+
+The editor's **Shots** row has a block for each cut's camera (**Cut to** adds one at the playhead, with a camera that is there or a
+new one that sees what the view shows), and the key between two blocks moves the cut.
 
 In the editor, keys are dragged one or several at a time (Shift-click, or a box around them) and stop at other keys and the
 playhead; copied and pasted; and eased by one of the names above or a curve drawn by its two handles. The **?** list has its keys.
@@ -1374,7 +1474,7 @@ It needs a browser with WebCodecs, and renders one video at a time. Reported by
 
 API 12, experimental. A video of the scene's [timeline](#the-scenes-timeline), once from start to end; that of a looping one
 repeats without a stop. `width` and `height` are in pixels, `fps` in frames per second; the values above are the
-defaults. It is filmed with the timeline's [`camera`](#settimeline) (API 18), at that one's `size` unless given another. Without one, the
+defaults. It is filmed with the timeline's [`camera`](#settimeline) (API 18), at that one's `size` unless given another, and cuts as that does (API 23), all at the size of the first camera. Without one, the
 view is the current one, as tall in the video as in the window, moved by the timeline's camera tracks if it has any. With `camera` (API 17) it is filmed with that [camera](#addcamera) instead, which the timeline may
 move, at its `size` unless given another. `samples` (API 18) is as in [`capture`](#capture), for each frame; default `1`, or `16` with
 a camera that blurs. The physics stands still in it. Like `renderVideo`, it needs WebCodecs, runs one at a time,
@@ -1500,12 +1600,13 @@ selected, `id` the last of them (API 21).
 
 The reply to `getState`.
 - `items[].type`: `reconstruction`, `sequence`, `mesh`, `splats`, `points`, `tracks`, `physics` (a breakable
-  object), `light`, `environment`, `head` (a GNM head, API 8), `body` (a GNM body, API 10), `lightString` (API 12), `text` (API 14), `voxels` (API 15), `image` or `video` (API 16), `camera` (API 17), `group` (API 19).
+  object), `light`, `environment`, `head` (a GNM head, API 8), `body` (a GNM body, API 10), `lightString` (API 12), `text` (API 14), `voxels` (API 15), `image` or `video` (API 16), `camera` (API 17), `group` (API 19), `section` (API 23).
 - `items[].head`: a GNM head's [`setHead`](#sethead) fields that differ from the neutral head (API 8).
 - `items[].body`: a GNM body's [`setBody`](#setbody) fields, likewise (API 10).
 - `items[].lightString`: a string of lights' [`addLightString`](#addlightstring) fields that are not at their default (API 12).
 - `items[].text`: a text's [`addText`](#addtext) fields: what it says, and those that are not at their default (API 14).
 - `items[].camera`: a camera's [`addCamera`](#addcamera) fields, every one but `position` and `target`: its `matrix` places it (API 17).
+- `items[].section`: a section's [`addSection`](#addsection) fields; its `matrix` places it (API 23).
 - `items[].clips`, `items[].clip`: a glTF's animations by name, and the one on its timeline (API 8).
 - `items[].duration`: how long a glTF's animation or a video plays, in seconds, from its first frame to its last (API 16).
 - `items[].facing`: which way a picture or a video faces, as [`setFacing`](#setfacing) takes it (API 16).
@@ -1513,6 +1614,7 @@ The reply to `getState`.
 - `items[].matrix`: row-major, as `setTransform` takes it.
 - `items[].parent`: the item it is [attached](#attached-items-and-groups) to; absent: none. `items[].sceneMatrix`: then its place in the scene's frame (API 19).
 - `items[].appearance`: how the item is drawn, the [`setAppearance`](#setappearance) fields that apply to it (API 3).
+- `items[].values`: the values that it can be coloured by, as `colorBy` of [`setAppearance`](#setappearance) names them; absent: none. `items[].valuesFile`: the file of those that [`setValues`](#setvalues) gave (API 23).
 - `items[].physics`: `null` for an item that cannot take part.
 - `lookingThrough`: the camera the view looks through, as [`lookThrough`](#lookthrough) names it; `null` also once a person has turned the view (API 17).
 - `camera`: in the [scene's frame](#the-scenes-frame), as `setView` takes it.
@@ -1613,8 +1715,8 @@ the 3DView web app. A page embedding the viewer does not need them.
 | `openUris` `{ uris }` | to host | files dropped as paths; sent only when the bridge has `opensUris` |
 | `saveFile` `{ what?, suggestedName, data }` | to host | a capture to save, or (API 20) with `what: "scene"` the scene, a `.json` or a `.zip`: the host answers with `sceneFile` once it is saved; sent only when the bridge has `savesFiles` |
 | `syncLights` `{ lights, environment?, primitives?, split? }` | to host | current scene lights, the environment in use when it is a preset, the primitives as the `addPrimitive`, `setTransform` and `setItemVisible` messages that bring them back (API 7), and the split view as the `configure` and `setItemPanes` messages that bring it back (API 5), to replay on panel recreate; sent only when the bridge has `syncsLights` |
-| `syncScene` `{ manifest, name, unsaved }` | to host | API 11. The whole scene, as [`exportManifest`](#exportmanifest) gives it but with every file named by the URL it was read from, to bring it back later: at most once a second after it changes, never while something loads; sent only when the bridge has `syncsScene`. API 20: `name`, what the scene is called, and `unsaved`, it has changes that are not in its file |
-| `askScene` | to viewer | API 20. Asks for `syncScene` now, or once what is loading is there |
+| `syncScene` `{ manifest, name, unsaved, mark? }` | to host | API 11. The whole scene, as [`exportManifest`](#exportmanifest) gives it but with every file named by the URL it was read from, to bring it back later: at most once a second after it changes, never while something loads; sent only when the bridge has `syncsScene`. API 20: `name`, what the scene is called, and `unsaved`, it has changes that are not in its file |
+| `askScene` `{ mark? }` | to viewer | API 20. Asks for `syncScene` now, or once what is loading is there. `mark`, a number (API 23), comes back with every `syncScene` from then on: one with an older mark is from before what you sent last |
 | `sceneAction` `{ action }` | to host | API 20. `"new"`, `"open"`, `"save"` or `"saveFiles"` was chosen in the Scene panel, or (`"opened"`) another scene was dropped in this one's place; sent only when the bridge has `savesScenes`. Without it the viewer does these itself |
 | `sceneFile` `{ path, state }` | to viewer | API 20. The file that the host has the scene in (`""`: none), which names it in the panel; `state`: just `"opened"`, `"saved"`, or `"changed"` since |
 | `readFile` `{ requestId, url, beside? }` | to viewer | API 20. Asks for a file that only the viewer has (dropped there), by its URL in `syncScene`, or by its name as one that came with the file at the URL `beside` |

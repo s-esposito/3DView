@@ -33,9 +33,11 @@ test("a number is held to its range; what is no number is ignored", () => {
 });
 
 test("an appearance: what can be used of it, and the same given back", () => {
-  const asked = { pointSize: 400, frustumScale: null, frustumColor: "red", trackTrail: null, trackDensity: NaN, nonsense: 1 };
+  const asked = { pointSize: 400, frustumScale: null, frustumColor: "red", trackTrail: null, trackDensity: NaN, nonsense: 1, colorBy: "smell" as never, colorMap: "gray" as const, colorRange: [2, 2] as [number, number] };
   const read = readAppearance(asked);
-  assert.deepEqual(read, { pointSize: 50, frustumScale: null, frustumColor: 0xff0000, trackTrail: Infinity });
+  assert.deepEqual(read, { pointSize: 50, frustumScale: null, frustumColor: 0xff0000, trackTrail: Infinity, colorMap: "gray" });
+  assert.deepEqual(readAppearance({ colorBy: "height", colorRange: [3, 1] }), { colorBy: "height", colorRange: [3, 1] });
+  assert.deepEqual(readAppearance({ colorBy: { value: "error" }, colorMap: "classes", colorRange: "shared" }), { colorBy: { value: "error" }, colorMap: "classes", colorRange: "shared" });
   assert.deepEqual(writeAppearance({ ...DEFAULT_APPEARANCE, ...read }, ["frustumColor", "trackTrail"]), { frustumColor: "#ff0000", trackTrail: null });
 });
 

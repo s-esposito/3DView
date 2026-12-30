@@ -93,6 +93,8 @@ export class ViewerPanel {
   private up = false;
   private started = false;
   private queue: Promise<void> = Promise.resolve();
+  /** The last of what was put in it: the webview is asked for the scene with this after it, and says it with each. */
+  private mark = 0;
   private readonly watchers = new Map<string, vscode.FileSystemWatcher>();
   private readonly touched = new Set<string>();
   private settling: ReturnType<typeof setTimeout> | undefined;
@@ -148,6 +150,7 @@ export class ViewerPanel {
   /** (Re)load the webview; its "ready" brings the scene. */
   private start(): void {
     this.up = false;
+    this.mark++; // what it still says is of before
     // What it had is gone with it.
     for (const tell of this.reading.values()) tell();
     this.reading.clear();
@@ -217,15 +220,13 @@ export class ViewerPanel {
         this.up = true;
         this.send(this.current(), true);
         this.enqueue(async () => this.post({ type: "sceneFile", path: this.file ?? "", state: this.unsaved ? "changed" : "opened" }));
-        if (this.asked.length > 0) this.enqueue(async () => this.post({ type: "askScene" }));
         break;
       }
       case "syncScene":
-        // After what is still being sent, or the scene kept would be part of one.
-        this.enqueue(async () => {
-          this.keep(msg.manifest.sources, msg.unsaved === true);
-          this.asked.splice(0).forEach((tell) => tell());
-        });
+        // One from before all that was sent was there is part of a scene: another follows.
+        if (msg.mark !== this.mark) break;
+        this.keep(msg.manifest.sources, msg.unsaved === true);
+        this.asked.splice(0).forEach((tell) => tell());
         break;
       case "sceneAction":
         if (msg.action !== "opened") {
@@ -260,7 +261,10 @@ export class ViewerPanel {
 
   /** Run `work` after what is queued. What goes wrong is told, and does not stop what comes after. */
   private enqueue(work: () => Promise<void>): void {
-    this.queue = this.queue.then(work).catch((err) => this.reportError(err));
+    const mark = ++this.mark;
+    this.queue = this.queue.then(work).catch((err) => this.reportError(err)).then(() => {
+      if (mark === this.mark) this.post({ type: "askScene", mark });
+    });
   }
 
   /** An item could not be read. One that its file has stays in the scene, for when it can be. */
@@ -669,16 +673,17 @@ export class ViewerPanel {
   }
 
   /** Read again the items `which` picks (default: all), each keeping its place, look and the view. */
-  reload(which: (m: AddMessage) => boolean = () => true): void {
+  reload(which: (m: HostToWebview) => boolean = () => true): void {
     if (!this.up) return;
     this.enqueue(async () => {
       const scene = this.current();
       const view = scene.find((m) => m.type === "setView");
       const inScene = new Set(addsIn(scene).map((m) => m.id).filter((id) => !this.failed.has(id)));
-      for (const m of addsIn(scene).filter((m) => urlsIn(m).length > 0 && which(m))) {
-        const about = scene.filter((x) => "id" in x && x.id === m.id);
+      for (const m of addsIn(scene)) {
+        const about = scene.filter((x) => "id" in x && x.id === m.id); // some name files too: its values, its animation
+        if (urlsIn(m).length === 0 || !about.some(which)) continue;
         this.about.set(m.id, about);
-        for (const url of urlsIn(m)) this.reads.set(url, (this.reads.get(url) ?? 0) + 1);
+        for (const url of about.flatMap(urlsIn)) this.reads.set(url, (this.reads.get(url) ?? 0) + 1);
         if (m.type === "addEnvironment" && inScene.has(m.id)) { // added again it would take every pane
           const { source, name } = this.addressed(m) as AddEnvironmentMsg;
           this.post({ type: "setEnvironment", id: m.id, source, name });

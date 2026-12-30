@@ -9,7 +9,7 @@ import { bulbValues, DEFAULT_LIGHT_STRING, lightStringFields, mergeLightString }
 import { aim } from "../src/webview/aim";
 import type { SceneLayer } from "../src/webview/sceneLayer";
 import { mergeShot, ShotLayer, type ShotSettings } from "../src/webview/shotLayer";
-import { addKey, animate, asCameraItem, blockKeys, blockOf, changeKey, changeTrack, copyKeys, deleteKey, deleteKeys, keyValue, moveKey, moveKeys, pasteKeys, retime, setDuration, setKey, sorted, stateAt, trackOf, valueAt, type Block } from "../src/webview/timeline/edit";
+import { addKey, animate, asCameraItem, blockKeys, blockOf, camerasOf, cutTo, changeKey, changeTrack, copyKeys, deleteKey, deleteKeys, keyValue, moveKey, moveKeys, pasteKeys, retime, setDuration, setKey, sorted, stateAt, trackOf, valueAt, withCamera, type Block } from "../src/webview/timeline/edit";
 import { compileTimeline, TimelinePlayer } from "../src/webview/timeline/player";
 import { parseValue } from "../src/webview/timeline/properties";
 import { curveOf, eased, keyed, patterned, type Key, type Pattern } from "../src/webview/timeline/sources";
@@ -174,6 +174,8 @@ test("a wrong timeline says what is wrong, and leaves the one there is", () => {
   wrong({ property: "orbit", items: ["a"], keys: [{ value: 1 }] }, /needs a time/);
   wrong({ property: "orbit", items: ["a"], pattern: { kind: "pulse", period: "fast" } }, /the pattern's period must be a number/);
   wrong({ property: "orbit", items: ["a"], center: [0, 0], keys }, /value must be \[x, y, z\]/);
+  wrong({ property: "camera", keys }, /the id of a camera item/);
+  wrong({ property: "camera", keys: [{ t: 0, value: "wide", ease: "smooth" }] }, /cuts from camera to camera/);
   const [given] = compileTimeline({ duration: 1, tracks: [{ property: "ambient", pattern: { kind: "pulse", spread: undefined } }] });
   assert.deepEqual(given.pattern, { kind: "pulse", period: 2, depth: 1, spread: 0, duty: 0.5 });
   assert.throws(() => compileTimeline({ duration: 0, tracks: [] }), /duration/);
@@ -429,6 +431,33 @@ test("two orbits round different places are two tracks: a key is pasted on its o
   const { timeline, refs } = pasteKeys(both, copyKeys(both, [{ track: 1, key: 1 }]), 4);
   assert.deepEqual(refs, [{ track: 1, key: 1 }]);
   assert.deepEqual(timeline.tracks.map((t) => t.keys!.length), [2, 3]);
+});
+
+test("cuts: the camera at each time, of those that are there", () => {
+  const cuts: TimelineTrack = { property: "camera", keys: [{ t: 4, value: "near" }, { t: 1, value: "wide" }, { t: 6, value: "wide" }] };
+  const { player } = scene([cuts]), film = { duration: 8, tracks: [cuts] };
+  const stars = (there: string[]) => [0, 1, 3.999, 4, 6, 8].map((t) => player.star((id) => there.includes(id), t));
+  assert.deepEqual(stars(["wide", "near"]), ["wide", "wide", "wide", "near", "wide", "wide"]);
+  assert.deepEqual(stars(["wide"]), Array(6).fill("wide"), "one that is gone leaves its shot to the one before");
+  assert.deepEqual(stars(["near"]), Array(6).fill("near"), "or, the first, to the next");
+  assert.equal(player.star(() => false, 0), undefined);
+  assert.deepEqual(camerasOf(film), ["near", "wide"]);
+  player.set({ duration: 8, camera: "one", tracks: [] });
+  assert.equal(player.star(() => true), "one");
+  player.set({ ...film, camera: "one" });
+  assert.equal(player.star(() => true), "wide", "the cuts win");
+  // Made in the editor: the camera it had has the shot before.
+  const cutsOf = (t: SceneTimeline) => t.tracks[0].keys!.map((k) => [k.t, k.value]);
+  assert.deepEqual(cutsOf(cutTo({ duration: 8, camera: "one", tracks: [] }, "near", 3)), [[0, "one"], [3, "near"]]);
+  assert.equal(cutTo({ duration: 8, camera: "one", tracks: [] }, "near", 3).camera, undefined);
+  assert.deepEqual(cutsOf(cutTo({ duration: 8, tracks: [] }, "near", 3)), [[0, "near"]]);
+  assert.deepEqual(cutsOf(cutTo(sorted(film), "near", 6)), [[1, "wide"], [4, "near"], [6, "near"]]);
+  // One given the view when none of them is there any more has it.
+  player.set(withCamera(film, "new"));
+  assert.equal(player.star((id) => id === "new"), "new");
+  const added = setKey(film, "camera", null, 2, "near").timeline.tracks[0];
+  assert.deepEqual(compileTimeline({ duration: 8, tracks: [added] })[0].keys.map((k) => [k.t, k.value, k.ease]),
+    [[1, "wide", "hold"], [2, "near", "hold"], [4, "near", "hold"], [6, "wide", "hold"]]);
 });
 
 test("the camera's tracks as a camera item's: the same film", () => {

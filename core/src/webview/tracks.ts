@@ -21,6 +21,7 @@ import { LineSegments2 } from "three/examples/jsm/lines/webgpu/LineSegments2.js"
 import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
 import type { Bounds } from "../shared/messages";
 import { sphereFromBounds } from "./builders";
+import { fadedLine } from "./dataColors";
 import type { NpyArray } from "./npz";
 
 /** Where one source array's tracks landed in the concatenated set. */
@@ -385,6 +386,9 @@ export function setTrackOpacity(object: THREE.Object3D | undefined, opacity: num
   const material = (object as LineSegments2).material;
   material.opacity = opacity;
   material.transparent = opacity < 1;
+  const node = material as { outputNode: unknown };
+  if (opacity < 1) node.outputNode ??= fadedLine;
+  else if (node.outputNode === fadedLine) node.outputNode = null;
   material.depthWrite = opacity >= 1;
   // Alpha-to-coverage turns alpha into MSAA sample coverage, which is what gives an
   // opaque fat line its smooth edge — but stacked on real blending it masks samples a

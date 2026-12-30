@@ -5,6 +5,7 @@ import { ArrayData, Splats } from "@sparkjsdev/radix/core";
 import { depthOf, splatHits, surfaceAt } from "../src/webview/pick";
 import { PointCloud, buildFatLines } from "../src/webview/builders";
 import { DEFAULT_LIGHT_STRING, LightString, mergeLightString } from "../src/webview/lightString";
+import { Sections } from "../src/webview/sections";
 import { SplatObject } from "../src/webview/splats";
 
 type Gaussian = { at: [number, number, number]; scales?: [number, number, number]; opacity?: number; turn?: THREE.Quaternion };
@@ -65,6 +66,32 @@ test("meshes, points and splats under any transform; the nearest is met", () => 
   box.position.z = 4;
   close(met(box, cloud), 6);
   assert.equal(met(), null);
+});
+
+test("what a section hides is not met", () => {
+  const box = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+  box.position.z = 10;
+  const splat = new SplatObject(splats([{ at: [0, 0, 1], scales: [0.1, 0.1, 0.01] }]));
+  splat.scale.setScalar(4);
+  const cloud = new PointCloud(new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 3], 3)), 0xffffff);
+  cloud.scale.setScalar(2);
+  const lines = buildFatLines([-1, 0, 3, 1, 0, 3, -1, 0, 7, 1, 0, 7], 0xffffff, 2);
+  const roots = [box, splat, cloud, lines], sections = new Sections();
+  const met = (...of: THREE.Object3D[]) => surfaceAt(of, ray(), (t) => t / 1000, sections)?.z ?? null;
+  // The half space with z > 5 stays: a plane's inside is along its y axis.
+  const plane = new THREE.Matrix4().compose(new THREE.Vector3(0, 0, 5), new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)), new THREE.Vector3(1, 1, 1));
+  const all = new Map<THREE.Object3D, number>(roots.map((o) => [o, 1]));
+  close(met(cloud), 2);
+  sections.show([{ shape: "plane", hide: "outside", inverse: plane.clone().invert() }], all);
+  assert.equal(met(splat), null);
+  close(met(cloud), 6);
+  close(met(lines), 7);
+  close(met(box), 9.5);
+  // A box as a hole, which takes the front of the solid one: its back is met, from inside.
+  sections.show([{ shape: "box", hide: "inside", inverse: new THREE.Matrix4().makeTranslation(0, 0, 9.5).invert() }], all);
+  close(met(box), 10.5);
+  sections.show([{ shape: "box", hide: "outside", inverse: new THREE.Matrix4().makeTranslation(0, 0, 9.5).invert() }], all);
+  close(met(...roots), 9.5);
 });
 
 test("lines and bulbs: where they are drawn", () => {

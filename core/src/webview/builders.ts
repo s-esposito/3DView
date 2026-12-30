@@ -459,7 +459,9 @@ export function buildBox(b: Bounds): THREE.Box3Helper {
     new THREE.Vector3(b.min[0], b.min[1], b.min[2]),
     new THREE.Vector3(b.max[0], b.max[1], b.max[2])
   );
-  return new THREE.Box3Helper(box, new THREE.Color(BOX_COLOR));
+  const helper = new THREE.Box3Helper(box, new THREE.Color(BOX_COLOR));
+  helper.userData.overlay = true; // about the item, not of it
+  return helper;
 }
 
 /** Bounds for fit-to-view: prefer the point cloud, fall back to camera centers. */

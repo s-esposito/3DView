@@ -8,7 +8,7 @@ import { MAX_BLUR, SHOT_FOV, ShotLayer } from "../shotLayer";
 import { evenScale } from "../groupLayer";
 import { Mount } from "../mount";
 import { cssColor, isPoint } from "../config";
-import type { SceneLayer } from "../sceneLayer";
+import { hasScale, type SceneLayer } from "../sceneLayer";
 
 /** What the values of a property are, as the player computes with them. */
 interface ValueTypes {
@@ -17,6 +17,8 @@ interface ValueTypes {
   rotation: THREE.Quaternion;
   color: THREE.Color;
   switch: boolean;
+  /** The id of a camera item. */
+  camera: string;
 }
 export type ValueType = keyof ValueTypes;
 
@@ -142,7 +144,7 @@ export const PROPERTIES = {
     read: (l) => l.object.quaternion.clone(), apply: (l, q) => void l.object.quaternion.copy(q),
   }),
   scale: item<"vector">({
-    type: "vector", has: (l) => !l.aside, keep: keepPlace,
+    type: "vector", has: hasScale, keep: keepPlace,
     read: (l) => l.object.scale.clone(), apply: (l, v) => void (l.kind === "group" ? l.object.scale.setScalar(evenScale(v.toArray())) : l.object.scale.copy(v)),
   }),
   orbit: item<"number">({
@@ -217,6 +219,8 @@ export const PROPERTIES = {
       return () => void (s.ambient = ambient);
     },
   }),
+  // Which camera the view goes with: `TimelinePlayer.star`, not laid over the scene.
+  camera: scene<"camera">({ type: "camera", read: () => "", apply: () => {} }),
   cameraPosition: scene<"vector">({
     type: "vector", camera: true, keep: keepCamera,
     read: (s) => s.root.worldToLocal(s.camera.position.clone()),
@@ -261,6 +265,9 @@ export function parseValue(type: ValueType, value: unknown): Value {
     case "switch":
       if (typeof value === "boolean") return value;
       throw new Error("value must be true or false");
+    case "camera":
+      if (typeof value === "string" && value) return value;
+      throw new Error("value must be the id of a camera item");
     case "vector":
       if (isPoint(value)) return new THREE.Vector3(...value);
       throw new Error("value must be [x, y, z]");
@@ -281,7 +288,7 @@ export function parseValue(type: ValueType, value: unknown): Value {
 /** From `a` to `b`: per component, colours in linear light, rotations the short way round. */
 export function mixValues(a: Value, b: Value, f: number): Value {
   if (typeof a === "number") return a + ((b as number) - a) * f;
-  if (typeof a === "boolean") return a;
+  if (typeof a === "boolean" || typeof a === "string") return a;
   if (a instanceof THREE.Quaternion) return a.clone().slerp(b as THREE.Quaternion, f);
   if (a instanceof THREE.Color) return a.clone().lerp(b as THREE.Color, f);
   return a.clone().lerp(b as THREE.Vector3, f);

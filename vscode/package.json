@@ -2,7 +2,7 @@
   "name": "3dview",
   "displayName": "3DView",
   "description": "View COLMAP reconstructions, 3D meshes, point clouds, 3D Gaussian splats, 3D point tracks, voxel grids, pictures and videos in the editor.",
-  "version": "2.25.1",
+  "version": "2.26.0",
   "publisher": "sesposito",
   "license": "MIT",
   "repository": {
@@ -402,7 +402,7 @@
     "@3dview/core": "*",
     "@types/node": "^20.11.0",
     "@types/vscode": "^1.85.0",
-    "esbuild": "^0.20.0",
+    "esbuild": "^0.28.2",
     "typescript": "^5.4.0"
   }
 }

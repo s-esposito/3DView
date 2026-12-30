@@ -1,6 +1,6 @@
 {
   "name": "3dview-demo",
-  "version": "2.25.1",
+  "version": "2.26.0",
   "description": "GitHub Pages demo for 3DView — open COLMAP reconstructions, meshes, point clouds, 3DGS splats and point tracks in the browser, entirely client-side.",
   "license": "MIT",
   "private": true,
@@ -11,7 +11,7 @@
   },
   "devDependencies": {
     "@3dview/core": "*",
-    "esbuild": "^0.20.0",
+    "esbuild": "^0.28.2",
     "typescript": "^5.4.0"
   }
 }

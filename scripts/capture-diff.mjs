@@ -19,7 +19,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
 import { HARDWARE_WEBGPU, SOFTWARE_GL, launchChrome } from "./chrome.mjs";
-import { photographyFixtures } from "./photography-fixtures.mjs";
+import { npy, photographyFixtures } from "./photography-fixtures.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const VIEWPORT = { width: 512, height: 512 };
@@ -202,7 +202,7 @@ function makeSplatPly({ count = 360, material = false, uniform = null } = {}) {
     "f_dc_0", "f_dc_1", "f_dc_2",
     "opacity", "scale_0", "scale_1", "scale_2",
     "rot_0", "rot_1", "rot_2", "rot_3",
-    ...(material ? ["roughness", "metallic", "sss"] : []),
+    ...(material ? ["roughness", "metallic", "sss"] : ["confidence"]),
   ];
   const header = Buffer.from(
     [
@@ -253,7 +253,7 @@ function makeSplatPly({ count = 360, material = false, uniform = null } = {}) {
       floats[o + 17] = uniform ? uniform.roughness : (x < 0 ? 0.22 : 0.75);
       floats[o + 18] = uniform ? uniform.metallic : (y < 0 ? 0.85 : 0.0);
       floats[o + 19] = uniform ? (uniform.sss ?? 0) : (y >= 0 ? 0.65 : 0.0);
-    }
+    } else floats[o + 17] = x;
   }
   return Buffer.concat([header, Buffer.from(floats.buffer)]);
 }
@@ -284,7 +284,7 @@ function makeColmapFiles() {
         const r = Math.round((ix / 5) * 255);
         const g = Math.round((iy / 5) * 255);
         const b = Math.round((iz / 5) * 255);
-        pts.push(`${id++} ${x.toFixed(3)} ${y.toFixed(3)} ${z.toFixed(3)} ${r} ${g} ${b} 0`);
+        pts.push(`${id++} ${x.toFixed(3)} ${y.toFixed(3)} ${z.toFixed(3)} ${r} ${g} ${b} ${ix - 1}`); // of the first, none
       }
     }
   }
@@ -318,7 +318,10 @@ function buildFixtures() {
     ["/fixtures/cutout.gltf", { body: makeTexturedGltf(true), type: "model/gltf+json" }],
     ["/fixtures/animated.gltf", { body: makeAnimatedGltf(), type: "model/gltf+json" }],
     ["/fixtures/metal-sphere.gltf", { body: makeSphereGltf({ color: [0.9, 0.9, 0.9, 1], metallic: 1, roughness: 0.1 }), type: "model/gltf+json" }],
+    // Two tracks, one wave over the other.
+    ["/fixtures/waves.npy", { body: npy("<f4", [24, 2, 3], new Float32Array(Array.from({ length: 48 }, (_, i) => [(i >> 1) / 4 - 3, Math.sin((i >> 1) / 3) / 2 + (i & 1) / 3, 0]).flat())), type: "application/octet-stream" }],
     ["/fixtures/env.hdr", { body: environmentHdr(), type: "application/octet-stream" }],
+    ["/fixtures/noise.npy", { body: npy("<f4", [216], new Float32Array(216).map((_, i) => i % 7)), type: "application/octet-stream" }],
     ["/fixtures/plain.ply", { body: makeSplatPly({ material: false }), type: "application/octet-stream" }],
     // A few faces of GNM's head model (core/test/fixtures/gnm): enough to load one, too small to look at.
     ...[["cut.png", "image/png"], ["frames.mp4", "video/mp4"]].map(([name, type]) => [`/fixtures/${name}`, { body: fs.readFileSync(path.join(ROOT, "core/test/fixtures/picture", name)), type }]),
@@ -521,6 +524,57 @@ function buildScenes(baseUrl) {
         { type: "addAsset", id: "grid", label: "labelled.npy", asset: { uri: `${baseUrl}/fixtures/labelled.npy`, name: "labelled.npy" } },
         { type: "setTransform", id: "grid", matrix: [0.3,0,0,1.1, 0,0.3,0,-0.5, 0,0,0.3,-0.5, 0,0,0,1] },
         { type: "setMaterial", id: "grid", opacity: 0.6 },
+      ],
+    },
+    // Sections: a plane takes the front of every kind of item away, shadows too; a box a hole out of one of them. In the other
+    // pane, all of it is there.
+    sections: {
+      waitIds: ["floor", "file", "solid", "grid", "plain", "native", "scan", "front", "hole", "sun"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG, show: { ...BASE_CONFIG.show, studio: false }, ambient: 0.6, split: 2 },
+        { type: "setView", position: [1.1, -5.8, -11.6], target: [0, 0.2, 0] },
+        { type: "addLight", id: "sun", label: "Sun", kind: "directional", position: [0, 0, 0], rotation: [-35, 40, 0], color: "#ffffff", intensity: 1, castShadow: true },
+        { type: "addPrimitive", id: "floor", shape: "plane", color: "#9aa0a6" },
+        { type: "setTransform", id: "floor", matrix: [6,0,0,0, 0,1,0,1, 0,0,4,0, 0,0,0,1] },
+        ...[["file", "sphere.gltf"], ["plain", "plain.ply"], ["native", "material.ply"], ["grid", "labelled.npy"]].map(([id, name]) => (
+          { type: "addAsset", id, label: id, asset: { uri: `${baseUrl}/fixtures/${name}`, name } })),
+        { type: "addPrimitive", id: "solid", shape: "box", color: "#c0392b" },
+        { type: "loadColmap", id: "scan", label: "scan", format: "txt", urls: Object.fromEntries(
+          [["cameras", "cameras"], ["images", "images"], ["points3d", "points3D"]].map(([key, name]) => [key, `${baseUrl}/fixtures/colmap/${name}.txt`])) },
+        ...[["file", 0.6, -2.4], ["solid", 1, -0.9], ["plain", 0.6, 0.5], ["native", 0.6, 1.9], ["scan", 0.4, 0]].map(([id, k, x]) => (
+          { type: "setTransform", id, matrix: [k,0,0,x, 0,k,0,id === "scan" ? -1.2 : 0.3, 0,0,k,0, 0,0,0,1] })),
+        { type: "setTransform", id: "grid", matrix: [0.25,0,0,1.4, 0,0.25,0,-1.5, 0,0,0.25,-0.3, 0,0,0,1] },
+        // Its inside is behind it.
+        { type: "addSection", id: "front", shape: "plane", panes: [1] },
+        { type: "setTransform", id: "front", matrix: [1,0,0,0, 0,0,-1,0, 0,1,0,0, 0,0,0,1] },
+        { type: "addSection", id: "hole", hide: "inside", items: ["solid"], panes: [1] },
+        { type: "setTransform", id: "hole", matrix: [0.4,0,0,-0.9, 0,2,0,0.3, 0,0,0.4,0.25, 0,0,0,1] },
+      ],
+    },
+    // Items coloured by data: depth, height, the way they face and values of their files, on every kind, under lights that are not to matter.
+    data: {
+      waitIds: ["file", "solid", "grid", "plain", "native", "scan", "ball", "lines", "own"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG },
+        { type: "setView", position: [1, -2.4, -7], target: [0, 0, 0] },
+        ...[["file", "sphere.gltf"], ["plain", "plain.ply"], ["native", "material.ply"], ["grid", "labelled.npy"], ["lines", "waves.npy"], ["own", "waves.npy"]].map(([id, name]) => (
+          { type: "addAsset", id, label: id, asset: { uri: `${baseUrl}/fixtures/${name}`, name } })),
+        { type: "addPrimitive", id: "solid", shape: "box" },
+        { type: "addPrimitive", id: "ball", shape: "sphere" },
+        { type: "loadColmap", id: "scan", label: "scan", format: "txt", urls: Object.fromEntries(
+          [["cameras", "cameras"], ["images", "images"], ["points3d", "points3D"]].map(([key, name]) => [key, `${baseUrl}/fixtures/colmap/${name}.txt`])) },
+        ...[["file", 0.6, -2.2, 0.8], ["solid", 1, -0.8, 0.8], ["plain", 0.6, 0.6, 0.8], ["native", 0.6, 2, 0.8], ["scan", 0.5, -1, -0.8], ["grid", 0.25, 0.3, -1], ["ball", 1, 2, -0.7], ["lines", 1, 0, 0.6, -1], ["own", 1, 0, -0.8, -1]].map(([id, k, x, y, z = 0]) => (
+          { type: "setTransform", id, matrix: [k,0,0,x, 0,k,0,y, 0,0,k,z, 0,0,0,1] })),
+        { type: "setAppearance", id: "file", colorBy: "height" },
+        // Faded: what is behind shows through, the page does not.
+        { type: "setAppearance", id: "lines", colorBy: "height", trackOpacity: 0.4, trackLineWidth: 8 },
+        { type: "setAppearance", id: "own", trackOpacity: 0.4, trackLineWidth: 8 },
+        { type: "setAppearance", id: "solid", colorBy: "depth", colorMap: "inferno", colorRange: [6, 8.5] },
+        { type: "setAppearance", id: "plain", colorBy: { value: "confidence" }, colorMap: "diverging" },
+        { type: "setAppearance", id: "native", colorBy: "normal" },
+        { type: "setAppearance", id: "scan", colorBy: { value: "error" } },
+        { type: "setAppearance", id: "grid", colorBy: { value: "label" }, colorMap: "classes" },
+        { type: "setAppearance", id: "ball", colorBy: "normal" },
       ],
     },
     // Texts: on an item (which is turned), in the scene, behind something, and one per pane.
@@ -1150,7 +1204,7 @@ const api3 = async (base, gpu, part, at) => {
   };
   const lookOf = (state) => Object.fromEntries(Object.keys(want).map((k) => [k, state.config[k]]));
   const viewer = await ThreeDView.mount(box, { src, config: look });
-  expect("apiVersion", viewer.apiVersion, 22);
+  expect("apiVersion", viewer.apiVersion, 23);
   expect("config at startup", lookOf(await viewer.getState()), want);
 
   at("load");
@@ -1161,8 +1215,11 @@ const api3 = async (base, gpu, part, at) => {
     cameras: base + "/fixtures/colmap/cameras.txt", images: base + "/fixtures/colmap/images.txt", points3d: base + "/fixtures/colmap/points3D.txt" } });
   viewer.setTransform("model", moved);
   viewer.setItemLabel("model", "Moved");
-  viewer.setAppearance("model", { pointSize: 4, frustumScale: 0.3, frustumLineWidth: 99, frustumColor: "red", trackTrail: 5 });
+  const data = { colorBy: "height", colorMap: "inferno", colorRange: [-1, 2] }, error = { colorBy: { value: "error" }, colorMap: "gray", colorRange: "shared" };
+  viewer.setAppearance("model", { pointSize: 4, ...error, frustumScale: 0.3, frustumLineWidth: 99, frustumColor: "red", trackTrail: 5 });
+  viewer.setValues("model", base + "/fixtures/noise.npy");
   viewer.send({ type: "addAsset", id: "ball", label: "ball", asset: { uri: base + "/fixtures/sphere.gltf", name: "sphere.gltf" } });
+  viewer.setAppearance("ball", data);
   viewer.setPhysicsMode("ball", "dynamic");
   viewer.setPhysics("ball", { shape: true });
   await there;
@@ -1170,10 +1227,16 @@ const api3 = async (base, gpu, part, at) => {
     expect(what + " config", lookOf(state), want);
     expect(what + " transform", item(state, "model").matrix, moved);
     expect(what + " label", item(state, "model").label, "Moved");
-    expect(what + " appearance", item(state, "model").appearance, { pointSize: 4, frustumScale: 0.3, frustumLineWidth: 20, frustumColor: "#ff0000" });
-    expect(what + " appearance of a mesh", item(state, "ball").appearance, undefined);
+    expect(what + " appearance", item(state, "model").appearance, { pointSize: 4, ...error, frustumScale: 0.3, frustumLineWidth: 20, frustumColor: "#ff0000" });
+    expect(what + " values", [item(state, "model").values, item(state, "ball").values], [["error", "noise"], undefined]);
+    expect(what + " values' file", item(state, "model").valuesFile, { uri: base + "/fixtures/noise.npy", name: "noise.npy" });
+    expect(what + " appearance of a mesh", item(state, "ball").appearance, data);
     expect(what + " physics", [item(state, "ball").physics.mode, item(state, "ball").physics.shape], ["dynamic", true]);
   };
+  const valued = async (of) => { // read after their item
+    for (let i = 0; i < 50 && !item(await of.getState(), "model").values.includes("noise"); i++) await new Promise((r) => setTimeout(r, 100));
+  };
+  await valued(viewer);
   const first = await viewer.getState();
   check("loaded", first);
 
@@ -1444,6 +1507,7 @@ const api3 = async (base, gpu, part, at) => {
   const again = document.body.appendChild(document.createElement("div"));
   const copy = await ThreeDView.mount(again, { src, manifest: url });
   await loaded(copy, ["model", "ball", "sky"]);
+  await valued(copy);
   const second = await copy.getState();
   expect("reopened environments", second.items.filter((i) => i.environment).map((i) => [i.id, i.visible]), [["sky", true], ["day", false], ["dusk", true]]);
   expect("reopened split", [second.config.split, second.config.linkTimelines, panesIn(second)], [2, true, split]);
@@ -1663,6 +1727,14 @@ const editingPart = async ({ src, expect, at }) => {
   expect("attached by hand", tied.map((i) => [i.id, i.parent, i.matrix[3]]), [["third", null, 9], ["left", "third", -10], ["right", "third", -8]]);
   key(false);
   await same("on their own again", apart);
+  copy.addSection("open", { items: ["third"] });
+  copy.selectItem("open");
+  const placeOf = async () => (await copy.getState()).items.find((i) => i.id === "open").matrix, about = await placeOf();
+  [...doc.querySelectorAll(".viewer-btn")].find((b) => b.textContent === "Fit").click();
+  expect("a section fitted to what it cuts", await placeOf(), [1, 0, 0, 9, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  key(false);
+  expect("and back", await placeOf(), about);
+  copy.removeItem("open");
   copy.orderItem("third", "left");
   expect("in another order", (await copy.getState()).items.map((i) => i.id), ["third", "left", "right"]);
   copy.orderItem("third", null);
@@ -2035,6 +2107,22 @@ const timelinePart = async ({ base, src, expect, fails, loaded, item, at }) => {
   expect("one placed: it looks along its +z, y down", [placedAs, placedAt.map((v) => Math.round(v * 1e6) / 1e6 + 0)],
     [{ projection: "perspective", fov: 30, orthoHeight: placedAs.orthoHeight, size: [300, 200], focus: 4, blur: 0, lookAt: null, autofocus: false }, [1,0,0,0, 0,1,0,0, 0,0,1,-4, 0,0,0,1]]);
   expect("not in a capture", await film.capture() === plain, true);
+  // A section: cuts what it is said to, without its marker in the picture; nothing is left of it once removed.
+  film.addSection("open", { hide: "inside", items: ["cube"] });
+  film.setTransform("open", [9,0,0,0, 0,9,0,0, 0,0,9,0, 0,0,0,1]);
+  const opened = await film.capture();
+  expect("cut", opened !== plain, true);
+  film.setSection("open", { items: [], shape: "ball" });
+  expect("a section's settings", (await cameraNow("open")).section, { shape: "box", hide: "inside", items: [] });
+  expect("it cuts nothing", await film.capture() === plain, true);
+  film.setSection("open", { items: null });
+  const cutSaved = (await film.exportManifest()).sources.filter((s) => s.id === "open");
+  film.removeItem("open");
+  expect("as it was", await film.capture() === plain, true);
+  cutSaved.forEach((s) => film.send(s));
+  film.setSection("open", { items: ["cube"] });
+  expect("saved, and back", await film.capture() === opened, true);
+  film.removeItem("open");
   // A picture with it: at its own size, the same whatever the window's; and a video, where the timeline has it.
   const sized = async (data) => (({ width, height }) => [width, height])(await createImageBitmap(await (await fetch(data)).blob()));
   const own = await film.capture({ camera: "placed" });
@@ -2066,6 +2154,40 @@ const timelinePart = async ({ base, src, expect, fails, loaded, item, at }) => {
     }));
     return one.reduce((sum, v, i) => sum + Math.abs(v - other[i]), 0) / one.length;
   };
+  // Cuts (API 23), between two kinds of camera: in the view, whose own is kept, and in a video.
+  {
+    film.addCamera("flat", { position: [-4, 0, 0], target: [0, 0, 0], projection: "orthographic", orthoHeight: 6, size: [100, 100] });
+    const cuts = { duration: 0.4, loop: false, tracks: [{ property: "camera", keys: [{ t: 0, value: "placed" }, { t: 0.2, value: "flat" }] }] };
+    film.setTimeline(cuts);
+    const seenAt = async (time) => {
+      film.timeline(undefined, time);
+      const data = await film.capture(), { timeline, camera } = await film.getState();
+      return [timeline.view, Math.round(camera.position[2]), data];
+    };
+    const [first, second, again] = [await seenAt(0.19), await seenAt(0.2), await seenAt(0)];
+    expect("cut in the view", [first.slice(0, 2), second.slice(0, 2), again[2] === first[2], first[2] === second[2]], [["camera", -4], ["camera", 0], true, false]);
+    const reel = document.createElement("video"), filmed = await film.renderTimeline({ fps: 10 });
+    await new Promise((r, no) => { reel.onloadeddata = r; reel.onerror = () => no(new Error("the video does not open")); reel.src = filmed.data; });
+    const frameAt = async (time) => {
+      await new Promise((r) => { reel.onseeked = r; reel.currentTime = time; });
+      const canvas = Object.assign(document.createElement("canvas"), { width: 300, height: 200 });
+      canvas.getContext("2d").drawImage(reel, 0, 0);
+      return canvas.toDataURL();
+    };
+    const [near, flat] = [await film.capture({ camera: "placed", transparent: false }), await film.capture({ camera: "flat", width: 300, height: 200, transparent: false })];
+    for (const [time, its, other] of [[0.15, near, flat], [0.25, flat, near]]) {
+      const frame = await frameAt(time), off = [await differ(frame, its), await differ(frame, other)];
+      expect("cut in the video, at " + time + " s: " + off, off[0] < 4 && off[0] < off[1] / 2, true);
+    }
+    // A person's removal of a shot's camera is undone with the view back in it.
+    film.selectItem("flat");
+    const typed = async (key, more) => (await film.getState(), film.iframe.contentWindow.dispatchEvent(new KeyboardEvent("keydown", { key, ...more })), film.getState());
+    await typed("Delete");
+    await typed("z", { ctrlKey: true });
+    expect("a camera gone, and back", (await seenAt(0.3))[2] === second[2], true);
+    film.removeItem("flat");
+    film.setTimeline(null);
+  }
   expect("one sample is the picture as ever", await film.capture({ camera: "placed", samples: 1 }) === own, true);
   await fails("no samples", film.capture({ camera: "placed", samples: 0 }), "samples");
   const smooth = await film.capture({ camera: "placed", samples: 32 });

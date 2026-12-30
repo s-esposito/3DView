@@ -109,6 +109,9 @@ test("a scene added to another: its items alone, under ids that are free, still 
     { ...scene[9], panes: [] },
   ]);
   assert.deepEqual(joining(scene, new Set(), { timeline: true, environment: false }), [...scene.slice(2, 7), ...scene.slice(9)]);
+  const cuts = (value: string) => ({ property: "camera" as const, keys: [{ t: 0, value }] });
+  assert.deepEqual(renameItems([cuts("car"), { property: "color", items: ["car"], keys: [{ t: 0, value: "car" }] }], new Map([["car", "car-2"]])),
+    [cuts("car-2"), { property: "color", items: ["car-2"], keys: [{ t: 0, value: "car" }] }], "the cameras that it cuts to");
   // A copy's: a model given parsed is as it was, and a name counts on.
   const data = { positions: new Float32Array(3), images: [{ id: "car" }] };
   assert.equal(renameItems({ id: "car", data }, new Map([["car", "car-2"]])).data, data);

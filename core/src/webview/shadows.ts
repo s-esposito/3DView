@@ -9,11 +9,12 @@ import {
   Fn, If, abs, clamp, cross, dot, exp, float, floor, fract, instanceIndex, int, ivec2, log, max, mix, normalize, select,
   sin, sqrt, step, texture as sampleTexture, cubeTexture, uint, uniform, varyingProperty, vec2, vec3, vec4, vertexIndex,
   viewZToPerspectiveDepth, vogelDiskSample, PCFShadowFilter, PointShadowFilter, interleavedGradientNoise, reference,
-  renderGroup, screenCoordinate, normalWorldGeometry, positionWorld,
+  modelWorldMatrix, renderGroup, screenCoordinate, normalWorldGeometry, positionWorld,
 } from "three/tsl";
 import { GpuSplatReader } from "@sparkjsdev/radix";
 import type { AnyGpuSplatReader, GpuArrays, TslNode } from "@sparkjsdev/radix";
 import type { LightLayer } from "./lightLayer";
+import type { Sections } from "./sections";
 import type { SplatObject } from "./splats";
 
 /** The layer splat casters are on: only a light's shadow camera sees it. */
@@ -165,7 +166,7 @@ export class LightShadows {
   private readonly reachCenter = new THREE.Vector3();
   private readonly center = new THREE.Vector3();
 
-  constructor(private readonly scene: THREE.Scene) {
+  constructor(private readonly scene: THREE.Scene, private readonly sections: Sections) {
     this.primer.geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(9), 3)); // no area
     this.primer.geometry.setAttribute("normal", new THREE.BufferAttribute(new Float32Array(9), 3));
     this.primer.receiveShadow = true;
@@ -212,6 +213,7 @@ export class LightShadows {
       light.shining.shadow.radius = 1 + softTexels(light, sizeOf(light.shining));
       this.note(light.shining.id, light.settings.angle, ...light.object.matrixWorld.elements);
     }
+    this.note(...this.sections.state);
     this.syncCasters(splats);
     this.measure(root);
     if (this.changed || this.noted !== this.drawn.length) {
@@ -256,12 +258,13 @@ export class LightShadows {
       let caster = this.casters.get(object);
       if (!caster) {
         const spare = this.spare.findIndex((c) => c.lit === object.lit);
-        caster = spare < 0 ? new SplatCaster(object.lit) : this.spare.splice(spare, 1)[0];
+        caster = spare < 0 ? new SplatCaster(object.lit, this.sections) : this.spare.splice(spare, 1)[0];
         this.casters.set(object, caster);
         this.scene.add(caster.mesh);
       }
-      caster.sync(object, arrays);
-      this.note(object.id, object.version, ...object.matrixWorld.elements);
+      const cuts = this.sections.bitsOf(object);
+      caster.sync(object, arrays, cuts);
+      this.note(object.id, cuts, object.version, ...object.matrixWorld.elements);
     }
   }
 
@@ -286,7 +289,7 @@ export class LightShadows {
       }
       // The positions' version: a geometry rewritten in place (a GNM Head) changes nothing else.
       const shape = mesh.geometry.getAttribute("position") as THREE.BufferAttribute | undefined;
-      this.note(mesh.id, mesh.geometry.id, shape?.version ?? 0, mesh.castShadow ? 1 : 0, ...mesh.matrixWorld.elements);
+      this.note(mesh.id, mesh.geometry.id, shape?.version ?? 0, mesh.castShadow ? 1 : 0, this.sections.bitsOf(mesh), ...mesh.matrixWorld.elements);
       // A material's textures cut its shape out (a leaf's alpha): its version changes as they come and go.
       this.note(...materials.map((m) => m.version));
       // An animated glTF moves through its bones and morph weights, not its geometry.
@@ -421,11 +424,13 @@ const _matrix3 = new THREE.Matrix3();
 class SplatCaster {
   readonly mesh: THREE.Mesh<THREE.InstancedBufferGeometry, MeshBasicNodeMaterial>;
   private readonly reader: AnyGpuSplatReader;
+  /** The sections that cut it, as bits. */
+  private readonly cuts = uniform(0, "int");
   private arrays?: GpuArrays;
   private version = -1;
 
   /** `lit`: for material splats, whose layout is another. */
-  constructor(readonly lit: boolean) {
+  constructor(readonly lit: boolean, sections: Sections) {
     const reader = (this.reader = lit ? GpuSplatReader.for("extSplats") : GpuSplatReader.for("packedSplats"));
     // In the object's own units, per shadow camera: the way a sun's light goes, where a point or
     // spot light is, and a map texel (a sun's; theirs per unit of distance from it).
@@ -467,7 +472,8 @@ class SplatCaster {
       const t1 = vec3(sign.mul(e.x).mul(e.x).mul(a).add(1), sign.mul(b), sign.mul(e.x).negate());
       const t2 = vec3(b, sign.add(e.y.mul(e.y).mul(a)), e.y.negate());
       // Out to where the Gaussian's opacity falls to the cut; nothing if it never reaches it.
-      const opacity = clamp(splat.get("opacity"), 0, 1);
+      const kept = sections.keeps(modelWorldMatrix.mul(vec4(center, 1)).xyz, this.cuts);
+      const opacity = clamp(splat.get("opacity"), 0, 1).mul(kept);
       const radius = sqrt(max(log(max(opacity, float(1e-6)).div(CASTER_OPACITY)).mul(2), float(0)));
       const onDisc = t1.mul(uv.x).add(t2.mul(uv.y)).mul(radius);
       // Past the last splat the reader gives zeros: opacity 0, an empty quad.
@@ -485,7 +491,8 @@ class SplatCaster {
   }
 
   /** Follow `source`: its placement (its matrixWorld up to date) and its data. */
-  sync(source: SplatObject, arrays: GpuArrays): void {
+  sync(source: SplatObject, arrays: GpuArrays, cuts: number): void {
+    this.cuts.value = cuts;
     if (this.arrays !== arrays || this.version !== source.version) {
       this.arrays = arrays;
       this.version = source.version;

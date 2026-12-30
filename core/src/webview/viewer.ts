@@ -11,9 +11,9 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type {
   CameraView, Bounds, ModelData, AddKind, ViewerConfig, ViewerEvent, ItemType, PhysicsMode, ViewerSnapshot,
   PanelName, ShowName, SplitMode, AppearanceParams, LightParams, MaterialParams, ToneMappingMode, PlaybackMode, SavedLight,
-  EnvironmentParams, AddEnvironmentMsg, ConfigureMsg, SetItemPanesMsg, PhysicsParams, SceneManifest, ColmapModelRef,
+  ColorBy, EnvironmentParams, AddEnvironmentMsg, ConfigureMsg, SetItemPanesMsg, PhysicsParams, SceneManifest, ColmapModelRef,
   AddPrimitiveMsg, AddLightStringMsg, AddTextMsg, TextParams, LightStringParams, TimelineVideoOptions, PrimitiveShape, SceneTimeline, TimelineProperty, TimelineView,
-  SetTransformMsg, SetItemVisibleMsg, BodyParams, AddCameraMsg, CameraParams, CameraRef, CaptureMsg, FrameItemsMsg, ItemReport, PhotoRef, HostToWebview, AddItem, AddReconstructionMsg,
+  SetTransformMsg, SetItemVisibleMsg, BodyParams, AddCameraMsg, AddSectionMsg, SectionParams, SectionSettings, CameraParams, CameraRef, CaptureMsg, FrameItemsMsg, ItemReport, PhotoRef, HostToWebview, AddItem, AddReconstructionMsg,
 } from "../shared/messages";
 import { API_VERSION, PRIMITIVE_SHAPES, isEnvironmentPreset } from "../shared/messages";
 import { buildSceneManifest, type ManifestItemSource } from "../shared/manifest";
@@ -47,6 +47,7 @@ import {
   DEFAULT_APPEARANCE,
   DisplayOptions,
   DisplayToggles,
+  hasScale,
 } from "./sceneLayer";
 import { AssetLayer, loadSplatCloud } from "./assetLayer";
 import { TemporalLayer } from "./temporalLayer";
@@ -55,7 +56,7 @@ import { ALL_PANES, gridOf, layout, paneAt, paneNumbers, paneSet, slices, splitL
 import { PaneEnvironments, SKY_BLUR } from "./paneEnvironments";
 import { fetchBytesWithProgress, type ProgressUpdate } from "./loadingTracker";
 import { MAX_LIGHTS, SceneLighting } from "./lighting";
-import { animate, asCameraItem, deleteKey, keyAt, keyValue, reframe, setKey, sorted, stateAt, tick, trackOf, type KeyValue } from "./timeline/edit";
+import { animate, asCameraItem, camerasOf, cutTo, deleteKey, keyAt, keyValue, reframe, setKey, sorted, stateAt, tick, trackOf, withCamera, type KeyValue } from "./timeline/edit";
 import { STEPS, TimelinePaths, type Way } from "./timeline/paths";
 import { TimelinePlayer } from "./timeline/player";
 import { entryOf, parseValue, PROPERTY_NAMES, type Stage } from "./timeline/properties";
@@ -63,6 +64,10 @@ import { DEFAULT_LIGHT_STRING, LightString, lightStringFields, mergeLightString,
 import { DEFAULT_TEXT, TextLayer, above, mergeText, textFields, type TextSettings } from "./textLayer";
 import { Averager } from "./averager";
 import { surfaceAt } from "./pick";
+import { DEFAULT_SECTION, SectionLayer, mergeSection } from "./sectionLayer";
+import { MAX_SECTIONS, Sections } from "./sections";
+import { DataColors, type Paint } from "./dataColors";
+import { NO_VALUES, areClasses, classesIn, givenValues, rangeOf, rangeOfValues, valueOf, type Values } from "./values";
 import { farOff, type Facts } from "./contents";
 import { frame } from "./framing";
 import { blurs, lensOf, lensPoint, SAMPLES, samplesOf, toLensPoint } from "./lens";
@@ -78,7 +83,7 @@ import { fullFigure, type FigureState } from "./gnm/params";
 import { FigureAnimation } from "./gnm/animation";
 import { buildAtlas } from "./gnm/atlas";
 import { UDIM_TILES } from "./gnm/udim";
-import { readNpz } from "./npz";
+import { readNpy, readNpz } from "./npz";
 import type { GnmFigure } from "./gnm/figure";
 import {
   DEFAULT_PRIMITIVE_MATERIAL, Primitive, mergePrimitiveMaterial, primitiveFields, shapeName, type PrimitiveMaterial,
@@ -170,6 +175,7 @@ function itemType(l: SceneLayer): ItemType {
   if (l instanceof EnvironmentLayer) return "environment";
   if (l instanceof TextLayer) return "text";
   if (l instanceof ShotLayer) return "camera";
+  if (l instanceof SectionLayer) return "section";
   if (l instanceof GroupLayer) return "group";
   return l instanceof AssetLayer && (l.frameCount === 0 || l.hasTimeline) ? l.type : "sequence"; // frames of its own: a head's, a glTF's
 }
@@ -188,11 +194,35 @@ function boxOf(layers: readonly SceneLayer[]): Bounds | null {
 
 const middleOfBox = ({ min, max }: Bounds) => new THREE.Vector3(...min).add(new THREE.Vector3(...max)).multiplyScalar(0.5);
 
+/** How large a box is, or a `share` of that; no side is nothing. */
+const sizeOfBox = (box: Bounds, share = 1) =>
+  new THREE.Vector3().fromArray(box.min.map((from, i) => Math.max(share * (box.max[i] - from), 1e-3 * diagonalOf(box))));
+
+/** The points of what is in an item, in its frame; null where it has none that stay in place. */
+const ownPointsOf = (l: SceneLayer) => (l instanceof AssetLayer || l instanceof ReconstructionLayer ? l.outline : null);
+
+const cornersOf = (box: Bounds | null | undefined) =>
+  Float32Array.from(box ? [0, 1, 2, 3, 4, 5, 6, 7].flatMap((i) => [0, 1, 2].map((k) => ((i >> k) & 1 ? box.max : box.min)[k])) : []);
+
+/** The values in the bytes of an .npy (one, by the file's name) or an .npz, for frames that need `counts` of them. */
+const valuesFrom = async (bytes: Uint8Array, name: string, counts: number[]) =>
+  givenValues(bytes[0] === 0x50 ? await readNpz(bytes) : new Map([[name.replace(/\.npy$/i, ""), readNpy(bytes)]]), counts);
+
+/** The values that what an item draws can be coloured by. */
+function valuesIn(item: SceneLayer | undefined): Values {
+  const drawn = item && drawnOf(item);
+  return drawn instanceof AssetLayer || drawn instanceof ReconstructionLayer ? drawn.values : NO_VALUES;
+}
+
+/** A thousand or so of these points, spread over them. */
+function sampleOf(points: Float32Array): THREE.Vector3[] {
+  const count = points.length / 3, step = Math.max(1, Math.floor(count / 1000));
+  return Array.from({ length: Math.ceil(count / step) }, (_, i) => new THREE.Vector3().fromArray(points, 3 * step * i));
+}
+
 /** The points that an item fills the view with, in the scene's frame: its own, or its box's corners. */
 function outlineOf(l: SceneLayer): Float32Array {
-  const own = l instanceof AssetLayer || l instanceof ReconstructionLayer ? l.outline : null, box = l.bounds();
-  const points = own ?? Float32Array.from(box ? [0, 1, 2, 3, 4, 5, 6, 7].flatMap((i) => [0, 1, 2].map((k) => ((i >> k) & 1 ? box.max : box.min)[k])) : []);
-  const place = placeInScene(l.object), p = new THREE.Vector3(), out = new Float32Array(points.length);
+  const points = ownPointsOf(l) ?? cornersOf(l.bounds()), place = placeInScene(l.object), p = new THREE.Vector3(), out = new Float32Array(points.length);
   for (let i = 0; i < points.length; i += 3) out.set(p.fromArray(points, i).applyMatrix4(place).toArray(), i);
   return out;
 }
@@ -218,10 +248,11 @@ export interface SceneItem {
   text?: TextSettings;
   /** A camera's; undefined for anything else. */
   shot?: ShotSettings;
+  section?: SectionSettings;
   /** An environment map's parameters; undefined for anything else. `visible`: it is the one in use. */
   environment?: EnvironmentSettings;
-  /** True for a visible light beyond MAX_LIGHTS that does not currently shine. */
-  lightDimmed?: boolean;
+  /** Why a light that is shown does not shine, or a section does not cut: more are in use than can be. */
+  off?: string;
   /** A splat item's material controls (`wrap`, `relight`, `native`); undefined for non-splats. */
   material?: { wrap: number; relight: boolean; native: boolean };
   /** A mesh's or splat's colour, roughness, metalness and textures as drawn; undefined for anything else. */
@@ -270,11 +301,28 @@ export interface SceneItem {
 export interface ShownAppearance extends Partial<Appearance> {
   frustumScaleMax: number;
   trackSteps: number;
+  /** The values that it can be coloured by, and whether they are classes. */
+  values: { name: string; classes: boolean }[];
+  /** Whether it can be given values from a file, and the name of the one that it has. */
+  takesValues: boolean;
+  valuesFile?: string;
 }
+
+/** What the colours of some items in a pane stand for (Viewer.legends). */
+export interface Legend extends Paint {
+  /** Of what "classes" shows: the most frequent classes, in their order, and how many more there are. */
+  classes?: { named: number[]; more: number };
+  /** The items' names. */
+  of: string[];
+}
+
+/** How many classes a legend names. */
+const CLASSES_NAMED = 12;
 
 /** The longest frustum the panel offers, as a share of the item's extent. */
 const FRUSTUM_REACH = 0.16;
 
+const DATA_FIELDS = ["colorBy", "colorMap", "colorRange"] as const;
 const FRUSTUM_FIELDS = ["frustumScale", "frustumLineWidth", "frustumColor"] as const;
 const TRACK_FIELDS = ["trackTrail", "trackOpacity", "trackDensity", "trackLineWidth", "trackSmoothing"] as const;
 
@@ -506,8 +554,12 @@ export class Viewer {
   /** The splat renderer — one per scene, created lazily the first time splatting
    *  is used and removed once no splat asset is left (see syncSplats). */
   private splats?: SplatDrawer;
+  /** What the scene's sections hide. */
+  private readonly sections = new Sections();
+  /** The items' colours by data. */
+  private readonly data = new DataColors();
   /** Unified scene lighting: built-in Studio rig + point light items for meshes and material splats. */
-  private readonly lighting = new SceneLighting();
+  private readonly lighting = new SceneLighting(this.sections, this.data);
   /** Created with the first light that casts shadows. */
   private shadows?: LightShadows;
   /** Bounded undo/redo stack for reversible scene edits (transforms, lights, materials, visibility, rename). */
@@ -527,6 +579,7 @@ export class Viewer {
   private primitiveCount = 0;
   private textCount = 0;
   private shotCount = 0;
+  private sectionCount = 0;
   private lightStringCount = 0;
   /** Primitives added while content was loading, placed once it is in (unless placed meanwhile). */
   private readonly unplaced = new Set<string>();
@@ -1018,7 +1071,7 @@ export class Viewer {
       items: (() => {
         const lights = [...Array(this.split).keys()].map((pane) => this.lightLayers().filter((l) => this.shown(l, pane)));
         const shining = new Set(lights.flatMap((here) => here.slice(0, MAX_LIGHTS)));
-        const dimmed = new Set(lights.flat().filter((l) => !shining.has(l)));
+        const dimmed = new Set(lights.flat().filter((l) => !shining.has(l))), cutting = this.sectionsUsed();
         return this.layers.map((l) => ({
           id: l.id,
           label: l.label,
@@ -1039,7 +1092,9 @@ export class Viewer {
           environment: l instanceof EnvironmentLayer ? l.settings : undefined,
           text: l instanceof TextLayer ? { ...l.settings } : undefined,
           shot: l instanceof ShotLayer ? l.settings : undefined,
-          lightDimmed: l instanceof LightLayer && dimmed.has(l) ? true : undefined,
+          section: l instanceof SectionLayer ? l.settings : undefined,
+          off: l instanceof LightLayer && dimmed.has(l) ? `At most ${MAX_LIGHTS} visible lights shine at once — hide another light to turn this one on`
+            : l instanceof SectionLayer && this.shown(l) && cutting.length === MAX_SECTIONS && !cutting.includes(l) ? `At most ${MAX_SECTIONS} sections cut at a time — hide another to turn this one on` : undefined,
           material: this.itemMaterialState(l),
           surface: this.drawnAsset(l)?.shownSurface,
           ...(l instanceof AssetLayer && l.lightString && { lightString: l.lightString.settings }),
@@ -1163,6 +1218,9 @@ export class Viewer {
       shapes.forEach((l) => this.placePrimitive(l)); // still out of the bounds they are placed against
       this.unplaced.clear();
       if (shapes.length > 0) this.placed(shapes[0].id, true); // bounds, grid, Inspector: one refresh for all
+      const sections = waiting.filter((l) => l instanceof SectionLayer);
+      sections.forEach((l) => this.placeSection(l));
+      if (sections.length > 0) this.placed(sections[0].id, false);
       const texts = waiting.filter((l) => l instanceof TextLayer);
       texts.forEach((l) => this.placeText(l)); // above those, too
       if (texts.length > 0) this.placed(texts[0].id, false);
@@ -1293,7 +1351,7 @@ export class Viewer {
     const tracks = this.timeline.timeline?.tracks ?? []; // one gone may still have its own, which would move the new one
     const frames = this.layers.flatMap((l) => (l instanceof TemporalLayer ? l.members.map((f) => f.id) : []));
     const edited = this.history.about.flatMap((of) => (of.startsWith(EDITS) ? of.slice(EDITS.length) : [])); // of one removed, perhaps
-    return new Set([...this.itemIds(), ...frames, ...this.readFrom.keys(), ...tracks.flatMap((t) => t.items ?? []), ...edited]);
+    return new Set([...this.itemIds(), ...frames, ...this.readFrom.keys(), ...tracks.flatMap((t) => t.items ?? []), ...camerasOf(this.timeline.timeline), ...edited]);
   }
 
   /** Add a string of lights (lightString.ts), placed as a primitive is, or, along points given, at the origin. */
@@ -1676,13 +1734,13 @@ export class Viewer {
   /** `edit`: another version of the one it has, whose clock goes on. */
   private putTimeline(timeline: SceneTimeline | null, edit: boolean): void {
     this.dropHeld(this.isPlaced);
-    const camera = this.timeline.timeline?.camera, own = this.freed;
+    const had = !!this.star, own = this.freed;
     const driven = this.layers.filter((l) => this.timeline.drives(l.id));
     if (edit && timeline && this.timeline.timeline) this.timeline.replace(timeline);
     else this.timeline.set(timeline);
     for (const l of driven) if (!this.timeline.drives(l.id)) timelineOf(l)?.setFrame(timelineOf(l)!.frame); // back on a frame
     if (!edit || !this.tracksCamera) this.away = this.taking = null; // the view stays where it is
-    if (!edit || timeline?.camera !== camera) {
+    if (!edit || !!this.star !== had) { // from one camera to another, `ride` cuts
       if (this.riding) this.stopLooking(false, true);
       this.roams = this.away = null;
       if (edit && own) this.stayFree(own);
@@ -1790,17 +1848,22 @@ export class Viewer {
     const stage = this.stage(this.activeCamera), layer = id === null ? undefined : this.byId.get(id);
     return PROPERTY_NAMES.flatMap((property) => {
       const entry = entryOf(property);
-      if (entry.camera && !this.tracksCamera) return []; // it is a camera item's to move
+      if (entry.type === "camera" || (entry.camera && !this.tracksCamera)) return []; // the shots' own lane; a camera item's to move
       const on = entry.of === "scene" ? (id === null ? stage : undefined) : layer && entry.has!(layer, stage) ? layer : undefined;
       return on ? [{ property, value: keyValue(entry.read(on, stage)) }] : [];
     });
   }
 
-  /** The camera item that the timeline has the view go with, if it is there. The view looks through it, filled
+  /** The camera item that the timeline has the view go with now, if it is there. The view looks through it, filled
    *  rather than framed (`ride`), unless a person has turned away (`roams`) or looks through another. */
   private get star(): ShotLayer | undefined {
-    const camera = this.timeline.timeline?.camera, item = camera === undefined ? undefined : this.byId.get(camera);
-    return item instanceof ShotLayer ? item : undefined;
+    return this.starAt();
+  }
+
+  /** The same at a `time`, and without the items `gone`. */
+  private starAt(time?: number, gone: readonly string[] = []): ShotLayer | undefined {
+    const id = this.timeline.star((c) => this.byId.get(c) instanceof ShotLayer && !gone.includes(c), time);
+    return id === undefined ? undefined : (this.byId.get(id) as ShotLayer);
   }
 
   /** Whether the timeline moves the view's own camera (`cameraPosition` and such), as it did before it could name an item. */
@@ -1908,10 +1971,16 @@ export class Viewer {
     return true;
   }
 
-  /** See with the timeline's camera item, when nothing else has the view: before a draw. */
+  /** See with the timeline's camera item, when nothing else has the view: before a draw. From one to another it is a cut. */
   private ride(): void {
-    const { star } = this;
-    if (this.look || !star || this.roams) return;
+    const { star, look } = this;
+    if (!star || this.roams || look?.framed || look?.camera === star.id) return;
+    if (look) {
+      this.look = { ...look, camera: star.id, shot: star, seen: "", at: undefined, blurs: false };
+      this.dropAverager();
+      this.cut = true;
+      return;
+    }
     this.walk.cancel(); // a page has given the timeline a camera
     this.look = { camera: star.id, shot: star, framed: false, held: true, before: this.ownView(), seen: "", blurs: false };
     this.onChange?.();
@@ -2021,8 +2090,8 @@ export class Viewer {
   /** Give the view the lens of the camera it looks through, as wide as its picture needs to be whole, and, while
    *  no person has turned it, its place. */
   private followShot(): void {
+    this.viewTurned(); // from the camera that had it, before a cut
     this.ride();
-    this.viewTurned();
     const { look } = this, shot = this.lookedThrough;
     if (!look || !shot) return;
     const { settings } = this.drawnShot(shot), { projection, fov, orthoHeight, focus } = settings;
@@ -2223,16 +2292,34 @@ export class Viewer {
   }
 
   /** Add a camera for the timeline to have the view go with. It looks at the point it is focused on, which is sharp. */
-  private addStar({ position, quaternion, settings }: ReturnType<Viewer["shotOfView"]>, to = (id: string): SceneTimeline => ({ ...this.timeline.timeline!, camera: id })): ShotLayer {
+  private addStar({ position, quaternion, settings }: ReturnType<Viewer["shotOfView"]>, to = (id: string): SceneTimeline => withCamera(this.timeline.timeline!, id), label = "Give the timeline a camera"): ShotLayer {
     const middle = new THREE.Vector3(0, 0, settings.focus).applyQuaternion(quaternion).add(position);
     const lookAt = keyValue(middle) as Vec3;
     const add = () => this.addCamera({ ...settings, position: position.toArray(), target: lookAt, lookAt, autofocus: true });
-    const label = "Give the timeline a camera", star = () => this.shotLayers().at(-1)!;
+    const star = () => this.shotLayers().at(-1)!;
     this.together(label, () => {
       this.adding(add);
       this.editTimeline(to(star().id), label);
     });
     return star();
+  }
+
+  /** Cut, at the playhead, to a camera item, or (null) to a new one that sees what the view shows now. */
+  cutToCamera(id: string | null): void {
+    const { timeline } = this.timeline;
+    if (!timeline || this.tracksCamera) return;
+    const t = this.pauseForKey(), cut = (to: string) => cutTo(sorted(timeline), to, t);
+    if (id !== null) this.editTimeline(cut(id), "Cut to a camera");
+    else {
+      this.followShot(); // at that time
+      this.addStar(this.shotOfView(), cut, "Cut to a new camera");
+    }
+    this.backToCamera();
+  }
+
+  /** The camera item that the view goes with at the playhead. */
+  get liveCamera(): string | undefined {
+    return this.star?.id;
   }
 
   /** What the timeline's camera tracks are as a camera item's; null when they cannot be: see `asCameraItem`. */
@@ -2287,7 +2374,7 @@ export class Viewer {
     const away = this.timelineView === "free" && (!!star || this.outOfCamera(2 * size));
     const item = this.held ? undefined : this.byId.get(this.selectedId ?? "");
     const its = item && this.shown(item) && this.wayOf(item.id).some((id) => this.timeline.places(id)) ? item : undefined;
-    const now = [spec, away, this.bounds, this.root.rotation.x, this.themeName, its, ...(its ? this.ownPlace(its).elements : []), away && time, away && this.camera.fov, away && this.camera.aspect];
+    const now = [spec, star, away, this.bounds, this.root.rotation.x, this.themeName, its, ...(its ? this.ownPlace(its).elements : []), away && time, away && this.camera.fov, away && this.camera.aspect];
     if (now.length === this.pathsOf.length && now.every((x, i) => x === this.pathsOf[i])) return;
     this.pathsOf = now;
     if (!spec) return paths.clear();
@@ -2574,7 +2661,11 @@ export class Viewer {
     if (!layer) return;
     const own = Object.fromEntries(entries.filter(([p]) => !this.hasKeys(id, p as TimelineProperty)));
     if (Object.keys(own).length === 0) return void this.writeKeys(id, values);
-    const spec = this.timeline.timeline!, before = readTransform(layer.object);
+    if (!this.timeline.timeline) {
+      this.setItemTransform(id, values);
+      return this.onChange?.();
+    }
+    const spec = this.timeline.timeline, before = readTransform(layer.object);
     // An orbit without a center goes round the scene's middle, which this moves: it keeps the one it has.
     const center = this.defaultCenter(id);
     const tracks = spec.tracks.map((t) => (t.property === "orbit" && t.items?.includes(id) && !t.center ? { ...t, center } : t));
@@ -2814,10 +2905,13 @@ export class Viewer {
     const camera = this.activeCamera, height = this.viewRects()[pane].height;
     const across = camera instanceof THREE.OrthographicCamera ? () => (camera.top - camera.bottom) / camera.zoom
       : (t: number) => 2 * t * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-    return this.asDrawn(() => surfaceAt(
-      this.layers.filter((l) => !l.aside && this.shown(l, pane)).map((l) => this.carrierOf(l)),
-      ray, (t) => across(t) / height,
-    ));
+    return this.asDrawn(() => {
+      this.cutPane(pane);
+      return surfaceAt(
+        this.layers.filter((l) => !l.aside && this.shown(l, pane)).map((l) => this.carrierOf(l)),
+        ray, (t) => across(t) / height, this.sections,
+      );
+    });
   }
 
   /** What the gizmo does: move, rotate or scale the selected item (rotate/scale are refused while locked). */
@@ -2851,7 +2945,7 @@ export class Viewer {
    *  size), as for the group that it is in. */
   private scaleLockedFor(layer: SceneLayer | undefined): boolean {
     const calibrated = (l: SceneLayer) => l instanceof AssetLayer && l.physics !== undefined && this.runOf(l) !== undefined;
-    return !!layer && (layer.aside === true || calibrated(layer) || (layer instanceof GroupLayer && this.under(layer.id).some(calibrated)));
+    return !!layer && (!hasScale(layer) || calibrated(layer) || (layer instanceof GroupLayer && this.under(layer.id).some(calibrated)));
   }
 
   /** A rigid item's mode (off when it has no body). */
@@ -3476,6 +3570,11 @@ export class Viewer {
     return tree.below(id, this.layers.map((l) => l.id), this.parentOf).map((other) => this.byId.get(other)!);
   }
 
+  /** These items, and all that is in the groups among them. */
+  private withGroups(ids: readonly string[]): string[] {
+    return ids.flatMap((id) => [id, ...(this.byId.get(id) instanceof GroupLayer ? this.under(id).map((l) => l.id) : [])]);
+  }
+
   /** Put an item's object in the scene, in the frame of what it is attached to. */
   private hang(layer: SceneLayer): void {
     const { object, id } = layer, had = object.parent;
@@ -3554,7 +3653,7 @@ export class Viewer {
         to.clone().multiply(object.matrix).decompose(position, quaternion, scale);
         object.position.copy(position);
         object.quaternion.copy(quaternion);
-        if (!layer.aside) object.scale.copy(scale); // the size it is drawn at stays
+        if (hasScale(layer)) object.scale.copy(scale); // the size it is drawn at stays
       }
       const { timeline } = before, moved = keys && timeline ? reframe(timeline, id, to, center) : timeline;
       if (moved !== timeline) this.putTimeline(moved, true);
@@ -3669,8 +3768,8 @@ export class Viewer {
         redo: () => this.setItemVisible(id, visible, false),
       });
     }
-    if (layer instanceof LightLayer || this.under(id).length > 0) {
-      // Refresh "off" badges when >MAX_LIGHTS exist and persist visibility to hosts (VS Code).
+    if (layer instanceof LightLayer || layer instanceof SectionLayer || this.under(id).length > 0) {
+      // Refresh "off" badges (of more lights or sections than can be) and persist visibility to hosts (VS Code).
       this.onChange?.();
     }
     this.requestRender();
@@ -3919,7 +4018,7 @@ export class Viewer {
 
   /** A person takes items away. What is attached to one stays, but its texts; a group goes with all that is in it. */
   discardItems(ids: readonly string[]): void {
-    const all = new Set(ids.flatMap((id) => [id, ...(this.byId.get(id) instanceof GroupLayer ? this.under(id).map((l) => l.id) : [])]));
+    const all = new Set(this.withGroups(ids));
     if (all.size > 0) this.discard([...all], this.named(ids));
   }
 
@@ -4096,11 +4195,12 @@ export class Viewer {
         return !went(id) && lookAt && !isPoint(lookAt) && went(lookAt.item) ? [{ id, at: lookAt.item, settings, turn }] : [];
       });
       const camera = this.look?.framed ? this.look.camera : null, through = went(typeof camera === "string" ? camera : camera?.item);
-      const star = went(this.star?.id) ? { id: this.star!.id, own: this.roams ?? this.look?.before ?? this.ownView(), free: !!this.roams } : null;
+      const star = went(this.star?.id) && !this.starAt(undefined, ids) ? { id: this.star!.id, own: this.roams ?? this.look?.before ?? this.ownView(), free: !!this.roams } : null;
       const environments = ids.some((id) => this.byId.get(id) instanceof EnvironmentLayer) ? this.keepEnvironments() : undefined;
       files.splice(0, files.length, ...ids.flatMap((id) => this.filesOf(id)));
       this.heldFiles.add(files);
       if (picked.some(went)) this.select(picked.filter((id) => !went(id))); // told once
+      if (star) this.freeView(true); // the view stays where it is
       for (const id of [...ids].reverse()) this.removeItem(id, { undoable: true });
       if (this.contentCount() === 0 && this.loading.size === 0) this.homeView = null; // it was for what is gone now
       const rekeyed = this.timeline.timeline;
@@ -4181,7 +4281,7 @@ export class Viewer {
       if (load && !again) this.onEvent?.({ type: "removed", id }); // still on its way
       return;
     }
-    const star = !back && this.star === layer;
+    const star = !back && this.star === layer && !this.starAt(undefined, [id]);
     if (star) this.freeView(true); // the view stays where it is
     // What is looked through stays so while it is read again.
     if (!back && this.look && (this.look.camera === id || (this.look.camera as PhotoRef).item === id)) this.stopLooking();
@@ -4192,7 +4292,8 @@ export class Viewer {
       layer.frames.forEach((f) => this.interaction.handleRemoved(f.id));
     }
     this.playingLayers.delete(layer as Timeline);
-    for (const key of [`animation:${id}`, `textures:${id}`]) {
+    this.valueFiles.delete(id);
+    for (const key of [`animation:${id}`, `textures:${id}`, `values:${id}`]) {
       this.loads.get(key)?.stop?.abort();
       this.loads.delete(key);
     }
@@ -4315,7 +4416,7 @@ export class Viewer {
     if (!layer) return;
     const before = this.lookOf(id);
     const given = readAppearance(params);
-    const fields = (Object.keys(given) as (keyof Appearance)[]).filter((k) => given[k] !== before[k]);
+    const fields = (Object.keys(given) as (keyof Appearance)[]).filter((k) => JSON.stringify(given[k]) !== JSON.stringify(before[k]));
     if (fields.length === 0) return;
     const after = { ...before, ...given };
     this.looks.set(id, after);
@@ -4369,25 +4470,28 @@ export class Viewer {
   private appearanceFields(item: SceneLayer): (keyof Appearance)[] {
     const layer = drawnOf(item);
     if (layer instanceof ReconstructionLayer) {
-      return [...(layer.pointCount > 0 ? ["pointSize" as const] : []), ...(layer.cameraCount > 0 ? FRUSTUM_FIELDS : [])];
+      return [...(layer.pointCount > 0 ? ["pointSize" as const, ...DATA_FIELDS] : []), ...(layer.cameraCount > 0 ? FRUSTUM_FIELDS : [])];
     }
-    if (!(layer instanceof AssetLayer)) return [];
-    if (layer.trackSteps > 1) return [...TRACK_FIELDS];
-    return layer.isPointCloud || layer.isSplat ? ["pointSize"] : [];
+    if (!(layer instanceof AssetLayer) || layer.lightString) return [];
+    if (layer.trackSteps > 1) return [...TRACK_FIELDS, ...DATA_FIELDS];
+    return layer.isPointCloud || layer.isSplat ? ["pointSize", ...DATA_FIELDS] : [...DATA_FIELDS];
   }
 
   /** The Inspector's Appearance section: as `appearanceFields`, but splats have points to size only
    *  while they are drawn as points. */
   private shownAppearance(item: SceneLayer): ShownAppearance | undefined {
-    const fields = this.appearanceFields(item);
     const layer = drawnOf(item);
     const asset = layer instanceof AssetLayer ? layer : undefined;
-    if (fields.length === 0 || (asset?.isSplat && this.splatMode !== "points")) return undefined;
+    const fields = this.appearanceFields(item).filter((k) => k !== "pointSize" || !asset?.isSplat || this.splatMode === "points");
+    if (fields.length === 0) return undefined;
     const trackSteps = asset?.trackSteps ?? 0;
     const drawn = { ...this.displayOptions(item.id), trackTrail: Math.min(this.lookOf(item.id).trackTrail, trackSteps) };
     const bounds = item.bounds();
     return {
       ...Object.fromEntries(fields.map((k) => [k, drawn[k]])),
+      values: [...valuesIn(item)].map(([name, values]) => ({ name, classes: areClasses(name, values) })),
+      takesValues: this.valued(item.id).some((l) => l.valueCounts.length > 0),
+      valuesFile: this.valueFiles.get(item.id)?.name,
       trackSteps,
       frustumScaleMax: bounds ? FRUSTUM_REACH * diagonalOf(bounds) : 1,
     };
@@ -4802,6 +4906,58 @@ export class Viewer {
       if (aimed(settings.kind)) this.setGizmoMode("rotate");
     }
     this.requestRender();
+  }
+
+  /** Add a section (sectionLayer.ts), about the middle of what is in the scene. */
+  addSection({ id, label, select = false, ...params }: Omit<AddSectionMsg, "type" | "id" | "panes"> & { id?: string; select?: boolean } = {}): void {
+    this.sectionCount = id ? this.sectionCount + 1 : this.freeNumber("section", this.sectionCount);
+    id ??= `section-${this.sectionCount}`;
+    if (this.byId.has(id)) return;
+    const layer = new SectionLayer(id, label ?? `Section ${this.sectionCount}`, mergeSection(DEFAULT_SECTION, params));
+    if (this.loading.size > 0) this.unplaced.add(id); // it cuts nothing until then
+    else this.placeSection(layer);
+    this.attach(layer);
+    this.loaded(id);
+    if (select && this.allowed.select) this.selectItem(id);
+  }
+
+  private placeSection({ object }: SectionLayer): void {
+    if (this.contentCount() > 0) {
+      object.position.copy(middleOfBox(this.bounds));
+      object.scale.copy(sizeOfBox(this.bounds, 0.75));
+    }
+    object.updateMatrix();
+  }
+
+  /** Have a section just hold what it cuts: its box, unturned. */
+  fitSection(id: string): void {
+    const layer = this.byId.get(id);
+    if (!(layer instanceof SectionLayer)) return;
+    const { items } = layer.settings;
+    const of = items && this.withGroups(items);
+    const box = boxOf(this.layers.filter((l) => (!of || of.includes(l.id)) && !(l instanceof AssetLayer && l.lightString)));
+    if (!box) return;
+    const place = new THREE.Matrix4().compose(middleOfBox(box), new THREE.Quaternion(), sizeOfBox(box));
+    const frame = this.frameFor(this.parentOf(id) ?? "");
+    if (frame) place.premultiply(frame.clone().invert());
+    this.changePlace(id, transformOf(place));
+  }
+
+  /** Change a section: the fields given merge in. */
+  setSection(id: string, params: SectionParams, record = true): void {
+    const layer = this.byId.get(id);
+    if (!(layer instanceof SectionLayer)) return;
+    const before = layer.settings;
+    layer.set(params);
+    const after = layer.settings;
+    this.requestRender();
+    if (!record || JSON.stringify(before) === JSON.stringify(after)) return;
+    this.onChange?.();
+    const put = (to: SectionSettings) => () => {
+      this.setSection(id, to, false);
+      this.onChange?.();
+    };
+    this.history.push({ of: itemEdits(id), label: `Edit ${layer.label}`, undo: put(before), redo: put(after) });
   }
 
   /** Add a camera (shotLayer.ts): at `position`, looking at `target` (in the scene's frame), as a `photo` was taken, or
@@ -5311,6 +5467,7 @@ export class Viewer {
           ...(l instanceof LightLayer && { light: lightFields(l.settings) }),
           ...(l instanceof TextLayer && { text: { text: l.label, ...textFields(l.settings) } }),
           ...(l instanceof ShotLayer && { camera: { ...l.settings } }),
+          ...(l instanceof SectionLayer && { section: { ...l.settings } }),
           ...(l instanceof AssetLayer && l.lightString && { lightString: lightStringFields(l.lightString.settings) }),
           ...(l instanceof AssetLayer && l.primitive && {
             primitive: { shape: l.primitive.shape },
@@ -5328,6 +5485,8 @@ export class Viewer {
             if (!mat.native && !mat.relight) return {};
             return { material: { wrap: mat.wrap, ...(!mat.native && { relight: true }), ...own } };
           })(),
+          ...(this.valueFiles.has(l.id) && { valuesFile: { ...this.valueFiles.get(l.id)! } }),
+          ...(valuesIn(l).size > 0 && { values: [...valuesIn(l).keys()] }),
           ...(fields.length > 0 && { appearance: writeAppearance(this.lookOf(l.id), fields) }),
         };
       }),
@@ -5957,6 +6116,7 @@ export class Viewer {
   /** What `capture` asks for, as a PNG data URL. */
   async picture(options: Omit<CaptureMsg, "type" | "requestId">): Promise<string> {
     const { camera, width, height, pane, samples, scale, transparent } = options;
+    await this.cutting; // its order is not to be another picture's
     if ([camera, width, height, pane, samples].every((v) => v === undefined)) {
       await this.framesReady();
       this.followShot();
@@ -6275,7 +6435,7 @@ export class Viewer {
     const { timeline } = this.timeline;
     this.filmRenderer();
     if (!timeline) throw new Error("The scene has no timeline.");
-    const shot = id === undefined ? this.star : this.shotOf(id);
+    const fixed = id === undefined ? undefined : this.shotOf(id), shot = fixed ?? this.starAt(0); // whose size it has
     const [width, height] = shot
       ? sizeOf(shot.settings.size, givenWidth, givenHeight)
       : [givenWidth ?? TIMELINE_VIDEO_DEFAULTS.width, givenHeight ?? TIMELINE_VIDEO_DEFAULTS.height];
@@ -6285,24 +6445,33 @@ export class Viewer {
     const [w, h] = [even(width), even(height)];
     const size = shot ? this.sheet(w, h, true) : { width: w, height: h, wide: width >= height };
     const { time, playing } = this.timeline;
-    const camera = shot ? this.shotCamera(shot, w / h) : this.timelineCamera();
+    const cameras = new Map<Shot | undefined, ViewCamera>();
+    const cameraOf = (its: Shot | undefined) => {
+      const eye = cameras.get(its) ?? (its ? this.shotCamera(its, w / h) : this.timelineCamera());
+      cameras.set(its, eye);
+      return eye;
+    };
+    const camera = cameraOf(shot);
     const now = performance.now();
     let points: ReturnType<Viewer["adaptPoints"]> | undefined;
     try {
       const frames = Math.max(1, Math.round(timeline.duration * fps));
-      return await this.film({ ...size, fps, frames, camera, onFrame, samples, shot, timed: !shot, ownPixels: !!shot }, (i) => {
+      return await this.film({ ...size, fps, frames, camera, onFrame, samples, timed: !shot, ownPixels: !!shot }, (i) => {
         points ??= this.readyPoints(camera, size, !!shot);
         this.timeline.seek(i / fps);
-        if (shot) {
-          this.placeShot(camera, shot); // where it is by now
-          points.fit(camera);
+        const its = fixed ?? (shot && (this.star ?? shot)), eye = cameraOf(its);
+        if (its) {
+          this.placeShot(eye, its); // where it is by now
+          points.fit(eye);
         }
         // What plays by itself goes on at its own pace, by the video's clock.
         const steps = Math.ceil(this.playbackFps / fps);
         for (let k = 1; k <= steps; k++) this.advancePlayback(now + (1000 * (i + k / steps)) / fps);
+        return { camera: eye, shot: its };
       });
     } finally {
       points?.restore();
+      for (const other of cameras.values()) this.splats?.endVideo(other);
       this.lastStep = 0; // the window's clock again
       this.timeline.play(playing);
       this.seekTimeline(time);
@@ -6317,10 +6486,11 @@ export class Viewer {
     return this.renderer;
   }
 
-  /** Draw `frames` frames, each once `place(i)` made the scene and the camera ready, into a video; null when cancelled. */
+  /** Draw `frames` frames, each once `place(i)` made the scene and the camera ready (or gave another), into a video; null when
+   *  cancelled. */
   private async film(
-    { fps, frames, onFrame, samples, shot, ...drawing }: OffWindow & { fps: number; frames: number; samples?: number; shot?: Shot; onFrame?: (frame: number, frames: number) => void },
-    place: (i: number) => void
+    { fps, frames, onFrame, samples, ...drawing }: OffWindow & { fps: number; frames: number; samples?: number; onFrame?: (frame: number, frames: number) => void },
+    place: (i: number) => { camera: ViewCamera; shot?: Shot } | void
   ): Promise<EncodedVideo | null> {
     try {
       return await this.offWindow(drawing, (renderer, render) => encodeVideo(
@@ -6330,8 +6500,8 @@ export class Viewer {
         async (i) => {
           this.onProgress?.("video", "Rendering video", { phase: `Frame ${i + 1}/${frames}`, fraction: (i + 1) / frames });
           onFrame?.(i + 1, frames);
-          place(i);
-          await this.renderSettled(drawing.camera, this.samplesNow(shot, SAMPLES.video, samples), shot);
+          const { camera, shot }: { camera: ViewCamera; shot?: Shot } = place(i) ?? drawing;
+          await this.renderSettled(camera, this.samplesNow(shot, SAMPLES.video, samples), shot);
         },
         () => render.cancelled
       ));
@@ -6410,6 +6580,44 @@ export class Viewer {
     };
   }
 
+  /** The view has cut to another camera, and was not drawn since; `cutting`: that waits for the splats' order. */
+  private cut = false;
+  private cutting?: Promise<void>;
+
+  /** Whether the window keeps its last picture for now. Where splats are sorted later, the first one after a cut would have
+   *  them in the order of the camera before: it waits for its own. */
+  private holdsCut(): boolean {
+    if (this.cutting || !this.cut) return !!this.cutting;
+    this.cut = false;
+    if (!this.splats?.sortsLater) return false;
+    this.cutting = this.sortNow(this.activeCamera).catch(() => undefined).then(() => {
+      this.splats?.sortAsNeeded();
+      this.cutting = undefined;
+      this.requestRender();
+    });
+    return true;
+  }
+
+  /** Have the splats in the order of each pane as `camera` sees it: worked out before the first wait, with the scene and the
+   *  camera as they are now. */
+  private async sortNow(camera: THREE.Camera): Promise<void> {
+    const back = this.showTimeline(camera);
+    let sorted: Promise<void>;
+    try {
+      camera.updateMatrixWorld();
+      this.root.updateMatrixWorld();
+      this.gatherSplats(); // what is there at this time
+      sorted = this.splats!.sortFor(camera, (pane) => {
+        this.enterPane(pane);
+        if (this.physics.apart) this.root.updateMatrixWorld();
+      });
+    } finally {
+      this.leavePanes();
+      back();
+    }
+    await sorted;
+  }
+
   /** How many wait for `framesReady`. */
   private awaited = 0;
 
@@ -6476,21 +6684,231 @@ export class Viewer {
     this.averager = undefined;
   }
 
+  /** Whether something was ever cut: materials have to be given their sides back, those not drawn just then as well. */
+  private sectioned = false;
+
+  /** Give the materials of all that a section may cut what that takes. */
+  private bindSections(): void {
+    const used = this.sectionsUsed();
+    this.sectioned ||= used.length > 0;
+    if (this.sectioned) for (const { id, object } of this.cuttable()) this.sections.bind(object, used.some((s) => this.cuts(s, id)));
+  }
+
+  /** How each item is coloured by data, by its id, and the panes that show it, as last drawn. */
+  private painted = new Map<string, Paint & { panes: number[] }>();
+
+  /** Have the items in the colours of their data, as `camera` sees them. */
+  private paint(camera: THREE.Camera): void {
+    const paints = new Map<THREE.Object3D, Paint>();
+    this.painted = new Map();
+    for (const [id, { object, ...paint }] of this.paintsFor(camera)) {
+      this.data.bind(object);
+      paints.set(object, paint);
+      const layer = this.byId.get(id)!; // as the timeline has it now
+      this.painted.set(id, { ...paint, panes: Array.from({ length: this.split }, (_, pane) => pane).filter((pane) => this.shown(layer, pane)) });
+    }
+    this.data.show(paints, this.root, camera);
+  }
+
+  /** What each item that is coloured by data is coloured with. Those that share a range have it from the lowest value to the
+   *  highest of all of them, hidden ones too: showing one changes no other's colours. */
+  private paintsFor(camera: THREE.Camera): Map<string, Paint & { object: THREE.Object3D }> {
+    const out = new Map<string, Paint & { object: THREE.Object3D }>();
+    const shared = new Map<string, { range: [number, number]; ids: string[] }>();
+    for (const { id, object } of this.cuttable()) {
+      const { colorBy: by, colorMap: map, colorRange } = this.lookOf(id), name = valueOf(by), drawn = drawnOf(this.byId.get(id)!);
+      if (!by || (name !== undefined && !valuesIn(drawn).has(name))) continue;
+      if (drawn instanceof ReconstructionLayer && !drawn.points?.visible) continue;
+      const own = Array.isArray(colorRange) ? colorRange : this.rangeIn(id, by, camera);
+      out.set(id, { object, by, map, range: own ?? [0, 1] });
+      if (colorRange !== "shared") continue;
+      const key = JSON.stringify(by), all = shared.get(key) ?? { range: [Infinity, -Infinity], ids: [] };
+      shared.set(key, { range: own ? [Math.min(all.range[0], own[0]), Math.max(all.range[1], own[1])] : all.range, ids: [...all.ids, id] });
+    }
+    for (const { range, ids } of shared.values()) if (range[0] <= range[1]) for (const id of ids) out.get(id)!.range = range;
+    return out;
+  }
+
+  /** What the colours stand for in each pane, as last drawn. */
+  legends(): Legend[][] {
+    if (!this.ui.legend) return [];
+    return Array.from({ length: this.split }, (_, pane) => {
+      const rows = new Map<string, Legend>();
+      for (const [id, { by, map, range, panes }] of this.painted) {
+        const layer = this.byId.get(id);
+        if (by === "normal" || !layer || !panes.includes(pane)) continue;
+        const values = valuesIn(layer).get(valueOf(by) ?? ""), classes = map === "classes" ? classesIn(values, CLASSES_NAMED) : undefined;
+        const key = JSON.stringify([by, map, classes ?? range]);
+        const row = rows.get(key) ?? { by, map, range, classes, of: [] };
+        row.of.push(layer.label);
+        rows.set(key, row);
+      }
+      return [...rows.values()];
+    });
+  }
+
+  /** Points of what items hold (`pointsMeasured`). */
+  private readonly measured = new WeakMap<SceneLayer, THREE.Vector3[]>();
+
+  /** Points of what is in an item, in the frame of its `carrier`: of all it has, once, or, where that changes shape, the
+   *  corners of its box as it is now. */
+  private pointsMeasured(layer: SceneLayer, drawn: SceneLayer, carrier: THREE.Object3D): THREE.Vector3[] {
+    const kept = this.measured.get(layer);
+    if (kept) return kept;
+    const asset = drawn instanceof AssetLayer ? drawn : undefined;
+    const own = asset?.figure || asset?.physics ? null : ownPointsOf(drawn);
+    if (!own?.length) return sampleOf(cornersOf(asset?.physics?.extent() ?? drawn.bounds()));
+    const toCarrier = carrier.matrixWorld.clone().invert().multiply(drawn.object.matrixWorld); // a body may have moved already
+    const points = sampleOf(own).map((p) => p.applyMatrix4(toCarrier));
+    this.measured.set(layer, points);
+    return points;
+  }
+
+  /** The values that the ends of an item's colours stand for now. */
+  rangeShown(id: string): [number, number] {
+    return this.asDrawn(() => this.paintsFor(this.activeCamera).get(id)?.range ?? [0, 1]);
+  }
+
+  /** Where the values that items were given are from, by item (setValues). */
+  private readonly valueFiles = new Map<string, { uri: string; name: string }>();
+
+  /** An item's frames that can be coloured by values. */
+  private valued(id: string): (AssetLayer | ReconstructionLayer)[] {
+    const layer = this.byId.get(id);
+    return (layer instanceof TemporalLayer ? layer.frames : [layer]).filter((l) => l instanceof AssetLayer || l instanceof ReconstructionLayer);
+  }
+
+  /** Whether an item can be given the values of a file, which are then to be read by `setValues`. */
+  async fitsValues(id: string, name: string, file: Blob): Promise<boolean> {
+    const bytes = new Uint8Array(await file.arrayBuffer()), counts = this.valued(id).flatMap((l) => l.valueCounts);
+    return counts.length > 0 && valuesFrom(bytes, name, counts).then(() => true, () => false);
+  }
+
+  /** Give an item values to be coloured by from a file beside its own (null: none any more). The last one asked for wins; one
+   *  that cannot be read, or is not of this item, leaves it as it was. A person's are shown at once. */
+  async setValues(id: string, uri: string | null, name = uri === null ? "" : urlName(uri), record = true): Promise<void> {
+    const key = `values:${id}`, token: Held = { stop: new AbortController() };
+    const frames = this.valued(id).filter((l) => l.valueCounts.length > 0); // a sequence may have some that take none
+    this.loads.get(key)?.stop?.abort();
+    this.loads.set(key, token);
+    // A scene keeps the file that it names though it cannot be read now: saved again, it still has it.
+    if (!record && uri !== null && frames.length > 0 && !this.valueFiles.has(id)) this.valueFiles.set(id, { uri, name });
+    let given: Values[] | null = null, error: unknown;
+    try {
+      const counts = frames.flatMap((l) => l.valueCounts);
+      if (counts.length === 0) throw new Error("only meshes, points, splats and reconstructions can be given values");
+      if (uri !== null) given = await valuesFrom(await fetchBytesWithProgress(uri, undefined, token.stop!.signal), name, counts);
+    } catch (e) {
+      error = e;
+    }
+    if (this.loads.get(key) !== token) return; // another was asked for since, or the item is gone
+    this.loads.delete(key);
+    if (error === undefined) {
+      let at = 0;
+      const before = this.valueFiles.get(id) ?? null, layer = this.byId.get(id)!;
+      for (const l of frames) l.giveValues(given && given.slice(at, (at += l.valueCounts.length)));
+      if (uri === null) this.valueFiles.delete(id);
+      else this.valueFiles.set(id, { uri, name });
+      this.valueRanges.delete(layer);
+      if (record) this.together(`Values of ${layer.label}`, () => {
+        const give = (file: { uri: string; name: string } | null) => () => void this.setValues(id, file?.uri ?? null, file?.name, false);
+        this.history.push({ of: itemEdits(id), label: `Values of ${layer.label}`, undo: give(before), redo: give(uri === null ? null : { uri, name }) });
+        const [first] = given?.[0] ?? [];
+        if (first) this.setAppearance(id, { colorBy: { value: first[0] }, colorRange: null, colorMap: areClasses(...first) ? "classes" : "viridis" });
+      });
+      this.requestRender();
+    }
+    this.onChange?.();
+    if (error !== undefined) this.onError?.(`${name || "Values"}: ${error instanceof Error ? error.message : String(error)}`); // last: a change hides it
+  }
+
+  private readonly valueRanges = new WeakMap<SceneLayer, Map<string, [number, number] | null>>();
+
+  /** The values in an item, without its strays: of its file, one range for all the frames of a sequence. Null: there are none. */
+  private rangeIn(id: string, by: ColorBy, camera: THREE.Camera): [number, number] | null {
+    const layer = this.byId.get(id)!, drawn = drawnOf(layer), name = valueOf(by);
+    if (!drawn || by === "normal") return null;
+    if (name !== undefined) {
+      const known = this.valueRanges.get(layer) ?? new Map<string, [number, number] | null>();
+      this.valueRanges.set(layer, known);
+      if (!known.has(name)) known.set(name, rangeOfValues(this.valued(id).flatMap((l) => l.valuesOf(name))));
+      return known.get(name)!;
+    }
+    const carrier = drawn === layer ? this.carrierOf(layer) : drawn.object;
+    for (const o of [drawn.object, carrier]) o.updateWorldMatrix(true, false);
+    const points = this.pointsMeasured(layer, drawn, carrier);
+    const seen = this.root.matrixWorld.clone().invert(); // the scene's height, or the depth in the camera's view
+    if (by === "depth") seen.copy(camera.matrixWorldInverse);
+    seen.multiply(carrier.matrixWorld);
+    const values = points.map((p) => p.clone().applyMatrix4(seen)).map(({ y, z }) => (by === "depth" ? -z : -y));
+    return rangeOf(by === "depth" ? values.filter((v) => v > 0) : values, 1e-4 * this.sceneSphere().radius);
+  }
+
+  /** Have the sections of a pane cut what is drawn next, or asked for, as they are now. */
+  private cutPane(pane: number): void {
+    const used = this.sectionsUsed();
+    for (const l of used) l.object.updateWorldMatrix(true, false);
+    const here = (id: string) => used.reduce((bits, s, i) => bits | (this.shown(s, pane) && this.cuts(s, id) ? 1 << i : 0), 0);
+    this.sections.show(used.map((l) => l.cut), new Map(used.length > 0 ? this.cuttable().map(({ id, object }) => [object, here(id)]) : []));
+  }
+
+  /** What sections can cut and data can colour, by its item: not what is about the scene, nor frustums or strings of lights. */
+  private cuttable(): { id: string; object: THREE.Object3D }[] {
+    return this.drawnLayers().flatMap((l) => {
+      const object = l instanceof ReconstructionLayer ? l.points : l instanceof AssetLayer && !l.lightString ? l.object : undefined;
+      return object ? [{ id: this.itemOf(l.id), object }] : [];
+    });
+  }
+
+  /** Whether a section is to cut an item: by itself, or in a group. */
+  private cuts({ settings: { items } }: SectionLayer, id: string): boolean {
+    return !items || this.withGroups(items).includes(id);
+  }
+
+  /** The first of those that some pane shows, once they have a place. */
+  private sectionsUsed(): SectionLayer[] {
+    return this.sectionLayers().filter((l) => this.shown(l) && !this.unplaced.has(l.id)).slice(0, MAX_SECTIONS);
+  }
+
+  private sectionLayers(): SectionLayer[] {
+    return this.layers.filter((l) => l instanceof SectionLayer);
+  }
+
+  /** Unlit, nothing has a shadow. */
+  private casts(l: LightLayer): boolean {
+    return this.shaded && this.shown(l) && l.settings.castShadow;
+  }
+
+  /** Have the scene as `pane` shows it, until `leavePanes`. */
+  private enterPane(pane: number): void {
+    if (this.physics.apart) this.placePhysics(pane);
+    // But a light: in another pane, it is there at no strength (SceneLighting.update).
+    for (const l of this.layers) if (l.kind !== "light") l.object.visible = this.shown(l, pane);
+    this.cutPane(pane);
+  }
+
+  private leavePanes(): void {
+    for (const l of this.layers) l.object.visible = l.kind === "light" ? l.visible : this.shown(l);
+    if (this.physics.apart) this.placePhysics(0);
+  }
+
+  /** Hand the drawer the splats that each pane shows: all first, as they share the GPU arrays. */
+  private gatherSplats(): void {
+    const panes = Array.from({ length: this.paneCount }, (_, pane) => {
+      this.enterPane(pane);
+      const objects = splatsIn(this.root);
+      return { objects, cuts: this.sections.keyOf(objects) };
+    });
+    // A hidden section counts: the timeline may show and hide it, which is not to sort the splats anew.
+    this.splats?.gather(panes, this.sectionLayers().length > 0 || [...this.looks.values()].some((l) => l.colorBy) || this.lightLayers().some((l) => this.casts(l)), this.physics.apart);
+  }
+
   private drawPanes(camera: THREE.Camera, live: boolean, eye: THREE.Vector3): void {
     const renderer = this.renderer!;
     camera.updateMatrixWorld(); // the timeline or a video's path has moved it; what faces it reads where it is
     const count = this.paneCount;
     const panes = [...Array(count).keys()];
-    const apart = this.physics.apart;
-    const enter = (pane: number) => {
-      if (apart) this.placePhysics(pane);
-      // But a light: in another pane, it is there at no strength (SceneLighting.update).
-      for (const l of this.layers) if (l.kind !== "light") l.object.visible = this.shown(l, pane);
-    };
     const lights = this.lightLayers();
-    // Unlit, nothing has a shadow.
-    const casts = (l: LightLayer) => this.shaded && this.shown(l) && l.settings.castShadow;
-    const casting = lights.some(casts);
 
     // A photo's own frustum would fill its picture.
     const { videoRender } = this, ofView = !videoRender || videoRender.ofView;
@@ -6500,9 +6918,11 @@ export class Viewer {
     const environments = panes.map((pane) => this.environmentInUse(pane));
     const mixed = this.mixEnvironments(environments);
     const maps = mixed ? environments.map((e) => this.bakedOf(e)) : [];
-    const splats = this.splats; // what every pane shows first: they share the GPU arrays
-    splats?.gather(panes.map((pane) => (enter(pane), splatsIn(this.root))), casting, apart);
-    if (casting) this.shadows ??= new LightShadows(this.scene);
+    const splats = this.splats;
+    this.gatherSplats();
+    this.bindSections();
+    this.paint(camera);
+    if (lights.some((l) => this.casts(l))) this.shadows ??= new LightShadows(this.scene, this.sections);
     const { center } = this.sceneSphere();
     const { x: width, y: height } = renderer.getSize(new THREE.Vector2());
     const rects = this.rectsIn(width, height), views = this.viewRects(width, height);
@@ -6536,7 +6956,7 @@ export class Viewer {
         intoTarget(renderer, view, r);
         // Each pane clears its own part, but WebGPU a whole target: once.
         renderer.autoClearColor = renderer.autoClearDepth = pane === 0 || !renderer.getRenderTarget() || !this.onWebGPU;
-        enter(pane);
+        this.enterPane(pane);
       }
       if (mixed) {
         // A transparent capture has no backdrop.
@@ -6549,21 +6969,21 @@ export class Viewer {
       const here = lights.filter((l) => this.shown(l, pane));
       this.bullets.show(live ? this.physics.shots.filter((shot) => shot.pane === pane) : []);
       this.lighting.update(lights, center, live && this.lightMarkers, (l) => here.includes(l));
+      for (const l of this.sectionLayers()) l.showMarker(live);
       for (const l of this.shotLayers()) l.showMarker(live && !(this.look?.held && l.id === this.look.camera)); // around the eye
       this.poseTexts(camera, pane, tall, ratio);
       for (const l of this.layers) if (l instanceof AssetLayer) l.face(camera);
       splats?.show(pane);
       if (this.shadows) {
-        const castingHere = here.filter((l) => casts(l) && l.shining.visible);
+        const castingHere = here.filter((l) => this.casts(l) && l.shining.visible);
         this.shadows.update(renderer, this.root, lights, castingHere, splats?.visible ?? new Map(), (o) => splats?.holds(o) ?? false);
         this.lighting.bindShadows(here);
       }
       renderer.render(this.scene, camera);
     }
     this.scene.background = background;
-    for (const l of this.layers) l.object.visible = l.kind === "light" ? l.visible : this.shown(l);
+    this.leavePanes();
     if (count > 1) {
-      if (apart) this.placePhysics(0);
       renderer.setScissorTest(false);
       renderer.setViewport(0, 0, width, height);
       intoTarget(renderer, { x: 0, y: 0, width, height });
@@ -6592,23 +7012,11 @@ export class Viewer {
    * With more than one of `samples` it is the mean of so many, through the lens of `shot`.
    */
   private async renderSettled(camera: THREE.Camera, samples = 1, shot?: Shot): Promise<void> {
+    await this.cutting;
     await this.framesReady(camera);
     this.draw(camera);
     if (this.splats?.sortsLater) {
-      // Each pane's order is worked out before the first wait, with the scene and the camera as drawn.
-      const back = this.showTimeline(camera);
-      let sorted: Promise<void>;
-      try {
-        sorted = this.splats.sortFor(camera, (pane) => {
-          if (!this.physics.apart) return;
-          this.placePhysics(pane);
-          this.root.updateMatrixWorld();
-        });
-      } finally {
-        back();
-      }
-      await sorted;
-      if (this.physics.apart) this.placePhysics(0);
+      await this.sortNow(camera);
       if (samples === 1) this.draw(camera);
     }
     if (samples === 1) return;
@@ -6833,7 +7241,7 @@ export class Viewer {
         this.activeCamera.rotateZ(THREE.MathUtils.degToRad(this.rollDeg));
       }
     }
-    if (moving || this.needsRender) {
+    if ((moving || this.needsRender) && !this.holdsCut()) {
       this.draw(this.activeCamera, !this.walk.active);
       this.averager?.reset();
       this.needsRender = false;
@@ -6844,7 +7252,7 @@ export class Viewer {
         this.staleTextures = false;
         this.refreshTextures();
       }
-    } else this.refine();
+    } else if (!this.cutting) this.refine();
     if (now - this.fpsSince >= 500) {
       this.onFps?.(this.fpsFrames ? Math.round((1000 * this.fpsFrames) / (now - this.fpsSince)) : null);
       this.fpsFrames = 0;

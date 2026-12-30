@@ -39,7 +39,9 @@ Like it? **[Star 3DView on GitHub](https://github.com/s-esposito/3DView)**. Some
 - **Attached items and groups**: *Attached to* in an item's Inspector has it go along with another; a group moves, resizes and hides all that is in it.
 - **Text labels**: the Scene panel's **+** → *Text* puts one on the selected item, or in the scene; captures and videos have it.
 - **Cameras**: **+** → *Camera* keeps the current view as a shot, with its own lens and picture size.
-- **Timeline** (experimental): its button on the rail begins one; unfold the bar to add, drag and ease keys for items, lights and the camera. It is saved in `scene.json`.
+- **Sections**: **+** → *Section* cuts the scene open with a box or a plane, for everything or the items you choose.
+- **Colors by data**: *Color by* in an item's Appearance shows its depth, height, surface direction or a value in its file, with a legend. Drop an `.npy` or `.npz` of your own values while the item is selected.
+- **Timeline** (experimental): its button on the rail begins one; unfold the bar to add, drag and ease keys for items, lights and the camera. **Cut to** has the film go from one camera to another. It is saved in `scene.json`.
 - **Capture** saves transparent **1× / 2× / 4× PNGs** of the view or with every camera you kept, **Camera fly-through** and **Timeline** videos (MP4 / WebM).
 
 ## Controls & Shortcuts

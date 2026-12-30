@@ -18,7 +18,7 @@ interface Uploaded {
   arrays: GpuArrays;
   version: number;
   relight: boolean;
-  shadowed: boolean;
+  worked: boolean;
   refs: number;
 }
 
@@ -47,8 +47,10 @@ class PaneSplatRenderer extends SplatRenderer {
 interface Pane {
   objects: SplatObject[];
   records: AnySplatObject[];
+  /** What sections do to them (`Sections.keyOf`). */
+  cuts: string;
   /** Its Radix view, whose splats are sorted on their own: of a pane before it with the same
-   *  objects, if any. 0, the first pane's, is the camera's own view. */
+   *  objects and cuts, if any. 0, the first pane's, is the camera's own view. */
   view: number;
 }
 
@@ -61,7 +63,7 @@ export class SplatDrawer {
   private readonly uploaded = new Map<SplatObject, Uploaded>();
   private panes: Pane[] = [];
   private shown = 0;
-  private shadows = false;
+  private worked = false;
   private autoSort: SplatRenderer["autoSort"];
 
   /** `onDirty` fires when a sort lands after the frame it was for (the WebGL2
@@ -105,7 +107,8 @@ export class SplatDrawer {
   }
 
   /** Sort what each pane shows as `camera` sees it, now, where sorts land later: the next draw has
-   *  these orders. `enter` puts what moves where a pane has it. Call after a draw (which gathers), and `endVideo` once done with the camera. */
+   *  these orders. `enter` puts what moves where a pane has it. Call after a draw (which gathers), and `endVideo` once done with the camera, or
+   *  `sortAsNeeded` where it is the view's own. */
   async sortFor(camera: THREE.Camera, enter: (pane: number) => void): Promise<void> {
     await Promise.all(this.panes.map(async (pane, i) => {
       if (pane.view !== i) return; // sorted with the pane it shares its order with
@@ -118,8 +121,13 @@ export class SplatDrawer {
   /** Free a temporary camera's own order, and sort the panes for the view's camera again. */
   endVideo(camera: THREE.Camera): void {
     this.mesh.views.get(camera)?.dispose();
-    this.mesh.views.forEach((view) => (view.autoSort = undefined));
+    this.sortAsNeeded();
     this.mesh.requestSort();
+  }
+
+  /** The panes sort by themselves again as the camera moves, after `sortFor`. */
+  sortAsNeeded(): void {
+    this.mesh.views.forEach((view) => (view.autoSort = undefined));
   }
 
   /** Re-sort before the next draw: splat objects moved relative to each other (physics). */
@@ -138,28 +146,32 @@ export class SplatDrawer {
    * rather than the new splats drawn in the old order (a flicker on every frame).
    * An object that drops out (hidden, removed, an undrawn frame) is forgotten here;
    * Radix releases it — and its GPU arrays with it — once no pending sort needs it.
-   * `shadows`: whether a light casts any, which plain splats' baked colours then receive. `apart`: the
-   * panes have objects in different places (physics), so none can draw in another's order.
+   * `worked`: whether plain splats have more to them than their baked colours: shadows, a section that cuts, or data. `apart`: the
+   * panes have objects in different places (physics), so none can draw in another's order. Nor in that of one with other `cuts`
+   * (`Sections.keyOf`): what a section hides is not in the order at all, so another cut is a new sort.
    */
-  gather(panes: SplatObject[][], shadows: boolean, apart: boolean): void {
-    this.shadows = shadows;
-    const all = new Set(panes.flat());
+  gather(shown: { objects: SplatObject[]; cuts: string }[], worked: boolean, apart: boolean): void {
+    this.worked = worked;
+    const all = new Set(shown.flatMap(({ objects }) => objects));
     for (const object of all) {
       const known = this.uploaded.get(object);
       if (!known) {
         this.uploaded.set(object, this.upload(object));
-      } else if (known.version !== object.version) {
-        if (this.sortsLater) {
-          this.uploaded.set(object, this.upload(object)); // the old arrays: Radix's release
-        } else {
-          known.arrays.upload(object.data);
-          known.version = object.version;
-        }
+        continue;
+      }
+      if (known.version !== object.version) {
         this.mesh.requestSort();
-      } else if (!object.lit && (known.relight !== object.relight || known.shadowed !== shadows)) {
-        // Rebind plain 3DGS between its arrays as they are, shadowed and relit, without re-uploading them.
+        if (this.sortsLater || Object.keys(object.data.bundles).some((name) => !(name in known.arrays.bundles))) {
+          this.uploaded.set(object, this.upload(object)); // the old arrays: Radix's release
+          continue;
+        }
+        known.arrays.upload(object.data);
+        known.version = object.version;
+      }
+      if (!object.lit && (known.relight !== object.relight || known.worked !== worked)) {
+        // Rebind plain 3DGS between its arrays as they are, worked on and relit, without re-uploading them.
         known.relight = object.relight;
-        known.shadowed = shadows;
+        known.worked = worked;
         known.record = this.makeRecord(object, known);
       }
     }
@@ -169,11 +181,12 @@ export class SplatDrawer {
     const before = this.panes;
     this.panes = [];
     let kept: SplatView | undefined;
-    panes.forEach((objects, i) => {
+    shown.forEach(({ objects, cuts }, i) => {
       const records = objects.map((o) => this.uploaded.get(o)!.record);
-      const twin = apart ? undefined : this.panes.find((p) => same(p.records, records));
-      this.panes.push({ objects, records, view: twin ? twin.view : i });
+      const twin = apart ? undefined : this.panes.find((p) => p.cuts === cuts && same(p.records, records));
+      this.panes.push({ objects, cuts, records, view: twin ? twin.view : i });
       const was = before[i];
+      if (was && was.cuts !== cuts) this.mesh.requestSort();
       if (twin || (was?.view === i && same(was.records, records))) return;
       // Radix frees an object's arrays once no collection holds it: one does while it changes panes.
       kept ??= this.mesh.viewFor("kept", { collection: new SplatCollection([...this.uploaded.values()].map((u) => u.record)) });
@@ -212,7 +225,7 @@ export class SplatDrawer {
       arrays,
       version: object.version,
       relight: object.relight,
-      shadowed: this.shadows,
+      worked: this.worked,
       refs: 0,
     };
     uploaded.record = this.makeRecord(object, uploaded);
@@ -246,11 +259,11 @@ export class SplatDrawer {
         ...placement,
       });
     }
-    if (uploaded.shadowed) {
+    if (uploaded.worked) {
       return SplatCollection.object({
         count: arrays.count,
         generator: this.lighting.bakedGenerator,
-        data: { splats: arrays },
+        data: { splats: arrays, object },
         ...placement,
       });
     }

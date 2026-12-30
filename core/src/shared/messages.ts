@@ -41,6 +41,8 @@ export interface ModelData {
   count: number;
   positions: Float32Array; // length 3 * count, interleaved xyz
   colors: Uint8Array; // length 3 * count, interleaved rgb
+  /** What else is known of each point, by name: count numbers each. */
+  values?: Record<string, Float32Array>;
   cameras: CameraView[];
   bounds: Bounds;
 }
@@ -349,6 +351,8 @@ export interface ViewerConfig {
     keyboard?: boolean;
     /** The number in each pane of a split view. */
     paneLabels?: boolean;
+    /** What the colours of items coloured by data stand for (API 23), in each pane that has some. */
+    legend?: boolean;
     /** The bar that plays and scrubs the scene's timeline, while there is one (API 12). */
     timeline?: BarState;
     /** The simulation's playback bar, while an item is in the physics (API 12). */
@@ -369,7 +373,7 @@ export interface ViewerConfig {
 export type ConfigureMsg = { type: "configure" } & ViewerConfig;
 
 /** What a scene item holds: a COLMAP reconstruction, a sequence of frames, or one asset. */
-export type ItemType = "reconstruction" | "sequence" | "mesh" | "splats" | "points" | "tracks" | "voxels" | "image" | "video" | "physics" | "light" | "environment" | "head" | "body" | "lightString" | "text" | "camera" | "group";
+export type ItemType = "reconstruction" | "sequence" | "mesh" | "splats" | "points" | "tracks" | "voxels" | "image" | "video" | "physics" | "light" | "environment" | "head" | "body" | "lightString" | "text" | "camera" | "section" | "group";
 
 /** Whether an item takes part in the physics: not at all, as a static body (an environment that
  *  only stops others), or as a dynamic one that moves (a breakable object is always the last). */
@@ -390,6 +394,10 @@ export interface ItemState {
   parent?: string;
   /** Of an attached item: its placement in the scene's frame (API 19). */
   sceneMatrix?: number[];
+  /** The values that it can be coloured by (setAppearance's `colorBy`, API 23); undefined: none. */
+  values?: string[];
+  /** The file that some of them are from (setValues, API 23). */
+  valuesFile?: { uri: string; name: string };
   /** Its box in the scene's frame, placement included; null while it has nothing to measure. */
   bounds: Bounds | null;
   /** A sequence's frames (0 for anything else), the one shown (0-based), and whether it plays. */
@@ -414,6 +422,8 @@ export interface ItemState {
   text?: TextParams;
   /** A camera's parameters, every one (API 17); undefined for anything else. */
   camera?: Required<CameraParams>;
+  /** A section's settings (API 23). */
+  section?: SectionSettings;
   /** A primitive's shape (API 7); undefined for anything else. */
   primitive?: { shape: PrimitiveShape };
   /** A lit or relit splat item's material parameters (`wrap`; `relight`, and from API 9 `roughness` and
@@ -491,7 +501,7 @@ export interface ItemReport {
 
 /** The embedding API's version, in `ready`: raised whenever a message, event or field is added
  *  (additions only; an embedder feature-detects with it). */
-export const API_VERSION = 22;
+export const API_VERSION = 23;
 
 /** Remove an item from the scene, or one still loading (it never appears); answered by `removed`. What is attached
  *  to it stays where it is (its texts go), or goes too: `withChildren` (API 19). */
@@ -671,6 +681,15 @@ export type AddPrimitiveMsg = {
   shape: PrimitiveShape;
 } & Omit<MaterialParams, "wrap" | "relight" | "textures"> & AddOptions;
 
+/** What an item can be coloured by (API 23): how far it is from the camera, how high in the scene, or which way it faces. */
+export const COLOR_BY = ["depth", "height", "normal"] as const;
+/** Or a value of its file, by name (`ItemState.values`). */
+export type ColorBy = (typeof COLOR_BY)[number] | { value: string };
+/** The colours that values are shown in (API 23): "diverging" is for what is on both sides of a middle,
+ *  "classes" for whole numbers that name something: a colour each, whatever the range. */
+export const COLOR_MAPS = ["viridis", "inferno", "gray", "diverging", "classes"] as const;
+export type ColorMap = (typeof COLOR_MAPS)[number];
+
 /** How one item is drawn. Each field applies to the items that have such content, and is ignored
  *  on the others. */
 export interface AppearanceParams {
@@ -692,6 +711,13 @@ export interface AppearanceParams {
   trackLineWidth?: number;
   /** Smoothing of the tracks along time, in steps; 0 = raw. */
   trackSmoothing?: number;
+  /** What it is coloured by, instead of its own colours and the light on them (API 23); null, the default: nothing. */
+  colorBy?: ColorBy | null;
+  /** Depth, height and a value: in which colours. */
+  colorMap?: ColorMap;
+  /** The same: the values (of depth and height, in scene units) that the first colour and the last stand for; null (the
+   *  default) measures them, "shared" over all items coloured by the same that have it so. */
+  colorRange?: [number, number] | "shared" | null;
 }
 
 /** Add a scene light (point or directional sun): a scene item (placed by `setTransform`, hidden,
@@ -802,6 +828,29 @@ export type AddCameraMsg = {
 /** Change a camera: the fields given merge in. An unknown id is ignored. */
 export type SetCameraMsg = { type: "setCamera"; id: string } & CameraParams;
 
+export type SectionShape = "box" | "plane";
+export type SectionHide = "outside" | "inside";
+
+/** What a section cuts, and how (API 23). */
+export interface SectionParams {
+  /** `"box"` (default): one unit wide about the item's place, as its scale has it. `"plane"`: the one through its place, across
+   *  its y axis. */
+  shape?: SectionShape;
+  /** The side that is not drawn: `"outside"` (default) the box, which leaves what is in it, or `"inside"`, which cuts a hole. A
+   *  plane's inside is what its y axis points to: below, as the scene's y points down. */
+  hide?: SectionHide;
+  /** The items it cuts, by id, a group with all in it; null (default): all. */
+  items?: string[] | null;
+}
+export type SectionSettings = Required<SectionParams>;
+
+/** Add a section: a box or a plane that cuts the scene open. Placed, until a `setTransform` says otherwise, about the scene's
+ *  middle, three quarters as large as it. At most 4 cut at a time. */
+export type AddSectionMsg = { type: "addSection"; id: string; label?: string } & SectionParams & AddOptions;
+
+/** Change a section: the fields given merge in. An unknown id is ignored. */
+export type SetSectionMsg = { type: "setSection"; id: string } & SectionParams;
+
 /** A photo of a reconstruction, by its item and its image's name in the model: a camera like a camera item, but for
  *  its place and lens, which are the model's (API 17). */
 export interface PhotoRef {
@@ -902,6 +951,11 @@ export interface SetFacingMsg { type: "setFacing"; id: string; facing: Facing }
 
 /** Change how an item is drawn: the fields given merge in. A sequence's frames share one appearance. */
 export type SetAppearanceMsg = { type: "setAppearance"; id: string } & AppearanceParams;
+
+/** Give an item values to be coloured by (setAppearance's `colorBy`, API 23) from a file beside its own: an .npy, one value
+ *  by the file's name, or an .npz, one by each array's; one number for each vertex, point or splat, in its file's order, or
+ *  (frames, numbers) for a sequence. Another replaces them; null takes them away. Held until the item is in. */
+export interface SetValuesMsg { type: "setValues"; id: string; uri: string | null; name?: string }
 
 /** Change the label an item shows in the Scene list. */
 export interface SetItemLabelMsg {
@@ -1086,11 +1140,11 @@ export interface OpenSceneMsg {
 /** What a timeline can animate. Of its `items`: `visible`, `position`, `rotation` (degrees), `scale`, `orbit`
  *  (degrees about the vertical axis through the track's `center`), a light's or a string of lights' `intensity`
  *  and `color`, a string's `reveal` and `shift`, and the `progress` of a sequence, an animated figure or glTF:
- *  0 its first frame, 1 its last. Of the scene: `ambient`, `cameraPosition`, `cameraTarget`, and `cameraOrbit`
- *  (degrees around what it looks at). */
+ *  0 its first frame, 1 its last. Of the scene: `ambient`, `camera` (the camera item that the view goes with: a cut
+ *  at each key), `cameraPosition`, `cameraTarget`, and `cameraOrbit` (degrees around what it looks at). */
 export type TimelineProperty =
   | "visible" | "position" | "rotation" | "scale" | "orbit" | "intensity" | "color" | "reveal" | "shift" | "progress"
-  | "lookAt" | "focus" | "fov" | "blur" | "ambient" | "cameraPosition" | "cameraTarget" | "cameraOrbit";
+  | "lookAt" | "focus" | "fov" | "blur" | "ambient" | "camera" | "cameraPosition" | "cameraTarget" | "cameraOrbit";
 
 export const TIMELINE_EASES = ["linear", "smooth", "in", "out", "hold", "through"] as const;
 
@@ -1102,7 +1156,8 @@ export type TimelineEase = (typeof TIMELINE_EASES)[number] | [number, number, nu
 export interface TimelineKey {
   /** Seconds from the start. The value stands from this very time on; of two keys at one time, the later one. */
   t: number;
-  /** A number, true / false (which always holds), [x, y, z], or a CSS colour, as the property has it. */
+  /** A number, true / false (which always holds), [x, y, z], a CSS colour, or for `camera` the id of a camera item (which
+   *  always holds too: a cut), as the property has it. */
   value: number | boolean | string | [number, number, number];
   /** Default "smooth". */
   ease?: TimelineEase;
@@ -1142,7 +1197,8 @@ export interface SceneTimeline {
   loop?: boolean;
   /** The camera item that the view goes with (its place, what it looks at and its lens): filled by it, not framed as by
    *  `lookThrough`. `renderTimeline` films with it unless told another. The way to move the
-   *  view: the `camera…` tracks, which it stands in for, are of before (API 18). */
+   *  view: the `cameraPosition` and such tracks, which it stands in for, are of before (API 18). A `camera` track, which
+   *  cuts from one to another, wins over it (API 23). */
   camera?: string;
   /** Of two on one property of an item, the later one counts, but patterns multiply. */
   tracks: TimelineTrack[];
@@ -1201,8 +1257,9 @@ export type HostToWebview =
   | { type: "chooseColmap"; models: ColmapModelRef[] }
   // From a host that saves the scene: which file it is in now ("": none). It names it in the panel (API 20).
   | { type: "sceneFile"; path: string; state: SceneFileState }
-  // To a host that keeps the scene: tell it now (`syncScene`), or once what is loading is there (API 20).
-  | { type: "askScene" }
+  // To a host that keeps the scene: tell it now (`syncScene`), or once what is loading is there (API 20). `mark` (API 23): given
+  // back with every `syncScene` from then on, so that one from before what the host sent last can be told.
+  | { type: "askScene"; mark?: number }
   // The bytes of a file that only the webview has, as it was dropped there: by its URL in `syncScene`, or by its name
   // as one that came with the file at the URL `beside`; answered by `fileRead` (API 20).
   | { type: "readFile"; requestId: string | number; url: string; beside?: string }
@@ -1228,12 +1285,15 @@ export type HostToWebview =
   | AddTextMsg
   | SetTextMsg
   | AddCameraMsg
+  | AddSectionMsg
+  | SetSectionMsg
   | SetCameraMsg
   | LookThroughMsg
   | AddEnvironmentMsg
   | SetEnvironmentMsg
   | SetMaterialMsg
   | SetHeadMsg
+  | SetValuesMsg
   | SetBodyMsg
   | SetClipMsg
   | SetFacingMsg
@@ -1364,7 +1424,7 @@ export type WebviewToHost =
   // changes and never while something loads: for a host that keeps it, to bring the scene back
   // (API 11). Sent only when the bridge advertises `HostBridge.syncsScene` (VS Code).
   // `name` (API 20): what the scene is called ("": nothing yet); `unsaved`: it has changes that are not in its file.
-  | { type: "syncScene"; manifest: SceneManifest; name?: string; unsaved?: boolean }
+  | { type: "syncScene"; manifest: SceneManifest; name?: string; unsaved?: boolean; mark?: number }
   // New, Open or Save in the Scene panel, for a host that does them (`HostBridge.savesScenes`), or that a person opened
   // another scene in this one's place by dropping it (API 20).
   | { type: "sceneAction"; action: SceneAction | "opened" }

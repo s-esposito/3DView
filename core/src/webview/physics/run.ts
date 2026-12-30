@@ -406,6 +406,7 @@ export class PhysicsRun {
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute("position", new THREE.Float32BufferAttribute(xyz, 3));
       const lines = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: 0xff8a1f }));
+      lines.userData.overlay = true; // about the item, not of it
       node.add(lines);
       return lines;
     });

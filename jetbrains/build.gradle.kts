@@ -11,7 +11,7 @@ plugins {
 }
 
 group = "dev.colmapview"
-version = "2.25.1"
+version = "2.26.0"
 
 repositories {
     mavenCentral()

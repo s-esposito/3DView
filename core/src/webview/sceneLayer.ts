@@ -4,10 +4,12 @@
 // and treats every layer uniformly for
 // visibility, bounds, and disposal.
 import * as THREE from "three";
-import type { ModelData, CameraView, Bounds, ItemReport } from "../shared/messages";
+import type { ModelData, CameraView, Bounds, ColorBy, ColorMap, ItemReport } from "../shared/messages";
 import { countBroken, problemsOf, type Facts } from "./contents";
 import { CameraLayer } from "./cameraLayer";
 import { bulkOf } from "./framing";
+import { carry } from "./carry";
+import { ItemValues, clean, valueOf, type Values } from "./values";
 import type { SplatRenderMode } from "./splats";
 import { DEFAULT_TRACK_SMOOTHING, DEFAULT_TRACK_LINE_WIDTH } from "./tracks";
 import { ThumbnailLoader } from "./textures";
@@ -43,6 +45,10 @@ export interface Appearance {
   trackLineWidth: number;
   /** Gaussian smoothing of each trajectory along time, in steps; 0 = raw. */
   trackSmoothing: number;
+  /** What it is coloured by, in which colours, and the values these are for (dataColors.ts); null: nothing, and as measured. */
+  colorBy: ColorBy | null;
+  colorMap: ColorMap;
+  colorRange: [number, number] | "shared" | null;
 }
 
 /** Tracks start whole, opaque and undecimated, thick enough to read, and lightly smoothed along time. */
@@ -56,6 +62,9 @@ export const DEFAULT_APPEARANCE: Appearance = {
   trackDensity: 1,
   trackLineWidth: DEFAULT_TRACK_LINE_WIDTH,
   trackSmoothing: DEFAULT_TRACK_SMOOTHING,
+  colorBy: null,
+  colorMap: "viridis",
+  colorRange: null,
 };
 
 /** What an asset draws: its appearance, and the scene-wide 3DGS render mode. */
@@ -79,11 +88,14 @@ export interface DisplayOptions extends Appearance, DisplayToggles {
   frustumScale: number;
 }
 
+/** Whether an item has a size of its own. */
+export const hasScale = (l: SceneLayer): boolean => !l.aside || l.kind === "section";
+
 /** One source of content in the scene. */
 export interface SceneLayer {
   readonly id: string;
-  readonly kind: "reconstruction" | "asset" | "light" | "environment" | "text" | "camera" | "group";
-  /** It is about the scene, not a part of it (a light, a text, a camera…): not in its extent, and it has no scale. */
+  readonly kind: "reconstruction" | "asset" | "light" | "environment" | "text" | "camera" | "section" | "group";
+  /** It is about the scene, not a part of it (a light, a text, a camera…): not in its extent, and but for a section it has no scale (`hasScale`). */
   readonly aside?: true;
   /** Display name in the Scene list; editable via Viewer.renameItem. */
   label: string;
@@ -129,7 +141,33 @@ export class ReconstructionLayer implements SceneLayer {
   readonly cameras: CameraLayer;
   visible = true;
 
-  private points?: PointCloud;
+  points?: PointCloud;
+  /** The values that its points can be coloured by. */
+  get values(): Values {
+    return this.itemValues.at(0);
+  }
+  private readonly itemValues: ItemValues;
+  private carried?: string;
+
+  valuesOf(name: string): Float32Array[] {
+    return this.itemValues.of(name);
+  }
+
+  get valueCounts(): number[] {
+    return this.points ? [this.data.count] : [];
+  }
+
+  giveValues(given: Values[] | null): void {
+    this.itemValues.give(given);
+    this.carryValue(this.carried);
+  }
+
+  private carryValue(name: string | undefined): void {
+    const values = this.values.get(name ?? "");
+    if (values && this.points) carry(this.points, values);
+    this.carried = name;
+  }
+
   private box?: THREE.Box3Helper;
   private readonly localBounds: Bounds;
   // What the frustums currently on screen were built from, so a rebuild that would
@@ -147,6 +185,7 @@ export class ReconstructionLayer implements SceneLayer {
     readonly source?: string
   ) {
     this.localBounds = computeLocalBounds(data);
+    this.itemValues = new ItemValues([new Map(Object.entries(data.values ?? {}).map(([name, values]) => [name, clean(values)]))]);
     this.cameras = new CameraLayer(new ThumbnailLoader(), id, onTextureChange);
     this.object.add(this.cameras.object);
 
@@ -230,6 +269,8 @@ export class ReconstructionLayer implements SceneLayer {
     if (this.points) {
       this.points.visible = opts.points;
       this.points.pointSize = opts.pointSize;
+      const name = valueOf(opts.colorBy);
+      if (name !== this.carried) this.carryValue(name);
     }
     if (this.box) {
       this.box.visible = opts.box;

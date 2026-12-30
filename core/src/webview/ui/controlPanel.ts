@@ -6,9 +6,11 @@
 // the Viewer: they read `getState()` to render and call Viewer setters on interaction; the
 // Viewer owns all state.
 import { above, asTree, topmost, type ParentOf } from "../../shared/sceneTree";
-import type { Viewer, ViewerState, SceneItem, ShownAppearance, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
-import type { AppearanceParams, CameraParams, CameraRef, Facing, ItemContents, EnvironmentParams, EnvironmentPreset, BodyParams, LightKind, LightParams, LightStringParams, MaterialParams, TextParams, PanelName, PlaybackMode, SplitMode, TimelineProperty, ToneMappingMode } from "../../shared/messages";
-import { ENVIRONMENT_PRESETS, HEAD_EXPRESSIONS, isEnvironmentPreset, MAX_PANES, PRIMITIVE_SHAPES } from "../../shared/messages";
+import type { Legend, Viewer, ViewerState, SceneItem, ShownAppearance, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
+import type { AppearanceParams, CameraParams, CameraRef, Facing, ItemContents, EnvironmentParams, EnvironmentPreset, BodyParams, ColorBy, ColorMap, LightKind, LightParams, LightStringParams, MaterialParams, TextParams, PanelName, PlaybackMode, SectionHide, SectionParams, SectionSettings, SectionShape, SplitMode, TimelineProperty, ToneMappingMode } from "../../shared/messages";
+import { COLOR_BY, COLOR_MAPS, ENVIRONMENT_PRESETS, HEAD_EXPRESSIONS, isEnvironmentPreset, MAX_PANES, PRIMITIVE_SHAPES } from "../../shared/messages";
+import { mapColor } from "../dataColors";
+import { valueOf } from "../values";
 import { NEUTRAL, fullFigure, type FigureState } from "../gnm/params";
 import { BODY_POSES, TORSO_CONTROLS, controlValue, limbControls, withControl, type PoseControl } from "../gnm/pose";
 import { tileOf } from "../gnm/udim";
@@ -97,6 +99,7 @@ const TYPE_ICONS: Record<ItemType, string> = {
   body: `<svg ${TYPE_SVG}><circle cx="12" cy="4.5" r="2.5"/><path d="M12 7v7M5 10l7-1.5 7 1.5M8.5 21l3.5-7 3.5 7"/></svg>`,
   lightString: `<svg ${TYPE_SVG}><path d="M3 5c4 5 14 5 18 0"/><path d="M6.5 8v2.5M12 9v2.5M17.5 8v2.5"/><circle cx="6.5" cy="13" r="2.3"/><circle cx="12" cy="14" r="2.3"/><circle cx="17.5" cy="13" r="2.3"/></svg>`,
   camera: `<svg ${TYPE_SVG}><path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.5"/></svg>`,
+  section: `<svg ${TYPE_SVG}><path d="M3 16L16 3M8 21L21 8"/><path d="M4 9V4h5M20 15v5h-5" stroke-dasharray="2 2.5"/></svg>`,
   text: `<svg ${TYPE_SVG}><path d="M5 7V5h14v2M12 5v14M9 19h6"/></svg>`,
   group: `<svg ${TYPE_SVG}><path d="M3 8V4h4M17 4h4v4M21 16v4h-4M7 20H3v-4"/><rect x="7" y="8" width="6" height="5"/><rect x="11" y="11" width="6" height="5"/></svg>`,
   head: `<svg ${TYPE_SVG}><path d="M8 20v-3.5C5.5 15 5 12.5 5 10a7 7 0 0 1 14 0c0 1 .6 1.7 1.5 3L19 14v2.5c0 .8-.7 1.5-1.5 1.5H16v2"/></svg>`,
@@ -275,6 +278,7 @@ export class ControlPanel {
       if (sliced) placeLines(s.splitAt);
     }
 
+    this.showLegends(true);
     if (s.look) document.body.append(this.buildShotFrame(s.look, s));
     if (s.selected !== this.selected) {
       this.selected = s.selected;
@@ -477,6 +481,22 @@ export class ControlPanel {
    *  Viewer's onPhysics, while it runs). */
   setPhysicsStatus(id: string | null, status: string): void {
     this.physicsLines.get(id ?? "")?.(status);
+  }
+
+  /** The legends on screen, as text, to build them again only when they changed. */
+  private legends = "";
+
+  /** Show what the colors by data stand for, in each pane, as last drawn. */
+  showLegends(anew = false): void {
+    const legends = this.viewer.legends();
+    const now = JSON.stringify(legends);
+    if (now === this.legends && !anew) return;
+    this.legends = now;
+    document.querySelectorAll(".viewer-legend").forEach((el) => el.remove());
+    if (!legends.some((rows) => rows.length > 0)) return;
+    let panes = document.getElementById("viewer-panes");
+    if (!panes) document.body.append((panes = buildPanes(1, false, null, null)));
+    legends.forEach((rows, i) => rows.length > 0 && panes!.children[i]?.append(buildLegend(rows)));
   }
 
   /** The footer's frame rate (the Viewer's onFps); kept for the next rebuild. */
@@ -1124,6 +1144,7 @@ export class ControlPanel {
       })),
       { label: "Group", title: "An empty item to attach others to: they move, turn, resize, show and hide with it", onClick: add(() => this.viewer.addEmptyGroup({ select: true })) },
       { label: "Camera", title: "Keeps the current view as a shot, with a picture size of its own", onClick: add(() => this.viewer.addCamera({ select: true })) },
+      { label: "Section", title: "Cuts the scene open: a box, or a plane, with nothing drawn on one side of it", onClick: add(() => this.viewer.addSection({ select: true })) },
       { label: "Text", title: "A label in the scene, on the selected item if there is one", onClick: add(() => this.addText()) },
       { label: "String of lights", title: "Glowing bulbs along a path; they light nothing themselves", onClick: add(() => this.viewer.addLightString({ select: true })) },
       { label: "Point light", title: "A light that shines in all directions", onClick: add(() => this.viewer.addLight({ kind: "point", select: true })) },
@@ -1233,11 +1254,11 @@ export class ControlPanel {
         label.title += `\nHidden with ${byId.get(hiddenBy)!.label}`;
       }
       row.append(label, kind);
-      if (item.lightDimmed) {
+      if (item.off) {
         const dimmed = document.createElement("span");
         dimmed.className = "kind temporal";
         dimmed.textContent = "off";
-        dimmed.title = "At most 4 visible lights shine at once — hide another light to turn this one on";
+        dimmed.title = item.off;
         row.append(dimmed);
       }
       if (item.frameCount > 0) {
@@ -1354,6 +1375,9 @@ export class ControlPanel {
     }
     if (item.shot && s.interaction.edit) {
       wrap.append(this.buildShotSection(item.id, item.shot, s.items, s.positionStep));
+    }
+    if (item.section && s.interaction.edit) {
+      wrap.append(this.buildSectionSection(item.id, item.section, s.items));
     }
     if (item.light && s.interaction.edit) {
       wrap.append(this.buildLightSection(item.id, item.light, s.shaded));
@@ -1665,6 +1689,51 @@ export class ControlPanel {
           { info: "Gaussian temporal filter over visible samples to reduce tracker jitter without bridging occlusions." })
       );
     }
+    if (look.colorBy !== undefined) {
+      const pick = (params: AppearanceParams) => {
+        set(params);
+        this.render();
+      };
+      const { colorBy, colorMap = "viridis", colorRange } = look, own = valueOf(colorBy ?? null);
+      const names = [...COLOR_BY.map((by) => ({ by: by as ColorBy, label: dataName(by), classes: false })), ...look.values.map(({ name, classes }) => ({ by: { value: name }, label: `File: ${name}`, classes }))];
+      const chosen = names.findIndex(({ by }) => (own === undefined ? by === colorBy : valueOf(by) === own));
+      const by = selectBox("Color by", ["Own colors", ...names.map(({ label }) => label)], chosen + 1, (i) => {
+        // A range is of one kind of value, and only classes have a color each.
+        const to = names[i - 1];
+        pick({ colorBy: to?.by ?? null, colorRange: null, ...(to?.classes ? { colorMap: "classes" } : colorMap === "classes" && { colorMap: "viridis" }) });
+      });
+      rows.push(actionRow("Color by", by, "Shows what it is instead of how it looks: its distance from the camera, its height in the scene, the way its surface faces, or a value of its file. No light falls on it then."));
+      if (colorBy && colorBy !== "normal") {
+        const maps = COLOR_MAPS.filter((m) => m !== "classes" || own !== undefined);
+        rows.push(actionRow("Colors", selectBox("Colors", maps.map((m) => MAP_NAMES[m]), maps.indexOf(colorMap), (i) => pick({ colorMap: maps[i] }))));
+        if (colorMap !== "classes") {
+          const bar = colorBar(colorMap);
+          const range = choiceRow([
+            { value: "measured", label: "Own", title: colorBy === "depth" ? "From the nearest of it to the farthest, as the view is" : "From the lowest of it to the highest" },
+            { value: "shared", label: "Shared", title: "From the lowest to the highest of all items colored by the same that are set to Shared: to compare them" },
+            { value: "fixed", label: "Fixed", title: "From and to values of your own" },
+          ], colorRange === "shared" ? "shared" : colorRange ? "fixed" : "measured", (to) => pick({ colorRange: to === "fixed" ? this.viewer.rangeShown(id) : to === "shared" ? to : null }));
+          rows.push(bar, actionRow("Range", range));
+        }
+        if (Array.isArray(colorRange) && colorMap !== "classes") {
+          let ends = colorRange;
+          const end = (label: string, i: 0 | 1) => numberRow(label, ends[i], (v) => {
+            ends = i ? [ends[0], v] : [v, ends[1]];
+            set({ colorRange: ends });
+            return v;
+          }, { step: Math.abs(ends[1] - ends[0]) / 50 });
+          rows.push(end("From", 0), end("To", 1));
+        }
+      }
+      if (look.takesValues) {
+        const input = filePicker(".npy,.npz", ([file]) => void this.viewer.setValues(id, URL.createObjectURL(file), file.name));
+        if (look.valuesFile) rows.push(hint(`With values from ${look.valuesFile}.`));
+        rows.push(buttons(
+          button(look.valuesFile ? "Other values…" : "Values from a file…", "Choose an .npy or .npz with a number for each vertex, point or splat (an error, a confidence, a class), to color it by", () => input.click(), true),
+          ...(look.valuesFile ? [button("Remove", "Take these values away", () => void this.viewer.setValues(id, null), true)] : []),
+        ), input);
+      }
+    }
     return section("Appearance", rows);
   }
 
@@ -1790,6 +1859,25 @@ export class ControlPanel {
     const frame = button(framed ? "Fit what it looks at" : "Fit the scene", "Move it nearer or farther, the way it looks now, until its picture is just filled",
       () => this.viewer.frame({ items: framed, camera: id }, true));
     return section("Camera", [look, frame, ...aim, projection, lens, ...depth, actionRow("Picture", sizes, "The size of its picture: the same in every window."), side("Width", 0), side("Height", 1)]);
+  }
+
+  /** What a section cuts, and how (sectionLayer.ts). */
+  private buildSectionSection(id: string, { shape, hide, items }: SectionSettings, all: SceneItem[]): HTMLElement {
+    const set = (params: SectionParams) => this.viewer.setSection(id, params), plane = shape === "plane";
+    const cuttable = all.filter((i) => ["asset", "reconstruction", "group"].includes(i.kind) && !i.lightString);
+    return section("Section", [
+      actionRow("Shape", choiceRow([
+        { value: "box", label: "Box", title: "A box, as large as its scale" },
+        { value: "plane", label: "Plane", title: "A plane without an end" },
+      ], shape, (to: SectionShape) => set({ shape: to }))),
+      actionRow("Hide", choiceRow([
+        { value: "outside", label: plane ? "Above" : "Outside", title: plane ? "Nothing is drawn above it, as it lies" : "Only what is in the box is drawn" },
+        { value: "inside", label: plane ? "Below" : "Inside", title: plane ? "Nothing is drawn below it, as it lies" : "What is in the box is not drawn: a hole" },
+      ], hide, (to: SectionHide) => set({ hide: to })), "It is hidden, not deleted: hide the section, and all of it is back. A splat is hidden whole, by its middle."),
+      actionRow("Cuts", selectBox("Cuts", ["Everything", "Chosen items"], items ? 1 : 0, (at) => set({ items: at ? cuttable.map((i) => i.id) : null }))),
+      ...(items ? cuttable.map((i) => checkbox(i.label, items.includes(i.id), (on) => set({ items: on ? [...items, i.id] : items.filter((other) => other !== i.id) }))) : []),
+      button("Fit", "Make it as large as what it cuts, around it", () => this.viewer.fitSection(id), true),
+    ]);
   }
 
   /** A light's own parameters (lightLayer.ts); hold L to place/aim it with the pointer. */
@@ -1977,7 +2065,7 @@ export class ControlPanel {
     const wrap = document.createElement("div");
     wrap.className = "viewer-xform";
 
-    const sized = item.kind === "asset" || item.kind === "reconstruction";
+    const sized = ["asset", "reconstruction", "section"].includes(item.kind);
     const origin = item.parent === null ? "the origin" : "the middle of what it is attached to";
     const reset = document.createElement("button");
     reset.className = "viewer-xform-reset";
@@ -2276,14 +2364,57 @@ const ITEM_TYPE_LABELS: Record<ItemType, string> = {
   lightString: "String of lights",
   text: "Text",
   camera: "Camera",
+  section: "Section",
   group: "Group",
 };
 
 /** The deepest that a row of the Scene list is moved in. */
 const MAX_INDENT = 6;
 
+const DATA_NAMES = { depth: "Depth", height: "Height", normal: "Surface direction" };
+const dataName = (by: ColorBy) => (typeof by === "string" ? DATA_NAMES[by] : by.value);
+
+/** The colors of a map from its lowest value to its highest. */
+function colorBar(map: ColorMap): HTMLElement {
+  const bar = document.createElement("div");
+  bar.className = "viewer-colormap";
+  bar.style.background = `linear-gradient(to right, ${Array.from({ length: 17 }, (_, i) => cssColor(map, i / 16)).join()})`;
+  return bar;
+}
+
+const cssColor = (map: ColorMap, value: number) => `rgb(${mapColor(map, value).map((v) => Math.round(255 * v)).join()})`;
+
+/** What the colors of a pane's items stand for: a strip, or a color per class. */
+function buildLegend(legends: Legend[]): HTMLElement {
+  const box = document.createElement("div");
+  box.className = "viewer-legend";
+  for (const { by, map, range, classes, of } of legends) {
+    const title = document.createElement("b");
+    title.textContent = dataName(by) + (legends.length > 1 ? `: ${of.join(", ")}` : "");
+    box.append(title);
+    const row = document.createElement("div");
+    if (classes) {
+      row.className = "viewer-legend-classes";
+      row.append(...classes.named.map((label) => {
+        const one = document.createElement("span");
+        one.style.setProperty("--class", cssColor("classes", label));
+        one.textContent = String(label);
+        return one;
+      }));
+      if (classes.more > 0) row.append(`+${classes.more}`);
+      box.append(row);
+      continue;
+    }
+    row.className = "viewer-legend-ends";
+    row.append(...range.map((v) => Object.assign(document.createElement("span"), { textContent: String(Number(v.toPrecision(3))) })));
+    box.append(colorBar(map), row);
+  }
+  return box;
+}
+const MAP_NAMES: Record<ColorMap, string> = { viridis: "Viridis", inferno: "Inferno", gray: "Gray", diverging: "Blue to red", classes: "One per class" };
+
 /** Whether a new text goes on an item: on what has a place of its own. */
-const canHaveText = (item: SceneItem) => !["text", "environment", "camera"].includes(item.kind);
+const canHaveText = (item: SceneItem) => !["text", "environment", "camera", "section"].includes(item.kind);
 
 /** An item's file, on hover; its name when it comes from none. */
 const itemTitle = (item: SceneItem): string =>
@@ -2394,7 +2525,7 @@ function playbackBar({ playing, min, max, step, value, text, onPlay, onScrub }: 
 
 /** Human-readable scene summary, e.g. "1 reconstruction · 2 assets". */
 function sceneSummary(s: ViewerState): string {
-  const parts = (["reconstruction", "asset", "group", "light", "environment", "text", "camera"] as const).flatMap((kind) => {
+  const parts = (["reconstruction", "asset", "group", "light", "environment", "text", "camera", "section"] as const).flatMap((kind) => {
     const n = s.items.filter((i) => i.kind === kind).length;
     return n > 0 ? [`${n} ${kind}${n > 1 ? "s" : ""}`] : [];
   });

@@ -50,6 +50,9 @@ const API: Record<string, string> = {
   setText: "setText",
   addCamera: "addCamera",
   setCamera: "setCamera",
+  addSection: "addSection",
+  setSection: "setSection",
+  fitSection: "setTransform",
   keepPhoto: "addCamera",
   lookThrough: "lookThrough",
   openPhoto: "lookThrough",
@@ -89,6 +92,7 @@ const API: Record<string, string> = {
   setClip: "setClip",
   setFacing: "setFacing",
   setAppearance: "setAppearance",
+  setValues: "setValues",
   selectItem: "selectItem",
   select: "selectItem", // ids
   toggleItem: "selectItem",
@@ -134,6 +138,7 @@ const API: Record<string, string> = {
   writeKeys: "setTimeline",
   toggleKey: "setTimeline",
   keyView: "setTimeline",
+  cutToCamera: "setTimeline",
   itemCamera: "setTimeline",
   freeView: "timeline",
   backToCamera: "timeline",
@@ -147,6 +152,9 @@ const API: Record<string, string> = {
 
 /** What a person has and a page does not, and why. */
 const PANEL_ONLY: Record<string, string> = {
+  rangeShown: "what a measured colorRange is at the moment, for the panel to fix it there; a page gives its own",
+  fitsValues: "whether a dropped file is values for the selected item; a page says so with setValues",
+  legends: "what the colors stand for, for the panel to draw them (configure: ui.legend)",
   undo: "a person's editing history; a page knows what it changed",
   redo: "as undo",
   adding: "what a person adds, to undo it",
@@ -162,7 +170,7 @@ const PANEL_ONLY: Record<string, string> = {
 const INTERNAL = new Set([
   "panelWaits", "edits",
   "getState", "settings", "isReading", "isRenderingVideo", "isWalking", "projectionMode", "pointerScreen", "rendererUp",
-  "pointAtFocus", "photosOf", "hostsFor", "canPlace", "frameFor", "animatable", "animated", "hasKeys", "pauseForKey", "sceneCenter", "orbitCenter", "tracksCamera", "canItemCamera", "sceneTimeline", "cover", "shotFrames", "shotPanes", "showTimelinePaths", "expectItem", "whenLoaded", "framingWaitsFor", "noteSent", "willJoin", "picturesTaken", "rememberFiles", "itemIds", "takenIds", "fail", "figureKind", "savedLights", "savedEnvironment", "savedSplit", "savedPrimitives",
+  "pointAtFocus", "photosOf", "hostsFor", "canPlace", "frameFor", "animatable", "animated", "hasKeys", "pauseForKey", "sceneCenter", "orbitCenter", "tracksCamera", "canItemCamera", "liveCamera", "sceneTimeline", "cover", "shotFrames", "shotPanes", "showTimelinePaths", "expectItem", "whenLoaded", "framingWaitsFor", "noteSent", "willJoin", "picturesTaken", "rememberFiles", "itemIds", "takenIds", "fail", "figureKind", "savedLights", "savedEnvironment", "savedSplit", "savedPrimitives",
 ]);
 
 const used = new Set(

@@ -110,6 +110,7 @@ export async function loadColmapFromUrls(
     count: model.points.count,
     positions: model.points.positions,
     colors: model.points.colors,
+    values: model.points.values,
     cameras,
     bounds: computeBounds(model.points.positions),
   };

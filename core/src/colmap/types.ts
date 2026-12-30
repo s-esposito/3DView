@@ -41,6 +41,8 @@ export interface PointCloud {
   count: number;
   positions: Float32Array;
   colors: Uint8Array;
+  /** A point's reprojection error in pixels, and in how many photos it was seen. */
+  values: { error: Float32Array; "track length"?: Float32Array };
 }
 
 /** A fully parsed COLMAP model: intrinsics by id, images, and the point cloud. */

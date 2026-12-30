@@ -121,14 +121,14 @@ test("parseImagesText reads blank observations lines as the image's own", () => 
 });
 
 // --- points3D ---------------------------------------------------------------
-test("parsePoints3DBin reads xyz/rgb and skips tracks", () => {
+test("parsePoints3DBin reads xyz/rgb, the errors and how long the tracks are", () => {
   const buf = new ByteWriter()
     .u64(2)
     // point 1
     .u64(1000).f64(1.5).f64(-2.5).f64(3.5).u8(255).u8(128).u8(0).f64(0.4)
     .u64(1).u32(7).u32(3) // track len 1
     // point 2
-    .u64(1001).f64(0).f64(0).f64(0).u8(10).u8(20).u8(30).f64(0.1)
+    .u64(1001).f64(0).f64(0).f64(0).u8(10).u8(20).u8(30).f64(-1) // no error
     .u64(0) // track len 0
     .bytes();
   const pc = parsePoints3DBin(buf);
@@ -137,6 +137,7 @@ test("parsePoints3DBin reads xyz/rgb and skips tracks", () => {
   assert.ok(Math.abs(pc.positions[1] + 2.5) < 1e-6);
   assert.deepEqual(Array.from(pc.colors.slice(0, 3)), [255, 128, 0]);
   assert.deepEqual(Array.from(pc.colors.slice(3, 6)), [10, 20, 30]);
+  assert.deepEqual(pc.values, { error: Float32Array.of(0.4, NaN), "track length": Float32Array.of(1, 0) });
 });
 
 test("parsePoints3DText parses xyz/rgb columns", () => {
@@ -148,6 +149,8 @@ test("parsePoints3DText parses xyz/rgb columns", () => {
   const pc = parsePoints3DText(text);
   assert.equal(pc.count, 2);
   assert.deepEqual(Array.from(pc.colors.slice(0, 3)), [255, 128, 0]);
+  assert.deepEqual(pc.values, { error: Float32Array.of(0.4, 0.1), "track length": Float32Array.of(1, 0) });
+  assert.deepEqual(Object.keys(parsePoints3DText(text.replace(" 7 3", "")).values), ["error"], "written without its tracks");
 });
 
 // --- pose math --------------------------------------------------------------

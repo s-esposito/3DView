@@ -5,7 +5,7 @@ import {
   TIMELINE_EASES, TIMELINE_PATTERNS, type SceneTimeline, type TimelineEase, type TimelinePattern, type TimelineProperty, type TimelineTrack,
 } from "../../shared/messages";
 import type { SceneLayer } from "../sceneLayer";
-import { entryOf, parseValue, PROPERTIES, PROPERTY_NAMES, type Stage, type Value } from "./properties";
+import { entryOf, parseValue, PROPERTIES, PROPERTY_NAMES, type Stage, type Value, type ValueType } from "./properties";
 import { patterned, valueOfKeys, type Key, type Pattern } from "./sources";
 
 interface Track {
@@ -20,8 +20,9 @@ interface Track {
 
 export const DEFAULT_PATTERN = { period: 2, depth: 1, spread: 0, duty: 0.5 };
 
-function parseEase(ease: unknown, moves: boolean): TimelineEase {
-  if (ease === "through" && !moves) throw new Error("only a place or a size, [x, y, z], can go `through` its keys");
+function parseEase(ease: unknown, type: ValueType): TimelineEase {
+  if (type === "camera" && ease !== "hold") throw new Error("the view cuts from camera to camera: ease can only be `hold`");
+  if (ease === "through" && type !== "vector") throw new Error("only a place or a size, [x, y, z], can go `through` its keys");
   if (TIMELINE_EASES.includes(ease as "smooth")) return ease as TimelineEase;
   const curve = Array.isArray(ease) && ease.length === 4 && ease.every(Number.isFinite);
   if (curve && [ease[0], ease[2]].every((x) => x >= 0 && x <= 1)) return ease as TimelineEase;
@@ -62,7 +63,7 @@ export function compileTrack(track: TimelineTrack, { duration, loop }: SceneTime
     const inKey = (what: string) => new Error(`key ${k + 1}${what}`);
     if (!Number.isFinite(key?.t)) throw inKey(" needs a time `t` in seconds");
     try {
-      return { t: key.t, value: parseValue(type, key.value), ease: parseEase(key.ease ?? "smooth", type === "vector") };
+      return { t: key.t, value: parseValue(type, key.value), ease: parseEase(key.ease ?? (type === "camera" ? "hold" : "smooth"), type) };
     } catch (err) {
       throw inKey(`: ${(err as Error).message}`);
     }
@@ -171,6 +172,16 @@ export class TimelinePlayer {
   /** Whether its tracks move the view's own camera. */
   get camera(): boolean {
     return this.tracks.some((t) => entryOf(t.property).camera);
+  }
+
+  /** The camera item that the view goes with at `time`, of those that are `there`: the one cut to last or, before the first
+   *  cut, first. For one that is not there it stays with the one before. Of several tracks the last counts, as in `trackOf`. */
+  star(there: (id: string) => boolean, time = this.time): string | undefined {
+    const keys = this.tracks.filter((t) => t.property === "camera").at(-1)?.keys;
+    if (!keys) return this.spec?.camera !== undefined && there(this.spec.camera) ? this.spec.camera : undefined;
+    const ids = keys.map((k) => k.value as string), next = keys.findIndex((k) => k.t > time);
+    const at = next < 0 ? ids.length : Math.max(next, 1);
+    return ids.slice(0, at).filter(there).at(-1) ?? ids.slice(at).find(there);
   }
 
   /** How far the camera's orbit has it turned now, in degrees. */

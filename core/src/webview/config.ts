@@ -2,8 +2,9 @@
 // of it — the chrome (UiConfig) and what a person may do (InteractionConfig). The look (theme,
 // background, helpers, upright, splat mode) goes straight to the Viewer's own setters.
 import * as THREE from "three";
-import { MAX_PANES, type AppearanceParams, type BarState, type PanelName, type ViewerConfig } from "../shared/messages";
+import { COLOR_BY, COLOR_MAPS, MAX_PANES, type AppearanceParams, type BarState, type PanelName, type ViewerConfig } from "../shared/messages";
 import type { Appearance } from "./sceneLayer";
+import { valueOf } from "./values";
 
 /** Every panel, in the rail's order. */
 export const ALL_PANELS: readonly PanelName[] = ["scene", "display", "split", "physics", "capture"];
@@ -17,6 +18,7 @@ export interface UiConfig {
   help: boolean;
   keyboard: boolean;
   paneLabels: boolean;
+  legend: boolean;
   timeline: BarState;
   simulation: BarState;
 }
@@ -30,7 +32,7 @@ export interface InteractionConfig {
 /** Everything, as in VS Code: what a viewer with no configuration has. */
 export const FULL_UI: UiConfig = {
   panels: [...ALL_PANELS], footer: true, fps: true, themeSwitcher: true, help: true, keyboard: true,
-  paneLabels: true, timeline: true, simulation: true,
+  paneLabels: true, legend: true, timeline: true, simulation: true,
 };
 export const FULL_INTERACTION: InteractionConfig = { select: true, edit: true, physics: true };
 
@@ -102,6 +104,12 @@ export function readAppearance(params: AppearanceParams): Partial<Appearance> {
   if (params.trackTrail === null) out.trackTrail = Number.POSITIVE_INFINITY;
   else whenNumber("trackTrail", params.trackTrail, (v) => (out.trackTrail = v));
   if (typeof params.frustumColor === "string") out.frustumColor = new THREE.Color(params.frustumColor).getHex();
+  const { colorBy, colorMap, colorRange } = params;
+  if (colorBy === null || COLOR_BY.includes(colorBy as never)) out.colorBy = colorBy;
+  else if (typeof valueOf(colorBy ?? null) === "string") out.colorBy = { value: valueOf(colorBy!)! };
+  if (COLOR_MAPS.includes(colorMap!)) out.colorMap = colorMap;
+  if (colorRange === null || colorRange === "shared") out.colorRange = colorRange;
+  else if (Array.isArray(colorRange) && colorRange.length === 2 && colorRange.every(Number.isFinite) && colorRange[0] !== colorRange[1]) out.colorRange = [...colorRange];
   return out;
 }
 
