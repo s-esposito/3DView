@@ -55,7 +55,7 @@ import { ALL_PANES, gridOf, layout, paneAt, paneNumbers, paneSet, slices, splitL
 import { PaneEnvironments, SKY_BLUR } from "./paneEnvironments";
 import { fetchBytesWithProgress, type ProgressUpdate } from "./loadingTracker";
 import { MAX_LIGHTS, SceneLighting } from "./lighting";
-import { animate, asCameraItem, deleteKey, keyAt, keyValue, reframe, setKey, sorted, stateAt, tick, trackOf, type KeyValue } from "./timeline/edit";
+import { animate, asCameraItem, camerasOf, deleteKey, keyAt, keyValue, reframe, setKey, sorted, stateAt, tick, trackOf, type KeyValue } from "./timeline/edit";
 import { STEPS, TimelinePaths, type Way } from "./timeline/paths";
 import { TimelinePlayer } from "./timeline/player";
 import { entryOf, parseValue, PROPERTY_NAMES, type Stage } from "./timeline/properties";
@@ -1293,7 +1293,7 @@ export class Viewer {
     const tracks = this.timeline.timeline?.tracks ?? []; // one gone may still have its own, which would move the new one
     const frames = this.layers.flatMap((l) => (l instanceof TemporalLayer ? l.members.map((f) => f.id) : []));
     const edited = this.history.about.flatMap((of) => (of.startsWith(EDITS) ? of.slice(EDITS.length) : [])); // of one removed, perhaps
-    return new Set([...this.itemIds(), ...frames, ...this.readFrom.keys(), ...tracks.flatMap((t) => t.items ?? []), ...edited]);
+    return new Set([...this.itemIds(), ...frames, ...this.readFrom.keys(), ...tracks.flatMap((t) => t.items ?? []), ...camerasOf(this.timeline.timeline), ...edited]);
   }
 
   /** Add a string of lights (lightString.ts), placed as a primitive is, or, along points given, at the origin. */
@@ -1676,13 +1676,13 @@ export class Viewer {
   /** `edit`: another version of the one it has, whose clock goes on. */
   private putTimeline(timeline: SceneTimeline | null, edit: boolean): void {
     this.dropHeld(this.isPlaced);
-    const camera = this.timeline.timeline?.camera, own = this.freed;
+    const cameras = String(camerasOf(this.timeline.timeline)), own = this.freed;
     const driven = this.layers.filter((l) => this.timeline.drives(l.id));
     if (edit && timeline && this.timeline.timeline) this.timeline.replace(timeline);
     else this.timeline.set(timeline);
     for (const l of driven) if (!this.timeline.drives(l.id)) timelineOf(l)?.setFrame(timelineOf(l)!.frame); // back on a frame
     if (!edit || !this.tracksCamera) this.away = this.taking = null; // the view stays where it is
-    if (!edit || timeline?.camera !== camera) {
+    if (!edit || String(camerasOf(timeline)) !== cameras) {
       if (this.riding) this.stopLooking(false, true);
       this.roams = this.away = null;
       if (edit && own) this.stayFree(own);
@@ -1790,17 +1790,22 @@ export class Viewer {
     const stage = this.stage(this.activeCamera), layer = id === null ? undefined : this.byId.get(id);
     return PROPERTY_NAMES.flatMap((property) => {
       const entry = entryOf(property);
-      if (entry.camera && !this.tracksCamera) return []; // it is a camera item's to move
+      if (entry.type === "camera" || (entry.camera && !this.tracksCamera)) return []; // the shots' own lane; a camera item's to move
       const on = entry.of === "scene" ? (id === null ? stage : undefined) : layer && entry.has!(layer, stage) ? layer : undefined;
       return on ? [{ property, value: keyValue(entry.read(on, stage)) }] : [];
     });
   }
 
-  /** The camera item that the timeline has the view go with, if it is there. The view looks through it, filled
+  /** The camera item that the timeline has the view go with now, if it is there. The view looks through it, filled
    *  rather than framed (`ride`), unless a person has turned away (`roams`) or looks through another. */
   private get star(): ShotLayer | undefined {
-    const camera = this.timeline.timeline?.camera, item = camera === undefined ? undefined : this.byId.get(camera);
-    return item instanceof ShotLayer ? item : undefined;
+    return this.starAt();
+  }
+
+  /** The same at a `time`, and without the items `gone`. */
+  private starAt(time?: number, gone: readonly string[] = []): ShotLayer | undefined {
+    const id = this.timeline.star((c) => this.byId.get(c) instanceof ShotLayer && !gone.includes(c), time);
+    return id === undefined ? undefined : (this.byId.get(id) as ShotLayer);
   }
 
   /** Whether the timeline moves the view's own camera (`cameraPosition` and such), as it did before it could name an item. */
@@ -1908,10 +1913,16 @@ export class Viewer {
     return true;
   }
 
-  /** See with the timeline's camera item, when nothing else has the view: before a draw. */
+  /** See with the timeline's camera item, when nothing else has the view: before a draw. From one to another it is a cut. */
   private ride(): void {
-    const { star } = this;
-    if (this.look || !star || this.roams) return;
+    const { star, look } = this;
+    if (!star || this.roams || look?.framed || look?.camera === star.id) return;
+    if (look) {
+      this.look = { ...look, camera: star.id, shot: star, seen: "", at: undefined, blurs: false };
+      this.dropAverager();
+      this.cut = true;
+      return;
+    }
     this.walk.cancel(); // a page has given the timeline a camera
     this.look = { camera: star.id, shot: star, framed: false, held: true, before: this.ownView(), seen: "", blurs: false };
     this.onChange?.();
@@ -2021,8 +2032,8 @@ export class Viewer {
   /** Give the view the lens of the camera it looks through, as wide as its picture needs to be whole, and, while
    *  no person has turned it, its place. */
   private followShot(): void {
+    this.viewTurned(); // from the camera that had it, before a cut
     this.ride();
-    this.viewTurned();
     const { look } = this, shot = this.lookedThrough;
     if (!look || !shot) return;
     const { settings } = this.drawnShot(shot), { projection, fov, orthoHeight, focus } = settings;
@@ -2287,7 +2298,7 @@ export class Viewer {
     const away = this.timelineView === "free" && (!!star || this.outOfCamera(2 * size));
     const item = this.held ? undefined : this.byId.get(this.selectedId ?? "");
     const its = item && this.shown(item) && this.wayOf(item.id).some((id) => this.timeline.places(id)) ? item : undefined;
-    const now = [spec, away, this.bounds, this.root.rotation.x, this.themeName, its, ...(its ? this.ownPlace(its).elements : []), away && time, away && this.camera.fov, away && this.camera.aspect];
+    const now = [spec, star, away, this.bounds, this.root.rotation.x, this.themeName, its, ...(its ? this.ownPlace(its).elements : []), away && time, away && this.camera.fov, away && this.camera.aspect];
     if (now.length === this.pathsOf.length && now.every((x, i) => x === this.pathsOf[i])) return;
     this.pathsOf = now;
     if (!spec) return paths.clear();
@@ -4096,7 +4107,7 @@ export class Viewer {
         return !went(id) && lookAt && !isPoint(lookAt) && went(lookAt.item) ? [{ id, at: lookAt.item, settings, turn }] : [];
       });
       const camera = this.look?.framed ? this.look.camera : null, through = went(typeof camera === "string" ? camera : camera?.item);
-      const star = went(this.star?.id) ? { id: this.star!.id, own: this.roams ?? this.look?.before ?? this.ownView(), free: !!this.roams } : null;
+      const star = went(this.star?.id) && !this.starAt(undefined, ids) ? { id: this.star!.id, own: this.roams ?? this.look?.before ?? this.ownView(), free: !!this.roams } : null;
       const environments = ids.some((id) => this.byId.get(id) instanceof EnvironmentLayer) ? this.keepEnvironments() : undefined;
       files.splice(0, files.length, ...ids.flatMap((id) => this.filesOf(id)));
       this.heldFiles.add(files);
@@ -4181,7 +4192,7 @@ export class Viewer {
       if (load && !again) this.onEvent?.({ type: "removed", id }); // still on its way
       return;
     }
-    const star = !back && this.star === layer;
+    const star = !back && this.star === layer && !this.starAt(undefined, [id]);
     if (star) this.freeView(true); // the view stays where it is
     // What is looked through stays so while it is read again.
     if (!back && this.look && (this.look.camera === id || (this.look.camera as PhotoRef).item === id)) this.stopLooking();
@@ -6165,14 +6176,20 @@ export class Viewer {
   /** Ready `camera` and the points for a drawing of that size (offWindow). `ownPixels`: sizes in pixels are the
    *  drawing's; else what they are in the window grows with the view. */
   private readyPoints(camera: ViewCamera, { width, height }: { width: number; height: number }, ownPixels: boolean): ReturnType<Viewer["adaptPoints"]> {
+    const view = this.shapeTo(camera, { width, height });
+    const points = this.adaptPoints(ownPixels ? 1 : view.height / this.viewRects()[0].height, view.height);
+    points.fit(camera);
+    return points;
+  }
+
+  /** Give `camera` the shape of a pane of a drawing of that size, which it returns. */
+  private shapeTo(camera: ViewCamera, { width, height }: { width: number; height: number }): PaneRect {
     const view = this.viewRects(width, height)[0];
     if (camera instanceof THREE.PerspectiveCamera) {
       camera.aspect = view.width / view.height;
       camera.updateProjectionMatrix();
     } else resizeOrthoCamera(camera, view.width / view.height);
-    const points = this.adaptPoints(ownPixels ? 1 : view.height / this.viewRects()[0].height, view.height);
-    points.fit(camera);
-    return points;
+    return view;
   }
 
   /** Whether a figure's animation or pictures are still being read: its item is there without them. */
@@ -6275,7 +6292,7 @@ export class Viewer {
     const { timeline } = this.timeline;
     this.filmRenderer();
     if (!timeline) throw new Error("The scene has no timeline.");
-    const shot = id === undefined ? this.star : this.shotOf(id);
+    const fixed = id === undefined ? undefined : this.shotOf(id), shot = fixed ?? this.starAt(0); // whose size it has
     const [width, height] = shot
       ? sizeOf(shot.settings.size, givenWidth, givenHeight)
       : [givenWidth ?? TIMELINE_VIDEO_DEFAULTS.width, givenHeight ?? TIMELINE_VIDEO_DEFAULTS.height];
@@ -6285,24 +6302,33 @@ export class Viewer {
     const [w, h] = [even(width), even(height)];
     const size = shot ? this.sheet(w, h, true) : { width: w, height: h, wide: width >= height };
     const { time, playing } = this.timeline;
-    const camera = shot ? this.shotCamera(shot, w / h) : this.timelineCamera();
+    const cameras = new Map<Shot | undefined, ViewCamera>();
+    const cameraOf = (its: Shot | undefined) => {
+      if (!cameras.has(its)) cameras.set(its, its ? this.shotCamera(its, w / h) : this.timelineCamera());
+      this.shapeTo(cameras.get(its)!, size);
+      return cameras.get(its)!;
+    };
+    const camera = cameraOf(shot);
     const now = performance.now();
     let points: ReturnType<Viewer["adaptPoints"]> | undefined;
     try {
       const frames = Math.max(1, Math.round(timeline.duration * fps));
-      return await this.film({ ...size, fps, frames, camera, onFrame, samples, shot, timed: !shot, ownPixels: !!shot }, (i) => {
+      return await this.film({ ...size, fps, frames, camera, onFrame, samples, timed: !shot, ownPixels: !!shot }, (i) => {
         points ??= this.readyPoints(camera, size, !!shot);
         this.timeline.seek(i / fps);
-        if (shot) {
-          this.placeShot(camera, shot); // where it is by now
-          points.fit(camera);
+        const its = fixed ?? (shot && this.star), eye = cameraOf(its);
+        if (its) {
+          this.placeShot(eye, its); // where it is by now
+          points.fit(eye);
         }
         // What plays by itself goes on at its own pace, by the video's clock.
         const steps = Math.ceil(this.playbackFps / fps);
         for (let k = 1; k <= steps; k++) this.advancePlayback(now + (1000 * (i + k / steps)) / fps);
+        return { camera: eye, shot: its };
       });
     } finally {
       points?.restore();
+      for (const other of cameras.values()) this.splats?.endVideo(other);
       this.lastStep = 0; // the window's clock again
       this.timeline.play(playing);
       this.seekTimeline(time);
@@ -6317,10 +6343,11 @@ export class Viewer {
     return this.renderer;
   }
 
-  /** Draw `frames` frames, each once `place(i)` made the scene and the camera ready, into a video; null when cancelled. */
+  /** Draw `frames` frames, each once `place(i)` made the scene and the camera ready (or gave another), into a video; null when
+   *  cancelled. */
   private async film(
-    { fps, frames, onFrame, samples, shot, ...drawing }: OffWindow & { fps: number; frames: number; samples?: number; shot?: Shot; onFrame?: (frame: number, frames: number) => void },
-    place: (i: number) => void
+    { fps, frames, onFrame, samples, ...drawing }: OffWindow & { fps: number; frames: number; samples?: number; onFrame?: (frame: number, frames: number) => void },
+    place: (i: number) => { camera: ViewCamera; shot?: Shot } | void
   ): Promise<EncodedVideo | null> {
     try {
       return await this.offWindow(drawing, (renderer, render) => encodeVideo(
@@ -6330,8 +6357,8 @@ export class Viewer {
         async (i) => {
           this.onProgress?.("video", "Rendering video", { phase: `Frame ${i + 1}/${frames}`, fraction: (i + 1) / frames });
           onFrame?.(i + 1, frames);
-          place(i);
-          await this.renderSettled(drawing.camera, this.samplesNow(shot, SAMPLES.video, samples), shot);
+          const { camera, shot }: { camera: ViewCamera; shot?: Shot } = place(i) ?? drawing;
+          await this.renderSettled(camera, this.samplesNow(shot, SAMPLES.video, samples), shot);
         },
         () => render.cancelled
       ));
@@ -6408,6 +6435,43 @@ export class Viewer {
       fit: (camera) => swapped.forEach((s) => s.fit(camera)),
       restore: () => swapped.forEach((s) => s.restore()),
     };
+  }
+
+  /** The view has cut to another camera, and was not drawn since; `cutting`: that waits for the splats' order. */
+  private cut = false;
+  private cutting = false;
+
+  /** Whether the window keeps its last picture for now. Where splats are sorted later, the first one after a cut would have
+   *  them in the order of the camera before: it waits for its own. */
+  private holdsCut(): boolean {
+    if (this.cutting || !this.cut) return this.cutting;
+    this.cut = false;
+    if (!this.splats?.sortsLater) return false;
+    this.cutting = true;
+    void this.sortNow(this.activeCamera).catch(() => undefined).then(() => {
+      this.splats?.sortAsNeeded();
+      this.cutting = false;
+      this.requestRender();
+    });
+    return true;
+  }
+
+  /** Have the splats in the order of each pane as `camera` sees it: worked out before the first wait, with the scene and the
+   *  camera as drawn. */
+  private async sortNow(camera: THREE.Camera): Promise<void> {
+    const back = this.showTimeline(camera);
+    let sorted: Promise<void>;
+    try {
+      sorted = this.splats!.sortFor(camera, (pane) => {
+        if (!this.physics.apart) return;
+        this.placePhysics(pane);
+        this.root.updateMatrixWorld();
+      });
+    } finally {
+      back();
+    }
+    await sorted;
+    if (this.physics.apart) this.placePhysics(0);
   }
 
   /** How many wait for `framesReady`. */
@@ -6595,20 +6659,7 @@ export class Viewer {
     await this.framesReady(camera);
     this.draw(camera);
     if (this.splats?.sortsLater) {
-      // Each pane's order is worked out before the first wait, with the scene and the camera as drawn.
-      const back = this.showTimeline(camera);
-      let sorted: Promise<void>;
-      try {
-        sorted = this.splats.sortFor(camera, (pane) => {
-          if (!this.physics.apart) return;
-          this.placePhysics(pane);
-          this.root.updateMatrixWorld();
-        });
-      } finally {
-        back();
-      }
-      await sorted;
-      if (this.physics.apart) this.placePhysics(0);
+      await this.sortNow(camera);
       if (samples === 1) this.draw(camera);
     }
     if (samples === 1) return;
@@ -6833,7 +6884,7 @@ export class Viewer {
         this.activeCamera.rotateZ(THREE.MathUtils.degToRad(this.rollDeg));
       }
     }
-    if (moving || this.needsRender) {
+    if ((moving || this.needsRender) && !this.holdsCut()) {
       this.draw(this.activeCamera, !this.walk.active);
       this.averager?.reset();
       this.needsRender = false;

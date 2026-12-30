@@ -43,6 +43,7 @@ const PROPERTIES: Record<TimelineProperty, { label: string; step: number; unit?:
   fov: { label: "Field of view", step: 1, unit: "°", min: 1, max: 150 },
   blur: { label: "Blur", step: 0.005, min: 0, max: 0.2 },
   ambient: { label: "Ambient light", step: 0.05, min: 0 },
+  camera: { label: "Shots", step: 1 },
   cameraPosition: { label: "Camera position", step: 0.1 },
   cameraTarget: { label: "Camera target", step: 0.1 },
   cameraOrbit: { label: "Camera orbit", step: 5, unit: "°" },

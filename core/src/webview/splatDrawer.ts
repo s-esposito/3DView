@@ -105,7 +105,8 @@ export class SplatDrawer {
   }
 
   /** Sort what each pane shows as `camera` sees it, now, where sorts land later: the next draw has
-   *  these orders. `enter` puts what moves where a pane has it. Call after a draw (which gathers), and `endVideo` once done with the camera. */
+   *  these orders. `enter` puts what moves where a pane has it. Call after a draw (which gathers), and `endVideo` once done with the camera, or
+   *  `sortAsNeeded` where it is the view's own. */
   async sortFor(camera: THREE.Camera, enter: (pane: number) => void): Promise<void> {
     await Promise.all(this.panes.map(async (pane, i) => {
       if (pane.view !== i) return; // sorted with the pane it shares its order with
@@ -118,8 +119,13 @@ export class SplatDrawer {
   /** Free a temporary camera's own order, and sort the panes for the view's camera again. */
   endVideo(camera: THREE.Camera): void {
     this.mesh.views.get(camera)?.dispose();
-    this.mesh.views.forEach((view) => (view.autoSort = undefined));
+    this.sortAsNeeded();
     this.mesh.requestSort();
+  }
+
+  /** The panes sort by themselves again as the camera moves, after `sortFor`. */
+  sortAsNeeded(): void {
+    this.mesh.views.forEach((view) => (view.autoSort = undefined));
   }
 
   /** Re-sort before the next draw: splat objects moved relative to each other (physics). */

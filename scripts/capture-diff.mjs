@@ -2066,6 +2066,36 @@ const timelinePart = async ({ base, src, expect, fails, loaded, item, at }) => {
     }));
     return one.reduce((sum, v, i) => sum + Math.abs(v - other[i]), 0) / one.length;
   };
+  // Cuts (API 23), between two kinds of camera: in the view, whose own is kept, and in a video.
+  {
+    film.addCamera("flat", { position: [-4, 0, 0], target: [0, 0, 0], projection: "orthographic", orthoHeight: 6, size: [100, 100] });
+    const cuts = { duration: 0.4, loop: false, tracks: [{ property: "camera", keys: [{ t: 0, value: "placed" }, { t: 0.2, value: "flat" }] }] };
+    film.setTimeline(cuts);
+    const seenAt = async (time) => {
+      film.timeline(undefined, time);
+      const data = await film.capture(), { timeline, camera } = await film.getState();
+      return [timeline.view, Math.round(camera.position[2]), data];
+    };
+    const [first, second, again] = [await seenAt(0.19), await seenAt(0.2), await seenAt(0)];
+    expect("cut in the view", [first.slice(0, 2), second.slice(0, 2), again[2] === first[2], first[2] === second[2]], [["camera", -4], ["camera", 0], true, false]);
+    expect("kept as they are", (await film.getState()).timeline.tracks, cuts.tracks);
+    const reel = document.createElement("video"), filmed = await film.renderTimeline({ fps: 10 });
+    await new Promise((r, no) => { reel.onloadeddata = r; reel.onerror = () => no(new Error("the video does not open")); reel.src = filmed.data; });
+    const frameAt = async (time) => {
+      await new Promise((r) => { reel.onseeked = r; reel.currentTime = time; });
+      const canvas = Object.assign(document.createElement("canvas"), { width: 300, height: 200 });
+      canvas.getContext("2d").drawImage(reel, 0, 0);
+      return canvas.toDataURL();
+    };
+    const [near, flat] = [await film.capture({ camera: "placed", transparent: false }), await film.capture({ camera: "flat", width: 300, height: 200, transparent: false })];
+    for (const [time, its, other] of [[0.15, near, flat], [0.25, flat, near]]) {
+      const frame = await frameAt(time), off = [await differ(frame, its), await differ(frame, other)];
+      expect("cut in the video, at " + time + " s: " + off, off[0] < 4 && off[0] < off[1] / 2, true);
+    }
+    film.removeItem("flat");
+    expect("without that camera the shot stays with the one before", (await seenAt(0.3))[2] === first[2], true);
+    film.setTimeline(null);
+  }
   expect("one sample is the picture as ever", await film.capture({ camera: "placed", samples: 1 }) === own, true);
   await fails("no samples", film.capture({ camera: "placed", samples: 0 }), "samples");
   const smooth = await film.capture({ camera: "placed", samples: 32 });

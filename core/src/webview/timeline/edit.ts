@@ -39,7 +39,7 @@ export const keyAt = ({ keys = [] }: TimelineTrack, t: number): number => lastWh
 /** A property's value as a key has it: what parseValue reads back. */
 export function keyValue(value: Value): KeyValue {
   if (typeof value === "number") return digits(value);
-  if (typeof value === "boolean") return value;
+  if (typeof value === "boolean" || typeof value === "string") return value;
   if (value instanceof THREE.Color) return hexColor(value.getHex());
   if (value instanceof THREE.Vector3) return [digits(value.x), digits(value.y), digits(value.z)];
   const { x, y, z } = new THREE.Euler().setFromQuaternion(value);
@@ -202,6 +202,12 @@ export function changeTrack(timeline: SceneTimeline, track: number, change: Part
   const { pattern, ...on } = { ...timeline.tracks[track], ...change };
   if ((!on.keys?.length && !pattern) || on.items?.length === 0) return removeTrack(timeline, track);
   return withTrack(timeline, track, { ...on, ...(pattern && { pattern }) });
+}
+
+/** The camera items that a timeline has the view go with, each once. */
+export function camerasOf(timeline: SceneTimeline | null): string[] {
+  const cuts = timeline?.tracks.filter((t) => t.property === "camera").at(-1)?.keys?.map((k) => k.value as string);
+  return cuts ? [...new Set(cuts)].sort() : timeline?.camera !== undefined ? [timeline.camera] : [];
 }
 
 /** An animation played over and over, evenly: what a `progress` track mostly says. */

@@ -199,6 +199,8 @@ export function renameItems<T>(what: T, ids: ReadonlyMap<string, string>): T {
   const rename = (v: unknown, item = false): unknown => {
     if (typeof v === "string") return item ? ids.get(v) ?? v : v;
     if (Array.isArray(v)) return v.map((x) => rename(x, item));
+    const cuts = !!v && typeof v === "object" && (v as { property?: unknown }).property === "camera"; // whose keys name cameras
+    if (cuts) return { ...v, keys: (v as { keys?: { value: string }[] }).keys?.map((k) => ({ ...k, value: rename(k.value, true) })) };
     // Not in a parsed model: its photos are no items.
     return v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === "data" ? x : rename(x, ITEM_FIELDS.has(k))])) : v;
   };

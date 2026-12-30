@@ -491,7 +491,7 @@ export interface ItemReport {
 
 /** The embedding API's version, in `ready`: raised whenever a message, event or field is added
  *  (additions only; an embedder feature-detects with it). */
-export const API_VERSION = 22;
+export const API_VERSION = 23;
 
 /** Remove an item from the scene, or one still loading (it never appears); answered by `removed`. What is attached
  *  to it stays where it is (its texts go), or goes too: `withChildren` (API 19). */
@@ -1090,7 +1090,7 @@ export interface OpenSceneMsg {
  *  (degrees around what it looks at). */
 export type TimelineProperty =
   | "visible" | "position" | "rotation" | "scale" | "orbit" | "intensity" | "color" | "reveal" | "shift" | "progress"
-  | "lookAt" | "focus" | "fov" | "blur" | "ambient" | "cameraPosition" | "cameraTarget" | "cameraOrbit";
+  | "lookAt" | "focus" | "fov" | "blur" | "ambient" | "camera" | "cameraPosition" | "cameraTarget" | "cameraOrbit";
 
 export const TIMELINE_EASES = ["linear", "smooth", "in", "out", "hold", "through"] as const;
 
@@ -1102,7 +1102,8 @@ export type TimelineEase = (typeof TIMELINE_EASES)[number] | [number, number, nu
 export interface TimelineKey {
   /** Seconds from the start. The value stands from this very time on; of two keys at one time, the later one. */
   t: number;
-  /** A number, true / false (which always holds), [x, y, z], or a CSS colour, as the property has it. */
+  /** A number, true / false (which always holds), [x, y, z], a CSS colour, or for `camera` the id of a camera item (which
+   *  always holds too: a cut), as the property has it. */
   value: number | boolean | string | [number, number, number];
   /** Default "smooth". */
   ease?: TimelineEase;
@@ -1142,7 +1143,8 @@ export interface SceneTimeline {
   loop?: boolean;
   /** The camera item that the view goes with (its place, what it looks at and its lens): filled by it, not framed as by
    *  `lookThrough`. `renderTimeline` films with it unless told another. The way to move the
-   *  view: the `camera…` tracks, which it stands in for, are of before (API 18). */
+   *  view: the `cameraPosition` and such tracks, which it stands in for, are of before (API 18). A `camera` track, which
+   *  cuts from one to another, wins over it (API 23). */
   camera?: string;
   /** Of two on one property of an item, the later one counts, but patterns multiply. */
   tracks: TimelineTrack[];

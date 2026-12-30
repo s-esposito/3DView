@@ -277,6 +277,7 @@ holds messages until then for you.
 | 20 | 2.23 | whole scenes: [`openScene`](#openscene), [`sceneOpened`](#sceneopened), and `files` on [`exportManifest`](#exportmanifest): a scene and its files as one `.zip`, which `manifest=` and the SDK's `manifest` option open too |
 | 21 | 2.24 | editing: [`duplicateItem`](#duplicateitem), [`orderItem`](#orderitem), several items selected (`ids` of [`selectItem`](#selectitem) and [`selected`](#selected), `selection` in the [state](#state)) |
 | 22 | 2.25 | [`getReport`](#getreport): what is in the items, and what is wrong with them; [`frameItems`](#frameitems): a camera, or the view, so that items just fill its picture; [`removeItem`](#removeitem): `replaced`; [`step`](#step): your changes as one step that a person can undo |
+| 23 | 2.26 | cuts: the [timeline](#settimeline)'s `camera` property, which camera the view goes with from when on; [`renderTimeline`](#rendertimeline) films them |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -1175,6 +1176,7 @@ one it had.
 - `camera` (API 18): the id of a [camera](#addcamera) that the view goes with: its place, what it looks at, its lens and
   blur, moved by the tracks that name it in `items`. Its picture fills the view, by its height (looked through with
   [`lookThrough`](#lookthrough), it is framed whole instead). An id that is not in the scene (yet) counts as none.
+  To cut between several cameras, give a `camera` track instead (below), which wins over it.
 - `tracks`: each animates one `property`, of all the `items` named. An id that is not in the scene (yet) is
   skipped, and so is an item without that property.
 
@@ -1194,6 +1196,7 @@ A track has `keys`, a `pattern`, or both.
 | `lookAt` | cameras that look at a point | `[x, y, z]` (API 18), as in [`addCamera`](#addcamera) |
 | `focus`, `fov`, `blur` | perspective cameras (`focus`: without `autofocus`) | a number (API 18), as in [`addCamera`](#addcamera) |
 | `ambient` | the scene (no `items`) | a number, as `configure`'s |
+| `camera` | the scene | the `id` of a [camera](#addcamera) that the view goes with from then on (API 23): a cut at each key |
 | `cameraPosition`, `cameraTarget` | the scene | `[x, y, z]`, as in [`setView`](#setview). These and `cameraOrbit` move the view itself, for scenes without a `camera` for their timeline: rather give it one |
 | `cameraOrbit` | the scene | degrees around what the camera looks at, from where it is |
 
@@ -1206,6 +1209,16 @@ A track has `keys`, a `pattern`, or both.
   keys that have it, without a stop or a corner at each, as a camera flight wants. It starts and ends at rest, unless
   it covers a looping timeline from its start to its end and comes back to its first value: then it just goes on.
 - For a jump in the middle of a movement, give two keys the same `t`. `visible` always jumps.
+
+**Cuts** (API 23): a `camera` track makes one film of several cameras, each of which the other tracks may move:
+
+```json
+{ "property": "camera", "keys": [{ "t": 0, "value": "wide" }, { "t": 4, "value": "close" }] }
+```
+
+The first camera has the view before its key too. The shot of a camera that is not in the scene (yet) stays with the camera
+before it. There is no way from one camera to the next but a cut: `ease`, if given, is `"hold"`. A viewer older than API 23
+refuses a timeline with cuts.
 
 A **pattern** scales a number over and over: the keys' value, or without keys, the value the item has.
 
@@ -1374,7 +1387,7 @@ It needs a browser with WebCodecs, and renders one video at a time. Reported by
 
 API 12, experimental. A video of the scene's [timeline](#the-scenes-timeline), once from start to end; that of a looping one
 repeats without a stop. `width` and `height` are in pixels, `fps` in frames per second; the values above are the
-defaults. It is filmed with the timeline's [`camera`](#settimeline) (API 18), at that one's `size` unless given another. Without one, the
+defaults. It is filmed with the timeline's [`camera`](#settimeline) (API 18), at that one's `size` unless given another, and cuts as that does (API 23), all at the size of the first camera. Without one, the
 view is the current one, as tall in the video as in the window, moved by the timeline's camera tracks if it has any. With `camera` (API 17) it is filmed with that [camera](#addcamera) instead, which the timeline may
 move, at its `size` unless given another. `samples` (API 18) is as in [`capture`](#capture), for each frame; default `1`, or `16` with
 a camera that blurs. The physics stands still in it. Like `renderVideo`, it needs WebCodecs, runs one at a time,
