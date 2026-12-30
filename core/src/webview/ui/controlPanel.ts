@@ -240,14 +240,32 @@ export class ControlPanel {
     });
   }
 
+  /** When a scene that opens may have it built again, and the timer that then does. */
+  private nextRender = 0;
+  private later = 0;
+
   /** Open ``panel`` (null: none, the rail alone), as the configuration asks (Viewer.onOpenPanel);
    *  the render that follows shows it. */
   openPanel(panel: PanelName | null): void {
     this.open = panel;
   }
 
-  /** Render (or re-render) the UI from current Viewer state. */
+  /** Render (or re-render) the UI from current Viewer state: at once, but while a scene opens, whose many
+   *  changes get a fifth of the time at most. */
   render(): void {
+    const now = performance.now();
+    if (this.viewer.opens && now < this.nextRender) {
+      this.later ||= window.setTimeout(() => this.render(), this.nextRender - now);
+      return;
+    }
+    clearTimeout(this.later);
+    this.later = 0;
+    this.build();
+    const done = performance.now();
+    this.nextRender = done + 4 * (done - now);
+  }
+
+  private build(): void {
     if (this.dragging) {
       this.stale = true;
       return;

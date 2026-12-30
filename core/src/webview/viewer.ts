@@ -4,7 +4,8 @@
 // small imperative API; the Viewer owns all state.
 import { forgetSideFiles, sideFilesOf } from "./sideFiles";
 import * as THREE from "three";
-import type { WebGPURenderer } from "three/webgpu";
+import { pmremTexture } from "three/tsl";
+import type { Node, WebGPURenderer } from "three/webgpu";
 import { createRenderer, getGpuCaps } from "@sparkjsdev/radix";
 import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
@@ -631,6 +632,8 @@ export class Viewer {
   /** While a picture is the mean of many drawings. */
   private averager?: Averager;
   private paneEnvironments?: PaneEnvironments;
+  /** Added to the environment's turn: 0 or a whole one, the other each time its map changes (`applyEnvironment`). */
+  private wholeTurn = 0;
   private splatMode: SplatRenderMode = "splatting";
   /** How each item is drawn, by its id; one never changed is not in it. */
   private readonly looks = new Map<string, Appearance>();
@@ -949,7 +952,7 @@ export class Viewer {
       takesClick: (ray, pane) => this.focusClick(ray, pane),
       ignoreClick: () => this.gizmoPressed || this.walk.active,
     });
-    this.physics.onChange = () => this.physicsChanged();
+    this.physics.onChange = () => this.byItself(() => this.physicsChanged());
     this.physics.asDrawn = (read) => this.asDrawn(read);
     this.physics.shows = (run, pane) => {
       const layer = this.layers.find((l) => this.runOf(l) === run);
@@ -4029,6 +4032,23 @@ export class Viewer {
     }
   }
 
+  /** Whether what changes now does so by no person: a load that is done, a message of the host's. */
+  private automatic = false;
+  /** Whether a scene is being opened, and that changes it now: more is to come, so the panel need not have each step. */
+  get opens(): boolean {
+    return this.automatic && this.loading.size > 0;
+  }
+
+  byItself(run: () => void): void {
+    const before = this.automatic;
+    this.automatic = true;
+    try {
+      run();
+    } finally {
+      this.automatic = before;
+    }
+  }
+
   /** Whether the panel is not to be built now: `onChange` comes once all is changed (`asOne`). */
   panelWaits(): boolean {
     if (this.pending) this.pending.panel = true;
@@ -4690,6 +4710,12 @@ export class Viewer {
     const layer = this.environmentInUse();
     this.bakedEnv = this.bakedOf(layer);
     this.scene.environment = this.bakedEnv.envMap;
+    // Read through one node, whose map is changed: with another node, three builds every lit shader again.
+    const scene = this.scene as { environmentNode?: Node & { value: THREE.Texture } };
+    if (scene.environmentNode) scene.environmentNode.value = this.bakedEnv.envMap;
+    else scene.environmentNode = pmremTexture(this.bakedEnv.envMap) as unknown as Node & { value: THREE.Texture };
+    // A mesh that did not move takes the other map only if something that three compares changed: a whole turn does.
+    this.wholeTurn = this.wholeTurn ? 0 : 2 * Math.PI;
     this.turnEnvironment(this.bakedEnv, layer);
     this.applyBackground();
     this.requestRender();
@@ -4697,7 +4723,7 @@ export class Viewer {
 
   private turnEnvironment({ envMap }: BakedEnvironment, layer: EnvironmentLayer | undefined): void {
     const turn = THREE.MathUtils.degToRad(layer?.settings.rotation ?? 0);
-    this.scene.environmentRotation.set(0, turn, 0);
+    this.scene.environmentRotation.set(0, turn + this.wholeTurn, 0);
     this.scene.backgroundRotation.set(0, turn, 0);
     this.lighting.setEnvironment(envMap);
     this.lighting.setEnvironmentRotation(turn);
@@ -5991,7 +6017,8 @@ export class Viewer {
       if (this.pendingPlaying.get(id) && layer.frameCount > 1) this.playingLayers.add(layer);
       this.alignTimelines(layer);
     }
-    this.settleLoad(id, layer !== undefined); // before itemLoaded, whose bounds include a placement held back
+    // Before itemLoaded, whose bounds include a placement held back.
+    this.byItself(() => this.asOne(() => this.settleLoad(id, layer !== undefined)));
     if (layer && !isQuiet(layer)) this.onEvent?.({ type: "itemLoaded", id, bounds: this.boundsOf(layer) });
   }
 
@@ -6019,7 +6046,7 @@ export class Viewer {
       this.fitCamera(true);
     }
     this.refreshTextures();
-    this.onChange?.();
+    this.byItself(() => this.onChange?.());
   }
 
   /**
@@ -7055,8 +7082,8 @@ export class Viewer {
       for (const l of this.layers) if (l instanceof AssetLayer) l.face(camera);
       splats?.show(pane);
       if (this.shadows) {
-        const castingHere = here.filter((l) => this.casts(l) && l.shining.visible);
-        this.shadows.update(renderer, this.root, lights, castingHere, splats?.visible ?? new Map(), (o) => splats?.holds(o) ?? false);
+        const casting = lights.filter((l) => this.casts(l) && l.shining.visible);
+        this.shadows.update(renderer, this.root, lights, casting, casting.filter((l) => here.includes(l)), splats?.visible ?? new Map(), (o) => splats?.holds(o) ?? false);
         this.lighting.bindShadows(here);
       }
       renderer.render(this.scene, camera);

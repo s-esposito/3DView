@@ -183,31 +183,33 @@ export class LightShadows {
    * Before each render: bring the maps of the `casting` ones of `lights` up to date with what
    * `root` shows, splats included. They are redrawn only when that, or a casting light, changed; between
    * panes that show different items, so every time. `held`: whether another pane draws a splat
-   * object, whose caster is then only hidden.
+   * object, whose caster is then only hidden. `ever`: the lights that cast in some pane, `casting` in this one.
    */
   update(
-    renderer: WebGPURenderer, root: THREE.Object3D, lights: readonly LightLayer[], casting: readonly LightLayer[],
+    renderer: WebGPURenderer, root: THREE.Object3D, lights: readonly LightLayer[], ever: readonly LightLayer[], casting: readonly LightLayer[],
     splats: ReadonlyMap<SplatObject, GpuArrays>, held: (object: SplatObject) => boolean
   ): void {
     for (const light of lights) {
       for (const three of light.threeLights) {
-        const on = casting.includes(light) && three === light.shining;
+        const casts = ever.includes(light) && three === light.shining, on = casts && casting.includes(light);
         // One way. Turned off again, three disposes the light's shadow node, and a mesh not drawn
         // meanwhile (a hidden item, the primer) keeps a shader compiled around it, which throws
         // when next drawn. So off is an intensity of 0.
+        // Another light that casts is another shader for all that is lit: in every pane at once, not one more in each.
         // The filter is part of the shader three builds when the light first casts: set before.
-        if (on) (three.shadow as THREE.LightShadow & { filterNode?: unknown }).filterNode ??=
+        if (casts) (three.shadow as THREE.LightShadow & { filterNode?: unknown }).filterNode ??=
           three instanceof THREE.PointLight ? softCubeFilter : three instanceof THREE.SpotLight ? softSpotFilter : softFilter;
-        three.castShadow ||= on;
+        three.castShadow ||= casts;
+        three.shadow.mapSize.setScalar(sizeOf(three));
         three.shadow.intensity = on ? 1 : 0;
         three.shadow.autoUpdate = false;
       }
     }
+    if (ever.length > 0) renderer.shadowMap.enabled = true;
     this.dropCasters(held);
     if (casting.length === 0) {
       return;
     }
-    renderer.shadowMap.enabled = true;
     root.updateMatrixWorld();
     this.noted = 0;
     this.changed = casting.some((l) => !l.shining.shadow.map);
@@ -324,7 +326,6 @@ export class LightShadows {
     const { shadow } = sun;
     const { camera } = shadow;
     sun.layers.enable(PRIMER_LAYER);
-    shadow.mapSize.set(MAP_SIZE, MAP_SIZE);
     shadow.needsUpdate = true;
     camera.coordinateSystem = renderer.coordinateSystem; // else only known after its first render
     shadow.updateMatrices(sun); // places the camera
@@ -350,7 +351,6 @@ export class LightShadows {
     const { camera } = shadow;
     const size = sizeOf(light);
     light.layers.enable(PRIMER_LAYER);
-    shadow.mapSize.set(size, size);
     shadow.needsUpdate = true;
     const r = this.sphere.radius;
     const d = this.center.setFromMatrixPosition(light.matrixWorld).distanceTo(this.sphere.center);

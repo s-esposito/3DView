@@ -665,7 +665,7 @@ viewer.onMessages = (messages) => messages.forEach(handleHostMessage);
 let byPerson = false;
 /** Do what a person asked for, or go on with it (`person`: whether they did). */
 function asPerson(run: () => void, person = true): void {
-  if (!person) return run();
+  if (!person) return viewer.byItself(run);
   byPerson = true;
   try {
     viewer.adding(run);

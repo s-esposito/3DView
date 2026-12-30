@@ -108,7 +108,9 @@ export class ParametricModel {
     const { expressionBasis } = data;
     const moves = new Uint8Array(V);
     for (let at = 0; at < expressionBasis.length; at += n) {
-      for (let i = 0; i < n; i++) if (expressionBasis[at + i] !== 0) moves[(i / 3) | 0] = 1;
+      for (let v = 0, i = at; v < V; v++, i += 3) {
+        if (moves[v] === 0 && (expressionBasis[i] !== 0 || expressionBasis[i + 1] !== 0 || expressionBasis[i + 2] !== 0)) moves[v] = 1;
+      }
     }
     const moved = (this.moved = Uint32Array.from(moves.keys()).filter((v) => moves[v] === 1));
     this.face = new RowSum(E, 3 * moved.length);

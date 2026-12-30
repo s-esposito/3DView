@@ -1307,6 +1307,19 @@ const api3 = async (base, gpu, part, at) => {
   const bottom = Math.max(...["model", "ball"].map((id) => item(first, id).bounds.max[1]));
   expect("the floor at the bottom", Math.abs(prims[0].matrix[7] - bottom) < 1e-6, true);
   expect("the cone on it", prims[1].matrix[7] < bottom, true);
+  // Another environment is in the reflections of what did not move, too.
+  viewer.configure({ show: { shaded: true } });
+  viewer.addPrimitive("chrome", "sphere", { color: "white", metalness: 1, roughness: 0.2 });
+  viewer.setTransform("chrome", [1,0,0,20, 0,1,0,0, 0,0,1,0, 0,0,0,1]); // clear of the rest
+  viewer.addCamera("mirror", { position: [20, -1, -3], size: [64, 64], lookAt: { item: "chrome" } });
+  viewer.setEnvironment("sky", { rotation: 0 }); // as the other
+  const under = async (sky) => { viewer.setItemVisible(sky, true); return viewer.capture({ camera: "mirror" }); };
+  const [bySky, byDay, backToSky] = [await under("sky"), await under("day"), await under("sky")];
+  expect("reflected", [bySky === byDay, bySky === backToSky], [false, true]);
+  viewer.setEnvironment("sky", { rotation: 90 });
+  viewer.removeItem("mirror");
+  viewer.removeItem("chrome");
+  viewer.configure({ show: { shaded: false } });
   const saved = (await viewer.exportManifest()).sources.filter((m) => m.type === "addPrimitive").map((m) => m.id);
   expect("saved", saved, ["floor", "cone"]);
   viewer.removeItem("floor");

@@ -11,7 +11,8 @@
 // Each array is read once into a buffer of its own size and viewed in place, not
 // copied again: a model such as GNM's head is 150 MB of float32 once inflated.
 
-import { dataStart, directoryIn, entriesIn, inflate } from "../shared/zip";
+import { dataStart, directoryIn, entriesIn } from "../shared/zip";
+import { inflateAll, type PackedFile } from "./inflate";
 
 /** One decoded array: a typed view plus the shape/dtype it was stored with. */
 export interface NpyArray {
@@ -33,18 +34,20 @@ function numel(shape: number[]): number {
 /** Read every member of an `.npz` archive, keyed by member name without ".npy". A pickled Python object
  *  (SMPL-X files hold some beside their arrays) is not read: its entry has dtype "O" and no data. */
 export async function readNpz(bytes: Uint8Array): Promise<Map<string, NpyArray>> {
-  const out = new Map<string, NpyArray>();
   const { at, size, count } = directoryIn(bytes);
-  for (const entry of entriesIn(bytes.subarray(at, at + size), count)) {
-    if (!entry.name.endsWith(".npy")) {
-      continue; // np.savez writes nothing else, but be tolerant of extras
-    }
-    const start = dataStart(bytes.subarray(entry.at), entry), packed = bytes.subarray(start, start + entry.compressedSize) as Uint8Array<ArrayBuffer>;
-    const raw = entry.method === 0 ? packed : await inflate(new Blob([packed]), entry);
-    const pickled = /'descr'\s*:\s*'\|O'/.test(latin1(raw.subarray(0, 128)));
-    out.set(entry.name.slice(0, -".npy".length), pickled ? { dtype: "O", shape: [], data: [] } : readNpy(raw));
+  // np.savez writes nothing else, but be tolerant of extras.
+  const entries = entriesIn(bytes.subarray(at, at + size), count).filter((entry) => entry.name.endsWith(".npy"));
+  const packed: PackedFile[] = [], members = new Map<string, Uint8Array>();
+  for (const entry of entries) {
+    const start = dataStart(bytes.subarray(entry.at), entry), data = bytes.subarray(start, start + entry.compressedSize) as Uint8Array<ArrayBuffer>;
+    if (entry.method === 0) members.set(entry.name, data);
+    else packed.push({ entry, packed: new Blob([data]) });
   }
-  return out;
+  (await inflateAll(packed)).forEach((raw, i) => members.set(packed[i].entry.name, raw));
+  return new Map(entries.map(({ name }) => {
+    const raw = members.get(name)!, pickled = /'descr'\s*:\s*'\|O'/.test(latin1(raw.subarray(0, 128)));
+    return [name.slice(0, -".npy".length), pickled ? { dtype: "O", shape: [], data: [] } : readNpy(raw)];
+  }));
 }
 
 /** Parse a single `.npy` buffer (the NumPy 1.0/2.0/3.0 header formats). */

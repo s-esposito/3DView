@@ -292,11 +292,15 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          render before Radix shades, fitted to splatExtent (the bulk of a capture,
                          not its far strays: a sun's box, a point or spot light's near and far). Anything new that changes a silhouette without changing a
                          matrix, geometry, position attribute's version, material's version or SplatObject.version must be `note`d there. Never
-                         set light.castShadow back to false: off is shadow.intensity 0
+                         set light.castShadow back to false: off is shadow.intensity 0. A light that casts in any pane has it set
+                         in all (`ever`), or each pane's light would have every lit shader built again
     split.ts             the split view's pure part: pane sets (bits; numbers 1-4 in the API),
                          layout() (pane rectangles), slices() + splitLines() (the slice mode's) and paneAt()
     paneEnvironments.ts  panes under different environments: one shared PMREM node on every lit
-                         material (and the backdrop), its texture swapped per pane
+                         material (and the backdrop), its texture swapped per pane. Panes that share one read
+                         it through `scene.environmentNode`, made once too (`Viewer.applyEnvironment`): another
+                         environment is another texture, no shader built again. A mesh that did not move takes it
+                         only as the environment's turn changes, by 0 or a whole one
     environmentLayer.ts  EnvironmentLayer (SceneLayer): an environment map as a scene item
                          ("environment"): source (preset or .hdr/.exr URL; a dropped or picked
                          file is a blob: URL + `name`, never revoked so undo can load it again),
@@ -567,6 +571,8 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          from the paper: the smplx code and the model files are under a non-commercial
                          licence, so never copy that code, commit a model file, or host one. Its test model
                          is random numbers in the same layout (fixtures/smplx/make_fixture.py)
+    inflate.ts           inflateAll(): packed files of a .zip, unpacked in up to four workers at once (inflateWorker.ts), over
+                         2 MB in all; on the main thread a GNM Body kept a slow processor from drawing for 3 s
     npz.ts               dependency-free NumPy reader: .npy headers + the ZIP subset
                          np.savez writes (stored / raw-deflate via DecompressionStream); unicode
                          (`U<n>`) arrays as string[]; Fortran order (np.argwhere) put in C order, half floats as float32; pickled entries kept as dtype "O", unread; each array read once, into a
@@ -598,7 +604,8 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
     globals.d.ts         ambient types the bundle needs (__APP_VERSION__)
     ui/                  styles.ts, components.ts (includes `infoTip()` + shared viewport-clamped
                          glassmorphic `.viewer-tooltip`), controlPanel.ts (the icon rail +
-                         the ONE panel it has open — Scene list + per-item timeline + the
+                         the ONE panel it has open, built anew by `render`: at once, but while messages and loads change
+                         a scene that is still loading (`Viewer.opens`) in a fifth of the time at most — Scene list + per-item timeline + the
                          Inspector of the selected item (what it is, Placement, Material, Physics),
                          Display, Physics, Capture — the footer with the theme, and
                          the bars at the bottom, `#viewer-bars` (BARS: the scene's timeline, `ui.timeline`, over the
@@ -1259,6 +1266,8 @@ All viewer changes live in `core/src/webview/`; host changes in each host packag
   (~2 min on a CPU). Its wasm is embedded in `webview.js` (esbuild's `box3d-wasm-binary`
   plugin, binary loader) and compiled only on the first `loadBox3d()`
   (`src/webview/physics/box3d.ts`): +0.74 MB of bundle, nothing at startup.
+- **A worker's code** is a string in the bundle: `import code from "<name>-worker-source"` is `src/webview/<name>Worker.ts`,
+  compiled by esbuild's `worker-source` plugin, to be started from a `blob:` URL (`inflate.ts`, `splats.ts`).
 - **GNM's expression decoder is vendored** as `core/vendor/gnm/expression_decoder_model.npz` (1.5 MB,
   from google/GNM, Apache-2.0; its README gives the commit), embedded in `webview.js` by esbuild's
   `gnm-expression-decoder` plugin and read only when a head loads (`gnm/expressions.ts`).

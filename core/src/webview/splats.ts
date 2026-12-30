@@ -256,19 +256,18 @@ function finishBounds(
     : { min: [-1, -1, -1], max: [1, 1, 1] };
 }
 
+/** The bounds of the finite centers, compared as the half floats they are: only the six found are decoded. */
 function scanPackedBounds(packed: Uint32Array, numSplats: number): { count: number; bounds: Bounds } {
-  let minX = Infinity, minY = Infinity, minZ = Infinity;
-  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  // A half's bits in the order of its values: those of a negative one count down.
+  const inOrder = (half: number) => (half & 0x8000 ? -(half & 0x7fff) : half);
+  const infinite = 0x7c00; // and NaN
+  let minX = infinite, minY = infinite, minZ = infinite;
+  let maxX = -infinite, maxY = -infinite, maxZ = -infinite;
   let count = 0;
   for (let i = 0; i < numSplats; i++) {
-    const w1 = packed[i * 4 + 1];
-    const w2 = packed[i * 4 + 2];
-    const x = Encoding.decodeHalf(w1 & 0xffff);
-    const y = Encoding.decodeHalf(w1 >>> 16);
-    const z = Encoding.decodeHalf(w2 & 0xffff);
-    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
-      continue;
-    }
+    const xy = packed[i * 4 + 1];
+    const x = inOrder(xy & 0xffff), y = inOrder(xy >>> 16), z = inOrder(packed[i * 4 + 2] & 0xffff);
+    if (Math.abs(x) >= infinite || Math.abs(y) >= infinite || Math.abs(z) >= infinite) continue;
     if (x < minX) minX = x;
     if (x > maxX) maxX = x;
     if (y < minY) minY = y;
@@ -277,7 +276,8 @@ function scanPackedBounds(packed: Uint32Array, numSplats: number): { count: numb
     if (z > maxZ) maxZ = z;
     count++;
   }
-  return { count, bounds: finishBounds(minX, minY, minZ, maxX, maxY, maxZ) };
+  const decode = (order: number) => Encoding.decodeHalf(order < 0 ? -order | 0x8000 : order);
+  return { count, bounds: finishBounds(decode(minX), decode(minY), decode(minZ), decode(maxX), decode(maxY), decode(maxZ)) };
 }
 
 function unpackPackedSplats(
