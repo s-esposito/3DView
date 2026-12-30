@@ -206,16 +206,23 @@ export function changeTrack(timeline: SceneTimeline, track: number, change: Part
 
 /** `timeline` with the view going with the camera item `id` from `t` on. The camera it had has the shot before; without
  *  one, the first camera has the view from the start. */
-export function cutTo(timeline: SceneTimeline, id: string, t: number): { timeline: SceneTimeline; ref: KeyRef } {
-  const { camera, ...on } = timeline, cuts = trackOf(on, "camera", null) >= 0;
-  const first = cuts || camera === undefined || tick(t, timeline) === 0 ? on : setKey(on, "camera", null, 0, camera).timeline;
-  return setKey(first, "camera", null, cuts || camera !== undefined ? t : 0, id);
+export function cutTo(timeline: SceneTimeline, id: string, t: number): SceneTimeline {
+  const { camera, ...on } = timeline;
+  if (trackOf(on, "camera", null) >= 0) return setKey(on, "camera", null, t, id).timeline;
+  const first = setKey(on, "camera", null, 0, camera ?? id).timeline;
+  return camera === undefined ? first : setKey(first, "camera", null, t, id).timeline;
+}
+
+/** `timeline` with the camera item `id` having the view throughout. */
+export function withCamera(timeline: SceneTimeline, id: string): SceneTimeline {
+  return { ...timeline, camera: id, tracks: timeline.tracks.filter((t) => t.property !== "camera") };
 }
 
 /** The camera items that a timeline has the view go with, each once. */
 export function camerasOf(timeline: SceneTimeline | null): string[] {
-  const cuts = timeline?.tracks.filter((t) => t.property === "camera").at(-1)?.keys?.map((k) => k.value as string);
-  return cuts ? [...new Set(cuts)].sort() : timeline?.camera !== undefined ? [timeline.camera] : [];
+  if (!timeline) return [];
+  const cuts = timeline.tracks[trackOf(timeline, "camera", null)]?.keys?.map((k) => k.value as string);
+  return cuts ? [...new Set(cuts)] : timeline.camera !== undefined ? [timeline.camera] : [];
 }
 
 /** An animation played over and over, evenly: what a `progress` track mostly says. */
@@ -260,7 +267,7 @@ export function asCameraItem(timeline: SceneTimeline, id: string, target: [numbe
     t.property === "cameraPosition" ? { ...t, property: "position", items }
       : t.property === "cameraTarget" ? { ...t, property: "lookAt", items }
         : t.property === "cameraOrbit" ? { ...t, property: "orbit", items, center } : t);
-  return { ...timeline, camera: id, tracks };
+  return withCamera({ ...timeline, tracks }, id);
 }
 
 /** Another length. The keys keep their times, those past the end too (a longer one has them again), or

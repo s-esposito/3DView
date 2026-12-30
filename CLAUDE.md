@@ -237,7 +237,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
     splatDrawer.ts       SplatDrawer: the one Radix SplatRenderer (sortBits: 16 for 2-pass
                          GPU / 1-pass CPU sorting, scale-invariant WebGL2 autoSort via
                          setSceneScale, sortFor/endVideo: exact orders for a video
-                         frame), fed before each frame with root's visible SplatObjects
+                         frame or a cut in the window), fed before each frame with root's visible SplatObjects
                          (uploaded on first draw, re-uploaded in place on sequence swaps —
                          including variable-count 4DGS sequences padded to maxCount with
                          zero-opacity tails); lit SplatObjects bind SceneLighting.generator,
@@ -329,7 +329,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          Looking through one (`Viewer.look`, 0) really moves the view (`followShot`, before each draw), with a
                          lens wide enough for its picture's frame (`frameIn`; DOM, `placeShotFrame`). `held` until a person
                          turns it (`takeView`): the frame then stays, for Set to this view / Back to camera. It wins over the
-                         timeline's camera. That one (`SceneTimeline.camera`, `Viewer.star`) is a look too, but not `framed`: it fills
+                         timeline's camera. That one (`Viewer.star`: which one goes by the time) is a look too, but not `framed`: it fills
                          the view (`ride`, taken up again before each draw unless a person has the view: `roams`). What sets the view or its lens ends it (`stopLooking`; `stay`: the view stays where
                          it is); what saves the view reads it through `notLooking`. One kind of camera: a `Shot` is a
                          ShotLayer or a reconstruction's photo (`photoShot`; `CameraRef` names either in the API), and whatever

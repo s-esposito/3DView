@@ -55,7 +55,7 @@ import { ALL_PANES, gridOf, layout, paneAt, paneNumbers, paneSet, slices, splitL
 import { PaneEnvironments, SKY_BLUR } from "./paneEnvironments";
 import { fetchBytesWithProgress, type ProgressUpdate } from "./loadingTracker";
 import { MAX_LIGHTS, SceneLighting } from "./lighting";
-import { animate, asCameraItem, camerasOf, cutTo, deleteKey, keyAt, keyValue, reframe, setKey, sorted, stateAt, tick, trackOf, type KeyValue } from "./timeline/edit";
+import { animate, asCameraItem, camerasOf, cutTo, deleteKey, keyAt, keyValue, reframe, setKey, sorted, stateAt, tick, trackOf, withCamera, type KeyValue } from "./timeline/edit";
 import { STEPS, TimelinePaths, type Way } from "./timeline/paths";
 import { TimelinePlayer } from "./timeline/player";
 import { entryOf, parseValue, PROPERTY_NAMES, type Stage } from "./timeline/properties";
@@ -1676,13 +1676,13 @@ export class Viewer {
   /** `edit`: another version of the one it has, whose clock goes on. */
   private putTimeline(timeline: SceneTimeline | null, edit: boolean): void {
     this.dropHeld(this.isPlaced);
-    const cameras = String(camerasOf(this.timeline.timeline)), own = this.freed;
+    const had = !!this.star, own = this.freed;
     const driven = this.layers.filter((l) => this.timeline.drives(l.id));
     if (edit && timeline && this.timeline.timeline) this.timeline.replace(timeline);
     else this.timeline.set(timeline);
     for (const l of driven) if (!this.timeline.drives(l.id)) timelineOf(l)?.setFrame(timelineOf(l)!.frame); // back on a frame
     if (!edit || !this.tracksCamera) this.away = this.taking = null; // the view stays where it is
-    if (!edit || String(camerasOf(timeline)) !== cameras) {
+    if (!edit || !!this.star !== had) { // from one camera to another, `ride` cuts
       if (this.riding) this.stopLooking(false, true);
       this.roams = this.away = null;
       if (edit && own) this.stayFree(own);
@@ -2234,7 +2234,7 @@ export class Viewer {
   }
 
   /** Add a camera for the timeline to have the view go with. It looks at the point it is focused on, which is sharp. */
-  private addStar({ position, quaternion, settings }: ReturnType<Viewer["shotOfView"]>, to = (id: string): SceneTimeline => ({ ...this.timeline.timeline!, camera: id }), label = "Give the timeline a camera"): ShotLayer {
+  private addStar({ position, quaternion, settings }: ReturnType<Viewer["shotOfView"]>, to = (id: string): SceneTimeline => withCamera(this.timeline.timeline!, id), label = "Give the timeline a camera"): ShotLayer {
     const middle = new THREE.Vector3(0, 0, settings.focus).applyQuaternion(quaternion).add(position);
     const lookAt = keyValue(middle) as Vec3;
     const add = () => this.addCamera({ ...settings, position: position.toArray(), target: lookAt, lookAt, autofocus: true });
@@ -2250,7 +2250,7 @@ export class Viewer {
   cutToCamera(id: string | null): void {
     const { timeline } = this.timeline;
     if (!timeline || this.tracksCamera) return;
-    const t = this.pauseForKey(), cut = (to: string) => cutTo(sorted(timeline), to, t).timeline;
+    const t = this.pauseForKey(), cut = (to: string) => cutTo(sorted(timeline), to, t);
     if (id !== null) this.editTimeline(cut(id), "Cut to a camera");
     else {
       this.followShot(); // at that time
@@ -6196,20 +6196,14 @@ export class Viewer {
   /** Ready `camera` and the points for a drawing of that size (offWindow). `ownPixels`: sizes in pixels are the
    *  drawing's; else what they are in the window grows with the view. */
   private readyPoints(camera: ViewCamera, { width, height }: { width: number; height: number }, ownPixels: boolean): ReturnType<Viewer["adaptPoints"]> {
-    const view = this.shapeTo(camera, { width, height });
-    const points = this.adaptPoints(ownPixels ? 1 : view.height / this.viewRects()[0].height, view.height);
-    points.fit(camera);
-    return points;
-  }
-
-  /** Give `camera` the shape of a pane of a drawing of that size, which it returns. */
-  private shapeTo(camera: ViewCamera, { width, height }: { width: number; height: number }): PaneRect {
     const view = this.viewRects(width, height)[0];
     if (camera instanceof THREE.PerspectiveCamera) {
       camera.aspect = view.width / view.height;
       camera.updateProjectionMatrix();
     } else resizeOrthoCamera(camera, view.width / view.height);
-    return view;
+    const points = this.adaptPoints(ownPixels ? 1 : view.height / this.viewRects()[0].height, view.height);
+    points.fit(camera);
+    return points;
   }
 
   /** Whether a figure's animation or pictures are still being read: its item is there without them. */
@@ -6324,11 +6318,8 @@ export class Viewer {
     const { time, playing } = this.timeline;
     const cameras = new Map<Shot | undefined, ViewCamera>();
     const cameraOf = (its: Shot | undefined) => {
-      let eye = cameras.get(its);
-      if (!eye) {
-        cameras.set(its, (eye = its ? this.shotCamera(its, w / h) : this.timelineCamera()));
-        this.shapeTo(eye, size);
-      }
+      const eye = cameras.get(its) ?? (its ? this.shotCamera(its, w / h) : this.timelineCamera());
+      cameras.set(its, eye);
       return eye;
     };
     const camera = cameraOf(shot);
@@ -6339,7 +6330,7 @@ export class Viewer {
       return await this.film({ ...size, fps, frames, camera, onFrame, samples, timed: !shot, ownPixels: !!shot }, (i) => {
         points ??= this.readyPoints(camera, size, !!shot);
         this.timeline.seek(i / fps);
-        const its = fixed ?? (shot && this.star), eye = cameraOf(its);
+        const its = fixed ?? (shot && (this.star ?? shot)), eye = cameraOf(its);
         if (its) {
           this.placeShot(eye, its); // where it is by now
           points.fit(eye);
@@ -6486,16 +6477,17 @@ export class Viewer {
     try {
       camera.updateMatrixWorld();
       this.root.updateMatrixWorld();
+      this.gatherSplats(); // what is there at this time
       sorted = this.splats!.sortFor(camera, (pane) => {
         if (!this.physics.apart) return;
         this.placePhysics(pane);
         this.root.updateMatrixWorld();
       });
     } finally {
+      this.leavePanes();
       back();
     }
     await sorted;
-    if (this.physics.apart) this.placePhysics(0);
   }
 
   /** How many wait for `framesReady`. */
@@ -6564,21 +6556,35 @@ export class Viewer {
     this.averager = undefined;
   }
 
+  /** Unlit, nothing has a shadow. */
+  private casts(l: LightLayer): boolean {
+    return this.shaded && this.shown(l) && l.settings.castShadow;
+  }
+
+  /** Have the scene as `pane` shows it, until `leavePanes`. */
+  private enterPane(pane: number): void {
+    if (this.physics.apart) this.placePhysics(pane);
+    // But a light: in another pane, it is there at no strength (SceneLighting.update).
+    for (const l of this.layers) if (l.kind !== "light") l.object.visible = this.shown(l, pane);
+  }
+
+  private leavePanes(): void {
+    for (const l of this.layers) l.object.visible = l.kind === "light" ? l.visible : this.shown(l);
+    if (this.physics.apart) this.placePhysics(0);
+  }
+
+  /** Hand the drawer the splats that each pane shows: all first, as they share the GPU arrays. */
+  private gatherSplats(): void {
+    const panes = Array.from({ length: this.paneCount }, (_, pane) => (this.enterPane(pane), splatsIn(this.root)));
+    this.splats?.gather(panes, this.lightLayers().some((l) => this.casts(l)), this.physics.apart);
+  }
+
   private drawPanes(camera: THREE.Camera, live: boolean, eye: THREE.Vector3): void {
     const renderer = this.renderer!;
     camera.updateMatrixWorld(); // the timeline or a video's path has moved it; what faces it reads where it is
     const count = this.paneCount;
     const panes = [...Array(count).keys()];
-    const apart = this.physics.apart;
-    const enter = (pane: number) => {
-      if (apart) this.placePhysics(pane);
-      // But a light: in another pane, it is there at no strength (SceneLighting.update).
-      for (const l of this.layers) if (l.kind !== "light") l.object.visible = this.shown(l, pane);
-    };
     const lights = this.lightLayers();
-    // Unlit, nothing has a shadow.
-    const casts = (l: LightLayer) => this.shaded && this.shown(l) && l.settings.castShadow;
-    const casting = lights.some(casts);
 
     // A photo's own frustum would fill its picture.
     const { videoRender } = this, ofView = !videoRender || videoRender.ofView;
@@ -6588,9 +6594,9 @@ export class Viewer {
     const environments = panes.map((pane) => this.environmentInUse(pane));
     const mixed = this.mixEnvironments(environments);
     const maps = mixed ? environments.map((e) => this.bakedOf(e)) : [];
-    const splats = this.splats; // what every pane shows first: they share the GPU arrays
-    splats?.gather(panes.map((pane) => (enter(pane), splatsIn(this.root))), casting, apart);
-    if (casting) this.shadows ??= new LightShadows(this.scene);
+    const splats = this.splats;
+    this.gatherSplats();
+    if (lights.some((l) => this.casts(l))) this.shadows ??= new LightShadows(this.scene);
     const { center } = this.sceneSphere();
     const { x: width, y: height } = renderer.getSize(new THREE.Vector2());
     const rects = this.rectsIn(width, height), views = this.viewRects(width, height);
@@ -6624,7 +6630,7 @@ export class Viewer {
         intoTarget(renderer, view, r);
         // Each pane clears its own part, but WebGPU a whole target: once.
         renderer.autoClearColor = renderer.autoClearDepth = pane === 0 || !renderer.getRenderTarget() || !this.onWebGPU;
-        enter(pane);
+        this.enterPane(pane);
       }
       if (mixed) {
         // A transparent capture has no backdrop.
@@ -6642,16 +6648,15 @@ export class Viewer {
       for (const l of this.layers) if (l instanceof AssetLayer) l.face(camera);
       splats?.show(pane);
       if (this.shadows) {
-        const castingHere = here.filter((l) => casts(l) && l.shining.visible);
+        const castingHere = here.filter((l) => this.casts(l) && l.shining.visible);
         this.shadows.update(renderer, this.root, lights, castingHere, splats?.visible ?? new Map(), (o) => splats?.holds(o) ?? false);
         this.lighting.bindShadows(here);
       }
       renderer.render(this.scene, camera);
     }
     this.scene.background = background;
-    for (const l of this.layers) l.object.visible = l.kind === "light" ? l.visible : this.shown(l);
+    this.leavePanes();
     if (count > 1) {
-      if (apart) this.placePhysics(0);
       renderer.setScissorTest(false);
       renderer.setViewport(0, 0, width, height);
       intoTarget(renderer, { x: 0, y: 0, width, height });

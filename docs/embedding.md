@@ -277,7 +277,7 @@ holds messages until then for you.
 | 20 | 2.23 | whole scenes: [`openScene`](#openscene), [`sceneOpened`](#sceneopened), and `files` on [`exportManifest`](#exportmanifest): a scene and its files as one `.zip`, which `manifest=` and the SDK's `manifest` option open too |
 | 21 | 2.24 | editing: [`duplicateItem`](#duplicateitem), [`orderItem`](#orderitem), several items selected (`ids` of [`selectItem`](#selectitem) and [`selected`](#selected), `selection` in the [state](#state)) |
 | 22 | 2.25 | [`getReport`](#getreport): what is in the items, and what is wrong with them; [`frameItems`](#frameitems): a camera, or the view, so that items just fill its picture; [`removeItem`](#removeitem): `replaced`; [`step`](#step): your changes as one step that a person can undo |
-| 23 | 2.26 | cuts: the [timeline](#settimeline)'s `camera` property, which camera the view goes with from when on; [`renderTimeline`](#rendertimeline) films them |
+| 23 | not yet released | cuts: the [timeline](#settimeline)'s `camera` property, which camera the view goes with from when on; [`renderTimeline`](#rendertimeline) films them |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.

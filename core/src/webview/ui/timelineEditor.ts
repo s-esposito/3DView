@@ -952,7 +952,7 @@ export class TimelineEditor {
     if (type === "number") out.push(numberRow("Value", key.value as number, change, field));
     else if (type === "switch") out.push(checkbox("Shown", key.value as boolean, change));
     else if (type === "camera") {
-      out.push(...this.cameraChoice(key.value as string, null, (id) => this.edit(changeKey(this.timeline, its(), { value: id! }), "Change a shot's camera")));
+      out.push(...this.cameraChoice(key.value as string, false, (id) => this.edit(changeKey(this.timeline, its(), { value: id! }), "Change a shot's camera")));
     } else if (type === "color") {
       const shown = keyValue(valueAt(this.timeline, ref.track, key.t)!) as string; // a name or rgb() as #rrggbb
       out.push(colorRow("Color", hexToNum(shown), (c) => change(hexColor(c))));
@@ -1212,15 +1212,15 @@ export class TimelineEditor {
       ];
     }
     if (trackOf(this.timeline, "camera", null) >= 0) return []; // its shots say
-    return this.cameraChoice(camera, "None", (id) => this.edit({ ...without, ...(id !== undefined && { camera: id }) }, "Change the timeline's camera"));
+    return this.cameraChoice(camera, true, (id) => this.edit({ ...without, ...(id !== undefined && { camera: id }) }, "Change the timeline's camera"));
   }
 
-  /** The cameras to choose from, and `none`, if that can be; nothing where there is no choice. */
-  private cameraChoice(camera: string | undefined, none: string | null, choose: (id: string | undefined) => void): HTMLElement[] {
-    const ids = [...(none === null ? [] : [undefined]), ...this.items.filter((i) => i.kind === "camera").map((i) => i.id)];
+  /** The cameras to choose from, and "None", if `none` can be; nothing where there is no choice. */
+  private cameraChoice(camera: string | undefined, none: boolean, choose: (id: string | undefined) => void): HTMLElement[] {
+    const ids = [...(none ? [undefined] : []), ...this.items.filter((i) => i.kind === "camera").map((i) => i.id)];
     if (camera !== undefined && !ids.includes(camera)) ids.push(camera); // not here
-    if (ids.length === 1 && none !== null) return [];
-    return [actionRow("Camera", selectBox("The camera that the view goes with", ids.map((id) => (id === undefined ? none! : this.named(id))), ids.indexOf(camera),
+    if (none && ids.length === 1) return [];
+    return [actionRow("Camera", selectBox("The camera that the view goes with", ids.map((id) => (id === undefined ? "None" : this.named(id))), ids.indexOf(camera),
       (to) => choose(ids[to])), "The view goes with it while the timeline plays, until you turn it.")];
   }
 
@@ -1229,8 +1229,11 @@ export class TimelineEditor {
     if (this.viewer.tracksCamera) return [];
     const cut = (id: string | null) => () => {
       this.viewer.cutToCamera(id);
-      const track = trackOf(this.timeline, "camera", null), key = track < 0 ? -1 : keyAt(this.timeline.tracks[track], this.time);
-      if (key >= 0) this.select({ track, key });
+      const track = trackOf(this.timeline, "camera", null);
+      if (track < 0) return;
+      // The shot at the playhead: the first one has its key at the start, wherever that is.
+      const next = this.timeline.tracks[track].keys!.findIndex((k) => k.t > this.time + TICK / 2);
+      this.select({ track, key: (next < 0 ? this.timeline.tracks[track].keys!.length : Math.max(next, 1)) - 1 });
     };
     const menu = menuButton("Cut to", "From the playhead on, the view goes with another camera", () => [
       ...this.items.filter((i) => i.kind === "camera").map(({ id, label }) => ({ label, title: `The view goes with ${label} from the playhead on`, onClick: cut(id) })),
@@ -1273,15 +1276,17 @@ export class TimelineEditor {
         },
       };
     };
-    const { item } = this, own = item === null ? [] : this.viewer.animatable(item).map(entry(item));
-    const camera = this.viewer.liveCamera, there = camera !== undefined && this.labels.has(camera);
-    const film = this.viewer.tracksCamera || (there && camera === item) ? [] // among the scene's, or its own
-      : there ? this.viewer.animatable(camera).map(entry(camera)).map((e) => ({ ...e, label: `${this.labels.get(camera)}: ${e.label.toLowerCase()}` }))
-        : [{ label: "Camera", title: "Adds a camera where the view is, with a first key: turn the view, and key it again at another time", onClick: () => this.keyView() }];
+    const { item } = this;
+    const film = () => { // the camera at the playhead
+      const camera = this.viewer.liveCamera, there = camera !== undefined && this.labels.has(camera);
+      return this.viewer.tracksCamera || (there && camera === item) ? [] // among the scene's, or its own
+        : there ? this.viewer.animatable(camera).map(entry(camera)).map((e) => ({ ...e, label: `${this.labels.get(camera)}: ${e.label.toLowerCase()}` }))
+          : [{ label: "Camera", title: "Adds a camera where the view is, with a first key: turn the view, and key it again at another time", onClick: () => this.keyView() }];
+    };
     const menu = menuButton("+ Animate", this.item === null
       ? "Animate the camera or the ambient light; select an item first to animate that"
       : `Animate a setting of ${this.labels.get(this.item)}, the camera or the ambient light`,
-    [...own, ...film, ...this.viewer.animatable(null).map(entry(null))]);
+    () => [...(item === null ? [] : this.viewer.animatable(item).map(entry(item))), ...film(), ...this.viewer.animatable(null).map(entry(null))]);
     menu.classList.add("viewer-tl-animate");
     return menu;
   }

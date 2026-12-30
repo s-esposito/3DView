@@ -175,7 +175,7 @@ export class TimelinePlayer {
   }
 
   /** The camera item that the view goes with at `time`, of those that are `there`: the one cut to last or, before the first
-   *  cut, first. For one that is not there it stays with the one before. */
+   *  cut, first. For one that is not there it stays with the one before. Of several tracks the last counts, as in `trackOf`. */
   star(there: (id: string) => boolean, time = this.time): string | undefined {
     const keys = this.tracks.filter((t) => t.property === "camera").at(-1)?.keys;
     if (!keys) return this.spec?.camera !== undefined && there(this.spec.camera) ? this.spec.camera : undefined;

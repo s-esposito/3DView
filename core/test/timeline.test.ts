@@ -9,7 +9,7 @@ import { bulbValues, DEFAULT_LIGHT_STRING, lightStringFields, mergeLightString }
 import { aim } from "../src/webview/aim";
 import type { SceneLayer } from "../src/webview/sceneLayer";
 import { mergeShot, ShotLayer, type ShotSettings } from "../src/webview/shotLayer";
-import { addKey, animate, asCameraItem, blockKeys, blockOf, camerasOf, cutTo, changeKey, changeTrack, copyKeys, deleteKey, deleteKeys, keyValue, moveKey, moveKeys, pasteKeys, retime, setDuration, setKey, sorted, stateAt, trackOf, valueAt, type Block } from "../src/webview/timeline/edit";
+import { addKey, animate, asCameraItem, blockKeys, blockOf, camerasOf, cutTo, changeKey, changeTrack, copyKeys, deleteKey, deleteKeys, keyValue, moveKey, moveKeys, pasteKeys, retime, setDuration, setKey, sorted, stateAt, trackOf, valueAt, withCamera, type Block } from "../src/webview/timeline/edit";
 import { compileTimeline, TimelinePlayer } from "../src/webview/timeline/player";
 import { parseValue } from "../src/webview/timeline/properties";
 import { curveOf, eased, keyed, patterned, type Key, type Pattern } from "../src/webview/timeline/sources";
@@ -448,10 +448,13 @@ test("cuts: the camera at each time, of those that are there", () => {
   assert.equal(player.star(() => true), "wide", "the cuts win");
   // Made in the editor: the camera it had has the shot before.
   const cutsOf = (t: SceneTimeline) => t.tracks[0].keys!.map((k) => [k.t, k.value]);
-  assert.deepEqual(cutsOf(cutTo({ duration: 8, camera: "one", tracks: [] }, "near", 3).timeline), [[0, "one"], [3, "near"]]);
-  assert.equal(cutTo({ duration: 8, camera: "one", tracks: [] }, "near", 3).timeline.camera, undefined);
-  assert.deepEqual(cutsOf(cutTo({ duration: 8, tracks: [] }, "near", 3).timeline), [[0, "near"]]);
-  assert.deepEqual(cutsOf(cutTo(sorted(film), "near", 6).timeline), [[1, "wide"], [4, "near"], [6, "near"]]);
+  assert.deepEqual(cutsOf(cutTo({ duration: 8, camera: "one", tracks: [] }, "near", 3)), [[0, "one"], [3, "near"]]);
+  assert.equal(cutTo({ duration: 8, camera: "one", tracks: [] }, "near", 3).camera, undefined);
+  assert.deepEqual(cutsOf(cutTo({ duration: 8, tracks: [] }, "near", 3)), [[0, "near"]]);
+  assert.deepEqual(cutsOf(cutTo(sorted(film), "near", 6)), [[1, "wide"], [4, "near"], [6, "near"]]);
+  // One given the view when none of them is there any more has it.
+  player.set(withCamera(film, "new"));
+  assert.equal(player.star((id) => id === "new"), "new");
   const added = setKey(film, "camera", null, 2, "near").timeline.tracks[0];
   assert.deepEqual(compileTimeline({ duration: 8, tracks: [added] })[0].keys.map((k) => [k.t, k.value, k.ease]),
     [[1, "wide", "hold"], [2, "near", "hold"], [4, "near", "hold"], [6, "wide", "hold"]]);

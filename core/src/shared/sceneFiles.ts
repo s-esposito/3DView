@@ -196,13 +196,13 @@ export function freeIds(messages: readonly HostToWebview[], taken: ReadonlySet<s
 
 /** `what` (messages, a timeline's tracks) about items of other ids. */
 export function renameItems<T>(what: T, ids: ReadonlyMap<string, string>): T {
-  const rename = (v: unknown, item = false): unknown => {
+  const rename = (v: unknown, item = false, cuts = false): unknown => {
     if (typeof v === "string") return item ? ids.get(v) ?? v : v;
-    if (Array.isArray(v)) return v.map((x) => rename(x, item));
-    const cuts = !!v && typeof v === "object" && (v as { property?: unknown }).property === "camera"; // whose keys name cameras
-    if (cuts) return { ...v, keys: (v as { keys?: { value: string }[] }).keys?.map((k) => ({ ...k, value: rename(k.value, true) })) };
+    if (Array.isArray(v)) return v.map((x) => rename(x, item, cuts));
+    if (!v || typeof v !== "object") return v;
+    const cut = cuts || (v as { property?: unknown }).property === "camera"; // a track whose keys name cameras
     // Not in a parsed model: its photos are no items.
-    return v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === "data" ? x : rename(x, ITEM_FIELDS.has(k))])) : v;
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === "data" ? x : rename(x, ITEM_FIELDS.has(k) || (cut && k === "value"), cut)]));
   };
   return (ids.size === 0 ? what : rename(what)) as T;
 }

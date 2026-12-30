@@ -1086,8 +1086,8 @@ export interface OpenSceneMsg {
 /** What a timeline can animate. Of its `items`: `visible`, `position`, `rotation` (degrees), `scale`, `orbit`
  *  (degrees about the vertical axis through the track's `center`), a light's or a string of lights' `intensity`
  *  and `color`, a string's `reveal` and `shift`, and the `progress` of a sequence, an animated figure or glTF:
- *  0 its first frame, 1 its last. Of the scene: `ambient`, `cameraPosition`, `cameraTarget`, and `cameraOrbit`
- *  (degrees around what it looks at). */
+ *  0 its first frame, 1 its last. Of the scene: `ambient`, `camera` (the camera item that the view goes with: a cut
+ *  at each key), `cameraPosition`, `cameraTarget`, and `cameraOrbit` (degrees around what it looks at). */
 export type TimelineProperty =
   | "visible" | "position" | "rotation" | "scale" | "orbit" | "intensity" | "color" | "reveal" | "shift" | "progress"
   | "lookAt" | "focus" | "fov" | "blur" | "ambient" | "camera" | "cameraPosition" | "cameraTarget" | "cameraOrbit";
