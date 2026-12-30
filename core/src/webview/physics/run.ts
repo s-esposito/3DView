@@ -427,16 +427,12 @@ export class PhysicsRun {
   show(transforms: Float32Array | null): void {
     if (!this.group?.parent) return; // its item is gone
     if (!transforms) {
-      this.at.set(0, 0, 0);
-      this.unturn.identity();
       const turn = this.scene.rotation ?? [0, 0, 0, 1];
-      this.put(Float32Array.from(this.scene.chunks.flatMap(({ position }) => [...position, ...turn])));
+      this.put(Float32Array.from(this.scene.chunks.flatMap(({ position }) => [...position, ...turn])), new THREE.Vector3(), new THREE.Quaternion());
       return;
     }
     const { position, rotation } = this.poseOf(placeInScene(this.group.parent!));
-    this.at.fromArray(position);
-    this.unturn.fromArray(rotation).invert();
-    this.put(transforms);
+    this.put(transforms, new THREE.Vector3(...position), new THREE.Quaternion(...rotation).invert());
   }
 
   /** The base loads of its welds, in a World of its own in the scene's ``unit``. */
@@ -676,10 +672,11 @@ export class PhysicsRun {
     if (this.runtime?.timed) return; // `show` does
     const at = this.sims[pane] ? pane : 0; // a pane just added: as in the first until it is ready
     const sim = this.sims[at], x = this.xf[at];
-    if (sim && x) this.put(x, sim.lost);
+    if (sim && x) this.put(x, this.at, this.unturn, sim.lost);
   }
 
-  private put(x: Float32Array, lost?: ReadonlySet<number>): void {
+  /** The nodes where `x` has their bodies in the World, the item's pose in it being `at` and the inverse of `unturn`. */
+  private put(x: Float32Array, at: THREE.Vector3, unturn: THREE.Quaternion, lost?: ReadonlySet<number>): void {
     const p = new THREE.Vector3(), q = new THREE.Quaternion();
     // The item's scale sits above the group: undo it on each node, so a body moves in metres
     // whatever the item's scale (exact per axis: the group's turn is diagonal, as a scale is).
@@ -688,8 +685,8 @@ export class PhysicsRun {
       const k = 7 * i;
       node.visible = !lost?.has(i) && !Number.isNaN(x[k]);
       if (!node.visible) return;
-      node.position.copy(p.set(x[k], x[k + 1], x[k + 2]).sub(this.at).applyQuaternion(this.unturn));
-      node.quaternion.copy(this.unturn).multiply(q.set(x[k + 3], x[k + 4], x[k + 5], x[k + 6]));
+      node.position.copy(p.set(x[k], x[k + 1], x[k + 2]).sub(at).applyQuaternion(unturn));
+      node.quaternion.copy(unturn).multiply(q.set(x[k + 3], x[k + 4], x[k + 5], x[k + 6]));
       node.updateMatrix();
       node.matrix.premultiply(unscale);
       node.matrixAutoUpdate = false;

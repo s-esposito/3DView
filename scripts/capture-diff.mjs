@@ -2028,6 +2028,7 @@ const timelinePart = async ({ base, src, expect, fails, loaded, item, at }) => {
       film.setTransform(id, place(x, y));
       film.setPhysicsMode(id, "dynamic");
     }
+    const atRest = await film.capture();
     film.physics("play");
     const push = { property: "position", items: ["ram"], keys: [{ t: 0, value: [-2, 0, 0], ease: "linear" }, { t: 2, value: [0.5, 0, 0], ease: "hold" }] };
     const fall = { duration: 3, tracks: [push, { property: "physics", items: ["ball"], keys: [{ t: 1, value: "release", ease: "hold" }] }] };
@@ -2047,6 +2048,7 @@ const timelinePart = async ({ base, src, expect, fails, loaded, item, at }) => {
     film.timeline("pause");
     expect("played round", await shot(1.4) === falls, true);
     film.setTimeline(null);
+    expect("without the timeline, each is where it was put", await film.capture() === atRest, true);
     film.physics("play");
     for (let i = 0; i < 100 && !(await film.getState()).physics.running; i++) await new Promise((r) => setTimeout(r, 50));
     expect("without the timeline, the physics has its own clock again", (await film.getState()).physics.running, true);
