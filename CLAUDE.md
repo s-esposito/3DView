@@ -339,7 +339,8 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
     sections.ts          Sections: what sections hide, as one test of a point in the world (4 slots of uniforms). Every material of what is cut gets
                          it as `maskNode` (three's shadow pass reads that too) and, while cut, both its sides; a splat as its opacity, by its
                          centre (all three generators of lighting.ts, SplatCaster); a ray through `test` (pick.ts). Which slots cut an object goes
-                         by its root (`bitsOf`), set per pane (`Viewer.takeSections`): a new way to draw, or a new kind of item, goes in there. A new splat
+                         by its root (`bitsOf`), set per pane (`Viewer.enterPane` → `cutPane`): a new kind of item goes into `cuttable`. Radix leaves what is
+                         hidden out of its order, so another cut is a new sort, and panes share an order only with the same cuts (`keyOf`). A new splat
                          generator multiplies in `keeps`. Without a section no material has the mask and plain splats keep their own generator
     sectionLayer.ts      SectionLayer (kind and type "section"): a box or a plane as an item. In code a "cut" is also a change of camera on the
                          timeline: do not call a section that

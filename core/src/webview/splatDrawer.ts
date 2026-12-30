@@ -47,8 +47,10 @@ class PaneSplatRenderer extends SplatRenderer {
 interface Pane {
   objects: SplatObject[];
   records: AnySplatObject[];
+  /** What sections do to them (`Sections.keyOf`). */
+  cuts: string;
   /** Its Radix view, whose splats are sorted on their own: of a pane before it with the same
-   *  objects, if any. 0, the first pane's, is the camera's own view. */
+   *  objects and cuts, if any. 0, the first pane's, is the camera's own view. */
   view: number;
 }
 
@@ -145,11 +147,12 @@ export class SplatDrawer {
    * An object that drops out (hidden, removed, an undrawn frame) is forgotten here;
    * Radix releases it — and its GPU arrays with it — once no pending sort needs it.
    * `worked`: whether plain splats have more to them than their baked colours: shadows, or a section that cuts. `apart`: the
-   * panes have objects in different places (physics), so none can draw in another's order.
+   * panes have objects in different places (physics), so none can draw in another's order. Nor in that of one with other `cuts`
+   * (`Sections.keyOf`): what a section hides is not in the order at all, so another cut is a new sort.
    */
-  gather(panes: SplatObject[][], worked: boolean, apart: boolean): void {
+  gather(shown: { objects: SplatObject[]; cuts: string }[], worked: boolean, apart: boolean): void {
     this.worked = worked;
-    const all = new Set(panes.flat());
+    const all = new Set(shown.flatMap(({ objects }) => objects));
     for (const object of all) {
       const known = this.uploaded.get(object);
       if (!known) {
@@ -175,11 +178,12 @@ export class SplatDrawer {
     const before = this.panes;
     this.panes = [];
     let kept: SplatView | undefined;
-    panes.forEach((objects, i) => {
+    shown.forEach(({ objects, cuts }, i) => {
       const records = objects.map((o) => this.uploaded.get(o)!.record);
-      const twin = apart ? undefined : this.panes.find((p) => same(p.records, records));
-      this.panes.push({ objects, records, view: twin ? twin.view : i });
+      const twin = apart ? undefined : this.panes.find((p) => p.cuts === cuts && same(p.records, records));
+      this.panes.push({ objects, cuts, records, view: twin ? twin.view : i });
       const was = before[i];
+      if (was && was.cuts !== cuts) this.mesh.requestSort();
       if (twin || (was?.view === i && same(was.records, records))) return;
       // Radix frees an object's arrays once no collection holds it: one does while it changes panes.
       kept ??= this.mesh.viewFor("kept", { collection: new SplatCollection([...this.uploaded.values()].map((u) => u.record)) });

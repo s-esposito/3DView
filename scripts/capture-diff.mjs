@@ -523,12 +523,13 @@ function buildScenes(baseUrl) {
         { type: "setMaterial", id: "grid", opacity: 0.6 },
       ],
     },
-    // Sections: a plane takes the front of every kind of item away, shadows too; a box a hole out of one of them.
+    // Sections: a plane takes the front of every kind of item away, shadows too; a box a hole out of one of them. In the other
+    // pane, all of it is there.
     sections: {
       waitIds: ["floor", "file", "solid", "grid", "plain", "native", "scan", "front", "hole", "sun"],
       messages: [
-        { type: "configure", ...BASE_CONFIG, show: { ...BASE_CONFIG.show, studio: false }, ambient: 0.6 },
-        { type: "setView", position: [0.6, -3.2, -6.4], target: [0, 0.2, 0] },
+        { type: "configure", ...BASE_CONFIG, show: { ...BASE_CONFIG.show, studio: false }, ambient: 0.6, split: 2 },
+        { type: "setView", position: [1.1, -5.8, -11.6], target: [0, 0.2, 0] },
         { type: "addLight", id: "sun", label: "Sun", kind: "directional", position: [0, 0, 0], rotation: [-35, 40, 0], color: "#ffffff", intensity: 1, castShadow: true },
         { type: "addPrimitive", id: "floor", shape: "plane", color: "#9aa0a6" },
         { type: "setTransform", id: "floor", matrix: [6,0,0,0, 0,1,0,1, 0,0,4,0, 0,0,0,1] },
@@ -541,9 +542,9 @@ function buildScenes(baseUrl) {
           { type: "setTransform", id, matrix: [k,0,0,x, 0,k,0,id === "scan" ? -1.2 : 0.3, 0,0,k,0, 0,0,0,1] })),
         { type: "setTransform", id: "grid", matrix: [0.25,0,0,1.4, 0,0.25,0,-1.5, 0,0,0.25,-0.3, 0,0,0,1] },
         // Its inside is behind it.
-        { type: "addSection", id: "front", shape: "plane" },
+        { type: "addSection", id: "front", shape: "plane", panes: [1] },
         { type: "setTransform", id: "front", matrix: [1,0,0,0, 0,0,-1,0, 0,1,0,0, 0,0,0,1] },
-        { type: "addSection", id: "hole", hide: "inside", items: ["solid"] },
+        { type: "addSection", id: "hole", hide: "inside", items: ["solid"], panes: [1] },
         { type: "setTransform", id: "hole", matrix: [0.4,0,0,-0.9, 0,2,0,0.3, 0,0,0.4,0.25, 0,0,0,1] },
       ],
     },

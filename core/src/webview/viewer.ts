@@ -192,6 +192,10 @@ function boxOf(layers: readonly SceneLayer[]): Bounds | null {
 
 const middleOfBox = ({ min, max }: Bounds) => new THREE.Vector3(...min).add(new THREE.Vector3(...max)).multiplyScalar(0.5);
 
+/** How large a box is, or a `share` of that; no side is nothing. */
+const sizeOfBox = (box: Bounds, share = 1) =>
+  new THREE.Vector3().fromArray(box.min.map((from, i) => Math.max(share * (box.max[i] - from), 1e-3 * diagonalOf(box))));
+
 /** The points that an item fills the view with, in the scene's frame: its own, or its box's corners. */
 function outlineOf(l: SceneLayer): Float32Array {
   const own = l instanceof AssetLayer || l instanceof ReconstructionLayer ? l.outline : null, box = l.bounds();
@@ -225,7 +229,7 @@ export interface SceneItem {
   section?: SectionSettings;
   /** An environment map's parameters; undefined for anything else. `visible`: it is the one in use. */
   environment?: EnvironmentSettings;
-  /** True for a visible light beyond MAX_LIGHTS that does not currently shine. */
+  /** Why a light that is shown does not shine, or a section does not cut: more are in use than can be. */
   off?: string;
   /** A splat item's material controls (`wrap`, `relight`, `native`); undefined for non-splats. */
   material?: { wrap: number; relight: boolean; native: boolean };
@@ -511,8 +515,9 @@ export class Viewer {
   /** The splat renderer — one per scene, created lazily the first time splatting
    *  is used and removed once no splat asset is left (see syncSplats). */
   private splats?: SplatDrawer;
-  /** Unified scene lighting: built-in Studio rig + point light items for meshes and material splats. */
+  /** What the scene's sections hide. */
   private readonly sections = new Sections();
+  /** Unified scene lighting: built-in Studio rig + point light items for meshes and material splats. */
   private readonly lighting = new SceneLighting(this.sections);
   /** Created with the first light that casts shadows. */
   private shadows?: LightShadows;
@@ -1025,7 +1030,7 @@ export class Viewer {
       items: (() => {
         const lights = [...Array(this.split).keys()].map((pane) => this.lightLayers().filter((l) => this.shown(l, pane)));
         const shining = new Set(lights.flatMap((here) => here.slice(0, MAX_LIGHTS)));
-        const dimmed = new Set(lights.flat().filter((l) => !shining.has(l)));
+        const dimmed = new Set(lights.flat().filter((l) => !shining.has(l))), cutting = this.sectionsUsed();
         return this.layers.map((l) => ({
           id: l.id,
           label: l.label,
@@ -1048,7 +1053,7 @@ export class Viewer {
           shot: l instanceof ShotLayer ? l.settings : undefined,
           section: l instanceof SectionLayer ? l.settings : undefined,
           off: l instanceof LightLayer && dimmed.has(l) ? `At most ${MAX_LIGHTS} visible lights shine at once — hide another light to turn this one on`
-            : l instanceof SectionLayer && this.shown(l) && !this.sectionsUsed().includes(l) ? `At most ${MAX_SECTIONS} sections cut at a time — hide another to turn this one on` : undefined,
+            : l instanceof SectionLayer && this.shown(l) && cutting.length === MAX_SECTIONS && !cutting.includes(l) ? `At most ${MAX_SECTIONS} sections cut at a time — hide another to turn this one on` : undefined,
           material: this.itemMaterialState(l),
           surface: this.drawnAsset(l)?.shownSurface,
           ...(l instanceof AssetLayer && l.lightString && { lightString: l.lightString.settings }),
@@ -1172,6 +1177,9 @@ export class Viewer {
       shapes.forEach((l) => this.placePrimitive(l)); // still out of the bounds they are placed against
       this.unplaced.clear();
       if (shapes.length > 0) this.placed(shapes[0].id, true); // bounds, grid, Inspector: one refresh for all
+      const sections = waiting.filter((l) => l instanceof SectionLayer);
+      sections.forEach((l) => this.placeSection(l));
+      if (sections.length > 0) this.placed(sections[0].id, false);
       const texts = waiting.filter((l) => l instanceof TextLayer);
       texts.forEach((l) => this.placeText(l)); // above those, too
       if (texts.length > 0) this.placed(texts[0].id, false);
@@ -2857,7 +2865,7 @@ export class Viewer {
     const across = camera instanceof THREE.OrthographicCamera ? () => (camera.top - camera.bottom) / camera.zoom
       : (t: number) => 2 * t * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
     return this.asDrawn(() => {
-      this.sections.show(this.takeSections()[pane]);
+      this.cutPane(pane);
       return surfaceAt(
         this.layers.filter((l) => !l.aside && this.shown(l, pane)).map((l) => this.carrierOf(l)),
         ray, (t) => across(t) / height, this.sections,
@@ -3521,6 +3529,11 @@ export class Viewer {
     return tree.below(id, this.layers.map((l) => l.id), this.parentOf).map((other) => this.byId.get(other)!);
   }
 
+  /** These items, and all that is in the groups among them. */
+  private withGroups(ids: readonly string[]): string[] {
+    return ids.flatMap((id) => [id, ...(this.byId.get(id) instanceof GroupLayer ? this.under(id).map((l) => l.id) : [])]);
+  }
+
   /** Put an item's object in the scene, in the frame of what it is attached to. */
   private hang(layer: SceneLayer): void {
     const { object, id } = layer, had = object.parent;
@@ -3714,8 +3727,8 @@ export class Viewer {
         redo: () => this.setItemVisible(id, visible, false),
       });
     }
-    if (layer instanceof LightLayer || this.under(id).length > 0) {
-      // Refresh "off" badges when >MAX_LIGHTS exist and persist visibility to hosts (VS Code).
+    if (layer instanceof LightLayer || layer instanceof SectionLayer || this.under(id).length > 0) {
+      // Refresh "off" badges (of more lights or sections than can be) and persist visibility to hosts (VS Code).
       this.onChange?.();
     }
     this.requestRender();
@@ -3964,7 +3977,7 @@ export class Viewer {
 
   /** A person takes items away. What is attached to one stays, but its texts; a group goes with all that is in it. */
   discardItems(ids: readonly string[]): void {
-    const all = new Set(ids.flatMap((id) => [id, ...(this.byId.get(id) instanceof GroupLayer ? this.under(id).map((l) => l.id) : [])]));
+    const all = new Set(this.withGroups(ids));
     if (all.size > 0) this.discard([...all], this.named(ids));
   }
 
@@ -4856,15 +4869,19 @@ export class Viewer {
     id ??= `section-${this.sectionCount}`;
     if (this.byId.has(id)) return;
     const layer = new SectionLayer(id, label ?? `Section ${this.sectionCount}`, mergeSection(DEFAULT_SECTION, params));
-    if (this.contentCount() > 0) {
-      const { min, max } = this.bounds, least = 1e-3 * diagonalOf(this.bounds);
-      layer.object.position.copy(middleOfBox(this.bounds));
-      layer.object.scale.fromArray(min.map((from, i) => Math.max(0.75 * (max[i] - from), least)));
-    }
-    layer.object.updateMatrix();
+    if (this.loading.size > 0) this.unplaced.add(id); // it cuts nothing until then
+    else this.placeSection(layer);
     this.attach(layer);
     this.loaded(id);
     if (select && this.allowed.select) this.selectItem(id);
+  }
+
+  private placeSection({ object }: SectionLayer): void {
+    if (this.contentCount() > 0) {
+      object.position.copy(middleOfBox(this.bounds));
+      object.scale.copy(sizeOfBox(this.bounds, 0.75));
+    }
+    object.updateMatrix();
   }
 
   /** Have a section just hold what it cuts: its box, unturned. */
@@ -4872,11 +4889,11 @@ export class Viewer {
     const layer = this.byId.get(id);
     if (!(layer instanceof SectionLayer)) return;
     const { items } = layer.settings;
-    const box = boxOf(items ? items.flatMap((i) => [this.byId.get(i), ...this.under(i)]).filter((l) => l !== undefined) : this.layers);
+    const of = items && this.withGroups(items);
+    const box = boxOf(this.layers.filter((l) => (!of || of.includes(l.id)) && !(l instanceof AssetLayer && l.lightString)));
     if (!box) return;
-    const least = 1e-3 * diagonalOf(box), size = new THREE.Vector3().fromArray(box.min.map((from, i) => Math.max(box.max[i] - from, least)));
-    const place = new THREE.Matrix4().compose(middleOfBox(box), new THREE.Quaternion(), size);
-    const parent = this.parentOf(id), frame = parent === null ? undefined : this.frameFor(parent);
+    const place = new THREE.Matrix4().compose(middleOfBox(box), new THREE.Quaternion(), sizeOfBox(box));
+    const frame = this.frameFor(this.parentOf(id) ?? "");
     if (frame) place.premultiply(frame.clone().invert());
     this.changePlace(id, transformOf(place));
   }
@@ -6544,9 +6561,8 @@ export class Viewer {
       this.root.updateMatrixWorld();
       this.gatherSplats(); // what is there at this time
       sorted = this.splats!.sortFor(camera, (pane) => {
-        if (!this.physics.apart) return;
-        this.placePhysics(pane);
-        this.root.updateMatrixWorld();
+        this.enterPane(pane);
+        if (this.physics.apart) this.root.updateMatrixWorld();
       });
     } finally {
       this.leavePanes();
@@ -6624,31 +6640,37 @@ export class Viewer {
   /** Whether something was ever cut: materials have to be given their sides back, those not drawn just then as well. */
   private sectioned = false;
 
-  /** Have the sections cut as they are now; which (as bits) cut what, in each pane. */
-  private takeSections(): Map<THREE.Object3D, number>[] {
-    const panes = Array.from({ length: this.paneCount }, () => new Map<THREE.Object3D, number>()), used = this.sectionsUsed();
-    if (used.length > 0) this.root.updateMatrixWorld();
-    this.sections.set(used.map((l) => l.cut));
+  /** Give the materials of all that a section may cut what that takes. */
+  private bindSections(): void {
+    const used = this.sectionsUsed();
     this.sectioned ||= used.length > 0;
-    if (!this.sectioned) return panes;
-    const cuts = used.map(({ settings: { items } }) => items && new Set(items.flatMap((id) => {
-      const layer = this.byId.get(id);
-      return layer instanceof GroupLayer ? [id, ...this.under(id).map((l) => l.id)] : [id];
-    })));
-    for (const l of this.drawnLayers()) {
-      const cut = l instanceof ReconstructionLayer ? l.points : l instanceof AssetLayer && !l.lightString ? l.object : undefined;
-      if (!cut) continue; // what is about the scene, and lamps, are not
-      const id = this.itemOf(l.id);
-      const slots = panes.map((_, pane) => used.reduce((sum, s, i) => sum | (this.shown(s, pane) && (cuts[i]?.has(id) ?? true) ? 1 << i : 0), 0));
-      panes.forEach((bits, pane) => bits.set(cut, slots[pane]));
-      this.sections.bind(cut, slots.some(Boolean));
-    }
-    return panes;
+    if (this.sectioned) for (const { id, object } of this.cuttable()) this.sections.bind(object, used.some((s) => this.cuts(s, id)));
   }
 
-  /** The first of those that some pane shows. */
+  /** Have the sections of a pane cut what is drawn next, or asked for, as they are now. */
+  private cutPane(pane: number): void {
+    const used = this.sectionsUsed();
+    for (const l of used) l.object.updateWorldMatrix(true, false);
+    const here = (id: string) => used.reduce((bits, s, i) => bits | (this.shown(s, pane) && this.cuts(s, id) ? 1 << i : 0), 0);
+    this.sections.show(used.map((l) => l.cut), new Map(used.length > 0 ? this.cuttable().map(({ id, object }) => [object, here(id)]) : []));
+  }
+
+  /** What sections can cut, by its item: not what is about the scene, nor frustums or strings of lights. */
+  private cuttable(): { id: string; object: THREE.Object3D }[] {
+    return this.drawnLayers().flatMap((l) => {
+      const object = l instanceof ReconstructionLayer ? l.points : l instanceof AssetLayer && !l.lightString ? l.object : undefined;
+      return object ? [{ id: this.itemOf(l.id), object }] : [];
+    });
+  }
+
+  /** Whether a section is to cut an item: by itself, or in a group. */
+  private cuts({ settings: { items } }: SectionLayer, id: string): boolean {
+    return !items || this.withGroups(items).includes(id);
+  }
+
+  /** The first of those that some pane shows, once they have a place. */
   private sectionsUsed(): SectionLayer[] {
-    return this.sectionLayers().filter((l) => this.shown(l)).slice(0, MAX_SECTIONS);
+    return this.sectionLayers().filter((l) => this.shown(l) && !this.unplaced.has(l.id)).slice(0, MAX_SECTIONS);
   }
 
   private sectionLayers(): SectionLayer[] {
@@ -6665,6 +6687,7 @@ export class Viewer {
     if (this.physics.apart) this.placePhysics(pane);
     // But a light: in another pane, it is there at no strength (SceneLighting.update).
     for (const l of this.layers) if (l.kind !== "light") l.object.visible = this.shown(l, pane);
+    this.cutPane(pane);
   }
 
   private leavePanes(): void {
@@ -6674,7 +6697,12 @@ export class Viewer {
 
   /** Hand the drawer the splats that each pane shows: all first, as they share the GPU arrays. */
   private gatherSplats(): void {
-    const panes = Array.from({ length: this.paneCount }, (_, pane) => (this.enterPane(pane), splatsIn(this.root)));
+    const panes = Array.from({ length: this.paneCount }, (_, pane) => {
+      this.enterPane(pane);
+      const objects = splatsIn(this.root);
+      return { objects, cuts: this.sections.keyOf(objects) };
+    });
+    // A hidden section counts: the timeline may show and hide it, which is not to sort the splats anew.
     this.splats?.gather(panes, this.sectionLayers().length > 0 || this.lightLayers().some((l) => this.casts(l)), this.physics.apart);
   }
 
@@ -6695,7 +6723,7 @@ export class Viewer {
     const maps = mixed ? environments.map((e) => this.bakedOf(e)) : [];
     const splats = this.splats;
     this.gatherSplats();
-    const cuts = this.takeSections();
+    this.bindSections();
     if (lights.some((l) => this.casts(l))) this.shadows ??= new LightShadows(this.scene, this.sections);
     const { center } = this.sceneSphere();
     const { x: width, y: height } = renderer.getSize(new THREE.Vector2());
@@ -6748,7 +6776,6 @@ export class Viewer {
       this.poseTexts(camera, pane, tall, ratio);
       for (const l of this.layers) if (l instanceof AssetLayer) l.face(camera);
       splats?.show(pane);
-      this.sections.show(cuts[pane]);
       if (this.shadows) {
         const castingHere = here.filter((l) => this.casts(l) && l.shining.visible);
         this.shadows.update(renderer, this.root, lights, castingHere, splats?.visible ?? new Map(), (o) => splats?.holds(o) ?? false);

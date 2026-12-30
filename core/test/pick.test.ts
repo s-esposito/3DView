@@ -80,17 +80,17 @@ test("what a section hides is not met", () => {
   const met = (...of: THREE.Object3D[]) => surfaceAt(of, ray(), (t) => t / 1000, sections)?.z ?? null;
   // The half space with z > 5 stays: a plane's inside is along its y axis.
   const plane = new THREE.Matrix4().compose(new THREE.Vector3(0, 0, 5), new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)), new THREE.Vector3(1, 1, 1));
-  sections.set([{ shape: "plane", hide: "outside", inverse: plane.clone().invert() }]);
-  close(met(cloud), 2); // it cuts none of them yet
-  sections.show(new Map(roots.map((o) => [o, 1])));
+  const all = new Map<THREE.Object3D, number>(roots.map((o) => [o, 1]));
+  close(met(cloud), 2);
+  sections.show([{ shape: "plane", hide: "outside", inverse: plane.clone().invert() }], all);
   assert.equal(met(splat), null);
   close(met(cloud), 6);
   close(met(lines), 7);
   close(met(box), 9.5);
   // A box as a hole, which takes the front of the solid one: its back is met, from inside.
-  sections.set([{ shape: "box", hide: "inside", inverse: new THREE.Matrix4().makeTranslation(0, 0, 9.5).invert() }]);
+  sections.show([{ shape: "box", hide: "inside", inverse: new THREE.Matrix4().makeTranslation(0, 0, 9.5).invert() }], all);
   close(met(box), 10.5);
-  sections.set([{ shape: "box", hide: "outside", inverse: new THREE.Matrix4().makeTranslation(0, 0, 9.5).invert() }]);
+  sections.show([{ shape: "box", hide: "outside", inverse: new THREE.Matrix4().makeTranslation(0, 0, 9.5).invert() }], all);
   close(met(...roots), 9.5);
 });
 

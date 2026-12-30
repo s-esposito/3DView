@@ -39,8 +39,10 @@ export class SectionLayer implements SceneLayer {
 
   /** What it cuts, where it is by now (its matrixWorld up to date). */
   get cut(): Cut {
-    const { shape, hide } = this.settings;
-    return { shape, hide, inverse: this.object.matrixWorld.clone().invert() };
+    const { shape, hide } = this.settings, { matrixWorld } = this.object;
+    // Of no size, it has no frame of its own, and nothing in it: all of the world is as if beside it.
+    const inverse = !Math.abs(matrixWorld.determinant()) ? new THREE.Matrix4().makeScale(0, 0, 0).setPosition(9, 0, 0) : matrixWorld.clone().invert();
+    return { shape, hide, inverse };
   }
 
   showMarker(on: boolean): void {

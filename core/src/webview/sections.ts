@@ -20,12 +20,15 @@ export interface Cut {
 // (three's types lag: an element of an array is any node.)
 const slot = (of: ReturnType<typeof uniformArray>, i: number) => of.element(int(i)) as unknown as TslNode;
 
+/** Half a box's side, and a little: what just fits in one is in it, for all that a pixel's place is worked out from its depth. */
+const HALF = 0.5005;
+
 const _point = new THREE.Vector3();
 
 /** Whether a cut hides a point, which is in the frame that `inverse` is from. The GPU's is `Sections.keeps`. */
-export function hides({ shape, hide, inverse }: Cut, point: THREE.Vector3): boolean {
+function hides({ shape, hide, inverse }: Cut, point: THREE.Vector3): boolean {
   const { x, y, z } = _point.copy(point).applyMatrix4(inverse);
-  const out = shape === "box" ? Math.max(Math.abs(x), Math.abs(y), Math.abs(z)) - 0.5 : -y;
+  const out = shape === "box" ? Math.max(Math.abs(x), Math.abs(y), Math.abs(z)) - HALF : -y;
   return hide === "outside" ? out > 0 : out < 0;
 }
 
@@ -45,23 +48,26 @@ export class Sections {
     this.mask = this.keeps(cameraWorldMatrix.mul(vec4(positionView, 1)).xyz, slots);
   }
 
-  /** The cuts in use, in their slots. */
-  set(cuts: Cut[]): void {
-    this.cuts = cuts.slice(0, MAX_SECTIONS);
+  /** For the draws from here on: the cuts, in their slots (MAX_SECTIONS at most), and by the root of what they cut, which of
+   *  them do, as bits. */
+  show(cuts: Cut[], bits: Map<THREE.Object3D, number>): void {
+    this.bits = bits;
+    this.cuts = cuts;
     this.cuts.forEach(({ shape, hide, inverse }, i) => {
       (this.inverses.array[i] as THREE.Matrix4).copy(inverse);
       (this.kinds.array[i] as THREE.Vector2).set(shape === "box" ? 1 : 0, hide === "outside" ? 1 : -1);
     });
   }
 
-  /** Which slots (bits) cut what is under each of these, for the draws from here on. */
-  show(bits: Map<THREE.Object3D, number>): void {
-    this.bits = bits;
-  }
-
   /** What they cut goes by these numbers. */
   get state(): number[] {
     return this.cuts.flatMap(({ shape, hide, inverse }) => [shape === "box" ? 1 : 0, hide === "outside" ? 1 : 0, ...inverse.elements]);
+  }
+
+  /** What they do to `objects` goes by this: empty, nothing. */
+  keyOf(objects: THREE.Object3D[]): string {
+    const bits = objects.map((o) => this.bitsOf(o));
+    return bits.some(Boolean) ? [...bits, ...this.state].join() : "";
   }
 
   /** The slots that cut an object, as bits. */
@@ -88,7 +94,7 @@ export class Sections {
         for (let i = 0; i < MAX_SECTIONS; i++) {
           If(slots.bitAnd(int(1 << i)).notEqual(int(0)), () => {
             const p = slot(this.inverses, i).mul(vec4(at, 1)).xyz.toVar(), kind = slot(this.kinds, i);
-            const out = select(kind.x.greaterThan(0.5), max(max(abs(p.x), abs(p.y)), abs(p.z)).sub(0.5), p.y.negate());
+            const out = select(kind.x.greaterThan(0.5), max(max(abs(p.x), abs(p.y)), abs(p.z)).sub(HALF), p.y.negate());
             If(out.mul(kind.y).greaterThan(0), () => {
               kept.assign(0);
             });

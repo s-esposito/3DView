@@ -804,10 +804,8 @@ export type AddCameraMsg = {
 /** Change a camera: the fields given merge in. An unknown id is ignored. */
 export type SetCameraMsg = { type: "setCamera"; id: string } & CameraParams;
 
-export const SECTION_SHAPES = ["box", "plane"] as const;
-export type SectionShape = (typeof SECTION_SHAPES)[number];
-export const SECTION_SIDES = ["outside", "inside"] as const;
-export type SectionHide = (typeof SECTION_SIDES)[number];
+export type SectionShape = "box" | "plane";
+export type SectionHide = "outside" | "inside";
 
 /** What a section cuts, and how (API 23). */
 export interface SectionParams {
