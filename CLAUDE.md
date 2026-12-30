@@ -521,10 +521,9 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                            its limbs' twist spread over helper joints, and a random one's bone lengths are drawn
                            together (`identityFrom`). Pure
       figure.ts            GnmFigure: a head or a body (`kind`), a ParametricModel as one three.js mesh (grey, lit), its positions,
-                           normals and bounds rewritten in place by update(): computed on an indexed
-                           `shape`, copied per corner into the drawn (non-indexed) geometry, whose
-                           `uv` is the UDIM layout packed into one atlas (a vertex per corner: UVs
-                           split at seams and tiles). An .npz holding
+                           normals and bounds rewritten in place by update(), in plain loops (each frame of an animation: three's
+                           own took 12 of 21 ms). Its `uv` is the UDIM layout packed into one atlas; a vertex on
+                           a seam is there once per side (`drawn`: whose copy each is). An .npz holding
                            GNM's arrays loads as one (assetLayer loadNumpy, before tracks), and
                            the Viewer stands it up when it loads (GNM is +y up), as an item
                            transform, so a host's own setTransform replaces it. Type "head" / "body".
