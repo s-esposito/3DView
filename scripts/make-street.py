@@ -2,9 +2,9 @@
 """The Voxel Street example, made of our own shapes only: `python3.12 scripts/make-street.py <folder>` writes a city
 block as voxel grids of 25 cm (the street, the see-through walls of the house in its middle, the traffic, crates and a
 ball), each twice: in its colours (*-colors.npz) and by class (*-classes.npz), and scene.json, which shows the ones left
-of a line and the others right of it, the traffic going round on a 16 s timeline and the ball falling on the crates
-(physics). A vehicle is a group of its two grids, and the taxi's has a camera in it. The timeline cuts between three
-cameras: at the crates as the ball falls on them, on the taxi, and over the whole block. Needs numpy.
+of a line and the others right of it, the traffic going round on a 16 s timeline. A vehicle is a group of its two grids,
+and the taxi's has a camera in it. The timeline cuts between three cameras: over the whole block, on the taxi, and at the
+crates on its lane as it drives into them (physics), and as the ball is let go over what is left. Needs numpy.
 
 Made z up, x y z being the arrays' axes, and stood up by the items' matrices: the viewer's scenes are y down."""
 import json
@@ -16,7 +16,7 @@ import numpy as np
 rng = np.random.default_rng(7)
 N, HIGH, CELL = 176, 60, 0.25
 ISLAND, ROAD = (56, 120), 20  # the middle block, and how wide the road around it is
-SQUARE = 160, 116  # the middle of the square in the park, where the crates are
+SQUARE = 160, 116  # the middle of the square in the park
 OUT = ISLAND[0] - ROAD, ISLAND[1] + ROAD  # where the blocks around the road begin
 
 # Each class and its colour on the right of the line.
@@ -304,9 +304,11 @@ def striped_ball():
 # only just stand on each other, and the ball falls on them.
 BODIES = [("crate-a", "crate", "Crate 1", (0, 0, 0)), ("crate-b", "crate-2", "Crate 2", (0.1, 0.28, 1.75)),
           ("crate-c", "crate", "Crate 3", (-0.05, 0.8, 3.5)), ("crate-d", "crate-2", "Crate 4", (0.1, 1.3, 5.25)),
-          ("ball", "ball", "Ball", (0, 2, 12))]
+          ("ball", "ball", "Ball", (0, 0, 10))]
 
 SECONDS = 16
+TAXI = 11.75, 0.08, 1  # its lane, start and way (`lap`)
+CRASH, BALL = 8.6, 11.5  # when it is at the crates, and when the ball is let go
 
 
 def lap(lane, start, way):
@@ -362,8 +364,10 @@ def scene():
          "color": "#fff1d8", "intensity": 1.1, "castShadow": True, "shadowSoftness": 0.25},
     ]
     kinds = (("colors", 1), ("classes", 2))
-    traffic = [("car", "Car", 11.75, 0.03, 1), ("taxi", "Taxi", 11.75, 0.4, 1), ("van", "White car", 9.25, 0.78, -1), ("bus", "Bus", 9.25, 0.3, -1)]
+    traffic = [("car", "Car", 11.75, 0.66, 1), ("taxi", "Taxi", *TAXI), ("van", "White car", 9.25, 0.78, -1), ("bus", "Bus", 9.25, 0.3, -1)]
     tracks = []
+    lane, start, way = TAXI
+    pile = lap(lane, start + CRASH / SECONDS, way)[0][0]["value"]  # the crates: where the taxi is by then
     for kind, pane in kinds:
         add = lambda id_, label, file: {"type": "addAsset", "id": f"{id_}-{kind}", "label": f"{label}, {kind}", "panes": [pane],
                                         "asset": {"uri": f"{file}-{kind}.npz", "name": f"{file}-{kind}.npz"}}
@@ -372,8 +376,10 @@ def scene():
         sources.append({"type": "setMaterial", "id": f"walls-{kind}", "opacity": 0.25})
         sources += [{**add(id_, label, id_), "label": kind.capitalize()} for id_, label, *_ in traffic]  # in a group of its name
         sources.append({"type": "setPhysicsMode", "id": f"street-{kind}", "mode": "static"})
+        # Bodies too: on their keys, they push what is in their way.
+        sources += [{"type": "setPhysicsMode", "id": f"{id_}-{kind}", "mode": "dynamic"} for id_, *_ in traffic]
         for id_, file, label, (x, y, up) in BODIES:
-            at = [round(v, 3) for v in ((SQUARE[0] - N / 2) * CELL + x, -3 * CELL - up, (SQUARE[1] - N / 2) * CELL + y)]
+            at = [round(v, 3) for v in (pile[0] + x, pile[1] - up, pile[2] + y)]
             sources += [add(id_, label, file), stand(f"{id_}-{kind}", *at),
                         {"type": "setPhysicsMode", "id": f"{id_}-{kind}", "mode": "dynamic"}]
     for id_, label, lane, start, way in traffic:
@@ -388,24 +394,25 @@ def scene():
         {"type": "setParent", "id": "taxi-camera", "parent": "taxi", "keepPlace": False},
         {"type": "setTransform", "id": "taxi-camera", "matrix": seat((-4.6, 0, 3.5), 14)},
     ]
-    # The film: the crates, which have fallen once its first shot is over; the ride; and all of it.
-    block, crates = [1.2, -3.6, 1.2], [18, -4.4, 7.8]
+    # The film: all of it, the ride, and the crash.
+    block, crates = [1.2, -3.6, 1.2], [pile[0], -3, pile[2]]
     sources += [
-        {"type": "addCamera", "id": "crates-camera", "label": "At the crates", "position": [30, -6, 20], "lookAt": crates, "fov": 45, "size": [1920, 1080]},
+        {"type": "addCamera", "id": "crates-camera", "label": "At the crates", "position": [pile[0] - 13.5, -8, pile[2] - 1.5], "lookAt": crates, "fov": 45, "size": [1920, 1080]},
         {"type": "addCamera", "id": "block-camera", "label": "Over the block", "position": [27.5, -25, 27.5], "lookAt": block, "fov": 50, "size": [1920, 1080]},
     ]
+    cuts = [(0, "block-camera"), (3.5, "taxi-camera"), (CRASH - 0.6, "crates-camera")]
     tracks += [
-        {"property": "camera", "keys": [{"t": 0, "value": "crates-camera"}, {"t": 4.5, "value": "taxi-camera"}, {"t": 10, "value": "block-camera"}]},
-        {"property": "visible", "items": ["name-colors", "name-classes"], "keys": [{"t": 0, "value": False}, {"t": 10, "value": True}]},
-        {"property": "orbit", "items": ["crates-camera"], "center": crates, "keys": [{"t": 0, "value": -14, "ease": "linear"}, {"t": 4.5, "value": 14}]},
-        {"property": "orbit", "items": ["block-camera"], "center": block, "keys": [{"t": 10, "value": -7, "ease": "linear"}, {"t": 16, "value": 7}]},
+        {"property": "camera", "keys": [{"t": t, "value": camera} for t, camera in cuts]},
+        {"property": "visible", "items": ["name-colors", "name-classes"], "keys": [{"t": 0, "value": True}, {"t": cuts[1][0], "value": False}]},
+        {"property": "orbit", "items": ["block-camera"], "center": block, "keys": [{"t": 0, "value": -7, "ease": "linear"}, {"t": cuts[1][0], "value": 0}]},
+        {"property": "orbit", "items": ["crates-camera"], "center": crates, "keys": [{"t": cuts[2][0], "value": -6, "ease": "linear"}, {"t": SECONDS, "value": 8}]},
+        {"property": "physics", "items": [f"ball-{kind}" for kind, _ in kinds], "keys": [{"t": BALL, "value": "release"}]},
     ]
     for id_, text, pane, side in (("name-colors", "Colors", 1, 1), ("name-classes", "Classes", 2, -1)):
         sources.append({"type": "addText", "id": id_, "text": text, "position": [side * 4.2 - 7, -17.5, -side * 4.2 - 7], "size": 24, "panes": [pane]})
     sources += [
         {"type": "setTimeline", "timeline": {"duration": SECONDS, "tracks": tracks}},
         {"type": "timeline", "action": "play"},
-        {"type": "physics", "action": "play"},
     ]
     return {"version": 2, "sources": sources}
 

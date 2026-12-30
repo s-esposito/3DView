@@ -1204,7 +1204,7 @@ const api3 = async (base, gpu, part, at) => {
   };
   const lookOf = (state) => Object.fromEntries(Object.keys(want).map((k) => [k, state.config[k]]));
   const viewer = await ThreeDView.mount(box, { src, config: look });
-  expect("apiVersion", viewer.apiVersion, 23);
+  expect("apiVersion", viewer.apiVersion, 24);
   expect("config at startup", lookOf(await viewer.getState()), want);
 
   at("load");
@@ -2018,6 +2018,44 @@ const timelinePart = async ({ base, src, expect, fails, loaded, item, at }) => {
   expect("a click where the cube is drawn, and where it would be without", [await clickAt(cw / 2 - aside), await clickAt(cw / 2 + aside)], ["cube", null]);
   film.selectItem(null);
   film.setView(base0.camera.position, base0.camera.target, true);
+  // The physics on the timeline (API 24): let go at 1 s, the ball falls on what its keys drive under it.
+  at("timed physics");
+  {
+    const place = (x, y) => [0.5, 0, 0, x, 0, 0.5, 0, y, 0, 0, 0.5, 0, 0, 0, 0, 1];
+    film.setTimeline(null);
+    for (const [id, kind, x, y] of [["ball", "sphere", 0, -1.5], ["ram", "box", -2, 0]]) {
+      film.addPrimitive(id, kind);
+      film.setTransform(id, place(x, y));
+      film.setPhysicsMode(id, "dynamic");
+    }
+    const atRest = await film.capture();
+    film.physics("play");
+    const push = { property: "position", items: ["ram"], keys: [{ t: 0, value: [-2, 0, 0], ease: "linear" }, { t: 2, value: [0.5, 0, 0], ease: "hold" }] };
+    const fall = { duration: 3, tracks: [push, { property: "physics", items: ["ball"], keys: [{ t: 1, value: "release", ease: "hold" }] }] };
+    film.setTimeline(fall);
+    const [end, hangs, falls, hit] = [await shot(3), await shot(1), await shot(1.4), await shot(2)];
+    expect("it hangs, falls and is hit", new Set([end, hangs, falls, hit]).size, 4);
+    expect("the same again, back and forth", [await shot(1.4) === falls, await shot(3) === end, await shot(1) === hangs], [true, true, true]);
+    const were = await film.getState();
+    expect("the simulation has no clock then, and nothing has moved", [were.physics.running, were.items.find((i) => i.id === "ball").matrix], [false, place(0, -1.5)]);
+    expect("saved", (await film.exportManifest()).sources.filter((m) => ["setTimeline", "physics"].includes(m.type)), [{ type: "setTimeline", timeline: fall }]);
+    film.setTransform("ball", place(0, -2.5));
+    const higher = await shot(1.4);
+    film.setTransform("ball", place(0, -1.5));
+    expect("another take once something moved, the first again once it is back", [higher === falls, await shot(1.4) === falls], [false, true]);
+    film.timeline("play", 2.5);
+    while ((await film.getState()).timeline.time >= 2.5) await new Promise((r) => setTimeout(r, 50));
+    film.timeline("pause");
+    expect("played round", await shot(1.4) === falls, true);
+    film.setTimeline(null);
+    expect("without the timeline, each is where it was put", await film.capture() === atRest, true);
+    film.physics("play");
+    for (let i = 0; i < 100 && !(await film.getState()).physics.running; i++) await new Promise((r) => setTimeout(r, 50));
+    expect("without the timeline, the physics has its own clock again", (await film.getState()).physics.running, true);
+    film.physics("pause");
+    film.removeItem("ball");
+    film.removeItem("ram");
+  }
   // A string of lights: a pattern runs along its bulbs; what it was set to stays, and is saved.
   film.setTimeline(null);
   film.addLightString("string", { count: 40, colors: ["red", "blue"], points: [[-1, -1, -1], [1, -1, -1]], wire: null, reveal: 0.5 });

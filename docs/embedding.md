@@ -278,6 +278,7 @@ holds messages until then for you.
 | 21 | 2.24 | editing: [`duplicateItem`](#duplicateitem), [`orderItem`](#orderitem), several items selected (`ids` of [`selectItem`](#selectitem) and [`selected`](#selected), `selection` in the [state](#state)) |
 | 22 | 2.25 | [`getReport`](#getreport): what is in the items, and what is wrong with them; [`frameItems`](#frameitems): a camera, or the view, so that items just fill its picture; [`removeItem`](#removeitem): `replaced`; [`step`](#step): your changes as one step that a person can undo |
 | 23 | 2.26 | cuts: the [timeline](#settimeline)'s `camera` property, which camera the view goes with from when on; [`renderTimeline`](#rendertimeline) films them; sections: item type `"section"`, [`addSection`](#addsection), [`setSection`](#setsection), `items[].section`; colours by data: [`setAppearance`](#setappearance)'s `colorBy`, `colorMap`, `colorRange`, `items[].values`, `ui.legend`; [`setValues`](#setvalues): values from a file beside an item's own; `mark` on [`askScene` and `syncScene`](#ide-host-messages) |
+| 24 | 2.27 | events in the physics: the [timeline](#settimeline)'s `physics` property (`release`, `explode`, `crumble`), with which the simulation follows the timeline, and is in its video |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -1277,12 +1278,22 @@ A track has `keys`, a `pattern`, or both.
 | `color` | the same | a CSS colour |
 | `reveal`, `shift` | strings of lights | a number, as in [`addLightString`](#addlightstring) |
 | `progress` | what has frames of its own: a sequence, an animated head, body or glTF, a video | `0` its first frame, `1` its last. The item then follows the scene's timeline alone: `setPlaying` and `linkTimelines` do nothing to it |
+| `physics` | items that move in the [physics](#setphysicsmode) (`"dynamic"`) | what happens to it then (API 24, below): `"release"`, `"explode"` or `"crumble"` |
 | `lookAt` | cameras that look at a point | `[x, y, z]` (API 18), as in [`addCamera`](#addcamera) |
 | `focus`, `fov`, `blur` | perspective cameras (`focus`: without `autofocus`) | a number (API 18), as in [`addCamera`](#addcamera) |
 | `ambient` | the scene (no `items`) | a number, as `configure`'s |
 | `camera` | the scene | the `id` of a [camera](#addcamera) that the view goes with from then on (API 23): a cut at each key |
 | `cameraPosition`, `cameraTarget` | the scene | `[x, y, z]`, as in [`setView`](#setview). These and `cameraOrbit` move the view itself, for scenes without a `camera` for their timeline: rather give it one |
 | `cameraOrbit` | the scene | degrees around what the camera looks at, from where it is |
+
+**Physics** (API 24). With a `physics` track, the simulation follows the timeline: it is run once from the start and kept, so it is
+the same at a time however often it is played, looped or sought, and it is in captures and videos.
+- `"release"` lets an item go. Until then it is held where it is, or moved by its keys, and then keeps its speed.
+- `"explode"`: a blast in the item's middle. `"crumble"`: the glue of a breakable item is gone. Both let go too.
+- A dynamic item without a `"release"` is free from the start. One that keys move, or a group that it is in, pushes what it meets, and is not
+  pushed itself; so does a `"static"` one, such as a lift. Once an item was let go, its keys no longer move it.
+- An item breaks as it lands if it is let go with a `shatterSpeed` ([`setPhysics`](#setphysics)).
+- The simulation then has no clock of its own: [`physics`](#physics)'s actions, `speed`, *Shoot* and *Blast* do nothing.
 
 **Keys** give the value at a time. The value holds before the first key and after the last.
 - `t`: seconds. `value`: as in the table.
@@ -1477,7 +1488,7 @@ repeats without a stop. `width` and `height` are in pixels, `fps` in frames per 
 defaults. It is filmed with the timeline's [`camera`](#settimeline) (API 18), at that one's `size` unless given another, and cuts as that does (API 23), all at the size of the first camera. Without one, the
 view is the current one, as tall in the video as in the window, moved by the timeline's camera tracks if it has any. With `camera` (API 17) it is filmed with that [camera](#addcamera) instead, which the timeline may
 move, at its `size` unless given another. `samples` (API 18) is as in [`capture`](#capture), for each frame; default `1`, or `16` with
-a camera that blurs. The physics stands still in it. Like `renderVideo`, it needs WebCodecs, runs one at a time,
+a camera that blurs. The physics stands still in it, unless the timeline has a `physics` track. Like `renderVideo`, it needs WebCodecs, runs one at a time,
 is reported by [`videoProgress`](#videoprogress) and answered by [`videoRendered`](#videorendered).
 
 #### `cancelVideo`

@@ -1,7 +1,7 @@
 // The timeline's bar unfolded: a row per track, grouped by the items they animate, with keys to drag, and at the
 // side what is selected: a key, a track, or the timeline itself. A thin view over timeline/edit.ts (each edit
 // gives another timeline) and the Viewer, which shows it and can undo it.
-import { TIMELINE_EASES, TIMELINE_PATTERNS, type SceneTimeline, type TimelineEase, type TimelineKey, type TimelinePattern, type TimelineProperty, type TimelineTrack } from "../../shared/messages";
+import { TIMELINE_EASES, TIMELINE_PATTERNS, type PhysicsEvent, type SceneTimeline, type TimelineEase, type TimelineKey, type TimelinePattern, type TimelineProperty, type TimelineTrack } from "../../shared/messages";
 import { hexColor } from "../config";
 import {
   addKey, animate, blockKeys, blockOf, camerasOf, changeKey, changeTrack, copyKeys, deleteKeys, keyAt, keyValue, moveKey, moveKeys, pasteKeys, removeTrack, retime,
@@ -37,6 +37,7 @@ const PROPERTIES: Record<TimelineProperty, { label: string; step: number; unit?:
   reveal: { label: "Lit", step: 0.05, min: 0, max: 1 },
   shift: { label: "Shift", step: 1 },
   progress: { label: "Animation", step: 0.05, min: 0, max: 1 },
+  physics: { label: "Physics", step: 1 },
   visible: { label: "Visible", step: 1 },
   lookAt: { label: "Look at", step: 0.1 },
   focus: { label: "Focus distance", step: 0.1, min: 0 },
@@ -49,8 +50,16 @@ const PROPERTIES: Record<TimelineProperty, { label: string; step: number; unit?:
   cameraOrbit: { label: "Camera orbit", step: 5, unit: "°" },
 };
 
+/** What a physics key does, for people. */
+export const EVENTS: Array<{ value: PhysicsEvent; label: string; title: string }> = [
+  { value: "release", label: "Release", title: "Held in place, or moved by its keys, until now; then it falls, at the speed it has" },
+  { value: "explode", label: "Explode", title: "A blast in its middle" },
+  { value: "crumble", label: "Crumble", title: "Its glue is gone (a breakable item's)" },
+];
+const eventOf = (value: unknown) => EVENTS.find((e) => e.value === value)!;
+
 /** Whether its value never eases, but jumps at each key. */
-const holds = (property: TimelineProperty) => ["switch", "camera"].includes(entryOf(property).type);
+const holds = (property: TimelineProperty) => ["switch", "camera", "event"].includes(entryOf(property).type);
 
 type NamedEase = (typeof TIMELINE_EASES)[number];
 const EASES: Record<NamedEase, { title: string; path: string }> = {
@@ -134,6 +143,7 @@ function help(): void {
       [span("moves"), "On the move from key to key"],
       [span("holds"), "Staying where it is until the next key"],
       [span("on"), "Shown for this long"],
+      [lane('<div class="viewer-tl-spans"><div class="event" style="left:0;right:0">Release</div></div>'), "What happens to an item in the physics, from that key on"],
       [lane(`<div class="viewer-tl-spans"><div class="shot" style="left:0;right:50%">A</div><div class="shot" style="left:50%;right:0">B</div></div>`),
         "Shots: the camera that the view goes with. Drag the key between two to move the cut; click a shot to choose its camera"],
       [strip, "The color at each moment"],
@@ -710,6 +720,7 @@ export class TimelineEditor {
   private told(property: TimelineProperty, value: KeyValue): string {
     if (Array.isArray(value)) return value.join(", ");
     if (property === "camera") return this.named(value as string);
+    if (property === "physics") return eventOf(value).label;
     return typeof value === "boolean" ? (value ? "shown" : "hidden") : `${value}${PROPERTIES[property].unit ?? ""}`;
   }
 
@@ -889,6 +900,9 @@ export class TimelineEditor {
         if (type === "camera") {
           const shot = span(i === 0 ? 0 : k.t, next, "shot"); // the first has the view before its key, too
           if (shot) Object.assign(shot, { textContent: this.named(k.value as string) }).dataset.key = String(i);
+        } else if (type === "event") {
+          const event = span(k.t, next, "event");
+          if (event) event.textContent = eventOf(k.value).label;
         } else if (type === "switch") k.value === true && span(i === 0 ? 0 : k.t, next, "on");
         else if (keys[i + 1]) span(k.t, next, k.ease === "hold" ? "holds" : "moves");
       });
@@ -953,6 +967,9 @@ export class TimelineEditor {
     else if (type === "switch") out.push(checkbox("Shown", key.value as boolean, change));
     else if (type === "camera") {
       out.push(...this.cameraChoice(key.value as string, false, (id) => this.edit(changeKey(this.timeline, its(), { value: id! }), "Change a shot's camera")));
+    } else if (type === "event") {
+      out.push(choiceRow(EVENTS, key.value as PhysicsEvent, (value) => this.edit(changeKey(this.timeline, its(), { value }), "Change what happens")),
+        hint(eventOf(key.value).title));
     } else if (type === "color") {
       const shown = keyValue(valueAt(this.timeline, ref.track, key.t)!) as string; // a name or rgb() as #rrggbb
       out.push(colorRow("Color", hexToNum(shown), (c) => change(hexColor(c))));

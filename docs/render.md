@@ -120,6 +120,6 @@ does, and with that where each photo of a reconstruction was taken. A picture to
 
 The path of what was written is printed. If an item cannot be loaded, the command says which and why, writes nothing and
 exits with `1`. A camera's image or a texture that is not there is named, and the rest is drawn. The physics stands still, all of it where
-it starts.
+it starts, unless the scene's timeline has it (a [`physics` track](embedding.md#settimeline)): then it is as it is at `--time`, and in a video.
 
 Chrome is looked for where it is usually installed; `CHROME_BIN` names another one.

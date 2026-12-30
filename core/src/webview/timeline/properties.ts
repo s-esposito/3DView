@@ -1,7 +1,7 @@
 // What a timeline can animate: one entry per property, with what takes it back after the draw. A new one is an
 // entry here and its name in messages.ts TimelineProperty; the checks, the player and an editor read this list.
 import * as THREE from "three";
-import type { TimelineProperty } from "../../shared/messages";
+import { PHYSICS_EVENTS, type PhysicsEvent, type TimelineProperty } from "../../shared/messages";
 import { AssetLayer } from "../assetLayer";
 import { LightLayer } from "../lightLayer";
 import { MAX_BLUR, SHOT_FOV, ShotLayer } from "../shotLayer";
@@ -19,6 +19,8 @@ interface ValueTypes {
   switch: boolean;
   /** The id of a camera item. */
   camera: string;
+  /** What happens to it in the physics. */
+  event: PhysicsEvent;
 }
 export type ValueType = keyof ValueTypes;
 
@@ -36,6 +38,8 @@ export interface Stage {
   /** The frames an item has of its own (a sequence, an animation), if any, and what goes to a position in them. */
   frames(item: SceneLayer): { count: number; at: number } | undefined;
   goTo(item: SceneLayer, position: number): void;
+  /** Whether it is a body that moves in the physics. */
+  falls(item: SceneLayer): boolean;
 }
 
 interface Entry<T extends ValueType, On> {
@@ -185,6 +189,8 @@ export const PROPERTIES = {
     read: (l, stage) => stage.frames(l)!.at / (stage.frames(l)!.count - 1), full: 1,
     apply: (l, v, stage) => stage.goTo(l, THREE.MathUtils.clamp(v, 0, 1) * (stage.frames(l)!.count - 1)),
   }),
+  // Of the simulation's take (physics/takes.ts), not laid over the scene.
+  physics: item<"event">({ type: "event", has: (l, stage) => stage.falls(l), read: () => "release", apply: () => {} }),
   visible: item<"switch">({
     type: "switch", has: (l) => placed(l) && l.kind !== "camera", keep: keepShown, read: () => true,
     apply: (l, on) => { // one a person hid stays hidden
@@ -268,6 +274,9 @@ export function parseValue(type: ValueType, value: unknown): Value {
     case "camera":
       if (typeof value === "string" && value) return value;
       throw new Error("value must be the id of a camera item");
+    case "event":
+      if (PHYSICS_EVENTS.includes(value as PhysicsEvent)) return value as PhysicsEvent;
+      throw new Error(`value must be one of ${PHYSICS_EVENTS.join(", ")}`);
     case "vector":
       if (isPoint(value)) return new THREE.Vector3(...value);
       throw new Error("value must be [x, y, z]");
