@@ -336,6 +336,13 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          takes a camera goes through `shotFor` / `shotOf`. A photo's `pose()` looks it up by name each time: in
                          the frame a sequence shows, or after a reload, else where it was last. A photo's own frustum is not drawn there (`hideAt`);
                          its popup (InfoPopup) lays the photo over the frame. Only a copy (`addCamera.photo`) can be moved
+    sections.ts          Sections: what sections hide, as one test of a point in the world (4 slots of uniforms). Every material of what is cut gets
+                         it as `maskNode` (three's shadow pass reads that too) and, while cut, both its sides; a splat as its opacity, by its
+                         centre (all three generators of lighting.ts, SplatCaster); a ray through `test` (pick.ts). Which slots cut an object goes
+                         by its root (`bitsOf`), set per pane (`Viewer.takeSections`): a new way to draw, or a new kind of item, goes in there. A new splat
+                         generator multiplies in `keeps`. Without a section no material has the mask and plain splats keep their own generator
+    sectionLayer.ts      SectionLayer (kind and type "section"): a box or a plane as an item. In code a "cut" is also a change of camera on the
+                         timeline: do not call a section that
     lens.ts              a camera's blur as many views: where on its lens each drawing is from (`lensPoint`, the first in its middle),
                          `toLensPoint` (moves a camera there; what is at `focus` stays where it is in the picture), `samplesOf`. Pure
     averager.ts          Averager: the mean of many drawings, in linear light, before tone mapping (blur and smooth edges).
@@ -996,8 +1003,8 @@ routinely carries `dense/fused.ply` and friends.
   A video gives each pane (slices: the whole picture) the cameras' image size, keeps the
   window's layout (`rectsIn`) and the panes it began with; on WebGL2 each frame sorts every pane's splats for
   its own camera (`SplatDrawer.sortFor`).
-- **What is about the scene stays out of its bounds** (`SceneLayer.aside`: lights, texts, environments, cameras; no
-  scale either): not in `recomputeBounds`, `counts` or the physics. `LightLayer` items (`kind === "light"`) may
+- **What is about the scene stays out of its bounds** (`SceneLayer.aside`: lights, texts, environments, cameras, sections; no
+  scale either, but a section's: `hasScale`): not in `recomputeBounds`, `counts` or the physics. `LightLayer` items (`kind === "light"`) may
   sit well outside the geometry they illuminate, so `Viewer.recomputeBounds` skips
   them — scene extent, grid, fit-to-view, and physics floor follow content only.
   `Viewer.updateLights(live)` hides light marker spheres during captures (`live=false`)
@@ -1280,7 +1287,7 @@ Step-by-step playbook for cutting a release `vX.Y.Z` from `dev` to `main`.
 1. **Pre-flight on `dev`** — ensure working tree is clean and all checks pass:
    ```bash
    npm run lint && npm run check && npm run build && npm test && npm run test:render
-   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,spot-shadows,room-shadows,light-string,texts,voxels,see-through,pictures,environment,environment-hdr,split,primitives,shadow-catcher,materials,splat-materials,gnm-head,gnm-head-textured,gnm-body,gltf-anim --max-diff 1
+   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,spot-shadows,room-shadows,light-string,texts,voxels,sections,see-through,pictures,environment,environment-hdr,split,primitives,shadow-catcher,materials,splat-materials,gnm-head,gnm-head-textured,gnm-body,gltf-anim --max-diff 1
    node scripts/capture-diff.mjs verify-embed
    node scripts/capture-diff.mjs verify-photography        # and with --gpu webgpu; GNM_HEAD and GNM_BODY as below
    ```

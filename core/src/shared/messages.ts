@@ -369,7 +369,7 @@ export interface ViewerConfig {
 export type ConfigureMsg = { type: "configure" } & ViewerConfig;
 
 /** What a scene item holds: a COLMAP reconstruction, a sequence of frames, or one asset. */
-export type ItemType = "reconstruction" | "sequence" | "mesh" | "splats" | "points" | "tracks" | "voxels" | "image" | "video" | "physics" | "light" | "environment" | "head" | "body" | "lightString" | "text" | "camera" | "group";
+export type ItemType = "reconstruction" | "sequence" | "mesh" | "splats" | "points" | "tracks" | "voxels" | "image" | "video" | "physics" | "light" | "environment" | "head" | "body" | "lightString" | "text" | "camera" | "section" | "group";
 
 /** Whether an item takes part in the physics: not at all, as a static body (an environment that
  *  only stops others), or as a dynamic one that moves (a breakable object is always the last). */
@@ -414,6 +414,8 @@ export interface ItemState {
   text?: TextParams;
   /** A camera's parameters, every one (API 17); undefined for anything else. */
   camera?: Required<CameraParams>;
+  /** A section's settings (API 23). */
+  section?: SectionSettings;
   /** A primitive's shape (API 7); undefined for anything else. */
   primitive?: { shape: PrimitiveShape };
   /** A lit or relit splat item's material parameters (`wrap`; `relight`, and from API 9 `roughness` and
@@ -801,6 +803,31 @@ export type AddCameraMsg = {
 
 /** Change a camera: the fields given merge in. An unknown id is ignored. */
 export type SetCameraMsg = { type: "setCamera"; id: string } & CameraParams;
+
+export const SECTION_SHAPES = ["box", "plane"] as const;
+export type SectionShape = (typeof SECTION_SHAPES)[number];
+export const SECTION_SIDES = ["outside", "inside"] as const;
+export type SectionHide = (typeof SECTION_SIDES)[number];
+
+/** What a section cuts, and how (API 23). */
+export interface SectionParams {
+  /** `"box"` (default): one unit wide about the item's place, as its scale has it. `"plane"`: the one through its place, across
+   *  its y axis. */
+  shape?: SectionShape;
+  /** The side that is not drawn: `"outside"` (default) the box, which leaves what is in it, or `"inside"`, which cuts a hole. A
+   *  plane's inside is what its y axis points to: below, as the scene's y points down. */
+  hide?: SectionHide;
+  /** The items it cuts, by id, a group with all in it; null (default): all. */
+  items?: string[] | null;
+}
+export type SectionSettings = Required<SectionParams>;
+
+/** Add a section: a box or a plane that cuts the scene open. Placed, until a `setTransform` says otherwise, about the scene's
+ *  middle, three quarters as large as it. At most 4 cut at a time. */
+export type AddSectionMsg = { type: "addSection"; id: string; label?: string } & SectionParams & AddOptions;
+
+/** Change a section: the fields given merge in. An unknown id is ignored. */
+export type SetSectionMsg = { type: "setSection"; id: string } & SectionParams;
 
 /** A photo of a reconstruction, by its item and its image's name in the model: a camera like a camera item, but for
  *  its place and lens, which are the model's (API 17). */
@@ -1230,6 +1257,8 @@ export type HostToWebview =
   | AddTextMsg
   | SetTextMsg
   | AddCameraMsg
+  | AddSectionMsg
+  | SetSectionMsg
   | SetCameraMsg
   | LookThroughMsg
   | AddEnvironmentMsg

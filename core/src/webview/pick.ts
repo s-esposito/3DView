@@ -4,6 +4,7 @@ import * as THREE from "three";
 import { Encoding, Splats, type ArrayData } from "@sparkjsdev/radix/core";
 import type { LineSegments2 } from "three/examples/jsm/lines/webgpu/LineSegments2.js";
 import { PointCloud } from "./builders";
+import type { Sections } from "./sections";
 import { SplatObject } from "./splats";
 
 /** Something on the ray: how far along it, and what share of the light behind it stops. */
@@ -30,8 +31,8 @@ export function depthOf(hits: Hit[]): number | null {
 }
 
 /** The point (in the world) of the surface that `ray` meets first in what `roots` draw; null: none. `pixel`: how large one is
- *  in the world at a distance along the ray. */
-export function surfaceAt(roots: THREE.Object3D[], ray: THREE.Ray, pixel: (t: number) => number): THREE.Vector3 | null {
+ *  in the world at a distance along the ray. What `sections` hide is not met. */
+export function surfaceAt(roots: THREE.Object3D[], ray: THREE.Ray, pixel: (t: number) => number, sections?: Sections): THREE.Vector3 | null {
   const hits: Hit[] = [], raycaster = new THREE.Raycaster(ray.origin, ray.direction);
   for (const root of roots) {
     root.updateWorldMatrix(true, true);
@@ -39,16 +40,17 @@ export function surfaceAt(roots: THREE.Object3D[], ray: THREE.Ray, pixel: (t: nu
       const bulbs = o.userData.bulbs as Bulbs | undefined;
       if (bulbs) hits.push(...pointHit(bulbs.centers, inFrame(ray, o), (t) => Math.max((bulbs.size / 2) * o.matrixWorld.getMaxScaleOnAxis(), LEAST_REACH * pixel(t))));
       if (o.userData.overlay) return;
-      if (o instanceof SplatObject) for (const hit of splatHits(o.data, inFrame(ray, o))) hits.push(hit);
+      const stays = sections?.test(o);
+      if (o instanceof SplatObject) for (const hit of splatHits(o.data, inFrame(ray, o), stays)) hits.push(hit);
       else if (o instanceof PointCloud) {
         const reach = Math.max(o.pointSize * Math.SQRT1_2, LEAST_REACH); // it is drawn as a square
-        hits.push(...pointHit(o.points.getAttribute("position"), inFrame(ray, o), (t) => reach * pixel(t)));
-      } else if ("isLineSegments2" in o) hits.push(...lineHit(o as LineSegments2, inFrame(ray, o), pixel));
+        hits.push(...pointHit(o.points.getAttribute("position"), inFrame(ray, o), (t) => reach * pixel(t), stays));
+      } else if ("isLineSegments2" in o) hits.push(...lineHit(o as LineSegments2, inFrame(ray, o), pixel, stays));
       else if (o instanceof THREE.Mesh) {
         const { opacity } = Array.isArray(o.material) ? o.material[0] : o.material;
         // Once, where the ray meets the edge of two triangles.
         const met = opacity > 0 ? raycaster.intersectObject(o, false).filter((h, i, all) => h.distance - (all[i - 1]?.distance ?? -1) > 1e-6) : [];
-        for (const { distance } of met) hits.push({ t: distance, alpha: opacity });
+        for (const { distance, point } of met) if (!stays || stays(o.worldToLocal(point))) hits.push({ t: distance, alpha: opacity });
       }
     });
   }
@@ -68,22 +70,24 @@ export interface Bulbs {
   size: number;
 }
 
+type Stays = (point: THREE.Vector3) => boolean;
+
 /** The nearest of these points on the ray, which is in their frame; `reach`: how far off it one may be, in the world. */
-function pointHit(position: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, { origin: o, direction: d }: THREE.Ray, reach: (t: number) => number): Hit[] {
-  const length2 = d.lengthSq();
+function pointHit(position: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, { origin: o, direction: d }: THREE.Ray, reach: (t: number) => number, stays?: Stays): Hit[] {
+  const length2 = d.lengthSq(), at = new THREE.Vector3();
   let nearest = Infinity;
   for (let i = 0; i < position.count; i++) {
     const x = position.getX(i) - o.x, y = position.getY(i) - o.y, z = position.getZ(i) - o.z;
     const t = (x * d.x + y * d.y + z * d.z) / length2;
     if (!(t > 0 && t < nearest)) continue;
     const off2 = (x * x + y * y + z * z) / length2 - t * t; // in the world, as the frame's scale is d's
-    if (off2 <= reach(t) ** 2) nearest = t;
+    if (off2 <= reach(t) ** 2 && (!stays || stays(at.set(x, y, z).add(o)))) nearest = t;
   }
   return nearest < Infinity ? [{ t: nearest, alpha: 1 }] : [];
 }
 
 /** The nearest of the lines that are drawn, on a ray in their frame. */
-function lineHit({ geometry, material }: LineSegments2, { origin: o, direction: d }: THREE.Ray, pixel: (t: number) => number): Hit[] {
+function lineHit({ geometry, material }: LineSegments2, { origin: o, direction: d }: THREE.Ray, pixel: (t: number) => number, stays?: Stays): Hit[] {
   const starts = geometry.getAttribute("instanceStart"), ends = geometry.getAttribute("instanceEnd");
   const reach = Math.max(material.linewidth / 2, LEAST_REACH), length2 = d.lengthSq();
   const from = new THREE.Vector3(), along = new THREE.Vector3();
@@ -95,18 +99,19 @@ function lineHit({ geometry, material }: LineSegments2, { origin: o, direction: 
     const across = d.dot(along), flat = length2 * along.lengthSq() - across * across;
     if (flat > 0) from.addScaledVector(along, THREE.MathUtils.clamp((across * d.dot(from) - length2 * along.dot(from)) / flat, 0, 1));
     const t = from.dot(d) / length2;
-    if (t > 0 && t < nearest && from.lengthSq() / length2 - t * t <= (reach * pixel(t)) ** 2) nearest = t;
+    if (t > 0 && t < nearest && from.lengthSq() / length2 - t * t <= (reach * pixel(t)) ** 2 && (!stays || stays(from.add(o)))) nearest = t;
   }
   return nearest < Infinity ? [{ t: nearest, alpha: material.opacity }] : [];
 }
 
 /** What `ray`, in the frame of the splats, takes from each Gaussian. */
-export function splatHits(data: ArrayData, { origin: o, direction: d }: THREE.Ray): Hit[] {
+export function splatHits(data: ArrayData, { origin: o, direction: d }: THREE.Ray, stays?: Stays): Hit[] {
   const { bundle } = Splats.get(data), splat = Splats.makeSplat(), hits: Hit[] = [];
   const near = nearRay(data, o, d), v = new THREE.Vector3(), along = new THREE.Vector3(), turn = new THREE.Quaternion();
   for (let i = 0; i < data.count; i++) {
     if (!near(i)) continue;
     const { center, scales, quaternion, opacity } = Splats.load(bundle, i, splat);
+    if (stays && !stays(v.copy(center as THREE.Vector3))) continue; // whole, as it is drawn
     // In the Gaussian's own frame, where it is a ball of radius 1.
     turn.copy(quaternion as THREE.Quaternion).invert();
     const least = 1e-4 * Math.max(scales.x, scales.y, scales.z);

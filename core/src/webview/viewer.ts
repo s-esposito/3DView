@@ -13,7 +13,7 @@ import type {
   PanelName, ShowName, SplitMode, AppearanceParams, LightParams, MaterialParams, ToneMappingMode, PlaybackMode, SavedLight,
   EnvironmentParams, AddEnvironmentMsg, ConfigureMsg, SetItemPanesMsg, PhysicsParams, SceneManifest, ColmapModelRef,
   AddPrimitiveMsg, AddLightStringMsg, AddTextMsg, TextParams, LightStringParams, TimelineVideoOptions, PrimitiveShape, SceneTimeline, TimelineProperty, TimelineView,
-  SetTransformMsg, SetItemVisibleMsg, BodyParams, AddCameraMsg, CameraParams, CameraRef, CaptureMsg, FrameItemsMsg, ItemReport, PhotoRef, HostToWebview, AddItem, AddReconstructionMsg,
+  SetTransformMsg, SetItemVisibleMsg, BodyParams, AddCameraMsg, AddSectionMsg, SectionParams, SectionSettings, CameraParams, CameraRef, CaptureMsg, FrameItemsMsg, ItemReport, PhotoRef, HostToWebview, AddItem, AddReconstructionMsg,
 } from "../shared/messages";
 import { API_VERSION, PRIMITIVE_SHAPES, isEnvironmentPreset } from "../shared/messages";
 import { buildSceneManifest, type ManifestItemSource } from "../shared/manifest";
@@ -47,6 +47,7 @@ import {
   DEFAULT_APPEARANCE,
   DisplayOptions,
   DisplayToggles,
+  hasScale,
 } from "./sceneLayer";
 import { AssetLayer, loadSplatCloud } from "./assetLayer";
 import { TemporalLayer } from "./temporalLayer";
@@ -63,6 +64,8 @@ import { DEFAULT_LIGHT_STRING, LightString, lightStringFields, mergeLightString,
 import { DEFAULT_TEXT, TextLayer, above, mergeText, textFields, type TextSettings } from "./textLayer";
 import { Averager } from "./averager";
 import { surfaceAt } from "./pick";
+import { DEFAULT_SECTION, SectionLayer, mergeSection } from "./sectionLayer";
+import { MAX_SECTIONS, Sections } from "./sections";
 import { farOff, type Facts } from "./contents";
 import { frame } from "./framing";
 import { blurs, lensOf, lensPoint, SAMPLES, samplesOf, toLensPoint } from "./lens";
@@ -170,6 +173,7 @@ function itemType(l: SceneLayer): ItemType {
   if (l instanceof EnvironmentLayer) return "environment";
   if (l instanceof TextLayer) return "text";
   if (l instanceof ShotLayer) return "camera";
+  if (l instanceof SectionLayer) return "section";
   if (l instanceof GroupLayer) return "group";
   return l instanceof AssetLayer && (l.frameCount === 0 || l.hasTimeline) ? l.type : "sequence"; // frames of its own: a head's, a glTF's
 }
@@ -218,10 +222,11 @@ export interface SceneItem {
   text?: TextSettings;
   /** A camera's; undefined for anything else. */
   shot?: ShotSettings;
+  section?: SectionSettings;
   /** An environment map's parameters; undefined for anything else. `visible`: it is the one in use. */
   environment?: EnvironmentSettings;
   /** True for a visible light beyond MAX_LIGHTS that does not currently shine. */
-  lightDimmed?: boolean;
+  off?: string;
   /** A splat item's material controls (`wrap`, `relight`, `native`); undefined for non-splats. */
   material?: { wrap: number; relight: boolean; native: boolean };
   /** A mesh's or splat's colour, roughness, metalness and textures as drawn; undefined for anything else. */
@@ -507,7 +512,8 @@ export class Viewer {
    *  is used and removed once no splat asset is left (see syncSplats). */
   private splats?: SplatDrawer;
   /** Unified scene lighting: built-in Studio rig + point light items for meshes and material splats. */
-  private readonly lighting = new SceneLighting();
+  private readonly sections = new Sections();
+  private readonly lighting = new SceneLighting(this.sections);
   /** Created with the first light that casts shadows. */
   private shadows?: LightShadows;
   /** Bounded undo/redo stack for reversible scene edits (transforms, lights, materials, visibility, rename). */
@@ -527,6 +533,7 @@ export class Viewer {
   private primitiveCount = 0;
   private textCount = 0;
   private shotCount = 0;
+  private sectionCount = 0;
   private lightStringCount = 0;
   /** Primitives added while content was loading, placed once it is in (unless placed meanwhile). */
   private readonly unplaced = new Set<string>();
@@ -1039,7 +1046,9 @@ export class Viewer {
           environment: l instanceof EnvironmentLayer ? l.settings : undefined,
           text: l instanceof TextLayer ? { ...l.settings } : undefined,
           shot: l instanceof ShotLayer ? l.settings : undefined,
-          lightDimmed: l instanceof LightLayer && dimmed.has(l) ? true : undefined,
+          section: l instanceof SectionLayer ? l.settings : undefined,
+          off: l instanceof LightLayer && dimmed.has(l) ? `At most ${MAX_LIGHTS} visible lights shine at once — hide another light to turn this one on`
+            : l instanceof SectionLayer && this.shown(l) && !this.sectionsUsed().includes(l) ? `At most ${MAX_SECTIONS} sections cut at a time — hide another to turn this one on` : undefined,
           material: this.itemMaterialState(l),
           surface: this.drawnAsset(l)?.shownSurface,
           ...(l instanceof AssetLayer && l.lightString && { lightString: l.lightString.settings }),
@@ -2603,7 +2612,11 @@ export class Viewer {
     if (!layer) return;
     const own = Object.fromEntries(entries.filter(([p]) => !this.hasKeys(id, p as TimelineProperty)));
     if (Object.keys(own).length === 0) return void this.writeKeys(id, values);
-    const spec = this.timeline.timeline!, before = readTransform(layer.object);
+    if (!this.timeline.timeline) {
+      this.setItemTransform(id, values);
+      return this.onChange?.();
+    }
+    const spec = this.timeline.timeline, before = readTransform(layer.object);
     // An orbit without a center goes round the scene's middle, which this moves: it keeps the one it has.
     const center = this.defaultCenter(id);
     const tracks = spec.tracks.map((t) => (t.property === "orbit" && t.items?.includes(id) && !t.center ? { ...t, center } : t));
@@ -2843,10 +2856,13 @@ export class Viewer {
     const camera = this.activeCamera, height = this.viewRects()[pane].height;
     const across = camera instanceof THREE.OrthographicCamera ? () => (camera.top - camera.bottom) / camera.zoom
       : (t: number) => 2 * t * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-    return this.asDrawn(() => surfaceAt(
-      this.layers.filter((l) => !l.aside && this.shown(l, pane)).map((l) => this.carrierOf(l)),
-      ray, (t) => across(t) / height,
-    ));
+    return this.asDrawn(() => {
+      this.sections.show(this.takeSections()[pane]);
+      return surfaceAt(
+        this.layers.filter((l) => !l.aside && this.shown(l, pane)).map((l) => this.carrierOf(l)),
+        ray, (t) => across(t) / height, this.sections,
+      );
+    });
   }
 
   /** What the gizmo does: move, rotate or scale the selected item (rotate/scale are refused while locked). */
@@ -2880,7 +2896,7 @@ export class Viewer {
    *  size), as for the group that it is in. */
   private scaleLockedFor(layer: SceneLayer | undefined): boolean {
     const calibrated = (l: SceneLayer) => l instanceof AssetLayer && l.physics !== undefined && this.runOf(l) !== undefined;
-    return !!layer && (layer.aside === true || calibrated(layer) || (layer instanceof GroupLayer && this.under(layer.id).some(calibrated)));
+    return !!layer && (!hasScale(layer) || calibrated(layer) || (layer instanceof GroupLayer && this.under(layer.id).some(calibrated)));
   }
 
   /** A rigid item's mode (off when it has no body). */
@@ -3583,7 +3599,7 @@ export class Viewer {
         to.clone().multiply(object.matrix).decompose(position, quaternion, scale);
         object.position.copy(position);
         object.quaternion.copy(quaternion);
-        if (!layer.aside) object.scale.copy(scale); // the size it is drawn at stays
+        if (hasScale(layer)) object.scale.copy(scale); // the size it is drawn at stays
       }
       const { timeline } = before, moved = keys && timeline ? reframe(timeline, id, to, center) : timeline;
       if (moved !== timeline) this.putTimeline(moved, true);
@@ -4834,6 +4850,54 @@ export class Viewer {
     this.requestRender();
   }
 
+  /** Add a section (sectionLayer.ts), about the middle of what is in the scene. */
+  addSection({ id, label, select = false, ...params }: Omit<AddSectionMsg, "type" | "id" | "panes"> & { id?: string; select?: boolean } = {}): void {
+    this.sectionCount = id ? this.sectionCount + 1 : this.freeNumber("section", this.sectionCount);
+    id ??= `section-${this.sectionCount}`;
+    if (this.byId.has(id)) return;
+    const layer = new SectionLayer(id, label ?? `Section ${this.sectionCount}`, mergeSection(DEFAULT_SECTION, params));
+    if (this.contentCount() > 0) {
+      const { min, max } = this.bounds, least = 1e-3 * diagonalOf(this.bounds);
+      layer.object.position.copy(middleOfBox(this.bounds));
+      layer.object.scale.fromArray(min.map((from, i) => Math.max(0.75 * (max[i] - from), least)));
+    }
+    layer.object.updateMatrix();
+    this.attach(layer);
+    this.loaded(id);
+    if (select && this.allowed.select) this.selectItem(id);
+  }
+
+  /** Have a section just hold what it cuts: its box, unturned. */
+  fitSection(id: string): void {
+    const layer = this.byId.get(id);
+    if (!(layer instanceof SectionLayer)) return;
+    const { items } = layer.settings;
+    const box = boxOf(items ? items.flatMap((i) => [this.byId.get(i), ...this.under(i)]).filter((l) => l !== undefined) : this.layers);
+    if (!box) return;
+    const least = 1e-3 * diagonalOf(box), size = new THREE.Vector3().fromArray(box.min.map((from, i) => Math.max(box.max[i] - from, least)));
+    const place = new THREE.Matrix4().compose(middleOfBox(box), new THREE.Quaternion(), size);
+    const parent = this.parentOf(id), frame = parent === null ? undefined : this.frameFor(parent);
+    if (frame) place.premultiply(frame.clone().invert());
+    this.changePlace(id, transformOf(place));
+  }
+
+  /** Change a section: the fields given merge in. */
+  setSection(id: string, params: SectionParams, record = true): void {
+    const layer = this.byId.get(id);
+    if (!(layer instanceof SectionLayer)) return;
+    const before = layer.settings;
+    layer.set(params);
+    const after = layer.settings;
+    this.requestRender();
+    if (!record || JSON.stringify(before) === JSON.stringify(after)) return;
+    this.onChange?.();
+    const put = (to: SectionSettings) => () => {
+      this.setSection(id, to, false);
+      this.onChange?.();
+    };
+    this.history.push({ of: itemEdits(id), label: `Edit ${layer.label}`, undo: put(before), redo: put(after) });
+  }
+
   /** Add a camera (shotLayer.ts): at `position`, looking at `target` (in the scene's frame), as a `photo` was taken, or
    *  as the view is now. */
   addCamera({ id, label, position, target, photo, select = false, ...params }: Omit<AddCameraMsg, "type" | "id" | "panes"> & {
@@ -5341,6 +5405,7 @@ export class Viewer {
           ...(l instanceof LightLayer && { light: lightFields(l.settings) }),
           ...(l instanceof TextLayer && { text: { text: l.label, ...textFields(l.settings) } }),
           ...(l instanceof ShotLayer && { camera: { ...l.settings } }),
+          ...(l instanceof SectionLayer && { section: { ...l.settings } }),
           ...(l instanceof AssetLayer && l.lightString && { lightString: lightStringFields(l.lightString.settings) }),
           ...(l instanceof AssetLayer && l.primitive && {
             primitive: { shape: l.primitive.shape },
@@ -6556,6 +6621,40 @@ export class Viewer {
     this.averager = undefined;
   }
 
+  /** Whether something was ever cut: materials have to be given their sides back, those not drawn just then as well. */
+  private sectioned = false;
+
+  /** Have the sections cut as they are now; which (as bits) cut what, in each pane. */
+  private takeSections(): Map<THREE.Object3D, number>[] {
+    const panes = Array.from({ length: this.paneCount }, () => new Map<THREE.Object3D, number>()), used = this.sectionsUsed();
+    if (used.length > 0) this.root.updateMatrixWorld();
+    this.sections.set(used.map((l) => l.cut));
+    this.sectioned ||= used.length > 0;
+    if (!this.sectioned) return panes;
+    const cuts = used.map(({ settings: { items } }) => items && new Set(items.flatMap((id) => {
+      const layer = this.byId.get(id);
+      return layer instanceof GroupLayer ? [id, ...this.under(id).map((l) => l.id)] : [id];
+    })));
+    for (const l of this.drawnLayers()) {
+      const cut = l instanceof ReconstructionLayer ? l.points : l instanceof AssetLayer && !l.lightString ? l.object : undefined;
+      if (!cut) continue; // what is about the scene, and lamps, are not
+      const id = this.itemOf(l.id);
+      const slots = panes.map((_, pane) => used.reduce((sum, s, i) => sum | (this.shown(s, pane) && (cuts[i]?.has(id) ?? true) ? 1 << i : 0), 0));
+      panes.forEach((bits, pane) => bits.set(cut, slots[pane]));
+      this.sections.bind(cut, slots.some(Boolean));
+    }
+    return panes;
+  }
+
+  /** The first of those that some pane shows. */
+  private sectionsUsed(): SectionLayer[] {
+    return this.sectionLayers().filter((l) => this.shown(l)).slice(0, MAX_SECTIONS);
+  }
+
+  private sectionLayers(): SectionLayer[] {
+    return this.layers.filter((l) => l instanceof SectionLayer);
+  }
+
   /** Unlit, nothing has a shadow. */
   private casts(l: LightLayer): boolean {
     return this.shaded && this.shown(l) && l.settings.castShadow;
@@ -6576,7 +6675,7 @@ export class Viewer {
   /** Hand the drawer the splats that each pane shows: all first, as they share the GPU arrays. */
   private gatherSplats(): void {
     const panes = Array.from({ length: this.paneCount }, (_, pane) => (this.enterPane(pane), splatsIn(this.root)));
-    this.splats?.gather(panes, this.lightLayers().some((l) => this.casts(l)), this.physics.apart);
+    this.splats?.gather(panes, this.sectionLayers().length > 0 || this.lightLayers().some((l) => this.casts(l)), this.physics.apart);
   }
 
   private drawPanes(camera: THREE.Camera, live: boolean, eye: THREE.Vector3): void {
@@ -6596,7 +6695,8 @@ export class Viewer {
     const maps = mixed ? environments.map((e) => this.bakedOf(e)) : [];
     const splats = this.splats;
     this.gatherSplats();
-    if (lights.some((l) => this.casts(l))) this.shadows ??= new LightShadows(this.scene);
+    const cuts = this.takeSections();
+    if (lights.some((l) => this.casts(l))) this.shadows ??= new LightShadows(this.scene, this.sections);
     const { center } = this.sceneSphere();
     const { x: width, y: height } = renderer.getSize(new THREE.Vector2());
     const rects = this.rectsIn(width, height), views = this.viewRects(width, height);
@@ -6643,10 +6743,12 @@ export class Viewer {
       const here = lights.filter((l) => this.shown(l, pane));
       this.bullets.show(live ? this.physics.shots.filter((shot) => shot.pane === pane) : []);
       this.lighting.update(lights, center, live && this.lightMarkers, (l) => here.includes(l));
+      for (const l of this.sectionLayers()) l.showMarker(live);
       for (const l of this.shotLayers()) l.showMarker(live && !(this.look?.held && l.id === this.look.camera)); // around the eye
       this.poseTexts(camera, pane, tall, ratio);
       for (const l of this.layers) if (l instanceof AssetLayer) l.face(camera);
       splats?.show(pane);
+      this.sections.show(cuts[pane]);
       if (this.shadows) {
         const castingHere = here.filter((l) => this.casts(l) && l.shining.visible);
         this.shadows.update(renderer, this.root, lights, castingHere, splats?.visible ?? new Map(), (o) => splats?.holds(o) ?? false);

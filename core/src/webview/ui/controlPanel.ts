@@ -7,7 +7,7 @@
 // Viewer owns all state.
 import { above, asTree, topmost, type ParentOf } from "../../shared/sceneTree";
 import type { Viewer, ViewerState, SceneItem, ShownAppearance, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
-import type { AppearanceParams, CameraParams, CameraRef, Facing, ItemContents, EnvironmentParams, EnvironmentPreset, BodyParams, LightKind, LightParams, LightStringParams, MaterialParams, TextParams, PanelName, PlaybackMode, SplitMode, TimelineProperty, ToneMappingMode } from "../../shared/messages";
+import type { AppearanceParams, CameraParams, CameraRef, Facing, ItemContents, EnvironmentParams, EnvironmentPreset, BodyParams, LightKind, LightParams, LightStringParams, MaterialParams, TextParams, PanelName, PlaybackMode, SectionHide, SectionParams, SectionSettings, SectionShape, SplitMode, TimelineProperty, ToneMappingMode } from "../../shared/messages";
 import { ENVIRONMENT_PRESETS, HEAD_EXPRESSIONS, isEnvironmentPreset, MAX_PANES, PRIMITIVE_SHAPES } from "../../shared/messages";
 import { NEUTRAL, fullFigure, type FigureState } from "../gnm/params";
 import { BODY_POSES, TORSO_CONTROLS, controlValue, limbControls, withControl, type PoseControl } from "../gnm/pose";
@@ -97,6 +97,7 @@ const TYPE_ICONS: Record<ItemType, string> = {
   body: `<svg ${TYPE_SVG}><circle cx="12" cy="4.5" r="2.5"/><path d="M12 7v7M5 10l7-1.5 7 1.5M8.5 21l3.5-7 3.5 7"/></svg>`,
   lightString: `<svg ${TYPE_SVG}><path d="M3 5c4 5 14 5 18 0"/><path d="M6.5 8v2.5M12 9v2.5M17.5 8v2.5"/><circle cx="6.5" cy="13" r="2.3"/><circle cx="12" cy="14" r="2.3"/><circle cx="17.5" cy="13" r="2.3"/></svg>`,
   camera: `<svg ${TYPE_SVG}><path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.5"/></svg>`,
+  section: `<svg ${TYPE_SVG}><path d="M3 16L16 3M8 21L21 8"/><path d="M4 9V4h5M20 15v5h-5" stroke-dasharray="2 2.5"/></svg>`,
   text: `<svg ${TYPE_SVG}><path d="M5 7V5h14v2M12 5v14M9 19h6"/></svg>`,
   group: `<svg ${TYPE_SVG}><path d="M3 8V4h4M17 4h4v4M21 16v4h-4M7 20H3v-4"/><rect x="7" y="8" width="6" height="5"/><rect x="11" y="11" width="6" height="5"/></svg>`,
   head: `<svg ${TYPE_SVG}><path d="M8 20v-3.5C5.5 15 5 12.5 5 10a7 7 0 0 1 14 0c0 1 .6 1.7 1.5 3L19 14v2.5c0 .8-.7 1.5-1.5 1.5H16v2"/></svg>`,
@@ -1124,6 +1125,7 @@ export class ControlPanel {
       })),
       { label: "Group", title: "An empty item to attach others to: they move, turn, resize, show and hide with it", onClick: add(() => this.viewer.addEmptyGroup({ select: true })) },
       { label: "Camera", title: "Keeps the current view as a shot, with a picture size of its own", onClick: add(() => this.viewer.addCamera({ select: true })) },
+      { label: "Section", title: "Cuts the scene open: a box, or a plane, with nothing drawn on one side of it", onClick: add(() => this.viewer.addSection({ select: true })) },
       { label: "Text", title: "A label in the scene, on the selected item if there is one", onClick: add(() => this.addText()) },
       { label: "String of lights", title: "Glowing bulbs along a path; they light nothing themselves", onClick: add(() => this.viewer.addLightString({ select: true })) },
       { label: "Point light", title: "A light that shines in all directions", onClick: add(() => this.viewer.addLight({ kind: "point", select: true })) },
@@ -1233,11 +1235,11 @@ export class ControlPanel {
         label.title += `\nHidden with ${byId.get(hiddenBy)!.label}`;
       }
       row.append(label, kind);
-      if (item.lightDimmed) {
+      if (item.off) {
         const dimmed = document.createElement("span");
         dimmed.className = "kind temporal";
         dimmed.textContent = "off";
-        dimmed.title = "At most 4 visible lights shine at once — hide another light to turn this one on";
+        dimmed.title = item.off;
         row.append(dimmed);
       }
       if (item.frameCount > 0) {
@@ -1354,6 +1356,9 @@ export class ControlPanel {
     }
     if (item.shot && s.interaction.edit) {
       wrap.append(this.buildShotSection(item.id, item.shot, s.items, s.positionStep));
+    }
+    if (item.section && s.interaction.edit) {
+      wrap.append(this.buildSectionSection(item.id, item.section, s.items));
     }
     if (item.light && s.interaction.edit) {
       wrap.append(this.buildLightSection(item.id, item.light, s.shaded));
@@ -1792,6 +1797,25 @@ export class ControlPanel {
     return section("Camera", [look, frame, ...aim, projection, lens, ...depth, actionRow("Picture", sizes, "The size of its picture: the same in every window."), side("Width", 0), side("Height", 1)]);
   }
 
+  /** What a section cuts, and how (sectionLayer.ts). */
+  private buildSectionSection(id: string, { shape, hide, items }: SectionSettings, all: SceneItem[]): HTMLElement {
+    const set = (params: SectionParams) => this.viewer.setSection(id, params), plane = shape === "plane";
+    const cuttable = all.filter((i) => ["asset", "reconstruction", "group"].includes(i.kind) && !i.lightString);
+    return section("Section", [
+      actionRow("Shape", choiceRow([
+        { value: "box", label: "Box", title: "A box, as large as its scale" },
+        { value: "plane", label: "Plane", title: "A plane without an end" },
+      ], shape, (to: SectionShape) => set({ shape: to }))),
+      actionRow("Hide", choiceRow([
+        { value: "outside", label: plane ? "Above" : "Outside", title: plane ? "Nothing is drawn above it, as it lies" : "Only what is in the box is drawn" },
+        { value: "inside", label: plane ? "Below" : "Inside", title: plane ? "Nothing is drawn below it, as it lies" : "What is in the box is not drawn: a hole" },
+      ], hide, (to: SectionHide) => set({ hide: to })), "It is hidden, not deleted: hide the section, and all of it is back. A splat is hidden whole, by its middle."),
+      actionRow("Cuts", selectBox("Cuts", ["Everything", "Chosen items"], items ? 1 : 0, (at) => set({ items: at ? cuttable.map((i) => i.id) : null }))),
+      ...(items ? cuttable.map((i) => checkbox(i.label, items.includes(i.id), (on) => set({ items: on ? [...items, i.id] : items.filter((other) => other !== i.id) }))) : []),
+      button("Fit", "Make it as large as what it cuts, around it", () => this.viewer.fitSection(id), true),
+    ]);
+  }
+
   /** A light's own parameters (lightLayer.ts); hold L to place/aim it with the pointer. */
   private buildLightSection(id: string, light: LightSettings, shaded: boolean): HTMLElement {
     const set = (params: LightParams) => this.viewer.setLight(id, params);
@@ -1977,7 +2001,7 @@ export class ControlPanel {
     const wrap = document.createElement("div");
     wrap.className = "viewer-xform";
 
-    const sized = item.kind === "asset" || item.kind === "reconstruction";
+    const sized = ["asset", "reconstruction", "section"].includes(item.kind);
     const origin = item.parent === null ? "the origin" : "the middle of what it is attached to";
     const reset = document.createElement("button");
     reset.className = "viewer-xform-reset";
@@ -2276,6 +2300,7 @@ const ITEM_TYPE_LABELS: Record<ItemType, string> = {
   lightString: "String of lights",
   text: "Text",
   camera: "Camera",
+  section: "Section",
   group: "Group",
 };
 
@@ -2283,7 +2308,7 @@ const ITEM_TYPE_LABELS: Record<ItemType, string> = {
 const MAX_INDENT = 6;
 
 /** Whether a new text goes on an item: on what has a place of its own. */
-const canHaveText = (item: SceneItem) => !["text", "environment", "camera"].includes(item.kind);
+const canHaveText = (item: SceneItem) => !["text", "environment", "camera", "section"].includes(item.kind);
 
 /** An item's file, on hover; its name when it comes from none. */
 const itemTitle = (item: SceneItem): string =>
@@ -2394,7 +2419,7 @@ function playbackBar({ playing, min, max, step, value, text, onPlay, onScrub }: 
 
 /** Human-readable scene summary, e.g. "1 reconstruction · 2 assets". */
 function sceneSummary(s: ViewerState): string {
-  const parts = (["reconstruction", "asset", "group", "light", "environment", "text", "camera"] as const).flatMap((kind) => {
+  const parts = (["reconstruction", "asset", "group", "light", "environment", "text", "camera", "section"] as const).flatMap((kind) => {
     const n = s.items.filter((i) => i.kind === kind).length;
     return n > 0 ? [`${n} ${kind}${n > 1 ? "s" : ""}`] : [];
   });

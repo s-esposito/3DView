@@ -16,6 +16,7 @@ import type { SplatGenerator, SplatGeneratorContext, SplatNode, StoredSplats, Ts
 import type { ToneMappingMode } from "../shared/messages";
 import type { LightLayer } from "./lightLayer";
 import { SUBSURFACE, type SplatObject } from "./splats";
+import type { Sections } from "./sections";
 import { SplatReceiver, glowLength } from "./shadows";
 
 /** The subsurface term: its tint (what is left of white light scattered back out), strength
@@ -137,6 +138,8 @@ export class SceneLighting {
   /** Its roughness and metalness (SplatObject): factors on a material PLY's own, else the values. */
   readonly objectRoughness = uniform(1);
   readonly objectMetalness = uniform(0);
+  /** The sections that cut it (sections.ts), as bits. */
+  private readonly objectCuts = uniform(0, "int");
   /** PMREM environment map shared with meshes (set once Viewer.initRenderer builds it). */
   private readonly envTexNode = sampleTexture(emptyEnvTexture());
   private readonly envOn = uniform(0);
@@ -152,8 +155,8 @@ export class SceneLighting {
   readonly generator: SplatGenerator<LitSplatData>;
   /** Opt-in relit source for plain packed 3DGS: derives normal from each Gaussian's thinnest axis. */
   readonly packedGenerator: SplatGenerator<LitSplatData>;
-  /** Plain 3DGS while a light casts shadows: its baked colours dimmed where a light is blocked. */
-  readonly bakedGenerator: SplatGenerator<StoredSplats>;
+  /** Plain 3DGS while a light casts shadows, or a section cuts: its baked colours dimmed where a light is blocked. */
+  readonly bakedGenerator: SplatGenerator<LitSplatData>;
 
   /** The renderer's backend, set before any splat is shaded. */
   webgpu = false;
@@ -164,7 +167,7 @@ export class SceneLighting {
   private readonly tmpPos = new THREE.Vector3();
   private readonly tmpColor = new THREE.Color();
 
-  constructor() {
+  constructor(private readonly sections: Sections) {
     this.hemisphere = new THREE.HemisphereLight(STUDIO_HEMI_SKY, STUDIO_HEMI_GROUND, STUDIO_HEMI_INTENSITY);
     this.key = new THREE.DirectionalLight(STUDIO_KEY_COLOR, STUDIO_KEY_INTENSITY);
     this.key.position.set(...STUDIO_KEY_POSITION);
@@ -195,7 +198,7 @@ export class SceneLighting {
           splat.get("scales"),
           splat.get("quaternion"),
           rgb,
-          splat.get("opacity"),
+          this.shownOf(splat, context!),
           splat.get("index")
         );
       },
@@ -226,7 +229,7 @@ export class SceneLighting {
           splat.get("scales"),
           splat.get("quaternion"),
           rgb,
-          splat.get("opacity"),
+          this.shownOf(splat, context!),
           splat.get("index")
         );
       },
@@ -245,18 +248,20 @@ export class SceneLighting {
           splat.get("scales"),
           splat.get("quaternion"),
           this.shadowed(splat, context!),
-          splat.get("opacity"),
+          this.shownOf(splat, context!),
           splat.get("index")
         );
       },
-      bind: ({ splats }) => {
+      bind: ({ splats, object }) => {
         bakedReader.bind(splats, "splats");
+        this.objectCuts.value = this.sections.bitsOf(object);
       },
     };
   }
 
   /** What a lit or relit object is shaded with, before its projection. */
   private bindObject(object: SplatObject, metalness: number): void {
+    this.objectCuts.value = this.sections.bitsOf(object);
     this.objectWrap.value = object.wrap;
     this.objectGlow.value = glowLength(object);
     this.objectRoughness.value = object.roughness ?? 1;
@@ -396,6 +401,12 @@ export class SceneLighting {
       u.shadow.bind(shining[i]);
       u.shadow.share.value = total > 0 ? (shining[i]?.settings.intensity ?? 0) / total : 0;
     });
+  }
+
+  /** A splat's opacity: nothing where a section hides its centre. */
+  private shownOf(splat: SplatNode, context: SplatGeneratorContext): TslNode {
+    const at = context.objectToWorld.mul(vec4(splat.get("center"), 1)).xyz;
+    return float(splat.get("opacity")).mul(this.sections.keeps(at, this.objectCuts));
   }
 
   /** A baked colour under the lights' shadows: dimmed, in linear light, by the share each one blocks. */

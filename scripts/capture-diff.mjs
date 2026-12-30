@@ -523,6 +523,30 @@ function buildScenes(baseUrl) {
         { type: "setMaterial", id: "grid", opacity: 0.6 },
       ],
     },
+    // Sections: a plane takes the front of every kind of item away, shadows too; a box a hole out of one of them.
+    sections: {
+      waitIds: ["floor", "file", "solid", "grid", "plain", "native", "scan", "front", "hole", "sun"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG, show: { ...BASE_CONFIG.show, studio: false }, ambient: 0.6 },
+        { type: "setView", position: [0.6, -3.2, -6.4], target: [0, 0.2, 0] },
+        { type: "addLight", id: "sun", label: "Sun", kind: "directional", position: [0, 0, 0], rotation: [-35, 40, 0], color: "#ffffff", intensity: 1, castShadow: true },
+        { type: "addPrimitive", id: "floor", shape: "plane", color: "#9aa0a6" },
+        { type: "setTransform", id: "floor", matrix: [6,0,0,0, 0,1,0,1, 0,0,4,0, 0,0,0,1] },
+        ...[["file", "sphere.gltf"], ["plain", "plain.ply"], ["native", "material.ply"], ["grid", "labelled.npy"]].map(([id, name]) => (
+          { type: "addAsset", id, label: id, asset: { uri: `${baseUrl}/fixtures/${name}`, name } })),
+        { type: "addPrimitive", id: "solid", shape: "box", color: "#c0392b" },
+        { type: "loadColmap", id: "scan", label: "scan", format: "txt", urls: Object.fromEntries(
+          [["cameras", "cameras"], ["images", "images"], ["points3d", "points3D"]].map(([key, name]) => [key, `${baseUrl}/fixtures/colmap/${name}.txt`])) },
+        ...[["file", 0.6, -2.4], ["solid", 1, -0.9], ["plain", 0.6, 0.5], ["native", 0.6, 1.9], ["scan", 0.4, 0]].map(([id, k, x]) => (
+          { type: "setTransform", id, matrix: [k,0,0,x, 0,k,0,id === "scan" ? -1.2 : 0.3, 0,0,k,0, 0,0,0,1] })),
+        { type: "setTransform", id: "grid", matrix: [0.25,0,0,1.4, 0,0.25,0,-1.5, 0,0,0.25,-0.3, 0,0,0,1] },
+        // Its inside is behind it.
+        { type: "addSection", id: "front", shape: "plane" },
+        { type: "setTransform", id: "front", matrix: [1,0,0,0, 0,0,-1,0, 0,1,0,0, 0,0,0,1] },
+        { type: "addSection", id: "hole", hide: "inside", items: ["solid"] },
+        { type: "setTransform", id: "hole", matrix: [0.4,0,0,-0.9, 0,2,0,0.3, 0,0,0.4,0.25, 0,0,0,1] },
+      ],
+    },
     // Texts: on an item (which is turned), in the scene, behind something, and one per pane.
     texts: {
       waitIds: ["splat-1", "ball", "name", "free", "behind", "left", "right"],
@@ -1663,6 +1687,14 @@ const editingPart = async ({ src, expect, at }) => {
   expect("attached by hand", tied.map((i) => [i.id, i.parent, i.matrix[3]]), [["third", null, 9], ["left", "third", -10], ["right", "third", -8]]);
   key(false);
   await same("on their own again", apart);
+  copy.addSection("open", { items: ["third"] });
+  copy.selectItem("open");
+  const placeOf = async () => (await copy.getState()).items.find((i) => i.id === "open").matrix, about = await placeOf();
+  [...doc.querySelectorAll(".viewer-btn")].find((b) => b.textContent === "Fit").click();
+  expect("a section fitted to what it cuts", await placeOf(), [1, 0, 0, 9, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  key(false);
+  expect("and back", await placeOf(), about);
+  copy.removeItem("open");
   copy.orderItem("third", "left");
   expect("in another order", (await copy.getState()).items.map((i) => i.id), ["third", "left", "right"]);
   copy.orderItem("third", null);
@@ -2035,6 +2067,22 @@ const timelinePart = async ({ base, src, expect, fails, loaded, item, at }) => {
   expect("one placed: it looks along its +z, y down", [placedAs, placedAt.map((v) => Math.round(v * 1e6) / 1e6 + 0)],
     [{ projection: "perspective", fov: 30, orthoHeight: placedAs.orthoHeight, size: [300, 200], focus: 4, blur: 0, lookAt: null, autofocus: false }, [1,0,0,0, 0,1,0,0, 0,0,1,-4, 0,0,0,1]]);
   expect("not in a capture", await film.capture() === plain, true);
+  // A section: cuts what it is said to, without its marker in the picture; nothing is left of it once removed.
+  film.addSection("open", { hide: "inside", items: ["cube"] });
+  film.setTransform("open", [9,0,0,0, 0,9,0,0, 0,0,9,0, 0,0,0,1]);
+  const opened = await film.capture();
+  expect("cut", opened !== plain, true);
+  film.setSection("open", { items: [], shape: "ball" });
+  expect("a section's settings", (await cameraNow("open")).section, { shape: "box", hide: "inside", items: [] });
+  expect("it cuts nothing", await film.capture() === plain, true);
+  film.setSection("open", { items: null });
+  const cutSaved = (await film.exportManifest()).sources.filter((s) => s.id === "open");
+  film.removeItem("open");
+  expect("as it was", await film.capture() === plain, true);
+  cutSaved.forEach((s) => film.send(s));
+  film.setSection("open", { items: ["cube"] });
+  expect("saved, and back", await film.capture() === opened, true);
+  film.removeItem("open");
   // A picture with it: at its own size, the same whatever the window's; and a video, where the timeline has it.
   const sized = async (data) => (({ width, height }) => [width, height])(await createImageBitmap(await (await fetch(data)).blob()));
   const own = await film.capture({ camera: "placed" });

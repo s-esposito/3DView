@@ -79,11 +79,14 @@ export interface DisplayOptions extends Appearance, DisplayToggles {
   frustumScale: number;
 }
 
+/** Whether an item has a size of its own. */
+export const hasScale = (l: SceneLayer): boolean => !l.aside || l.kind === "section";
+
 /** One source of content in the scene. */
 export interface SceneLayer {
   readonly id: string;
-  readonly kind: "reconstruction" | "asset" | "light" | "environment" | "text" | "camera" | "group";
-  /** It is about the scene, not a part of it (a light, a text, a camera…): not in its extent, and it has no scale. */
+  readonly kind: "reconstruction" | "asset" | "light" | "environment" | "text" | "camera" | "section" | "group";
+  /** It is about the scene, not a part of it (a light, a text, a camera…): not in its extent, and it has no scale (`hasScale`). */
   readonly aside?: true;
   /** Display name in the Scene list; editable via Viewer.renameItem. */
   label: string;
@@ -129,7 +132,7 @@ export class ReconstructionLayer implements SceneLayer {
   readonly cameras: CameraLayer;
   visible = true;
 
-  private points?: PointCloud;
+  points?: PointCloud;
   private box?: THREE.Box3Helper;
   private readonly localBounds: Bounds;
   // What the frustums currently on screen were built from, so a rebuild that would

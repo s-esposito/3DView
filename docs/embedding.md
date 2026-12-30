@@ -277,7 +277,7 @@ holds messages until then for you.
 | 20 | 2.23 | whole scenes: [`openScene`](#openscene), [`sceneOpened`](#sceneopened), and `files` on [`exportManifest`](#exportmanifest): a scene and its files as one `.zip`, which `manifest=` and the SDK's `manifest` option open too |
 | 21 | 2.24 | editing: [`duplicateItem`](#duplicateitem), [`orderItem`](#orderitem), several items selected (`ids` of [`selectItem`](#selectitem) and [`selected`](#selected), `selection` in the [state](#state)) |
 | 22 | 2.25 | [`getReport`](#getreport): what is in the items, and what is wrong with them; [`frameItems`](#frameitems): a camera, or the view, so that items just fill its picture; [`removeItem`](#removeitem): `replaced`; [`step`](#step): your changes as one step that a person can undo |
-| 23 | not yet released | cuts: the [timeline](#settimeline)'s `camera` property, which camera the view goes with from when on; [`renderTimeline`](#rendertimeline) films them |
+| 23 | not yet released | cuts: the [timeline](#settimeline)'s `camera` property, which camera the view goes with from when on; [`renderTimeline`](#rendertimeline) films them; sections: item type `"section"`, [`addSection`](#addsection), [`setSection`](#setsection), `items[].section` |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -377,6 +377,7 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `addLightString(id, string?)`, `setLightString(id, params)` | add a string of lights, change it ([`addLightString`](#addlightstring), API 12) |
 | `addText(id, text, params?)`, `setText(id, params)` | add a text label, change it ([`addText`](#addtext), API 14) |
 | `addCamera(id, camera?)`, `setCamera(id, params)` | keep a shot as a camera, change it ([`addCamera`](#addcamera), API 17) |
+| `addSection(id, section?)`, `setSection(id, params)` | cut the scene open with a box or a plane, change it ([`addSection`](#addsection), API 23) |
 | `lookThrough(camera \| null)` | look through a camera, or no longer ([`lookThrough`](#lookthrough), API 17) |
 | `setMaterial(id, params)` | change an item's material: a splat's (`wrap`, `relight`; API 2; more in API 9), a primitive's (API 7) or a mesh's (API 9) |
 | `setAppearance(id, params)` | change how an item is drawn: points, frustums, tracks ([`setAppearance`](#setappearance), API 3) |
@@ -820,6 +821,43 @@ API 17. Change a camera: the fields of [`addCamera`](#addcamera) given merge in,
 
 ```json
 { "type": "setCamera", "id": "front", "size": [2000, 3000] }
+```
+
+#### `addSection`
+
+API 23. Cut the scene open: a scene item (`type` `"section"`), a box or a plane, with nothing drawn on one side of it. What it
+hides is still there, for the physics, the scene's extent and its files.
+
+```json
+{ "type": "addSection", "id": "cutaway", "shape": "plane", "items": ["house"] }
+{ "type": "setTransform", "id": "cutaway", "matrix": [1,0,0,0, 0,1,0,-1.5, 0,0,1,0, 0,0,0,1] }
+```
+
+| Field | Default | |
+|-------|---------|-|
+| `shape` | `"box"` | or `"plane"`, which has no end |
+| `hide` | `"outside"` | the side that is not drawn. A box: `"outside"` leaves what is in it, `"inside"` cuts a hole. A plane: its inside is where its y axis points, which is below it (the [scene's](#the-scenes-frame) y points down), so `"outside"` takes away what is above |
+| `items` | `null` | the ids of the items it cuts, a [group](#attached-items-and-groups)'s for all in it; `null`: every item |
+
+`itemAdded` and `itemLoaded` come at once. [`setTransform`](#settransform) places it: a box is one unit wide about its place, so
+its scale is its size; a plane goes through its place, across its y axis. Until then it is about the scene's middle, three
+quarters as large as the scene. `position`, `rotation`, `scale` and `visible` can be [animated](#settimeline): a section that moves
+through a scene uncovers it. It is no part of the scene's extent, and captures and videos leave its marker out.
+
+- Meshes, tracks and points of a reconstruction or cloud are cut, their shadows too. A Gaussian splat and a point go whole, by
+  their middle.
+- Not cut: cameras' frustums, lights, strings of lights, texts.
+- At most 4 cut at a time, in the order of the items; several take away what any of them does. In a split view a section cuts in
+  its own [panes](#setitempanes).
+
+A person adds one from the Scene panel's "+" menu (**Section**); *Fit* in its Inspector makes it as large as what it cuts.
+
+#### `setSection`
+
+API 23. Change a section: the fields of [`addSection`](#addsection) given merge in. Not a section: ignored.
+
+```json
+{ "type": "setSection", "id": "cutaway", "hide": "inside" }
 ```
 
 #### `lookThrough`
@@ -1516,12 +1554,13 @@ selected, `id` the last of them (API 21).
 
 The reply to `getState`.
 - `items[].type`: `reconstruction`, `sequence`, `mesh`, `splats`, `points`, `tracks`, `physics` (a breakable
-  object), `light`, `environment`, `head` (a GNM head, API 8), `body` (a GNM body, API 10), `lightString` (API 12), `text` (API 14), `voxels` (API 15), `image` or `video` (API 16), `camera` (API 17), `group` (API 19).
+  object), `light`, `environment`, `head` (a GNM head, API 8), `body` (a GNM body, API 10), `lightString` (API 12), `text` (API 14), `voxels` (API 15), `image` or `video` (API 16), `camera` (API 17), `group` (API 19), `section` (API 23).
 - `items[].head`: a GNM head's [`setHead`](#sethead) fields that differ from the neutral head (API 8).
 - `items[].body`: a GNM body's [`setBody`](#setbody) fields, likewise (API 10).
 - `items[].lightString`: a string of lights' [`addLightString`](#addlightstring) fields that are not at their default (API 12).
 - `items[].text`: a text's [`addText`](#addtext) fields: what it says, and those that are not at their default (API 14).
 - `items[].camera`: a camera's [`addCamera`](#addcamera) fields, every one but `position` and `target`: its `matrix` places it (API 17).
+- `items[].section`: a section's [`addSection`](#addsection) fields; its `matrix` places it (API 23).
 - `items[].clips`, `items[].clip`: a glTF's animations by name, and the one on its timeline (API 8).
 - `items[].duration`: how long a glTF's animation or a video plays, in seconds, from its first frame to its last (API 16).
 - `items[].facing`: which way a picture or a video faces, as [`setFacing`](#setfacing) takes it (API 16).

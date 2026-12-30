@@ -18,7 +18,7 @@ interface Uploaded {
   arrays: GpuArrays;
   version: number;
   relight: boolean;
-  shadowed: boolean;
+  worked: boolean;
   refs: number;
 }
 
@@ -61,7 +61,7 @@ export class SplatDrawer {
   private readonly uploaded = new Map<SplatObject, Uploaded>();
   private panes: Pane[] = [];
   private shown = 0;
-  private shadows = false;
+  private worked = false;
   private autoSort: SplatRenderer["autoSort"];
 
   /** `onDirty` fires when a sort lands after the frame it was for (the WebGL2
@@ -144,11 +144,11 @@ export class SplatDrawer {
    * rather than the new splats drawn in the old order (a flicker on every frame).
    * An object that drops out (hidden, removed, an undrawn frame) is forgotten here;
    * Radix releases it — and its GPU arrays with it — once no pending sort needs it.
-   * `shadows`: whether a light casts any, which plain splats' baked colours then receive. `apart`: the
+   * `worked`: whether plain splats have more to them than their baked colours: shadows, or a section that cuts. `apart`: the
    * panes have objects in different places (physics), so none can draw in another's order.
    */
-  gather(panes: SplatObject[][], shadows: boolean, apart: boolean): void {
-    this.shadows = shadows;
+  gather(panes: SplatObject[][], worked: boolean, apart: boolean): void {
+    this.worked = worked;
     const all = new Set(panes.flat());
     for (const object of all) {
       const known = this.uploaded.get(object);
@@ -162,10 +162,10 @@ export class SplatDrawer {
           known.version = object.version;
         }
         this.mesh.requestSort();
-      } else if (!object.lit && (known.relight !== object.relight || known.shadowed !== shadows)) {
-        // Rebind plain 3DGS between its arrays as they are, shadowed and relit, without re-uploading them.
+      } else if (!object.lit && (known.relight !== object.relight || known.worked !== worked)) {
+        // Rebind plain 3DGS between its arrays as they are, worked on and relit, without re-uploading them.
         known.relight = object.relight;
-        known.shadowed = shadows;
+        known.worked = worked;
         known.record = this.makeRecord(object, known);
       }
     }
@@ -218,7 +218,7 @@ export class SplatDrawer {
       arrays,
       version: object.version,
       relight: object.relight,
-      shadowed: this.shadows,
+      worked: this.worked,
       refs: 0,
     };
     uploaded.record = this.makeRecord(object, uploaded);
@@ -252,11 +252,11 @@ export class SplatDrawer {
         ...placement,
       });
     }
-    if (uploaded.shadowed) {
+    if (uploaded.worked) {
       return SplatCollection.object({
         count: arrays.count,
         generator: this.lighting.bakedGenerator,
-        data: { splats: arrays },
+        data: { splats: arrays, object },
         ...placement,
       });
     }

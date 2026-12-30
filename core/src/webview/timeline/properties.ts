@@ -8,7 +8,7 @@ import { MAX_BLUR, SHOT_FOV, ShotLayer } from "../shotLayer";
 import { evenScale } from "../groupLayer";
 import { Mount } from "../mount";
 import { cssColor, isPoint } from "../config";
-import type { SceneLayer } from "../sceneLayer";
+import { hasScale, type SceneLayer } from "../sceneLayer";
 
 /** What the values of a property are, as the player computes with them. */
 interface ValueTypes {
@@ -144,7 +144,7 @@ export const PROPERTIES = {
     read: (l) => l.object.quaternion.clone(), apply: (l, q) => void l.object.quaternion.copy(q),
   }),
   scale: item<"vector">({
-    type: "vector", has: (l) => !l.aside, keep: keepPlace,
+    type: "vector", has: hasScale, keep: keepPlace,
     read: (l) => l.object.scale.clone(), apply: (l, v) => void (l.kind === "group" ? l.object.scale.setScalar(evenScale(v.toArray())) : l.object.scale.copy(v)),
   }),
   orbit: item<"number">({
