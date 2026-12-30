@@ -3,7 +3,8 @@
 block as voxel grids of 25 cm (the street, the see-through walls of the house in its middle, the traffic, crates and a
 ball), each twice: in its colours (*-colors.npz) and by class (*-classes.npz), and scene.json, which shows the ones left
 of a line and the others right of it, the traffic going round on a 16 s timeline and the ball falling on the crates
-(physics). A vehicle is a group of its two grids, and the taxi's has a camera in it. Needs numpy.
+(physics). A vehicle is a group of its two grids, and the taxi's has a camera in it. The timeline cuts between three
+cameras: at the crates as the ball falls on them, on the taxi, and over the whole block. Needs numpy.
 
 Made z up, x y z being the arrays' axes, and stood up by the items' matrices: the viewer's scenes are y down."""
 import json
@@ -385,10 +386,22 @@ def scene():
         {"type": "groupItems", "id": "crates", "label": "Crates and ball", "items": [f"{id_}-{kind}" for kind, _ in kinds for id_, *_ in BODIES]},
         {"type": "addCamera", "id": "taxi-camera", "label": "Taxi's camera", "fov": 55, "size": [1920, 1080]},
         {"type": "setParent", "id": "taxi-camera", "parent": "taxi", "keepPlace": False},
-        {"type": "setTransform", "id": "taxi-camera", "matrix": seat((-6.5, 0, 3.6), 12)},
+        {"type": "setTransform", "id": "taxi-camera", "matrix": seat((-4.6, 0, 3.5), 14)},
+    ]
+    # The film: the crates, which have fallen once its first shot is over; the ride; and all of it.
+    block, crates = [1.2, -3.6, 1.2], [18, -4.4, 7.8]
+    sources += [
+        {"type": "addCamera", "id": "crates-camera", "label": "At the crates", "position": [30, -6, 20], "lookAt": crates, "fov": 45, "size": [1920, 1080]},
+        {"type": "addCamera", "id": "block-camera", "label": "Over the block", "position": [27.5, -25, 27.5], "lookAt": block, "fov": 50, "size": [1920, 1080]},
+    ]
+    tracks += [
+        {"property": "camera", "keys": [{"t": 0, "value": "crates-camera"}, {"t": 4.5, "value": "taxi-camera"}, {"t": 10, "value": "block-camera"}]},
+        {"property": "visible", "items": ["name-colors", "name-classes"], "keys": [{"t": 0, "value": False}, {"t": 10, "value": True}]},
+        {"property": "orbit", "items": ["crates-camera"], "center": crates, "keys": [{"t": 0, "value": -14, "ease": "linear"}, {"t": 4.5, "value": 14}]},
+        {"property": "orbit", "items": ["block-camera"], "center": block, "keys": [{"t": 10, "value": -7, "ease": "linear"}, {"t": 16, "value": 7}]},
     ]
     for id_, text, pane, side in (("name-colors", "Colors", 1, 1), ("name-classes", "Classes", 2, -1)):
-        sources.append({"type": "addText", "id": id_, "text": text, "position": [side * 3.2 - 7, -17.5, -side * 3.2 - 7], "size": 24, "panes": [pane]})
+        sources.append({"type": "addText", "id": id_, "text": text, "position": [side * 4.2 - 7, -17.5, -side * 4.2 - 7], "size": 24, "panes": [pane]})
     sources += [
         {"type": "setTimeline", "timeline": {"duration": SECONDS, "tracks": tracks}},
         {"type": "timeline", "action": "play"},

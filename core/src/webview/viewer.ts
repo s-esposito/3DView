@@ -5987,6 +5987,7 @@ export class Viewer {
   /** What `capture` asks for, as a PNG data URL. */
   async picture(options: Omit<CaptureMsg, "type" | "requestId">): Promise<string> {
     const { camera, width, height, pane, samples, scale, transparent } = options;
+    await this.cutting; // its order is not to be another picture's
     if ([camera, width, height, pane, samples].every((v) => v === undefined)) {
       await this.framesReady();
       this.followShot();
@@ -6323,9 +6324,12 @@ export class Viewer {
     const { time, playing } = this.timeline;
     const cameras = new Map<Shot | undefined, ViewCamera>();
     const cameraOf = (its: Shot | undefined) => {
-      if (!cameras.has(its)) cameras.set(its, its ? this.shotCamera(its, w / h) : this.timelineCamera());
-      this.shapeTo(cameras.get(its)!, size);
-      return cameras.get(its)!;
+      let eye = cameras.get(its);
+      if (!eye) {
+        cameras.set(its, (eye = its ? this.shotCamera(its, w / h) : this.timelineCamera()));
+        this.shapeTo(eye, size);
+      }
+      return eye;
     };
     const camera = cameraOf(shot);
     const now = performance.now();
@@ -6458,29 +6462,30 @@ export class Viewer {
 
   /** The view has cut to another camera, and was not drawn since; `cutting`: that waits for the splats' order. */
   private cut = false;
-  private cutting = false;
+  private cutting?: Promise<void>;
 
   /** Whether the window keeps its last picture for now. Where splats are sorted later, the first one after a cut would have
    *  them in the order of the camera before: it waits for its own. */
   private holdsCut(): boolean {
-    if (this.cutting || !this.cut) return this.cutting;
+    if (this.cutting || !this.cut) return !!this.cutting;
     this.cut = false;
     if (!this.splats?.sortsLater) return false;
-    this.cutting = true;
-    void this.sortNow(this.activeCamera).catch(() => undefined).then(() => {
+    this.cutting = this.sortNow(this.activeCamera).catch(() => undefined).then(() => {
       this.splats?.sortAsNeeded();
-      this.cutting = false;
+      this.cutting = undefined;
       this.requestRender();
     });
     return true;
   }
 
   /** Have the splats in the order of each pane as `camera` sees it: worked out before the first wait, with the scene and the
-   *  camera as drawn. */
+   *  camera as they are now. */
   private async sortNow(camera: THREE.Camera): Promise<void> {
     const back = this.showTimeline(camera);
     let sorted: Promise<void>;
     try {
+      camera.updateMatrixWorld();
+      this.root.updateMatrixWorld();
       sorted = this.splats!.sortFor(camera, (pane) => {
         if (!this.physics.apart) return;
         this.placePhysics(pane);
@@ -6675,6 +6680,7 @@ export class Viewer {
    * With more than one of `samples` it is the mean of so many, through the lens of `shot`.
    */
   private async renderSettled(camera: THREE.Camera, samples = 1, shot?: Shot): Promise<void> {
+    await this.cutting;
     await this.framesReady(camera);
     this.draw(camera);
     if (this.splats?.sortsLater) {
@@ -6914,7 +6920,7 @@ export class Viewer {
         this.staleTextures = false;
         this.refreshTextures();
       }
-    } else this.refine();
+    } else if (!this.cutting) this.refine();
     if (now - this.fpsSince >= 500) {
       this.onFps?.(this.fpsFrames ? Math.round((1000 * this.fpsFrames) / (now - this.fpsSince)) : null);
       this.fpsFrames = 0;
