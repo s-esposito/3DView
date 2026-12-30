@@ -278,7 +278,7 @@ holds messages until then for you.
 | 21 | 2.24 | editing: [`duplicateItem`](#duplicateitem), [`orderItem`](#orderitem), several items selected (`ids` of [`selectItem`](#selectitem) and [`selected`](#selected), `selection` in the [state](#state)) |
 | 22 | 2.25 | [`getReport`](#getreport): what is in the items, and what is wrong with them; [`frameItems`](#frameitems): a camera, or the view, so that items just fill its picture; [`removeItem`](#removeitem): `replaced`; [`step`](#step): your changes as one step that a person can undo |
 | 23 | 2.26 | cuts: the [timeline](#settimeline)'s `camera` property, which camera the view goes with from when on; [`renderTimeline`](#rendertimeline) films them; sections: item type `"section"`, [`addSection`](#addsection), [`setSection`](#setsection), `items[].section`; colours by data: [`setAppearance`](#setappearance)'s `colorBy`, `colorMap`, `colorRange`, `items[].values`, `ui.legend`; [`setValues`](#setvalues): values from a file beside an item's own; `mark` on [`askScene` and `syncScene`](#ide-host-messages) |
-| 24 | not yet released | events in the physics: the [timeline](#settimeline)'s `physics` property (`release`, `explode`, `crumble`), with which the simulation follows the timeline, and is in its video |
+| 24 | 2.27 | events in the physics: the [timeline](#settimeline)'s `physics` property (`release`, `explode`, `crumble`), with which the simulation follows the timeline, and is in its video |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
