@@ -6673,20 +6673,20 @@ export class Viewer {
     this.data.show(paints, this.root, camera);
   }
 
-  /** Points of what items hold, in the frame of what it moves with. */
-  private readonly samples = new WeakMap<SceneLayer, THREE.Vector3[]>();
+  /** Points of what items hold (`pointsMeasured`). */
+  private readonly measured = new WeakMap<SceneLayer, THREE.Vector3[]>();
 
   /** Points of what is in an item, in the frame of its `carrier`: of all it has, once, or, where that changes shape, the
    *  corners of its box as it is now. */
-  private samplesOf(layer: SceneLayer, drawn: SceneLayer, carrier: THREE.Object3D): THREE.Vector3[] {
-    const kept = this.samples.get(layer);
+  private pointsMeasured(layer: SceneLayer, drawn: SceneLayer, carrier: THREE.Object3D): THREE.Vector3[] {
+    const kept = this.measured.get(layer);
     if (kept) return kept;
     const asset = drawn instanceof AssetLayer ? drawn : undefined;
     const own = asset?.figure || asset?.physics ? null : ownPointsOf(drawn);
     if (!own?.length) return sampleOf(cornersOf(asset?.physics?.extent() ?? drawn.bounds()));
     const toCarrier = carrier.matrixWorld.clone().invert().multiply(drawn.object.matrixWorld); // a body may have moved already
     const points = sampleOf(own).map((p) => p.applyMatrix4(toCarrier));
-    this.samples.set(layer, points);
+    this.measured.set(layer, points);
     return points;
   }
 
@@ -6702,7 +6702,7 @@ export class Viewer {
     if (colorRange || !drawn || colorBy === "normal") return colorRange ?? [0, 1];
     const carrier = drawn === layer ? this.carrierOf(layer) : drawn.object;
     for (const o of [drawn.object, carrier]) o.updateWorldMatrix(true, false);
-    const points = this.samplesOf(layer, drawn, carrier);
+    const points = this.pointsMeasured(layer, drawn, carrier);
     const seen = this.root.matrixWorld.clone().invert(); // the scene's height, or the depth in the camera's view
     if (colorBy === "depth") seen.copy(camera.matrixWorldInverse);
     seen.multiply(carrier.matrixWorld);
@@ -6718,7 +6718,7 @@ export class Viewer {
     this.sections.show(used.map((l) => l.cut), new Map(used.length > 0 ? this.cuttable().map(({ id, object }) => [object, here(id)]) : []));
   }
 
-  /** What sections can cut, by its item: not what is about the scene, nor frustums or strings of lights. */
+  /** What sections can cut and data can colour, by its item: not what is about the scene, nor frustums or strings of lights. */
   private cuttable(): { id: string; object: THREE.Object3D }[] {
     return this.drawnLayers().flatMap((l) => {
       const object = l instanceof ReconstructionLayer ? l.points : l instanceof AssetLayer && !l.lightString ? l.object : undefined;
