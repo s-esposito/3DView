@@ -67,7 +67,7 @@ import { surfaceAt } from "./pick";
 import { DEFAULT_SECTION, SectionLayer, mergeSection } from "./sectionLayer";
 import { MAX_SECTIONS, Sections } from "./sections";
 import { DataColors, type Paint } from "./dataColors";
-import { NO_VALUES, areClasses, classesIn, rangeOf, rangeOfValues, valueOf, type Values } from "./values";
+import { NO_VALUES, areClasses, classesIn, givenValues, rangeOf, rangeOfValues, valueOf, type Values } from "./values";
 import { farOff, type Facts } from "./contents";
 import { frame } from "./framing";
 import { blurs, lensOf, lensPoint, SAMPLES, samplesOf, toLensPoint } from "./lens";
@@ -83,7 +83,7 @@ import { fullFigure, type FigureState } from "./gnm/params";
 import { FigureAnimation } from "./gnm/animation";
 import { buildAtlas } from "./gnm/atlas";
 import { UDIM_TILES } from "./gnm/udim";
-import { readNpz } from "./npz";
+import { readNpy, readNpz } from "./npz";
 import type { GnmFigure } from "./gnm/figure";
 import {
   DEFAULT_PRIMITIVE_MATERIAL, Primitive, mergePrimitiveMaterial, primitiveFields, shapeName, type PrimitiveMaterial,
@@ -204,6 +204,10 @@ const ownPointsOf = (l: SceneLayer) => (l instanceof AssetLayer || l instanceof 
 const cornersOf = (box: Bounds | null | undefined) =>
   Float32Array.from(box ? [0, 1, 2, 3, 4, 5, 6, 7].flatMap((i) => [0, 1, 2].map((k) => ((i >> k) & 1 ? box.max : box.min)[k])) : []);
 
+/** The values in the bytes of an .npy (one, by the file's name) or an .npz, for frames that need `counts` of them. */
+const valuesFrom = async (bytes: Uint8Array, name: string, counts: number[]) =>
+  givenValues(bytes[0] === 0x50 ? await readNpz(bytes) : new Map([[name.replace(/\.npy$/i, ""), readNpy(bytes)]]), counts);
+
 /** The values that what an item draws can be coloured by. */
 function valuesIn(item: SceneLayer | undefined): Values {
   const drawn = item && drawnOf(item);
@@ -297,8 +301,11 @@ export interface SceneItem {
 export interface ShownAppearance extends Partial<Appearance> {
   frustumScaleMax: number;
   trackSteps: number;
-  /** The values of its file that it can be coloured by, and whether they are classes. */
+  /** The values that it can be coloured by, and whether they are classes. */
   values: { name: string; classes: boolean }[];
+  /** Whether it can be given values from a file, and the name of the one that it has. */
+  takesValues: boolean;
+  valuesFile?: string;
 }
 
 /** What the colours of some items in a pane stand for (Viewer.legends). */
@@ -4285,7 +4292,8 @@ export class Viewer {
       layer.frames.forEach((f) => this.interaction.handleRemoved(f.id));
     }
     this.playingLayers.delete(layer as Timeline);
-    for (const key of [`animation:${id}`, `textures:${id}`]) {
+    this.valueFiles.delete(id);
+    for (const key of [`animation:${id}`, `textures:${id}`, `values:${id}`]) {
       this.loads.get(key)?.stop?.abort();
       this.loads.delete(key);
     }
@@ -4482,6 +4490,8 @@ export class Viewer {
     return {
       ...Object.fromEntries(fields.map((k) => [k, drawn[k]])),
       values: [...valuesIn(item)].map(([name, values]) => ({ name, classes: areClasses(name, values) })),
+      takesValues: this.valued(item.id).some((l) => l.valueCounts.length > 0),
+      valuesFile: this.valueFiles.get(item.id)?.name,
       trackSteps,
       frustumScaleMax: bounds ? FRUSTUM_REACH * diagonalOf(bounds) : 1,
     };
@@ -5475,6 +5485,7 @@ export class Viewer {
             if (!mat.native && !mat.relight) return {};
             return { material: { wrap: mat.wrap, ...(!mat.native && { relight: true }), ...own } };
           })(),
+          ...(this.valueFiles.has(l.id) && { valuesFile: { ...this.valueFiles.get(l.id)! } }),
           ...(valuesIn(l).size > 0 && { values: [...valuesIn(l).keys()] }),
           ...(fields.length > 0 && { appearance: writeAppearance(this.lookOf(l.id), fields) }),
         };
@@ -6756,6 +6767,56 @@ export class Viewer {
   /** The values that the ends of an item's colours stand for now. */
   rangeShown(id: string): [number, number] {
     return this.asDrawn(() => this.paintsFor(this.activeCamera).get(id)?.range ?? [0, 1]);
+  }
+
+  /** Where the values that items were given are from, by item (setValues). */
+  private readonly valueFiles = new Map<string, { uri: string; name: string }>();
+
+  /** An item's frames that can be coloured by values. */
+  private valued(id: string): (AssetLayer | ReconstructionLayer)[] {
+    const layer = this.byId.get(id);
+    return (layer instanceof TemporalLayer ? layer.frames : [layer]).filter((l) => l instanceof AssetLayer || l instanceof ReconstructionLayer);
+  }
+
+  /** Whether an item can be given the values of a file, which are then to be read by `setValues`. */
+  async fitsValues(id: string, name: string, file: Blob): Promise<boolean> {
+    const bytes = new Uint8Array(await file.arrayBuffer()), counts = this.valued(id).flatMap((l) => l.valueCounts);
+    return counts.length > 0 && valuesFrom(bytes, name, counts).then(() => true, () => false);
+  }
+
+  /** Give an item values to be coloured by from a file beside its own (null: none any more). The last one asked for wins; one
+   *  that cannot be read, or is not of this item, leaves it as it was. A person's are shown at once. */
+  async setValues(id: string, uri: string | null, name = uri === null ? "" : urlName(uri), record = true): Promise<void> {
+    const key = `values:${id}`, frames = this.valued(id), token: Held = { stop: new AbortController() };
+    this.loads.get(key)?.stop?.abort();
+    this.loads.set(key, token);
+    let given: Values[] | null = null, error: unknown;
+    try {
+      const counts = frames.flatMap((l) => l.valueCounts);
+      if (counts.length === 0) throw new Error("only meshes, points, splats and reconstructions can be given values");
+      if (uri !== null) given = await valuesFrom(await fetchBytesWithProgress(uri, undefined, token.stop!.signal), name, counts);
+    } catch (e) {
+      error = e;
+    }
+    if (this.loads.get(key) !== token) return; // another was asked for since, or the item is gone
+    this.loads.delete(key);
+    if (error === undefined) {
+      let at = 0;
+      const before = this.valueFiles.get(id) ?? null, layer = this.byId.get(id)!;
+      for (const l of frames) l.giveValues(given && given.slice(at, (at += l.valueCounts.length)));
+      if (uri === null) this.valueFiles.delete(id);
+      else this.valueFiles.set(id, { uri, name });
+      this.valueRanges.delete(layer);
+      if (record) this.together(`Values of ${layer.label}`, () => {
+        const give = (file: { uri: string; name: string } | null) => () => void this.setValues(id, file?.uri ?? null, file?.name, false);
+        this.history.push({ of: itemEdits(id), label: `Values of ${layer.label}`, undo: give(before), redo: give(uri === null ? null : { uri, name }) });
+        const [first] = given?.[0] ?? [];
+        if (first) this.setAppearance(id, { colorBy: { value: first[0] }, colorRange: null, colorMap: areClasses(...first) ? "classes" : "viridis" });
+      });
+      this.requestRender();
+    }
+    this.onChange?.();
+    if (error !== undefined) this.onError?.(`${name || "Values"}: ${error instanceof Error ? error.message : String(error)}`); // last: a change hides it
   }
 
   private readonly valueRanges = new WeakMap<SceneLayer, Map<string, [number, number] | null>>();

@@ -9,7 +9,7 @@ import { countBroken, problemsOf, type Facts } from "./contents";
 import { CameraLayer } from "./cameraLayer";
 import { bulkOf } from "./framing";
 import { carry } from "./carry";
-import { clean, valueOf, type Values } from "./values";
+import { ItemValues, clean, valueOf, type Values } from "./values";
 import type { SplatRenderMode } from "./splats";
 import { DEFAULT_TRACK_SMOOTHING, DEFAULT_TRACK_LINE_WIDTH } from "./tracks";
 import { ThumbnailLoader } from "./textures";
@@ -143,12 +143,29 @@ export class ReconstructionLayer implements SceneLayer {
 
   points?: PointCloud;
   /** The values that its points can be coloured by. */
-  readonly values: Values;
+  get values(): Values {
+    return this.itemValues.at(0);
+  }
+  private readonly itemValues: ItemValues;
   private carried?: string;
 
   valuesOf(name: string): Float32Array[] {
-    const values = this.values.get(name);
-    return values ? [values] : [];
+    return this.itemValues.of(name);
+  }
+
+  get valueCounts(): number[] {
+    return this.points ? [this.data.count] : [];
+  }
+
+  giveValues(given: Values[] | null): void {
+    this.itemValues.give(given);
+    this.carryValue(this.carried);
+  }
+
+  private carryValue(name: string | undefined): void {
+    const values = this.values.get(name ?? "");
+    if (values && this.points) carry(this.points, values);
+    this.carried = name;
   }
 
   private box?: THREE.Box3Helper;
@@ -168,7 +185,7 @@ export class ReconstructionLayer implements SceneLayer {
     readonly source?: string
   ) {
     this.localBounds = computeLocalBounds(data);
-    this.values = new Map(Object.entries(data.values ?? {}).map(([name, values]) => [name, clean(values)]));
+    this.itemValues = new ItemValues([new Map(Object.entries(data.values ?? {}).map(([name, values]) => [name, clean(values)]))]);
     this.cameras = new CameraLayer(new ThumbnailLoader(), id, onTextureChange);
     this.object.add(this.cameras.object);
 
@@ -252,9 +269,8 @@ export class ReconstructionLayer implements SceneLayer {
     if (this.points) {
       this.points.visible = opts.points;
       this.points.pointSize = opts.pointSize;
-      const name = valueOf(opts.colorBy), values = this.values.get(name ?? "");
-      if (values && name !== this.carried) carry(this.points, values);
-      this.carried = name ?? this.carried;
+      const name = valueOf(opts.colorBy);
+      if (name !== this.carried) this.carryValue(name);
     }
     if (this.box) {
       this.box.visible = opts.box;

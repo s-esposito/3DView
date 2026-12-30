@@ -92,6 +92,7 @@ const API: Record<string, string> = {
   setClip: "setClip",
   setFacing: "setFacing",
   setAppearance: "setAppearance",
+  setValues: "setValues",
   selectItem: "selectItem",
   select: "selectItem", // ids
   toggleItem: "selectItem",
@@ -152,6 +153,7 @@ const API: Record<string, string> = {
 /** What a person has and a page does not, and why. */
 const PANEL_ONLY: Record<string, string> = {
   rangeShown: "what a measured colorRange is at the moment, for the panel to fix it there; a page gives its own",
+  fitsValues: "whether a dropped file is values for the selected item; a page says so with setValues",
   legends: "what the colors stand for, for the panel to draw them (configure: ui.legend)",
   undo: "a person's editing history; a page knows what it changed",
   redo: "as undo",

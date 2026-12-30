@@ -321,6 +321,7 @@ function buildFixtures() {
     // Two tracks, one wave over the other.
     ["/fixtures/waves.npy", { body: npy("<f4", [24, 2, 3], new Float32Array(Array.from({ length: 48 }, (_, i) => [(i >> 1) / 4 - 3, Math.sin((i >> 1) / 3) / 2 + (i & 1) / 3, 0]).flat())), type: "application/octet-stream" }],
     ["/fixtures/env.hdr", { body: environmentHdr(), type: "application/octet-stream" }],
+    ["/fixtures/noise.npy", { body: npy("<f4", [216], new Float32Array(216).map((_, i) => i % 7)), type: "application/octet-stream" }],
     ["/fixtures/plain.ply", { body: makeSplatPly({ material: false }), type: "application/octet-stream" }],
     // A few faces of GNM's head model (core/test/fixtures/gnm): enough to load one, too small to look at.
     ...[["cut.png", "image/png"], ["frames.mp4", "video/mp4"]].map(([name, type]) => [`/fixtures/${name}`, { body: fs.readFileSync(path.join(ROOT, "core/test/fixtures/picture", name)), type }]),
@@ -1216,6 +1217,7 @@ const api3 = async (base, gpu, part, at) => {
   viewer.setItemLabel("model", "Moved");
   const data = { colorBy: "height", colorMap: "inferno", colorRange: [-1, 2] }, error = { colorBy: { value: "error" }, colorMap: "gray", colorRange: "shared" };
   viewer.setAppearance("model", { pointSize: 4, ...error, frustumScale: 0.3, frustumLineWidth: 99, frustumColor: "red", trackTrail: 5 });
+  viewer.setValues("model", base + "/fixtures/noise.npy");
   viewer.send({ type: "addAsset", id: "ball", label: "ball", asset: { uri: base + "/fixtures/sphere.gltf", name: "sphere.gltf" } });
   viewer.setAppearance("ball", data);
   viewer.setPhysicsMode("ball", "dynamic");
@@ -1226,10 +1228,15 @@ const api3 = async (base, gpu, part, at) => {
     expect(what + " transform", item(state, "model").matrix, moved);
     expect(what + " label", item(state, "model").label, "Moved");
     expect(what + " appearance", item(state, "model").appearance, { pointSize: 4, ...error, frustumScale: 0.3, frustumLineWidth: 20, frustumColor: "#ff0000" });
-    expect(what + " values", [item(state, "model").values, item(state, "ball").values], [["error"], undefined]);
+    expect(what + " values", [item(state, "model").values, item(state, "ball").values], [["error", "noise"], undefined]);
+    expect(what + " values' file", item(state, "model").valuesFile, { uri: base + "/fixtures/noise.npy", name: "noise.npy" });
     expect(what + " appearance of a mesh", item(state, "ball").appearance, data);
     expect(what + " physics", [item(state, "ball").physics.mode, item(state, "ball").physics.shape], ["dynamic", true]);
   };
+  const valued = async (of) => { // read after their item
+    for (let i = 0; i < 50 && !item(await of.getState(), "model").valuesFile; i++) await new Promise((r) => setTimeout(r, 100));
+  };
+  await valued(viewer);
   const first = await viewer.getState();
   check("loaded", first);
 
@@ -1500,6 +1507,7 @@ const api3 = async (base, gpu, part, at) => {
   const again = document.body.appendChild(document.createElement("div"));
   const copy = await ThreeDView.mount(again, { src, manifest: url });
   await loaded(copy, ["model", "ball", "sky"]);
+  await valued(copy);
   const second = await copy.getState();
   expect("reopened environments", second.items.filter((i) => i.environment).map((i) => [i.id, i.visible]), [["sky", true], ["day", false], ["dusk", true]]);
   expect("reopened split", [second.config.split, second.config.linkTimelines, panesIn(second)], [2, true, split]);

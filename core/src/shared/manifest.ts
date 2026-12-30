@@ -40,6 +40,8 @@ export function mapManifestUris(m: HostToWebview, map: (uri: string, name: strin
     case "addEnvironment":
     case "setEnvironment":
       return m.source && !isEnvironmentPreset(m.source) ? { ...m, source: one(m.source, m.name), name: m.name ?? nameOf(m.source) } : m;
+    case "setValues":
+      return m.uri === null ? m : { ...m, uri: one(m.uri, m.name), name: m.name ?? nameOf(m.uri) };
     case "setHead":
     case "setBody":
       return {
@@ -348,6 +350,10 @@ export function buildSceneManifest(
     }
     if (item.type === "video") timeline(item);
     if (item.facing && item.facing !== "fixed") out.push({ type: "setFacing", id: item.id, facing: item.facing });
+    if (item.valuesFile) {
+      const { uri, name } = item.valuesFile;
+      out.push({ type: "setValues", id: item.id, uri: fileUri({ source: uri }, name).uri, name });
+    }
     const appearance = changed(item.appearance ?? {}, APPEARANCE_DEFAULTS);
     if (Object.keys(appearance).length > 0) {
       out.push({ type: "setAppearance", id: item.id, ...appearance });

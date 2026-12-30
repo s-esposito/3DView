@@ -352,7 +352,8 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          A see-through fat line has what is behind it in its colour already: it writes `solid`, or the page shines through
     values.ts            the numbers that a file has beside its shape (`Values`: by name, one per vertex, point or splat, in the file's order): a PLY's
                          other properties (`plyValues`, read by our own small reader, as neither three nor Spark gives them), ranges, classes. No number
-                         is `MISSING`, drawn grey: NaN is not sure on a GPU. A layer's are its `values`; another format's go there too. Pure
+                         is `MISSING`, drawn grey: NaN is not sure on a GPU. A layer's are its `values` (`ItemValues`: its file's, and over them those of
+                         a file beside it, `Viewer.setValues`), for each frame; another format's go there too. Pure
     carry.ts             how what is drawn gets the one value it is coloured by: an attribute (`dataValue`), or a bundle beside a splat's data. Whatever
                          rebuilds or swaps what is drawn calls `carry` again (`AssetLayer.carryValue`); what draws only some of the file's says which
                          (`userData.rows`). WebGPU allows 16 textures a stage and the program of lit splats has them all: a value and the subsurface
@@ -1179,7 +1180,7 @@ The API is `messages.ts` as embed.html, the SDK and the manifest expose it (refe
    release, never later.
 2. **Where it goes.** A setting → a `configure` field. An action → a message (with a reply message when it
    produces something). A property of an item → a field on its add message + a `set…` message + `ItemState`
-   (`setTransform`, `setMaterial`, `setAppearance`, `setHead`, `setBody` are only a `set…` message: it is held until the item is in).
+   (`setTransform`, `setMaterial`, `setAppearance`, `setValues`, `setHead`, `setBody` are only a `set…` message: it is held until the item is in).
    Something a person can cause → an event.
 3. **Round trip.** What the API can set, `getState` returns, and the scene manifest saves and replays
    (`MANIFEST_MESSAGE_TYPES` in `embed/items.ts`).

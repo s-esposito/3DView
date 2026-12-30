@@ -1725,6 +1725,14 @@ export class ControlPanel {
           rows.push(end("From", 0), end("To", 1));
         }
       }
+      if (look.takesValues) {
+        const input = filePicker(".npy,.npz", ([file]) => void this.viewer.setValues(id, URL.createObjectURL(file), file.name));
+        if (look.valuesFile) rows.push(hint(`With values from ${look.valuesFile}.`));
+        rows.push(buttons(
+          button(look.valuesFile ? "Other values…" : "Values from a file…", "Choose an .npy or .npz with a number for each vertex, point or splat (an error, a confidence, a class), to color it by", () => input.click(), true),
+          ...(look.valuesFile ? [button("Remove", "Take these values away", () => void this.viewer.setValues(id, null), true)] : []),
+        ), input);
+      }
     }
     return section("Appearance", rows);
   }

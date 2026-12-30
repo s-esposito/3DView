@@ -394,8 +394,10 @@ export interface ItemState {
   parent?: string;
   /** Of an attached item: its placement in the scene's frame (API 19). */
   sceneMatrix?: number[];
-  /** The values of its file that it can be coloured by (setAppearance's `colorBy`, API 23); undefined: none. */
+  /** The values that it can be coloured by (setAppearance's `colorBy`, API 23); undefined: none. */
   values?: string[];
+  /** The file that some of them are from (setValues, API 23). */
+  valuesFile?: { uri: string; name: string };
   /** Its box in the scene's frame, placement included; null while it has nothing to measure. */
   bounds: Bounds | null;
   /** A sequence's frames (0 for anything else), the one shown (0-based), and whether it plays. */
@@ -950,6 +952,11 @@ export interface SetFacingMsg { type: "setFacing"; id: string; facing: Facing }
 /** Change how an item is drawn: the fields given merge in. A sequence's frames share one appearance. */
 export type SetAppearanceMsg = { type: "setAppearance"; id: string } & AppearanceParams;
 
+/** Give an item values to be coloured by (setAppearance's `colorBy`, API 23) from a file beside its own: an .npy, one value
+ *  by the file's name, or an .npz, one by each array's; one number for each vertex, point or splat, in its file's order, or
+ *  (frames, numbers) for a sequence. Another replaces them; null takes them away. Held until the item is in. */
+export interface SetValuesMsg { type: "setValues"; id: string; uri: string | null; name?: string }
+
 /** Change the label an item shows in the Scene list. */
 export interface SetItemLabelMsg {
   type: "setItemLabel";
@@ -1285,6 +1292,7 @@ export type HostToWebview =
   | SetEnvironmentMsg
   | SetMaterialMsg
   | SetHeadMsg
+  | SetValuesMsg
   | SetBodyMsg
   | SetClipMsg
   | SetFacingMsg

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { mapColor } from "../src/webview/dataColors";
-import { MISSING, areClasses, classesIn, plyValues, rangeOf, rangeOfValues } from "../src/webview/values";
+import { ItemValues, MISSING, areClasses, classesIn, givenValues, plyValues, rangeOf, rangeOfValues } from "../src/webview/values";
 
 test("the range leaves strays out, and a map ends where it says", () => {
   assert.equal(rangeOf([], 0.1), null);
@@ -32,6 +32,20 @@ test("a PLY's own numbers of its vertices, in each of its forms", () => {
     assert.deepEqual(read(bytes.subarray(0, -1)), [], "cut short");
   }
   assert.deepEqual(read(text.encode(`${head("ascii")}8\r\n9\r\n1 0.5 -2\r\n2 nan 7\r\n3 0 1 1\r\n`)), want);
+});
+
+test("values beside a file: one for each, or for each of a sequence's frames; anything else is said", () => {
+  const f4 = (shape: number[], ...data: number[]) => ({ dtype: "f4", shape, data: Float32Array.from(data) });
+  const read = (arrays: Record<string, ReturnType<typeof f4>>, counts: number[]) => givenValues(new Map(Object.entries(arrays)), counts).map((v) => Object.fromEntries([...v].map(([k, x]) => [k, [...x]])));
+  assert.deepEqual(read({ error: f4([2, 1], 1, NaN), points: f4([2, 3], 1, 2, 3, 4, 5, 6) }, [2]), [{ error: [1, MISSING] }]);
+  assert.deepEqual(read({ error: f4([2, 3], 1, 2, 3, 4, 5, 6) }, [3, 3]), [{ error: [1, 2, 3] }, { error: [4, 5, 6] }]);
+  assert.deepEqual(read({ error: f4([2], 1, 2) }, [2, 2]), [{ error: [1, 2] }, { error: [1, 2] }]); // the same in every frame
+  assert.throws(() => read({ error: f4([4], 1, 2, 3, 4) }, [2]), /its 2 vertices.*error \(4\)/);
+  const item = new ItemValues([new Map([["error", Float32Array.of(9)], ["label", Float32Array.of(1)]])]);
+  item.give(givenValues(new Map([["error", f4([1], 5)]]), [1]));
+  assert.deepEqual([...item.at(0)].map(([k, v]) => [k, v[0]]), [["error", 5], ["label", 1]]);
+  item.give(null);
+  assert.equal(item.of("error")[0][0], 9);
 });
 
 test("classes: by name and whole, the most frequent ones named", () => {

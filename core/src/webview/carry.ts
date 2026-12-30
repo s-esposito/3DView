@@ -21,6 +21,9 @@ function carriers(object: THREE.Object3D): { of: THREE.Object3D; count: number; 
   return out;
 }
 
+/** How many values what is drawn needs. */
+export const countOf = (object: THREE.Object3D) => carriers(object).reduce((sum, { count }) => sum + count, 0);
+
 /** The values that meshes have as attributes of their own (a glTF's `_NAME`, one number each), taken out of them. */
 export function takeValues(object: THREE.Object3D): Values {
   const parts = carriers(object).map(({ of, count }) => ({ count, attributes: (of as THREE.Mesh).geometry.attributes }));

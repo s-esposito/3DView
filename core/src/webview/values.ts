@@ -2,10 +2,53 @@
 // splat, in the file's order, by name. What is drawn gets the one that it is coloured by from carry.ts. Pure.
 
 import type { ColorBy } from "../shared/messages";
+import type { NpyArray } from "./npz";
 
 export type Values = ReadonlyMap<string, Float32Array>;
 
 export const NO_VALUES: Values = new Map();
+
+/** The values that something can be coloured by, for each of its frames: its file's own, and those given beside it, which
+ *  come first. */
+export class ItemValues {
+  private all: Values[];
+  constructor(private readonly own: Values[] = [NO_VALUES]) {
+    this.all = own;
+  }
+  give(given: Values[] | null): void {
+    this.all = given ? this.own.map((own, i) => new Map([...own, ...given[i]])) : this.own;
+  }
+  at(frame: number): Values {
+    return this.all[frame] ?? NO_VALUES;
+  }
+  /** One of them, in each of the frames that have it. */
+  of(name: string): Float32Array[] {
+    return this.all.flatMap((values) => values.get(name) ?? []);
+  }
+}
+
+/** The arrays of a file as values, for each of the frames that need `counts` numbers: one for each, or (frames, numbers).
+ *  Those that are something else are left out; an error if all are. */
+export function givenValues(arrays: ReadonlyMap<string, NpyArray>, counts: number[]): Values[] {
+  const out = counts.map(() => new Map<string, Float32Array>()), same = counts.every((n) => n === counts[0]), sizes: string[] = [];
+  for (const [name, { shape, data, dtype }] of arrays) {
+    const [rows, ...rest] = shape, each = rest.reduce((n, d) => n * d, 1), flat = shape.filter((d) => d !== 1).length <= 1;
+    sizes.push(`${name} (${shape.join(", ")})`);
+    if (!same || dtype === "O" || dtype.startsWith("U")) continue;
+    if (flat && data.length === counts[0]) {
+      const values = clean(numbersOf(data));
+      out.forEach((frame) => frame.set(name, values));
+    } else if (rows === counts.length && each === counts[0] && rest.filter((d) => d !== 1).length <= 1) {
+      const values = clean(numbersOf(data));
+      out.forEach((frame, i) => frame.set(name, values.subarray(i * each, (i + 1) * each)));
+    }
+  }
+  if (out[0]?.size) return out;
+  const wanted = same ? `one number for each of its ${counts[0]} vertices, points or splats${counts.length > 1 ? `, or (${counts.length}, ${counts[0]}) for its frames` : ""}` : "frames of one size";
+  throw new Error(`these are not the item's values: it needs ${wanted}; the file has ${sizes.join(", ") || "no array"}`);
+}
+
+const numbersOf = (data: NpyArray["data"]) => (data instanceof BigInt64Array ? Float64Array.from(data, Number) : (data as Float32Array));
 
 /** The value of its file that something is coloured by. */
 export const valueOf = (by: ColorBy | null) => (by && typeof by === "object" ? by.value : undefined);

@@ -242,6 +242,10 @@ export class EmbeddedViewer {
   setAppearance(id: string, params: AppearanceParams): void {
     this.send({ type: "setAppearance", id, ...params });
   }
+  /** Give an item values to be coloured by from an .npy or .npz (API 23); null takes them away. */
+  setValues(id: string, uri: string | null, name?: string): void {
+    this.send({ type: "setValues", id, uri: uri && new URL(uri, location.href).href, name });
+  }
   selectItem(id: string | string[] | null): void {
     this.send({ type: "selectItem", ...(Array.isArray(id) ? { id: id.at(-1) ?? null, ids: id } : { id }) });
   }

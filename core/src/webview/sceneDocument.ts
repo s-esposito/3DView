@@ -153,6 +153,15 @@ export class SceneDocument {
     files = await unpacked(files);
     const path = sceneIn(files);
     if (path === undefined) {
+      // One number for each point of what is selected: its values, not an item of their own.
+      const { selected } = this.viewer.getState();
+      if (selected && files.size === 1 && /\.np[yz]$/i.test(first)) {
+        const file = await files.get(first)!();
+        if (await this.viewer.fitsValues(selected, first, file)) {
+          await this.viewer.setValues(selected, URL.createObjectURL(file), first.split("/").pop());
+          return [];
+        }
+      }
       if (this.empty) this.notMine(); // opened to look at
       const { messages, environment } = await contentOf(files);
       if (environment) this.viewer.placeEnvironment(environment.file, environment.name);

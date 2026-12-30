@@ -38,8 +38,8 @@ import {
 } from "./splats";
 import type { SplatCloud, SplatRenderMode } from "./splats";
 import { readNpy, readNpz } from "./npz";
-import { carry, takeValues } from "./carry";
-import { NO_VALUES, plyValues, valueOf, type Values } from "./values";
+import { carry, countOf, takeValues } from "./carry";
+import { ItemValues, plyValues, valueOf, type Values } from "./values";
 import {
   decodeTracks,
   buildTrackLines,
@@ -110,7 +110,7 @@ export class AssetLayer implements FrameSource {
   private gnmFigure?: GnmFigure;
   /** A glTF's animations, and where its timeline is: frame `clipFrame` at `rate` frames a second. */
   private clips?: GltfClips;
-  private fileValues?: Values;
+  private itemValues = new ItemValues();
   /** A video (video.ts), on the same timeline. */
   private video?: Video;
   private isPicture = false;
@@ -440,6 +440,7 @@ export class AssetLayer implements FrameSource {
    * also how a pre-decoded lone frame is taken in without fetching it twice.
    */
   adoptSplatFrames(clouds: SplatCloud[], opts: AssetOptions): void {
+    this.itemValues = new ItemValues(clouds.map(({ values }) => values ?? new Map()));
     this.clouds = clouds;
     this.opts = { ...opts };
     this.cloud = clouds[0];
@@ -493,12 +494,24 @@ export class AssetLayer implements FrameSource {
 
   /** The values that it can be coloured by. */
   get values(): Values {
-    return this.cloud?.values ?? this.fileValues ?? NO_VALUES;
+    return this.itemValues.at(this.clouds && this.cloud ? this.clouds.indexOf(this.cloud) : 0);
   }
 
   /** One of them, in each of its frames. */
   valuesOf(name: string): Float32Array[] {
-    return (this.clouds ?? [this]).flatMap(({ values }) => values?.get(name) ?? []);
+    return this.itemValues.of(name);
+  }
+
+  /** How many numbers each of its frames needs to be coloured by them; none where it cannot be. */
+  get valueCounts(): number[] {
+    if (this.cloud) return (this.clouds ?? [this.cloud]).map(({ packedCount }) => packedCount);
+    return this.current && ["mesh", "points"].includes(this.type) ? [countOf(this.current)] : [];
+  }
+
+  /** Values from beside its file, for each frame; null: none. */
+  giveValues(given: Values[] | null): void {
+    this.itemValues.give(given);
+    this.carryValue();
   }
 
   /** Have what is drawn carry the value that it is coloured by. */
@@ -573,7 +586,7 @@ export class AssetLayer implements FrameSource {
     this.cloud = cloud;
     this.tracks = tracks;
     this.isCloud = isCloud ?? false;
-    this.fileValues = values ?? (cloud || tracks || figure || physics ? undefined : takeValues(object));
+    this.itemValues = new ItemValues([values ?? cloud?.values ?? (cloud || tracks || figure || physics ? new Map() : takeValues(object))]);
     this.voxels = voxels;
     this.physicsRun = physics;
     this.gnmFigure = figure;

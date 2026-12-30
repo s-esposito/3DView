@@ -277,7 +277,7 @@ holds messages until then for you.
 | 20 | 2.23 | whole scenes: [`openScene`](#openscene), [`sceneOpened`](#sceneopened), and `files` on [`exportManifest`](#exportmanifest): a scene and its files as one `.zip`, which `manifest=` and the SDK's `manifest` option open too |
 | 21 | 2.24 | editing: [`duplicateItem`](#duplicateitem), [`orderItem`](#orderitem), several items selected (`ids` of [`selectItem`](#selectitem) and [`selected`](#selected), `selection` in the [state](#state)) |
 | 22 | 2.25 | [`getReport`](#getreport): what is in the items, and what is wrong with them; [`frameItems`](#frameitems): a camera, or the view, so that items just fill its picture; [`removeItem`](#removeitem): `replaced`; [`step`](#step): your changes as one step that a person can undo |
-| 23 | not yet released | cuts: the [timeline](#settimeline)'s `camera` property, which camera the view goes with from when on; [`renderTimeline`](#rendertimeline) films them; sections: item type `"section"`, [`addSection`](#addsection), [`setSection`](#setsection), `items[].section`; colours by data: [`setAppearance`](#setappearance)'s `colorBy`, `colorMap`, `colorRange`, `items[].values`, `ui.legend` |
+| 23 | not yet released | cuts: the [timeline](#settimeline)'s `camera` property, which camera the view goes with from when on; [`renderTimeline`](#rendertimeline) films them; sections: item type `"section"`, [`addSection`](#addsection), [`setSection`](#setsection), `items[].section`; colours by data: [`setAppearance`](#setappearance)'s `colorBy`, `colorMap`, `colorRange`, `items[].values`, `ui.legend`; [`setValues`](#setvalues): values from a file beside an item's own |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -381,6 +381,7 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `lookThrough(camera \| null)` | look through a camera, or no longer ([`lookThrough`](#lookthrough), API 17) |
 | `setMaterial(id, params)` | change an item's material: a splat's (`wrap`, `relight`; API 2; more in API 9), a primitive's (API 7) or a mesh's (API 9) |
 | `setAppearance(id, params)` | change how an item is drawn: points, frustums, tracks ([`setAppearance`](#setappearance), API 3) |
+| `setValues(id, url, name?)` | give an item values to be coloured by, from an `.npy` or `.npz`; `null` takes them away ([`setValues`](#setvalues), API 23) |
 | `setHead(id, params)` | shape and pose a GNM head ([`setHead`](#sethead), API 8) |
 | `setBody(id, params)` | shape and pose a GNM body ([`setBody`](#setbody), API 10) |
 | `setClip(id, clip)` | put another of a glTF's animations on its timeline ([`setClip`](#setclip), API 8) |
@@ -984,10 +985,32 @@ after the message that adds the item. `getState` gives the fields that apply in 
 | COLMAP | `error` (reprojection error, in pixels) and `track length` (in how many photos a point was seen) |
 | voxel grid | `label`, where it has classes |
 | glTF | attributes of one number whose name starts with `_`, without that: `_TEMPERATURE` is `temperature` |
+| any but a voxel grid | those of a file beside it: [`setValues`](#setvalues) |
 
 No light or shadow falls on what is coloured so; a [tone mapping](#configuration) other than `"none"` still changes its colours. Each
 splat gets one colour, that of its middle, and they blend: where a near one's edge is over a far one, the mix may be a colour that is
 not in the map. Strings of lights, frustums, texts and lights keep their colours. To compare items, give them the same `colorRange`, or `"shared"`.
+
+#### `setValues`
+
+API 23. Give an item values that it can be [coloured by](#setappearance) from a file beside its own, as an error or a class that you
+computed for it: a mesh, points, splats, a reconstruction, or a sequence of these.
+
+```json
+{ "type": "setValues", "id": "scan", "uri": "scan_error.npy" }
+{ "type": "setAppearance", "id": "scan", "colorBy": { "value": "scan_error" } }
+```
+
+| Field | Values | Meaning |
+|---|---|---|
+| `uri` | URL, or `null` | an `.npy`, one value called as the file is, or an `.npz`, one by the name of each array; `null`: takes them away |
+| `name` | string | what the file is called, where its URL does not say (`blob:`) |
+
+An array has one number for each vertex, point or splat, in the order of the item's file; for a sequence, that (the same in every
+frame) or `(frames, numbers)`. A file that cannot be read, or in which nothing
+fits, leaves the item as it was, and the view says why; an `.npz`'s other arrays are left out. A
+name that the item's own file has too is this one's. Another file replaces the one before. Held until the item is in; `items[].values` in the
+[state](#state) has the names once it is read, and `items[].valuesFile` the file.
 
 #### `setHead`
 
@@ -1591,7 +1614,7 @@ The reply to `getState`.
 - `items[].matrix`: row-major, as `setTransform` takes it.
 - `items[].parent`: the item it is [attached](#attached-items-and-groups) to; absent: none. `items[].sceneMatrix`: then its place in the scene's frame (API 19).
 - `items[].appearance`: how the item is drawn, the [`setAppearance`](#setappearance) fields that apply to it (API 3).
-- `items[].values`: the values of its file that it can be coloured by, as `colorBy` of [`setAppearance`](#setappearance) names them; absent: none (API 23).
+- `items[].values`: the values that it can be coloured by, as `colorBy` of [`setAppearance`](#setappearance) names them; absent: none. `items[].valuesFile`: the file of those that [`setValues`](#setvalues) gave (API 23).
 - `items[].physics`: `null` for an item that cannot take part.
 - `lookingThrough`: the camera the view looks through, as [`lookThrough`](#lookthrough) names it; `null` also once a person has turned the view (API 17).
 - `camera`: in the [scene's frame](#the-scenes-frame), as `setView` takes it.

@@ -669,16 +669,17 @@ export class ViewerPanel {
   }
 
   /** Read again the items `which` picks (default: all), each keeping its place, look and the view. */
-  reload(which: (m: AddMessage) => boolean = () => true): void {
+  reload(which: (m: HostToWebview) => boolean = () => true): void {
     if (!this.up) return;
     this.enqueue(async () => {
       const scene = this.current();
       const view = scene.find((m) => m.type === "setView");
       const inScene = new Set(addsIn(scene).map((m) => m.id).filter((id) => !this.failed.has(id)));
-      for (const m of addsIn(scene).filter((m) => urlsIn(m).length > 0 && which(m))) {
-        const about = scene.filter((x) => "id" in x && x.id === m.id);
+      for (const m of addsIn(scene)) {
+        const about = scene.filter((x) => "id" in x && x.id === m.id); // some name files too: its values, its animation
+        if (urlsIn(m).length === 0 || !about.some(which)) continue;
         this.about.set(m.id, about);
-        for (const url of urlsIn(m)) this.reads.set(url, (this.reads.get(url) ?? 0) + 1);
+        for (const url of about.flatMap(urlsIn)) this.reads.set(url, (this.reads.get(url) ?? 0) + 1);
         if (m.type === "addEnvironment" && inScene.has(m.id)) { // added again it would take every pane
           const { source, name } = this.addressed(m) as AddEnvironmentMsg;
           this.post({ type: "setEnvironment", id: m.id, source, name });
