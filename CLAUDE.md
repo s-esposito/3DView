@@ -919,6 +919,10 @@ routinely carries `dense/fused.ply` and friends.
   That is for its camera tracks (`tracksCamera`, only in scenes from before 2.21: the editor makes a camera item, and
   `asCameraItem` turns such tracks into one's); from a camera item the view goes free with `roams` (the view's own from before, lens and all;
   `freed` is that or `away`), and what a person changes of the view's lens goes through `takeLens`: false where the timeline keeps the view, and nothing changes then. A new way for a person to move the view calls `takeView` first (a page's messages do not: `person` false); what saves or films the view uses that own pose, not the free one. A `ViewPose` has an orthographic view's `zoom` and height too. What a standard view or a walk takes off the free view (roll, projection) stays with the own pose (`keepShot`). A new way to refit the whole scene (U, the first item) sets both (`fitCamera(true)`).
+  Which camera that is goes by the time (`TimelinePlayer.star`: the `camera` track's cuts, else `timeline.camera`; edit.ts `camerasOf` are all of
+  them, `starAt` one at a time): never read `timeline.camera` for it. `ride` cuts from one to the next with the view's own kept, and a freed view stays
+  free. Where splats are sorted later the window is not drawn until the next camera's order is there (`holdsCut`), or the cut would flash. A video
+  has the first camera's size, and a camera of its own per shot. A camera's id in the value of a key is renamed by `renameItems`.
   Unfolded, the editor covers the bottom of the view: `Viewer.cover` has the camera fit and centre what is above
   it (`fitAspect`'s view offset); captures and videos are of the whole view, so a new one must leave it out too.
   A timeline that a page or another example sets (`setTimeline`) drops the edits of the one before from undo.

@@ -223,6 +223,7 @@ body:has(.viewer-editor) .viewer-panes span{bottom:calc(var(--viewer-bars) + 6px
 .viewer-tl-spans div{position:absolute;top:50%;height:2px;margin-top:-1px;background:color-mix(in srgb,var(--vscode-foreground,#ddd) 45%,transparent)}
 .viewer-tl-spans .holds{background:repeating-linear-gradient(90deg,color-mix(in srgb,var(--vscode-foreground,#ddd) 45%,transparent) 0 3px,transparent 3px 7px)}
 .viewer-tl-spans .on{height:10px;margin-top:-5px;border-radius:3px;background:color-mix(in srgb,var(--accent) 45%,transparent)}
+.viewer-tl-spans .shot{top:2px;bottom:2px;height:auto;margin:0;box-sizing:border-box;padding:0 12px;overflow:hidden;border-radius:4px;border-left:2px solid var(--vscode-editorWidget-background,#1e1e1e);background:color-mix(in srgb,var(--accent) 38%,transparent);font-size:11px;line-height:20px;white-space:nowrap;text-overflow:ellipsis;cursor:pointer}
 .viewer-tl-dot{position:absolute;top:0;width:14px;height:100%;margin-left:-7px;padding:0;border:none;background:none;cursor:grab;touch-action:none}
 .viewer-tl-dot::before{content:"";position:absolute;inset:0;margin:auto;width:6px;height:6px;rotate:45deg;background:var(--dim)}
 .viewer-tl-dot:is(:hover,:focus-visible)::before{background:var(--vscode-foreground,#ddd);scale:1.3}

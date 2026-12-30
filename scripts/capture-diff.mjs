@@ -2092,8 +2092,14 @@ const timelinePart = async ({ base, src, expect, fails, loaded, item, at }) => {
       const frame = await frameAt(time), off = [await differ(frame, its), await differ(frame, other)];
       expect("cut in the video, at " + time + " s: " + off, off[0] < 4 && off[0] < off[1] / 2, true);
     }
+    // Without its camera a shot stays with the one before; a person's removal is undone with the view back in it.
+    film.selectItem("flat");
+    const typed = async (key, more) => (await film.getState(), film.iframe.contentWindow.dispatchEvent(new KeyboardEvent("keydown", { key, ...more })), film.getState());
+    await typed("Delete");
+    const without = (await seenAt(0.3))[2] === first[2];
+    await typed("z", { ctrlKey: true });
+    expect("a camera gone, and back", [without, (await seenAt(0.3))[2] === second[2]], [true, true]);
     film.removeItem("flat");
-    expect("without that camera the shot stays with the one before", (await seenAt(0.3))[2] === first[2], true);
     film.setTimeline(null);
   }
   expect("one sample is the picture as ever", await film.capture({ camera: "placed", samples: 1 }) === own, true);

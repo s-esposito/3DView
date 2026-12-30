@@ -204,6 +204,14 @@ export function changeTrack(timeline: SceneTimeline, track: number, change: Part
   return withTrack(timeline, track, { ...on, ...(pattern && { pattern }) });
 }
 
+/** `timeline` with the view going with the camera item `id` from `t` on. The camera it had has the shot before; without
+ *  one, the first camera has the view from the start. */
+export function cutTo(timeline: SceneTimeline, id: string, t: number): { timeline: SceneTimeline; ref: KeyRef } {
+  const { camera, ...on } = timeline, cuts = trackOf(on, "camera", null) >= 0;
+  const first = cuts || camera === undefined || tick(t, timeline) === 0 ? on : setKey(on, "camera", null, 0, camera).timeline;
+  return setKey(first, "camera", null, cuts || camera !== undefined ? t : 0, id);
+}
+
 /** The camera items that a timeline has the view go with, each once. */
 export function camerasOf(timeline: SceneTimeline | null): string[] {
   const cuts = timeline?.tracks.filter((t) => t.property === "camera").at(-1)?.keys?.map((k) => k.value as string);

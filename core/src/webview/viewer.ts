@@ -55,7 +55,7 @@ import { ALL_PANES, gridOf, layout, paneAt, paneNumbers, paneSet, slices, splitL
 import { PaneEnvironments, SKY_BLUR } from "./paneEnvironments";
 import { fetchBytesWithProgress, type ProgressUpdate } from "./loadingTracker";
 import { MAX_LIGHTS, SceneLighting } from "./lighting";
-import { animate, asCameraItem, camerasOf, deleteKey, keyAt, keyValue, reframe, setKey, sorted, stateAt, tick, trackOf, type KeyValue } from "./timeline/edit";
+import { animate, asCameraItem, camerasOf, cutTo, deleteKey, keyAt, keyValue, reframe, setKey, sorted, stateAt, tick, trackOf, type KeyValue } from "./timeline/edit";
 import { STEPS, TimelinePaths, type Way } from "./timeline/paths";
 import { TimelinePlayer } from "./timeline/player";
 import { entryOf, parseValue, PROPERTY_NAMES, type Stage } from "./timeline/properties";
@@ -2234,16 +2234,34 @@ export class Viewer {
   }
 
   /** Add a camera for the timeline to have the view go with. It looks at the point it is focused on, which is sharp. */
-  private addStar({ position, quaternion, settings }: ReturnType<Viewer["shotOfView"]>, to = (id: string): SceneTimeline => ({ ...this.timeline.timeline!, camera: id })): ShotLayer {
+  private addStar({ position, quaternion, settings }: ReturnType<Viewer["shotOfView"]>, to = (id: string): SceneTimeline => ({ ...this.timeline.timeline!, camera: id }), label = "Give the timeline a camera"): ShotLayer {
     const middle = new THREE.Vector3(0, 0, settings.focus).applyQuaternion(quaternion).add(position);
     const lookAt = keyValue(middle) as Vec3;
     const add = () => this.addCamera({ ...settings, position: position.toArray(), target: lookAt, lookAt, autofocus: true });
-    const label = "Give the timeline a camera", star = () => this.shotLayers().at(-1)!;
+    const star = () => this.shotLayers().at(-1)!;
     this.together(label, () => {
       this.adding(add);
       this.editTimeline(to(star().id), label);
     });
     return star();
+  }
+
+  /** Cut, at the playhead, to a camera item, or (null) to a new one that sees what the view shows now. */
+  cutToCamera(id: string | null): void {
+    const { timeline } = this.timeline;
+    if (!timeline || this.tracksCamera) return;
+    const t = this.pauseForKey(), cut = (to: string) => cutTo(sorted(timeline), to, t).timeline;
+    if (id !== null) this.editTimeline(cut(id), "Cut to a camera");
+    else {
+      this.followShot(); // at that time
+      this.addStar(this.shotOfView(), cut, "Cut to a new camera");
+    }
+    this.backToCamera();
+  }
+
+  /** The camera item that the view goes with at the playhead. */
+  get liveCamera(): string | undefined {
+    return this.star?.id;
   }
 
   /** What the timeline's camera tracks are as a camera item's; null when they cannot be: see `asCameraItem`. */
@@ -4112,6 +4130,7 @@ export class Viewer {
       files.splice(0, files.length, ...ids.flatMap((id) => this.filesOf(id)));
       this.heldFiles.add(files);
       if (picked.some(went)) this.select(picked.filter((id) => !went(id))); // told once
+      if (star) this.freeView(true); // the view stays where it is
       for (const id of [...ids].reverse()) this.removeItem(id, { undoable: true });
       if (this.contentCount() === 0 && this.loading.size === 0) this.homeView = null; // it was for what is gone now
       const rekeyed = this.timeline.timeline;
