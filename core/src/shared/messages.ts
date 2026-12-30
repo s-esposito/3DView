@@ -1257,8 +1257,9 @@ export type HostToWebview =
   | { type: "chooseColmap"; models: ColmapModelRef[] }
   // From a host that saves the scene: which file it is in now ("": none). It names it in the panel (API 20).
   | { type: "sceneFile"; path: string; state: SceneFileState }
-  // To a host that keeps the scene: tell it now (`syncScene`), or once what is loading is there (API 20).
-  | { type: "askScene" }
+  // To a host that keeps the scene: tell it now (`syncScene`), or once what is loading is there (API 20). `mark` (API 23): given
+  // back with every `syncScene` from then on, so that one from before what the host sent last can be told.
+  | { type: "askScene"; mark?: number }
   // The bytes of a file that only the webview has, as it was dropped there: by its URL in `syncScene`, or by its name
   // as one that came with the file at the URL `beside`; answered by `fileRead` (API 20).
   | { type: "readFile"; requestId: string | number; url: string; beside?: string }
@@ -1423,7 +1424,7 @@ export type WebviewToHost =
   // changes and never while something loads: for a host that keeps it, to bring the scene back
   // (API 11). Sent only when the bridge advertises `HostBridge.syncsScene` (VS Code).
   // `name` (API 20): what the scene is called ("": nothing yet); `unsaved`: it has changes that are not in its file.
-  | { type: "syncScene"; manifest: SceneManifest; name?: string; unsaved?: boolean }
+  | { type: "syncScene"; manifest: SceneManifest; name?: string; unsaved?: boolean; mark?: number }
   // New, Open or Save in the Scene panel, for a host that does them (`HostBridge.savesScenes`), or that a person opened
   // another scene in this one's place by dropping it (API 20).
   | { type: "sceneAction"; action: SceneAction | "opened" }

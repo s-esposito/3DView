@@ -8,8 +8,8 @@ export type Values = ReadonlyMap<string, Float32Array>;
 
 export const NO_VALUES: Values = new Map();
 
-/** The values that something can be coloured by, for each of its frames: its file's own, and those given beside it, which
- *  come first. */
+/** The values that something can be coloured by, for each of its frames: its file's own, and those given beside it: of the
+ *  same name, the given one counts. */
 export class ItemValues {
   private all: Values[];
   constructor(private readonly own: Values[] = [NO_VALUES]) {

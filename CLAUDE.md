@@ -646,7 +646,7 @@ vscode/                3dview — VS Code extension (Node + vscode) → out/exte
                          Webview lifecycle, CSP, URIs, the scene as last reported (`syncScene`), sent
                          again when the webview starts over; saves it (`act`): the shared one asks where once and then has its `file`, one of
                          a scene.json's editor (`tab`) goes through VS Code's Save. `whole` is the scene with dropped files, `scene`
-                         what can be read again. It always asks the webview for the scene as it is now first (`askScene`); watches the scene's files and its scene.json (`follow`) (`3dview.autoReload`)
+                         what can be read again. It always asks the webview for the scene as it is now first (`askScene`), and after all that it sends (`mark`: a `syncScene` from before that is half a scene, and dropped); watches the scene's files and its scene.json (`follow`) (`3dview.autoReload`)
                          and re-adds a changed item; injects the VS Code __viewerHost adapter
     modelData.ts         parsed model → render-ready ModelData DTO
     recents.ts           the Activity Bar view: a recents launcher (workspaceState)

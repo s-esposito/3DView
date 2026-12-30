@@ -187,7 +187,8 @@ async function first(dir) {
     await until("the mark again", () => sceneTab().isDirty);
     await vscode.commands.executeCommand("workbench.action.files.revert");
     await until("the crate back", async () => (await state(v)).items.some((i) => i.id === "crate"));
-    equal([sceneTab().isDirty, saved().some((m) => m.id === "crate")], [false, true]);
+    await until("the mark gone with it", () => !sceneTab().isDirty);
+    equal(saved().some((m) => m.id === "crate"), true);
   });
   await check("a person's removal of a reconstruction is undone by Ctrl+Z, though the viewer never saw its files", async () => {
     const v = [...V.all].find((x) => x.panel.viewType === "3dview.scene");
@@ -237,6 +238,7 @@ async function first(dir) {
     fs.writeFileSync(file, "{ broken");
     await vscode.commands.executeCommand("workbench.action.files.revert");
     await sleep(1500);
+    await until("the viewer again", () => v.up);
     v.post({ type: "addPrimitive", id: "three", shape: "box" });
     await until("the mark on what is broken", () => sceneTab().isDirty);
     await outside("key", "s");

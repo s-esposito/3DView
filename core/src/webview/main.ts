@@ -79,6 +79,8 @@ function syncLightsToHost() {
   }
 }
 let lastSyncedScene = "";
+/** What the host last asked for the scene with. */
+let sceneMark: number | undefined;
 let sceneSync: ReturnType<typeof setTimeout> | undefined;
 /** Whether some of the scene is still on its way in. */
 const isPartial = () => loading.summary() !== null || viewer.isReading;
@@ -95,7 +97,7 @@ function syncScene(wait = 1000) {
     const manifest = viewer.manifest();
     scene.is(manifest);
     if (!host.syncsScene) return;
-    const msg = { type: "syncScene", manifest: viewer.manifest(true), name: scene.name, unsaved: scene.unsaved } as const, key = JSON.stringify(msg);
+    const msg = { type: "syncScene", manifest: viewer.manifest(true), name: scene.name, unsaved: scene.unsaved, mark: sceneMark } as const, key = JSON.stringify(msg);
     if (key === lastSyncedScene) return;
     lastSyncedScene = key;
     host.postMessage(msg);
@@ -951,6 +953,7 @@ function act(msg: HostToWebview) {
       clearTimeout(sceneSync);
       sceneSync = undefined;
       lastSyncedScene = "";
+      sceneMark = msg.mark ?? sceneMark;
       syncScene(0);
       break;
     case "sceneFile":

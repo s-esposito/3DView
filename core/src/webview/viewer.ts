@@ -6787,9 +6787,12 @@ export class Viewer {
   /** Give an item values to be coloured by from a file beside its own (null: none any more). The last one asked for wins; one
    *  that cannot be read, or is not of this item, leaves it as it was. A person's are shown at once. */
   async setValues(id: string, uri: string | null, name = uri === null ? "" : urlName(uri), record = true): Promise<void> {
-    const key = `values:${id}`, frames = this.valued(id), token: Held = { stop: new AbortController() };
+    const key = `values:${id}`, token: Held = { stop: new AbortController() };
+    const frames = this.valued(id).filter((l) => l.valueCounts.length > 0); // a sequence may have some that take none
     this.loads.get(key)?.stop?.abort();
     this.loads.set(key, token);
+    // A scene keeps the file that it names though it cannot be read now: saved again, it still has it.
+    if (!record && uri !== null && frames.length > 0 && !this.valueFiles.has(id)) this.valueFiles.set(id, { uri, name });
     let given: Values[] | null = null, error: unknown;
     try {
       const counts = frames.flatMap((l) => l.valueCounts);
@@ -6828,10 +6831,7 @@ export class Viewer {
     if (name !== undefined) {
       const known = this.valueRanges.get(layer) ?? new Map<string, [number, number] | null>();
       this.valueRanges.set(layer, known);
-      if (!known.has(name)) {
-        const frames = layer instanceof TemporalLayer ? layer.frames : [layer];
-        known.set(name, rangeOfValues(frames.flatMap((f) => (f instanceof AssetLayer || f instanceof ReconstructionLayer ? f.valuesOf(name) : []))));
-      }
+      if (!known.has(name)) known.set(name, rangeOfValues(this.valued(id).flatMap((l) => l.valuesOf(name))));
       return known.get(name)!;
     }
     const carrier = drawn === layer ? this.carrierOf(layer) : drawn.object;

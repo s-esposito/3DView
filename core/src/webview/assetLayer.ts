@@ -39,7 +39,7 @@ import {
 import type { SplatCloud, SplatRenderMode } from "./splats";
 import { readNpy, readNpz } from "./npz";
 import { carry, countOf, takeValues } from "./carry";
-import { ItemValues, plyValues, valueOf, type Values } from "./values";
+import { ItemValues, NO_VALUES, plyValues, valueOf, type Values } from "./values";
 import {
   decodeTracks,
   buildTrackLines,
@@ -440,7 +440,7 @@ export class AssetLayer implements FrameSource {
    * also how a pre-decoded lone frame is taken in without fetching it twice.
    */
   adoptSplatFrames(clouds: SplatCloud[], opts: AssetOptions): void {
-    this.itemValues = new ItemValues(clouds.map(({ values }) => values ?? new Map()));
+    this.itemValues = new ItemValues(clouds.map(({ values }) => values ?? NO_VALUES));
     this.clouds = clouds;
     this.opts = { ...opts };
     this.cloud = clouds[0];
@@ -586,7 +586,7 @@ export class AssetLayer implements FrameSource {
     this.cloud = cloud;
     this.tracks = tracks;
     this.isCloud = isCloud ?? false;
-    this.itemValues = new ItemValues([values ?? cloud?.values ?? (cloud || tracks || figure || physics ? new Map() : takeValues(object))]);
+    this.itemValues = new ItemValues([values ?? cloud?.values ?? (cloud || tracks || figure || physics ? NO_VALUES : takeValues(object))]);
     this.voxels = voxels;
     this.physicsRun = physics;
     this.gnmFigure = figure;

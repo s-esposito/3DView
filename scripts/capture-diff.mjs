@@ -1234,7 +1234,7 @@ const api3 = async (base, gpu, part, at) => {
     expect(what + " physics", [item(state, "ball").physics.mode, item(state, "ball").physics.shape], ["dynamic", true]);
   };
   const valued = async (of) => { // read after their item
-    for (let i = 0; i < 50 && !item(await of.getState(), "model").valuesFile; i++) await new Promise((r) => setTimeout(r, 100));
+    for (let i = 0; i < 50 && !item(await of.getState(), "model").values.includes("noise"); i++) await new Promise((r) => setTimeout(r, 100));
   };
   await valued(viewer);
   const first = await viewer.getState();
