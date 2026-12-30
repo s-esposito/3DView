@@ -101,7 +101,10 @@ function syncScene(wait = 1000) {
     host.postMessage(msg);
   }, wait);
 }
-viewer.onDrawn = () => syncScene();
+viewer.onDrawn = () => {
+  syncScene();
+  panel.showLegends();
+};
 viewer.onChange = () => {
   panel.render();
   updateStatus();

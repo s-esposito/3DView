@@ -4,11 +4,13 @@
 import { ArrayData, defineBundle, PlyFile, Splats } from "@sparkjsdev/radix/core";
 import type { ExtSplats } from "@sparkjsdev/radix/core";
 import type { Bounds } from "../shared/messages";
+import { plyNumbers } from "./values";
 
-/** A material's subsurface weight per Gaussian (a PLY's `sss`), beside Radix's "ext" layout,
- *  which has no room for it. Every material carries the bundle (zeros without `sss`): the
- *  lit splats share one program, which reads it. */
-export const SUBSURFACE = defineBundle({ weight: "unorm8" }, { packing: 4 });
+/** One number per Gaussian, beside Radix's layouts, which have no room for it: a material's subsurface weight (a PLY's
+ *  `sss`; every material carries it, zeros without: the lit splats share one program, which reads it), or the value that it
+ *  is coloured by (carry.ts). Both in one form, as the lit program reads them from one place: it has all the textures that
+ *  WebGPU allows a stage (16). */
+export const PER_SPLAT = defineBundle({ value: "float32" });
 
 /** Decode the ASCII prefix (up to 64 KB) of a PLY file as latin1 (1 byte = 1 char). */
 function readPlyHeader(input: Uint8Array): string {
@@ -29,9 +31,9 @@ export function hasMaterial(input: Uint8Array): boolean {
 /** A material PLY's Gaussians for the lit shader: what Radix reads, plus `sss`. */
 export async function readMaterial(input: Uint8Array): Promise<ArrayData> {
   const { splats } = await PlyFile.read(input as Uint8Array<ArrayBuffer>);
-  const weight = new Uint8Array(splats.capacity);
-  fillVertexPropertyUnorm8(input, "sss", weight);
-  return splats.addBundle("subsurface", SUBSURFACE, { data: { weight } });
+  const value = new Float32Array(splats.capacity);
+  plyNumbers(input, (name) => name === "sss").get("sss")?.forEach((w, i) => (value[i] = Math.min(Math.max(w, 0), 1)));
+  return splats.addBundle("subsurface", PER_SPLAT, { data: { value } });
 }
 
 /** Scan finite center count and AABB from a Radix `extSplats` ArrayData without unpacking. */
@@ -68,40 +70,4 @@ export async function decodeMaterialSync(
   const material = await readMaterial(input);
   const { count, bounds } = scanExtBounds(material);
   return { material, count, bounds };
-}
-
-const PLY_SIZES: Record<string, number> = {
-  char: 1, uchar: 1, int8: 1, uint8: 1, short: 2, ushort: 2, int16: 2, uint16: 2,
-  int: 4, uint: 4, float: 4, int32: 4, uint32: 4, float32: 4, double: 8, float64: 8,
-};
-
-/** Read one float vertex property of a binary PLY straight into a clamped unorm8 array
- *  (zero intermediate Float32Array, zero per-vertex closures). No-op when absent. */
-function fillVertexPropertyUnorm8(input: Uint8Array, name: string, out: Uint8Array): void {
-  const head = readPlyHeader(input);
-  const end = /end_header\r?\n/.exec(head);
-  const format = /^format binary_(little|big)_endian/m.exec(head);
-  const vertex = /^element (\S+) (\d+)\s*$/m.exec(head);
-  if (!end || !format || vertex?.[1] !== "vertex") {
-    return;
-  }
-  let stride = 0;
-  let at = -1;
-  const body = head.slice(vertex.index + vertex[0].length, end.index).split(/^element /m)[0];
-  for (const [, type, property] of body.matchAll(/^property (\S+) (\S+)\s*$/gm)) {
-    if (property === name && (type === "float" || type === "float32")) {
-      at = stride;
-    }
-    stride += PLY_SIZES[type];
-  }
-  if (at < 0) {
-    return;
-  }
-  const count = Math.min(Number(vertex[2]), out.length);
-  const view = new DataView(input.buffer, input.byteOffset + end.index + end[0].length);
-  const little = format[1] === "little";
-  for (let i = 0, off = at; i < count; i++, off += stride) {
-    const w = view.getFloat32(off, little);
-    out[i] = !(w > 0) ? 0 : w >= 1 ? 255 : Math.round(w * 255);
-  }
 }

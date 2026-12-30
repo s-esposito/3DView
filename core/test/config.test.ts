@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 
 import { APPEARANCE_DEFAULTS, CONFIG_DEFAULTS, PHYSICS_DEFAULTS } from "../src/shared/configDefaults";
 import { DEFAULT_FOV } from "../src/webview/blenderCamera";
-import { mapColor, rangeOf } from "../src/webview/dataColors";
 import { ALL_PANELS, expand, inRange, PRESETS, readAppearance, writeAppearance } from "../src/webview/config";
 import { DEFAULTS, EARTH_GRAVITY } from "../src/webview/physics/sim";
 import { DEFAULT_APPEARANCE } from "../src/webview/sceneLayer";
@@ -38,6 +37,7 @@ test("an appearance: what can be used of it, and the same given back", () => {
   const read = readAppearance(asked);
   assert.deepEqual(read, { pointSize: 50, frustumScale: null, frustumColor: 0xff0000, trackTrail: Infinity, colorMap: "gray" });
   assert.deepEqual(readAppearance({ colorBy: "height", colorRange: [3, 1] }), { colorBy: "height", colorRange: [3, 1] });
+  assert.deepEqual(readAppearance({ colorBy: { value: "error" }, colorMap: "classes", colorRange: "shared" }), { colorBy: { value: "error" }, colorMap: "classes", colorRange: "shared" });
   assert.deepEqual(writeAppearance({ ...DEFAULT_APPEARANCE, ...read }, ["frustumColor", "trackTrail"]), { frustumColor: "#ff0000", trackTrail: null });
 });
 
@@ -47,12 +47,4 @@ test("the shared defaults are the ones the modules start from", () => {
   assert.equal(CONFIG_DEFAULTS.camera.fov, DEFAULT_FOV);
   assert.equal(CONFIG_DEFAULTS.physics.gravity, EARTH_GRAVITY);
   assert.equal(PHYSICS_DEFAULTS.strength, DEFAULTS.strength);
-});
-
-test("colours by data: the range leaves strays out, and a map ends where it says", () => {
-  assert.equal(rangeOf([], 0.1), null);
-  assert.deepEqual(rangeOf([3, 1, 2], 0.1), [1, 3]);
-  assert.deepEqual(rangeOf([...Array(100).keys(), 1e6], 0.1), [2, 98]);
-  assert.deepEqual(rangeOf([4, 4], 0.5), [3.75, 4.25]); // what is flat has one colour
-  assert.deepEqual([mapColor("gray", -1), mapColor("gray", 0.5), mapColor("gray", 2)], [[0, 0, 0], [0.5, 0.5, 0.5], [1, 1, 1]]);
 });

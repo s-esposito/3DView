@@ -11,7 +11,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type {
   CameraView, Bounds, ModelData, AddKind, ViewerConfig, ViewerEvent, ItemType, PhysicsMode, ViewerSnapshot,
   PanelName, ShowName, SplitMode, AppearanceParams, LightParams, MaterialParams, ToneMappingMode, PlaybackMode, SavedLight,
-  EnvironmentParams, AddEnvironmentMsg, ConfigureMsg, SetItemPanesMsg, PhysicsParams, SceneManifest, ColmapModelRef,
+  ColorBy, EnvironmentParams, AddEnvironmentMsg, ConfigureMsg, SetItemPanesMsg, PhysicsParams, SceneManifest, ColmapModelRef,
   AddPrimitiveMsg, AddLightStringMsg, AddTextMsg, TextParams, LightStringParams, TimelineVideoOptions, PrimitiveShape, SceneTimeline, TimelineProperty, TimelineView,
   SetTransformMsg, SetItemVisibleMsg, BodyParams, AddCameraMsg, AddSectionMsg, SectionParams, SectionSettings, CameraParams, CameraRef, CaptureMsg, FrameItemsMsg, ItemReport, PhotoRef, HostToWebview, AddItem, AddReconstructionMsg,
 } from "../shared/messages";
@@ -66,7 +66,8 @@ import { Averager } from "./averager";
 import { surfaceAt } from "./pick";
 import { DEFAULT_SECTION, SectionLayer, mergeSection } from "./sectionLayer";
 import { MAX_SECTIONS, Sections } from "./sections";
-import { DataColors, rangeOf, type Paint } from "./dataColors";
+import { DataColors, type Paint } from "./dataColors";
+import { NO_VALUES, areClasses, classesIn, rangeOf, rangeOfValues, valueOf, type Values } from "./values";
 import { farOff, type Facts } from "./contents";
 import { frame } from "./framing";
 import { blurs, lensOf, lensPoint, SAMPLES, samplesOf, toLensPoint } from "./lens";
@@ -203,6 +204,12 @@ const ownPointsOf = (l: SceneLayer) => (l instanceof AssetLayer || l instanceof 
 const cornersOf = (box: Bounds | null | undefined) =>
   Float32Array.from(box ? [0, 1, 2, 3, 4, 5, 6, 7].flatMap((i) => [0, 1, 2].map((k) => ((i >> k) & 1 ? box.max : box.min)[k])) : []);
 
+/** The values that what an item draws can be coloured by. */
+function valuesIn(item: SceneLayer | undefined): Values {
+  const drawn = item && drawnOf(item);
+  return drawn instanceof AssetLayer || drawn instanceof ReconstructionLayer ? drawn.values : NO_VALUES;
+}
+
 /** A thousand or so of these points, spread over them. */
 function sampleOf(points: Float32Array): THREE.Vector3[] {
   const count = points.length / 3, step = Math.max(1, Math.floor(count / 1000));
@@ -290,7 +297,20 @@ export interface SceneItem {
 export interface ShownAppearance extends Partial<Appearance> {
   frustumScaleMax: number;
   trackSteps: number;
+  /** The values of its file that it can be coloured by, and whether they are classes. */
+  values: { name: string; classes: boolean }[];
 }
+
+/** What the colours of some items in a pane stand for (Viewer.legends). */
+export interface Legend extends Paint {
+  /** Of what "classes" shows: the most frequent classes, in their order, and how many more there are. */
+  classes?: { named: number[]; more: number };
+  /** The items' names. */
+  of: string[];
+}
+
+/** How many classes a legend names. */
+const CLASSES_NAMED = 12;
 
 /** The longest frustum the panel offers, as a share of the item's extent. */
 const FRUSTUM_REACH = 0.16;
@@ -4461,6 +4481,7 @@ export class Viewer {
     const bounds = item.bounds();
     return {
       ...Object.fromEntries(fields.map((k) => [k, drawn[k]])),
+      values: [...valuesIn(item)].map(([name, values]) => ({ name, classes: areClasses(name, values) })),
       trackSteps,
       frustumScaleMax: bounds ? FRUSTUM_REACH * diagonalOf(bounds) : 1,
     };
@@ -5454,6 +5475,7 @@ export class Viewer {
             if (!mat.native && !mat.relight) return {};
             return { material: { wrap: mat.wrap, ...(!mat.native && { relight: true }), ...own } };
           })(),
+          ...(valuesIn(l).size > 0 && { values: [...valuesIn(l).keys()] }),
           ...(fields.length > 0 && { appearance: writeAppearance(this.lookOf(l.id), fields) }),
         };
       }),
@@ -6661,16 +6683,57 @@ export class Viewer {
     if (this.sectioned) for (const { id, object } of this.cuttable()) this.sections.bind(object, used.some((s) => this.cuts(s, id)));
   }
 
+  /** How each item is coloured by data, by its id, and the panes that show it, as last drawn. */
+  private painted = new Map<string, Paint & { panes: number[] }>();
+
   /** Have the items in the colours of their data, as `camera` sees them. */
   private paint(camera: THREE.Camera): void {
     const paints = new Map<THREE.Object3D, Paint>();
-    for (const { id, object } of this.cuttable()) {
-      const { colorBy: by, colorMap: map } = this.lookOf(id);
-      if (!by) continue;
+    this.painted = new Map();
+    for (const [id, { object, ...paint }] of this.paintsFor(camera)) {
       this.data.bind(object);
-      paints.set(object, { by, map, range: this.colorRange(id, camera) });
+      paints.set(object, paint);
+      const layer = this.byId.get(id)!; // as the timeline has it now
+      this.painted.set(id, { ...paint, panes: Array.from({ length: this.split }, (_, pane) => pane).filter((pane) => this.shown(layer, pane)) });
     }
     this.data.show(paints, this.root, camera);
+  }
+
+  /** What each item that is coloured by data is coloured with. Those that share a range have it from the lowest value to the
+   *  highest of all of them, hidden ones too: showing one changes no other's colours. */
+  private paintsFor(camera: THREE.Camera): Map<string, Paint & { object: THREE.Object3D }> {
+    const out = new Map<string, Paint & { object: THREE.Object3D }>();
+    const shared = new Map<string, { range: [number, number]; ids: string[] }>();
+    for (const { id, object } of this.cuttable()) {
+      const { colorBy: by, colorMap: map, colorRange } = this.lookOf(id), name = valueOf(by), drawn = drawnOf(this.byId.get(id)!);
+      if (!by || (name !== undefined && !valuesIn(drawn).has(name))) continue;
+      if (drawn instanceof ReconstructionLayer && !drawn.points?.visible) continue;
+      const own = Array.isArray(colorRange) ? colorRange : this.rangeIn(id, by, camera);
+      out.set(id, { object, by, map, range: own ?? [0, 1] });
+      if (colorRange !== "shared") continue;
+      const key = JSON.stringify(by), all = shared.get(key) ?? { range: [Infinity, -Infinity], ids: [] };
+      shared.set(key, { range: own ? [Math.min(all.range[0], own[0]), Math.max(all.range[1], own[1])] : all.range, ids: [...all.ids, id] });
+    }
+    for (const { range, ids } of shared.values()) if (range[0] <= range[1]) for (const id of ids) out.get(id)!.range = range;
+    return out;
+  }
+
+  /** What the colours stand for in each pane, as last drawn. */
+  legends(): Legend[][] {
+    if (!this.ui.legend) return [];
+    return Array.from({ length: this.split }, (_, pane) => {
+      const rows = new Map<string, Legend>();
+      for (const [id, { by, map, range, panes }] of this.painted) {
+        const layer = this.byId.get(id);
+        if (by === "normal" || !layer || !panes.includes(pane)) continue;
+        const values = valuesIn(layer).get(valueOf(by) ?? ""), classes = map === "classes" ? classesIn(values, CLASSES_NAMED) : undefined;
+        const key = JSON.stringify([by, map, classes ?? range]);
+        const row = rows.get(key) ?? { by, map, range, classes, of: [] };
+        row.of.push(layer.label);
+        rows.set(key, row);
+      }
+      return [...rows.values()];
+    });
   }
 
   /** Points of what items hold (`pointsMeasured`). */
@@ -6692,22 +6755,32 @@ export class Viewer {
 
   /** The values that the ends of an item's colours stand for now. */
   rangeShown(id: string): [number, number] {
-    return this.asDrawn(() => this.colorRange(id, this.activeCamera));
+    return this.asDrawn(() => this.paintsFor(this.activeCamera).get(id)?.range ?? [0, 1]);
   }
 
-  /** The values that the ends of an item's colours stand for: as set, or those of what is in it, without its strays; one
-   *  for all the frames of a sequence. */
-  private colorRange(id: string, camera: THREE.Camera): [number, number] {
-    const { colorBy, colorRange } = this.lookOf(id), layer = this.byId.get(id)!, drawn = drawnOf(layer);
-    if (colorRange || !drawn || colorBy === "normal") return colorRange ?? [0, 1];
+  private readonly valueRanges = new WeakMap<SceneLayer, Map<string, [number, number] | null>>();
+
+  /** The values in an item, without its strays: of its file, one range for all the frames of a sequence. Null: there are none. */
+  private rangeIn(id: string, by: ColorBy, camera: THREE.Camera): [number, number] | null {
+    const layer = this.byId.get(id)!, drawn = drawnOf(layer), name = valueOf(by);
+    if (!drawn || by === "normal") return null;
+    if (name !== undefined) {
+      const known = this.valueRanges.get(layer) ?? new Map<string, [number, number] | null>();
+      this.valueRanges.set(layer, known);
+      if (!known.has(name)) {
+        const frames = layer instanceof TemporalLayer ? layer.frames : [layer];
+        known.set(name, rangeOfValues(frames.flatMap((f) => (f instanceof AssetLayer || f instanceof ReconstructionLayer ? f.valuesOf(name) : []))));
+      }
+      return known.get(name)!;
+    }
     const carrier = drawn === layer ? this.carrierOf(layer) : drawn.object;
     for (const o of [drawn.object, carrier]) o.updateWorldMatrix(true, false);
     const points = this.pointsMeasured(layer, drawn, carrier);
     const seen = this.root.matrixWorld.clone().invert(); // the scene's height, or the depth in the camera's view
-    if (colorBy === "depth") seen.copy(camera.matrixWorldInverse);
+    if (by === "depth") seen.copy(camera.matrixWorldInverse);
     seen.multiply(carrier.matrixWorld);
-    const values = points.map((p) => p.clone().applyMatrix4(seen)).map(({ y, z }) => (colorBy === "depth" ? -z : -y));
-    return rangeOf(colorBy === "depth" ? values.filter((v) => v > 0) : values, 1e-4 * this.sceneSphere().radius) ?? [0, 1];
+    const values = points.map((p) => p.clone().applyMatrix4(seen)).map(({ y, z }) => (by === "depth" ? -z : -y));
+    return rangeOf(by === "depth" ? values.filter((v) => v > 0) : values, 1e-4 * this.sceneSphere().radius);
   }
 
   /** Have the sections of a pane cut what is drawn next, or asked for, as they are now. */

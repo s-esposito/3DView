@@ -12,11 +12,11 @@ import {
   smoothstep, sqrt, sRGBTransferEOTF, step, texture as sampleTexture, uniform, vec2, vec3, vec4,
 } from "three/tsl";
 import { GpuArrayReader, GpuSplatReader, GpuSplats } from "@sparkjsdev/radix";
-import type { SplatGenerator, SplatGeneratorContext, SplatNode, StoredSplats, TslNode } from "@sparkjsdev/radix";
+import type { GpuArrays, SplatGenerator, SplatGeneratorContext, SplatNode, StoredSplats, TslNode } from "@sparkjsdev/radix";
 import type { ToneMappingMode } from "../shared/messages";
 import type { LightLayer } from "./lightLayer";
-import { SUBSURFACE, type SplatObject } from "./splats";
-import type { DataColors } from "./dataColors";
+import { PER_SPLAT, type SplatObject } from "./splats";
+import { BY_VALUE, type DataColors } from "./dataColors";
 import type { Sections } from "./sections";
 import { SplatReceiver, glowLength } from "./shadows";
 
@@ -141,6 +141,8 @@ export class SceneLighting {
   readonly objectMetalness = uniform(0);
   /** What it is coloured by (DataColors.settingOf). */
   readonly objectPaint = uniform(new THREE.Vector4());
+  /** Each splat's value (carry.ts); a material's subsurface weight while it is not coloured by one. */
+  private readonly numbers = new GpuArrayReader(PER_SPLAT);
   /** The sections that cut it (sections.ts), as bits. */
   private readonly objectCuts = uniform(0, "int");
   /** PMREM environment map shared with meshes (set once Viewer.initRenderer builds it). */
@@ -178,7 +180,6 @@ export class SceneLighting {
     this.setStudio(this._studio);
 
     const reader = GpuSplatReader.for("extSplats");
-    const subsurface = new GpuArrayReader(SUBSURFACE);
     this.generator = {
       generateSplat: (index, context) => {
         const splat = reader.loadSplat(index);
@@ -190,7 +191,7 @@ export class SceneLighting {
               normal: pbr.get("normal"),
               roughness: pbr.get("roughness").mul(this.objectRoughness),
               metallic: pbr.get("metallic").mul(this.objectMetalness),
-              sss: subsurface.load("weight", index),
+              sss: this.numbers.load("value", index),
             };
           },
           context!,
@@ -200,15 +201,14 @@ export class SceneLighting {
           splat.get("center"),
           splat.get("scales"),
           splat.get("quaternion"),
-          this.painted(rgb, splat, () => reader.loadPbr(index).get("normal"), context!),
+          this.painted(rgb, splat, index, () => reader.loadPbr(index).get("normal"), context!),
           this.shownOf(splat, context!),
           splat.get("index")
         );
       },
       bind: ({ splats, object }) => {
         reader.bind(splats);
-        subsurface.bind(splats, "subsurface");
-        this.bindObject(object, 1);
+        this.bindObject(object, splats, 1);
       },
     };
 
@@ -231,14 +231,14 @@ export class SceneLighting {
           splat.get("center"),
           splat.get("scales"),
           splat.get("quaternion"),
-          this.painted(rgb, splat, () => GpuSplats.normalOf(splat), context!),
+          this.painted(rgb, splat, index, () => GpuSplats.normalOf(splat), context!),
           this.shownOf(splat, context!),
           splat.get("index")
         );
       },
       bind: ({ splats, object }) => {
         packedReader.bind(splats, "splats");
-        this.bindObject(object, 0);
+        this.bindObject(object, splats, 0);
       },
     };
 
@@ -250,27 +250,29 @@ export class SceneLighting {
           splat.get("center"),
           splat.get("scales"),
           splat.get("quaternion"),
-          this.painted(this.shadowed(splat, context!), splat, () => GpuSplats.normalOf(splat), context!),
+          this.painted(this.shadowed(splat, context!), splat, index, () => GpuSplats.normalOf(splat), context!),
           this.shownOf(splat, context!),
           splat.get("index")
         );
       },
       bind: ({ splats, object }) => {
         bakedReader.bind(splats, "splats");
-        this.bindShown(object);
+        this.bindShown(object, splats);
       },
     };
   }
 
   /** What of an object is drawn, and in which colours. */
-  private bindShown(object: SplatObject): void {
+  private bindShown(object: SplatObject, splats: GpuArrays): void {
     this.objectCuts.value = this.sections.bitsOf(object);
     this.objectPaint.value.copy(this.data.settingOf(object));
+    const numbers = this.objectPaint.value.x === BY_VALUE ? "values" : "subsurface";
+    this.numbers.bind(splats, numbers in splats.bundles ? numbers : undefined); // none: they read as 0
   }
 
   /** What a lit or relit object is shaded with, before its projection. */
-  private bindObject(object: SplatObject, metalness: number): void {
-    this.bindShown(object);
+  private bindObject(object: SplatObject, splats: GpuArrays, metalness: number): void {
+    this.bindShown(object, splats);
     this.objectWrap.value = object.wrap;
     this.objectGlow.value = glowLength(object);
     this.objectRoughness.value = object.roughness ?? 1;
@@ -419,7 +421,7 @@ export class SceneLighting {
   }
 
   /** `rgb`, or the colour of the data that the object is coloured by. The thinnest axis has no sign: it is turned to the viewer. */
-  private painted(rgb: TslNode, splat: SplatNode, normalOf: () => TslNode, context: SplatGeneratorContext): TslNode {
+  private painted(rgb: TslNode, splat: SplatNode, index: TslNode, normalOf: () => TslNode, context: SplatGeneratorContext): TslNode {
     return Fn(() => {
       const out = vec3(rgb).toVar();
       If(this.objectPaint.x.greaterThan(0.5), () => {
@@ -427,7 +429,7 @@ export class SceneLighting {
         const own = vec3(normalOf()).toVar(); // a file may leave them at zero
         const n = normalize(vec3(toWorld.mul(vec4(select(dot(own, own).lessThan(1e-12), GpuSplats.normalOf(splat), own), 0)).xyz)).toVar();
         const toEye = toWorld.mul(vec4(vec3(context.viewOrigin).sub(center), 0)).xyz;
-        out.assign(this.data.color(toWorld.mul(vec4(center, 1)).xyz, select(dot(n, toEye).lessThan(0), n.negate(), n), this.objectPaint));
+        out.assign(this.data.color(toWorld.mul(vec4(center, 1)).xyz, select(dot(n, toEye).lessThan(0), n.negate(), n), this.numbers.load("value", index), this.objectPaint));
       });
       return out;
     })();

@@ -207,12 +207,12 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          inlined via `core/esbuild.js` `material-worker-source`, zero-copy
                          `ArrayData.toTransferable()` transfer; in-process fallback under
                          Node tests) in a single pass through Radix's PLY reader ("ext"
-                         layout) plus a local SUBSURFACE bundle (unorm8 weight from optional
+                         layout) plus a local PER_SPLAT bundle (the weight from optional
                          float `sss`, skipping Spark). Only finite count & AABB are scanned
                          eagerly; CPU arrays materialize lazily via unpackSplatCloud()
                          only for ellipsoids, points, or physics collision geometry.
                          SplatObject.lit flags material splats for SceneLighting
-    materialDecode.ts    Pure material PLY decoder (`hasMaterial`, `readMaterial`, `SUBSURFACE`,
+    materialDecode.ts    Pure material PLY decoder (`hasMaterial`, `readMaterial`, `PER_SPLAT`,
                          `scanExtBounds`, `decodeMaterialSync`), zero Three.js/DOM imports
     materialWorker.ts    Self-contained `blob:` Web Worker wrapping `decodeMaterialSync` with
                          zero-copy `ArrayData.toTransferable()` round-trip
@@ -344,12 +344,19 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          generator multiplies in `keeps`. Without a section no material has the mask and plain splats keep their own generator
     sectionLayer.ts      SectionLayer (kind and type "section"): a box or a plane as an item. In code a "cut" is also a change of camera on the
                          timeline: do not call a section that
-    dataColors.ts        DataColors: an item's `colorBy` (depth, height, normal). As sections, one function of a point in the world over uniforms per
+    dataColors.ts        DataColors: an item's `colorBy` (depth, height, normal, or a value of its file). As sections, one function of a point in the world over uniforms per
                          object: `outputNode` of every material (after the light, so none falls on it), the colour of a splat in all three
                          generators (`painted`). `Viewer.paint` sets it for each draw; the measured range is of a thousand points of the item
                          (`colorRange`). A splat is coloured, then blended: blending the value was measured no better. No Apache-2.0 map (turbo) without its licence
                          A material's `outputNode` is its (`bind`), but of `userData.overlay` (a box, a collision shape: about the item, not of it).
                          A see-through fat line has what is behind it in its colour already: it writes `solid`, or the page shines through
+    values.ts            the numbers that a file has beside its shape (`Values`: by name, one per vertex, point or splat, in the file's order): a PLY's
+                         other properties (`plyValues`, read by our own small reader, as neither three nor Spark gives them), ranges, classes. No number
+                         is `MISSING`, drawn grey: NaN is not sure on a GPU. A layer's are its `values`; another format's go there too. Pure
+    carry.ts             how what is drawn gets the one value it is coloured by: an attribute (`dataValue`), or a bundle beside a splat's data. Whatever
+                         rebuilds or swaps what is drawn calls `carry` again (`AssetLayer.carryValue`); what draws only some of the file's says which
+                         (`userData.rows`). WebGPU allows 16 textures a stage and the program of lit splats has them all: a value and the subsurface
+                         weight share one (`SceneLighting.numbers`). So a new texture there fails, and only on WebGPU: check `data` with `--gpu webgpu`
     lens.ts              a camera's blur as many views: where on its lens each drawing is from (`lensPoint`, the first in its middle),
                          `toLensPoint` (moves a camera there; what is at `focus` stays where it is in the picture), `samplesOf`. Pure
     averager.ts          Averager: the mean of many drawings, in linear light, before tone mapping (blur and smooth edges).
@@ -594,6 +601,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          once per click: pick first, ask after; asks when some files are only here, `SceneDocument.ownFiles`),
                          rowDrag.ts (rows of the Scene list dragged: `dropAt`, pure, says where one goes; the panel is not rebuilt meanwhile, `dragging`),
                          photoRows.ts (a reconstruction's photos under its row in the Scene list, only those in sight built),
+                         the legends (`showLegends`: `Viewer.legends`, a list per pane, asked for after each drawn frame, built when it changed),
                          overlays.ts (InfoPopup, model chooser, temporal-grouping prompt, the help dialogs: shortcuts, and the signs of the timeline (a new one there gets its row in timelineEditor.ts `help`))
   test/                  pure unit tests, run under `node --test`: colmap.test.ts
                          (parsers/poses/grouping), builders.test.ts (bounds + scene
@@ -601,7 +609,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          sss decode), lights.test.ts (light param merge + defaults),
                          tracks.test.ts (NumPy reader + track polylines),
                          split.test.ts, naming.test.ts, uriList.test.ts, temporal.test.ts,
-                         cameraPath.test.ts, sideFiles.test.ts, shadows.test.ts, primitives.test.ts, surface.test.ts, text.test.ts, shot.test.ts, lens.test.ts, pick.test.ts, contents.test.ts, framing.test.ts, aim.test.ts, zip.test.ts, sceneFiles.test.ts (a scene packed and opened again), picture.test.ts (pictures and the video reader), voxels.test.ts (fixtures/voxels: as NumPy saves them), config.test.ts, embed.test.ts,
+                         cameraPath.test.ts, sideFiles.test.ts, shadows.test.ts, primitives.test.ts, surface.test.ts, text.test.ts, shot.test.ts, lens.test.ts, pick.test.ts, contents.test.ts, framing.test.ts, aim.test.ts, zip.test.ts, sceneFiles.test.ts (a scene packed and opened again), picture.test.ts (pictures and the video reader), values.test.ts, voxels.test.ts (fixtures/voxels: as NumPy saves them), config.test.ts, embed.test.ts,
                          embeddingDocs.test.ts, apiCoverage.test.ts (everything the panel and the keys
                          call on the Viewer has an API counterpart, or a reason), physics.test.ts, voxelize.test.ts,
                          rigid.test.ts, chunkedObject.test.ts, tree.test.ts (attached items), gnm.test.ts (GNM Head and its decoder vs

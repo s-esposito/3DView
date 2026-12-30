@@ -41,6 +41,8 @@ export interface ModelData {
   count: number;
   positions: Float32Array; // length 3 * count, interleaved xyz
   colors: Uint8Array; // length 3 * count, interleaved rgb
+  /** What else is known of each point, by name: count numbers each. */
+  values?: Record<string, Float32Array>;
   cameras: CameraView[];
   bounds: Bounds;
 }
@@ -349,6 +351,8 @@ export interface ViewerConfig {
     keyboard?: boolean;
     /** The number in each pane of a split view. */
     paneLabels?: boolean;
+    /** What the colours of items coloured by data stand for (API 23), in each pane that has some. */
+    legend?: boolean;
     /** The bar that plays and scrubs the scene's timeline, while there is one (API 12). */
     timeline?: BarState;
     /** The simulation's playback bar, while an item is in the physics (API 12). */
@@ -390,6 +394,8 @@ export interface ItemState {
   parent?: string;
   /** Of an attached item: its placement in the scene's frame (API 19). */
   sceneMatrix?: number[];
+  /** The values of its file that it can be coloured by (setAppearance's `colorBy`, API 23); undefined: none. */
+  values?: string[];
   /** Its box in the scene's frame, placement included; null while it has nothing to measure. */
   bounds: Bounds | null;
   /** A sequence's frames (0 for anything else), the one shown (0-based), and whether it plays. */
@@ -675,9 +681,11 @@ export type AddPrimitiveMsg = {
 
 /** What an item can be coloured by (API 23): how far it is from the camera, how high in the scene, or which way it faces. */
 export const COLOR_BY = ["depth", "height", "normal"] as const;
-export type ColorBy = (typeof COLOR_BY)[number];
-/** The colours that values are shown in (API 23): "diverging" is for what is on both sides of a middle. */
-export const COLOR_MAPS = ["viridis", "inferno", "gray", "diverging"] as const;
+/** Or a value of its file, by name (`ItemState.values`). */
+export type ColorBy = (typeof COLOR_BY)[number] | { value: string };
+/** The colours that values are shown in (API 23): "diverging" is for what is on both sides of a middle,
+ *  "classes" for whole numbers that name something: a colour each, whatever the range. */
+export const COLOR_MAPS = ["viridis", "inferno", "gray", "diverging", "classes"] as const;
 export type ColorMap = (typeof COLOR_MAPS)[number];
 
 /** How one item is drawn. Each field applies to the items that have such content, and is ignored
@@ -703,10 +711,11 @@ export interface AppearanceParams {
   trackSmoothing?: number;
   /** What it is coloured by, instead of its own colours and the light on them (API 23); null, the default: nothing. */
   colorBy?: ColorBy | null;
-  /** Depth and height: in which colours. */
+  /** Depth, height and a value: in which colours. */
   colorMap?: ColorMap;
-  /** Depth and height: the values, in scene units, that the first colour and the last stand for; null (the default) measures them. */
-  colorRange?: [number, number] | null;
+  /** The same: the values (of depth and height, in scene units) that the first colour and the last stand for; null (the
+   *  default) measures them, "shared" over all items coloured by the same that have it so. */
+  colorRange?: [number, number] | "shared" | null;
 }
 
 /** Add a scene light (point or directional sun): a scene item (placed by `setTransform`, hidden,

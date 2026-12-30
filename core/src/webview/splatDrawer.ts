@@ -157,15 +157,18 @@ export class SplatDrawer {
       const known = this.uploaded.get(object);
       if (!known) {
         this.uploaded.set(object, this.upload(object));
-      } else if (known.version !== object.version) {
-        if (this.sortsLater) {
-          this.uploaded.set(object, this.upload(object)); // the old arrays: Radix's release
-        } else {
-          known.arrays.upload(object.data);
-          known.version = object.version;
-        }
+        continue;
+      }
+      if (known.version !== object.version) {
         this.mesh.requestSort();
-      } else if (!object.lit && (known.relight !== object.relight || known.worked !== worked)) {
+        if (this.sortsLater || Object.keys(object.data.bundles).some((name) => !(name in known.arrays.bundles))) {
+          this.uploaded.set(object, this.upload(object)); // the old arrays: Radix's release
+          continue;
+        }
+        known.arrays.upload(object.data);
+        known.version = object.version;
+      }
+      if (!object.lit && (known.relight !== object.relight || known.worked !== worked)) {
         // Rebind plain 3DGS between its arrays as they are, worked on and relit, without re-uploading them.
         known.relight = object.relight;
         known.worked = worked;

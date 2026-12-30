@@ -6,10 +6,11 @@
 // the Viewer: they read `getState()` to render and call Viewer setters on interaction; the
 // Viewer owns all state.
 import { above, asTree, topmost, type ParentOf } from "../../shared/sceneTree";
-import type { Viewer, ViewerState, SceneItem, ShownAppearance, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
+import type { Legend, Viewer, ViewerState, SceneItem, ShownAppearance, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
 import type { AppearanceParams, CameraParams, CameraRef, Facing, ItemContents, EnvironmentParams, EnvironmentPreset, BodyParams, ColorBy, ColorMap, LightKind, LightParams, LightStringParams, MaterialParams, TextParams, PanelName, PlaybackMode, SectionHide, SectionParams, SectionSettings, SectionShape, SplitMode, TimelineProperty, ToneMappingMode } from "../../shared/messages";
 import { COLOR_BY, COLOR_MAPS, ENVIRONMENT_PRESETS, HEAD_EXPRESSIONS, isEnvironmentPreset, MAX_PANES, PRIMITIVE_SHAPES } from "../../shared/messages";
 import { mapColor } from "../dataColors";
+import { valueOf } from "../values";
 import { NEUTRAL, fullFigure, type FigureState } from "../gnm/params";
 import { BODY_POSES, TORSO_CONTROLS, controlValue, limbControls, withControl, type PoseControl } from "../gnm/pose";
 import { tileOf } from "../gnm/udim";
@@ -277,6 +278,7 @@ export class ControlPanel {
       if (sliced) placeLines(s.splitAt);
     }
 
+    this.showLegends(true);
     if (s.look) document.body.append(this.buildShotFrame(s.look, s));
     if (s.selected !== this.selected) {
       this.selected = s.selected;
@@ -479,6 +481,22 @@ export class ControlPanel {
    *  Viewer's onPhysics, while it runs). */
   setPhysicsStatus(id: string | null, status: string): void {
     this.physicsLines.get(id ?? "")?.(status);
+  }
+
+  /** The legends on screen, as text, to build them again only when they changed. */
+  private legends = "";
+
+  /** Show what the colors by data stand for, in each pane, as last drawn. */
+  showLegends(anew = false): void {
+    const legends = this.viewer.legends();
+    const now = JSON.stringify(legends);
+    if (now === this.legends && !anew) return;
+    this.legends = now;
+    document.querySelectorAll(".viewer-legend").forEach((el) => el.remove());
+    if (!legends.some((rows) => rows.length > 0)) return;
+    let panes = document.getElementById("viewer-panes");
+    if (!panes) document.body.append((panes = buildPanes(1, false, null, null)));
+    legends.forEach((rows, i) => rows.length > 0 && panes!.children[i]?.append(buildLegend(rows)));
   }
 
   /** The footer's frame rate (the Viewer's onFps); kept for the next rebuild. */
@@ -1676,20 +1694,28 @@ export class ControlPanel {
         set(params);
         this.render();
       };
-      const by = selectBox("Color by", ["Own colors", ...COLOR_BY.map((b) => DATA_NAMES[b])], look.colorBy ? COLOR_BY.indexOf(look.colorBy) + 1 : 0, (i) => pick({ colorBy: COLOR_BY[i - 1] ?? null, colorRange: null })); // a range is of one kind of value
-      rows.push(actionRow("Color by", by, "Shows what it is instead of how it looks: its distance from the camera, its height in the scene, or the way its surface faces. No light falls on it then."));
-      if (look.colorBy && look.colorBy !== "normal") {
-        const { colorMap = "viridis", colorRange } = look;
-        const map = selectBox("Colors", COLOR_MAPS.map((m) => MAP_NAMES[m]), COLOR_MAPS.indexOf(colorMap), (i) => pick({ colorMap: COLOR_MAPS[i] }));
-        const bar = document.createElement("div");
-        bar.className = "viewer-colormap";
-        bar.style.background = `linear-gradient(to right, ${Array.from({ length: 17 }, (_, i) => `rgb(${mapColor(colorMap, i / 16).map((v) => Math.round(255 * v)).join()})`).join()})`;
-        const range = choiceRow([
-          { value: "measured", label: "Measured", title: look.colorBy === "depth" ? "From the nearest of it to the farthest, as the view is" : "From the lowest of it to the highest" },
-          { value: "fixed", label: "Fixed", title: "From and to values of your own: to compare items, or views" },
-        ], colorRange ? "fixed" : "measured", (to) => pick({ colorRange: to === "fixed" ? this.viewer.rangeShown(id) : null }));
-        rows.push(actionRow("Colors", map), bar, actionRow("Range", range));
-        if (colorRange) {
+      const { colorBy, colorMap = "viridis", colorRange } = look, own = valueOf(colorBy ?? null);
+      const names = [...COLOR_BY.map((by) => ({ by: by as ColorBy, label: dataName(by), classes: false })), ...look.values.map(({ name, classes }) => ({ by: { value: name }, label: `File: ${name}`, classes }))];
+      const chosen = names.findIndex(({ by }) => (own === undefined ? by === colorBy : valueOf(by) === own));
+      const by = selectBox("Color by", ["Own colors", ...names.map(({ label }) => label)], chosen + 1, (i) => {
+        // A range is of one kind of value, and only classes have a color each.
+        const to = names[i - 1];
+        pick({ colorBy: to?.by ?? null, colorRange: null, ...(to?.classes ? { colorMap: "classes" } : colorMap === "classes" && { colorMap: "viridis" }) });
+      });
+      rows.push(actionRow("Color by", by, "Shows what it is instead of how it looks: its distance from the camera, its height in the scene, the way its surface faces, or a value of its file. No light falls on it then."));
+      if (colorBy && colorBy !== "normal") {
+        const maps = COLOR_MAPS.filter((m) => m !== "classes" || own !== undefined);
+        rows.push(actionRow("Colors", selectBox("Colors", maps.map((m) => MAP_NAMES[m]), maps.indexOf(colorMap), (i) => pick({ colorMap: maps[i] }))));
+        if (colorMap !== "classes") {
+          const bar = colorBar(colorMap);
+          const range = choiceRow([
+            { value: "measured", label: "Own", title: colorBy === "depth" ? "From the nearest of it to the farthest, as the view is" : "From the lowest of it to the highest" },
+            { value: "shared", label: "Shared", title: "From the lowest to the highest of all items colored by the same that are set to Shared: to compare them" },
+            { value: "fixed", label: "Fixed", title: "From and to values of your own" },
+          ], colorRange === "shared" ? "shared" : colorRange ? "fixed" : "measured", (to) => pick({ colorRange: to === "fixed" ? this.viewer.rangeShown(id) : to === "shared" ? to : null }));
+          rows.push(bar, actionRow("Range", range));
+        }
+        if (Array.isArray(colorRange) && colorMap !== "classes") {
           let ends = colorRange;
           const end = (label: string, i: 0 | 1) => numberRow(label, ends[i], (v) => {
             ends = i ? [ends[0], v] : [v, ends[1]];
@@ -2337,8 +2363,47 @@ const ITEM_TYPE_LABELS: Record<ItemType, string> = {
 /** The deepest that a row of the Scene list is moved in. */
 const MAX_INDENT = 6;
 
-const DATA_NAMES: Record<ColorBy, string> = { depth: "Depth", height: "Height", normal: "Surface direction" };
-const MAP_NAMES: Record<ColorMap, string> = { viridis: "Viridis", inferno: "Inferno", gray: "Gray", diverging: "Blue to red" };
+const DATA_NAMES = { depth: "Depth", height: "Height", normal: "Surface direction" };
+const dataName = (by: ColorBy) => (typeof by === "string" ? DATA_NAMES[by] : by.value);
+
+/** The colors of a map from its lowest value to its highest. */
+function colorBar(map: ColorMap): HTMLElement {
+  const bar = document.createElement("div");
+  bar.className = "viewer-colormap";
+  bar.style.background = `linear-gradient(to right, ${Array.from({ length: 17 }, (_, i) => cssColor(map, i / 16)).join()})`;
+  return bar;
+}
+
+const cssColor = (map: ColorMap, value: number) => `rgb(${mapColor(map, value).map((v) => Math.round(255 * v)).join()})`;
+
+/** What the colors of a pane's items stand for: a strip, or a color per class. */
+function buildLegend(legends: Legend[]): HTMLElement {
+  const box = document.createElement("div");
+  box.className = "viewer-legend";
+  for (const { by, map, range, classes, of } of legends) {
+    const title = document.createElement("b");
+    title.textContent = dataName(by) + (legends.length > 1 ? `: ${of.join(", ")}` : "");
+    box.append(title);
+    const row = document.createElement("div");
+    if (classes) {
+      row.className = "viewer-legend-classes";
+      row.append(...classes.named.map((label) => {
+        const one = document.createElement("span");
+        one.style.setProperty("--class", cssColor("classes", label));
+        one.textContent = String(label);
+        return one;
+      }));
+      if (classes.more > 0) row.append(`+${classes.more}`);
+      box.append(row);
+      continue;
+    }
+    row.className = "viewer-legend-ends";
+    row.append(...range.map((v) => Object.assign(document.createElement("span"), { textContent: String(Number(v.toPrecision(3))) })));
+    box.append(colorBar(map), row);
+  }
+  return box;
+}
+const MAP_NAMES: Record<ColorMap, string> = { viridis: "Viridis", inferno: "Inferno", gray: "Gray", diverging: "Blue to red", classes: "One per class" };
 
 /** Whether a new text goes on an item: on what has a place of its own. */
 const canHaveText = (item: SceneItem) => !["text", "environment", "camera", "section"].includes(item.kind);

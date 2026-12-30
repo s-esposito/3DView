@@ -8,6 +8,8 @@ import type { ModelData, CameraView, Bounds, ColorBy, ColorMap, ItemReport } fro
 import { countBroken, problemsOf, type Facts } from "./contents";
 import { CameraLayer } from "./cameraLayer";
 import { bulkOf } from "./framing";
+import { carry } from "./carry";
+import { clean, valueOf, type Values } from "./values";
 import type { SplatRenderMode } from "./splats";
 import { DEFAULT_TRACK_SMOOTHING, DEFAULT_TRACK_LINE_WIDTH } from "./tracks";
 import { ThumbnailLoader } from "./textures";
@@ -46,7 +48,7 @@ export interface Appearance {
   /** What it is coloured by, in which colours, and the values these are for (dataColors.ts); null: nothing, and as measured. */
   colorBy: ColorBy | null;
   colorMap: ColorMap;
-  colorRange: [number, number] | null;
+  colorRange: [number, number] | "shared" | null;
 }
 
 /** Tracks start whole, opaque and undecimated, thick enough to read, and lightly smoothed along time. */
@@ -140,6 +142,15 @@ export class ReconstructionLayer implements SceneLayer {
   visible = true;
 
   points?: PointCloud;
+  /** The values that its points can be coloured by. */
+  readonly values: Values;
+  private carried?: string;
+
+  valuesOf(name: string): Float32Array[] {
+    const values = this.values.get(name);
+    return values ? [values] : [];
+  }
+
   private box?: THREE.Box3Helper;
   private readonly localBounds: Bounds;
   // What the frustums currently on screen were built from, so a rebuild that would
@@ -157,6 +168,7 @@ export class ReconstructionLayer implements SceneLayer {
     readonly source?: string
   ) {
     this.localBounds = computeLocalBounds(data);
+    this.values = new Map(Object.entries(data.values ?? {}).map(([name, values]) => [name, clean(values)]));
     this.cameras = new CameraLayer(new ThumbnailLoader(), id, onTextureChange);
     this.object.add(this.cameras.object);
 
@@ -240,6 +252,9 @@ export class ReconstructionLayer implements SceneLayer {
     if (this.points) {
       this.points.visible = opts.points;
       this.points.pointSize = opts.pointSize;
+      const name = valueOf(opts.colorBy), values = this.values.get(name ?? "");
+      if (values && name !== this.carried) carry(this.points, values);
+      this.carried = name ?? this.carried;
     }
     if (this.box) {
       this.box.visible = opts.box;

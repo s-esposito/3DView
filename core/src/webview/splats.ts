@@ -20,10 +20,11 @@ import { ArrayData, Encoding, Splats } from "@sparkjsdev/radix/core";
 import type { ExtSplats } from "@sparkjsdev/radix/core";
 import type { Bounds } from "../shared/messages";
 import { buildColoredPoints, DEFAULT_POINT_SIZE, PointCloud, sphereFromBounds } from "./builders";
-import { decodeMaterialSync, hasMaterial, readMaterial, SUBSURFACE } from "./materialDecode";
+import { decodeMaterialSync, hasMaterial, readMaterial, PER_SPLAT } from "./materialDecode";
+import { plyValues, type Values } from "./values";
 import materialWorkerCode from "material-worker-source";
 
-export { hasMaterial, readMaterial, SUBSURFACE };
+export { hasMaterial, readMaterial, PER_SPLAT };
 
 /** How a decoded splat cloud is rendered, in decreasing fidelity — also the order
  *  the E key cycles and the control panel lists. */
@@ -135,6 +136,8 @@ export interface UnpackedSplats {
   readonly scales: Float32Array; // 3n — per-axis σ, in world units
   readonly quats: Float32Array; // 4n — orientation, xyzw
   readonly opacities: Float32Array; // n — 0..1
+  /** Which of the file's these are, where some of its were broken and are left out. */
+  readonly rows?: Uint32Array;
 }
 
 /** A decoded 3DGS cloud, kept CPU-side so render modes rebuild without re-decoding. */
@@ -151,12 +154,14 @@ export interface SplatCloud {
   encoding?: SplatEncoding;
   /** Number of finite Gaussians. */
   count: number;
+  /** What else its file has of each Gaussian (`packedCount` of them, or the material's count), by name. */
+  values?: Values;
   /** AABB over finite centers (computed eagerly without allocating unpacked arrays). */
   bounds: Bounds;
   /**
    * The file's Gaussians with their material, when it carries one (a PLY with `roughness`
    * or `metallic`, beside `nx ny nz`): Radix's "ext" layout, read by Radix's own PLY reader
-   * (Spark's packed buffer has no room for it), and its subsurface weight (SUBSURFACE).
+   * (Spark's packed buffer has no room for it), and its subsurface weight (PER_SPLAT).
    * "splatting" mode draws these directly, lit by the scene's lighting (lighting.ts).
    */
   material?: ArrayData;
@@ -172,7 +177,7 @@ export interface SplatCloud {
  * Decode a splat file into a `SplatCloud`.
  *
  * Material PLYs (`roughness` or `metallic`) are decoded in a single pass straight into
- * Radix's `extSplats` + `SUBSURFACE` bundles, skipping Spark's WASM decoder entirely.
+ * Radix's `extSplats` + `subsurface` bundles, skipping Spark's WASM decoder entirely.
  * Plain 3DGS files decode via Spark's WASM worker into `packed`. In both cases only the
  * finite count and AABB are scanned eagerly; the 5 unpacked CPU arrays are materialized
  * lazily on demand (`unpackSplatCloud`) when switching to ellipsoids/points or physics.
@@ -182,6 +187,7 @@ export async function decodeSplats(
   name: string,
   onPhase?: (phase: string) => void
 ): Promise<SplatCloud> {
+  const values = plyValues(input); // before the worker takes the bytes
   if (hasMaterial(input)) {
     onPhase?.("Reading material");
     const { material, count, bounds } = await decodeMaterialOffThread(input);
@@ -193,6 +199,7 @@ export async function decodeSplats(
       count,
       bounds,
       material,
+      values,
     };
   }
   onPhase?.("Decoding splats");
@@ -215,6 +222,7 @@ export async function decodeSplats(
     encoding: splatEncoding,
     count,
     bounds,
+    values,
   };
 }
 
@@ -281,6 +289,7 @@ function unpackPackedSplats(
   const scales = new Float32Array(numSplats * 3);
   const quats = new Float32Array(numSplats * 4);
   const opacities = new Float32Array(numSplats);
+  const rows = new Uint32Array(numSplats);
   let n = 0;
   for (let i = 0; i < numSplats; i++) {
     const s = unpackSplat(packedArray, i, splatEncoding); // reused output object; copy immediately
@@ -302,6 +311,7 @@ function unpackPackedSplats(
     quats[n * 4 + 2] = s.quaternion.z;
     quats[n * 4 + 3] = s.quaternion.w;
     opacities[n] = s.opacity;
+    rows[n] = i;
     n++;
   }
   return {
@@ -311,6 +321,7 @@ function unpackPackedSplats(
     scales: trim(scales, n * 3),
     quats: trim(quats, n * 4),
     opacities: trim(opacities, n),
+    rows: n < numSplats ? rows.slice(0, n) : undefined,
   };
 }
 
@@ -322,6 +333,7 @@ function unpackExtSplats(material: ArrayData): UnpackedSplats {
   const scales = new Float32Array(numSplats * 3);
   const quats = new Float32Array(numSplats * 4);
   const opacities = new Float32Array(numSplats);
+  const rows = new Uint32Array(numSplats);
   const s = Splats.makeSplat();
   let n = 0;
   for (let i = 0; i < numSplats; i++) {
@@ -344,6 +356,7 @@ function unpackExtSplats(material: ArrayData): UnpackedSplats {
     quats[n * 4 + 2] = s.quaternion.z;
     quats[n * 4 + 3] = s.quaternion.w;
     opacities[n] = s.opacity;
+    rows[n] = i;
     n++;
   }
   return {
@@ -353,6 +366,7 @@ function unpackExtSplats(material: ArrayData): UnpackedSplats {
     scales: trim(scales, n * 3),
     quats: trim(quats, n * 4),
     opacities: trim(opacities, n),
+    rows: n < numSplats ? rows.slice(0, n) : undefined,
   };
 }
 
@@ -530,8 +544,10 @@ export function sameSplatLayout(a: SplatCloud, b: SplatCloud): boolean {
  *  3DGS clouds have no per-point size of their own, so they start at the shared
  *  default and follow the "Point size" slider from there, like any other cloud. */
 function buildSplatPoints(cloud: SplatCloud): PointCloud {
-  const { centers, colors } = unpackSplatCloud(cloud);
-  return buildColoredPoints(centers, colors, cloud.bounds, DEFAULT_POINT_SIZE);
+  const { centers, colors, rows } = unpackSplatCloud(cloud);
+  const points = buildColoredPoints(centers, colors, cloud.bounds, DEFAULT_POINT_SIZE);
+  points.userData.rows = rows;
+  return points;
 }
 
 /**
@@ -551,6 +567,7 @@ function buildSplatEllipsoids(cloud: SplatCloud): THREE.InstancedMesh {
   const material = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
   const mesh = new THREE.InstancedMesh(geometry, material, n);
   mesh.instanceMatrix.setUsage(THREE.StaticDrawUsage); // built once, never animated
+  mesh.userData.rows = unpacked.rows ? indices.map((i) => unpacked.rows![i]) : indices; // of the file's (carry.ts)
 
   const matrix = new THREE.Matrix4();
   const center = new THREE.Vector3();

@@ -22,6 +22,7 @@ test("the same grid comes out of every way NumPy saves it", async () => {
     assert.deepEqual(decodeVoxels(arrays).cells, dense.cells);
   }
   assert.deepEqual(decodeVoxels(lone("labelled.npy")).colors, dense.colors, "a class has one colour, in either form");
+  assert.ok(voxelGeometry(decodeVoxels(lone("labelled.npy"))).hasAttribute("_label"), "and is a value to colour it by");
   assert.equal(decodeVoxels(lone("argwhere.npy")).colors, undefined);
 });
 

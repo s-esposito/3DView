@@ -202,7 +202,7 @@ function makeSplatPly({ count = 360, material = false, uniform = null } = {}) {
     "f_dc_0", "f_dc_1", "f_dc_2",
     "opacity", "scale_0", "scale_1", "scale_2",
     "rot_0", "rot_1", "rot_2", "rot_3",
-    ...(material ? ["roughness", "metallic", "sss"] : []),
+    ...(material ? ["roughness", "metallic", "sss"] : ["confidence"]),
   ];
   const header = Buffer.from(
     [
@@ -253,7 +253,7 @@ function makeSplatPly({ count = 360, material = false, uniform = null } = {}) {
       floats[o + 17] = uniform ? uniform.roughness : (x < 0 ? 0.22 : 0.75);
       floats[o + 18] = uniform ? uniform.metallic : (y < 0 ? 0.85 : 0.0);
       floats[o + 19] = uniform ? (uniform.sss ?? 0) : (y >= 0 ? 0.65 : 0.0);
-    }
+    } else floats[o + 17] = x;
   }
   return Buffer.concat([header, Buffer.from(floats.buffer)]);
 }
@@ -284,7 +284,7 @@ function makeColmapFiles() {
         const r = Math.round((ix / 5) * 255);
         const g = Math.round((iy / 5) * 255);
         const b = Math.round((iz / 5) * 255);
-        pts.push(`${id++} ${x.toFixed(3)} ${y.toFixed(3)} ${z.toFixed(3)} ${r} ${g} ${b} 0`);
+        pts.push(`${id++} ${x.toFixed(3)} ${y.toFixed(3)} ${z.toFixed(3)} ${r} ${g} ${b} ${ix - 1}`); // of the first, none
       }
     }
   }
@@ -550,7 +550,7 @@ function buildScenes(baseUrl) {
         { type: "setTransform", id: "hole", matrix: [0.4,0,0,-0.9, 0,2,0,0.3, 0,0,0.4,0.25, 0,0,0,1] },
       ],
     },
-    // Items coloured by data: depth, height and the way they face, on every kind, under lights that are not to matter.
+    // Items coloured by data: depth, height, the way they face and values of their files, on every kind, under lights that are not to matter.
     data: {
       waitIds: ["file", "solid", "grid", "plain", "native", "scan", "ball", "lines", "own"],
       messages: [
@@ -569,10 +569,10 @@ function buildScenes(baseUrl) {
         { type: "setAppearance", id: "lines", colorBy: "height", trackOpacity: 0.4, trackLineWidth: 8 },
         { type: "setAppearance", id: "own", trackOpacity: 0.4, trackLineWidth: 8 },
         { type: "setAppearance", id: "solid", colorBy: "depth", colorMap: "inferno", colorRange: [6, 8.5] },
-        { type: "setAppearance", id: "plain", colorBy: "height", colorMap: "diverging" },
+        { type: "setAppearance", id: "plain", colorBy: { value: "confidence" }, colorMap: "diverging" },
         { type: "setAppearance", id: "native", colorBy: "normal" },
-        { type: "setAppearance", id: "scan", colorBy: "depth" },
-        { type: "setAppearance", id: "grid", colorBy: "height", colorMap: "gray" },
+        { type: "setAppearance", id: "scan", colorBy: { value: "error" } },
+        { type: "setAppearance", id: "grid", colorBy: { value: "label" }, colorMap: "classes" },
         { type: "setAppearance", id: "ball", colorBy: "normal" },
       ],
     },
@@ -1214,8 +1214,8 @@ const api3 = async (base, gpu, part, at) => {
     cameras: base + "/fixtures/colmap/cameras.txt", images: base + "/fixtures/colmap/images.txt", points3d: base + "/fixtures/colmap/points3D.txt" } });
   viewer.setTransform("model", moved);
   viewer.setItemLabel("model", "Moved");
-  const data = { colorBy: "height", colorMap: "inferno", colorRange: [-1, 2] };
-  viewer.setAppearance("model", { pointSize: 4, ...data, frustumScale: 0.3, frustumLineWidth: 99, frustumColor: "red", trackTrail: 5 });
+  const data = { colorBy: "height", colorMap: "inferno", colorRange: [-1, 2] }, error = { colorBy: { value: "error" }, colorMap: "gray", colorRange: "shared" };
+  viewer.setAppearance("model", { pointSize: 4, ...error, frustumScale: 0.3, frustumLineWidth: 99, frustumColor: "red", trackTrail: 5 });
   viewer.send({ type: "addAsset", id: "ball", label: "ball", asset: { uri: base + "/fixtures/sphere.gltf", name: "sphere.gltf" } });
   viewer.setAppearance("ball", data);
   viewer.setPhysicsMode("ball", "dynamic");
@@ -1225,7 +1225,8 @@ const api3 = async (base, gpu, part, at) => {
     expect(what + " config", lookOf(state), want);
     expect(what + " transform", item(state, "model").matrix, moved);
     expect(what + " label", item(state, "model").label, "Moved");
-    expect(what + " appearance", item(state, "model").appearance, { pointSize: 4, ...data, frustumScale: 0.3, frustumLineWidth: 20, frustumColor: "#ff0000" });
+    expect(what + " appearance", item(state, "model").appearance, { pointSize: 4, ...error, frustumScale: 0.3, frustumLineWidth: 20, frustumColor: "#ff0000" });
+    expect(what + " values", [item(state, "model").values, item(state, "ball").values], [["error"], undefined]);
     expect(what + " appearance of a mesh", item(state, "ball").appearance, data);
     expect(what + " physics", [item(state, "ball").physics.mode, item(state, "ball").physics.shape], ["dynamic", true]);
   };

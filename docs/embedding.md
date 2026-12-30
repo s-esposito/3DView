@@ -277,7 +277,7 @@ holds messages until then for you.
 | 20 | 2.23 | whole scenes: [`openScene`](#openscene), [`sceneOpened`](#sceneopened), and `files` on [`exportManifest`](#exportmanifest): a scene and its files as one `.zip`, which `manifest=` and the SDK's `manifest` option open too |
 | 21 | 2.24 | editing: [`duplicateItem`](#duplicateitem), [`orderItem`](#orderitem), several items selected (`ids` of [`selectItem`](#selectitem) and [`selected`](#selected), `selection` in the [state](#state)) |
 | 22 | 2.25 | [`getReport`](#getreport): what is in the items, and what is wrong with them; [`frameItems`](#frameitems): a camera, or the view, so that items just fill its picture; [`removeItem`](#removeitem): `replaced`; [`step`](#step): your changes as one step that a person can undo |
-| 23 | not yet released | cuts: the [timeline](#settimeline)'s `camera` property, which camera the view goes with from when on; [`renderTimeline`](#rendertimeline) films them; sections: item type `"section"`, [`addSection`](#addsection), [`setSection`](#setsection), `items[].section`; colours by data: [`setAppearance`](#setappearance)'s `colorBy`, `colorMap`, `colorRange` |
+| 23 | not yet released | cuts: the [timeline](#settimeline)'s `camera` property, which camera the view goes with from when on; [`renderTimeline`](#rendertimeline) films them; sections: item type `"section"`, [`addSection`](#addsection), [`setSection`](#setsection), `items[].section`; colours by data: [`setAppearance`](#setappearance)'s `colorBy`, `colorMap`, `colorRange`, `items[].values`, `ui.legend` |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -454,6 +454,7 @@ its range is brought to the nearest end of it.
 | `ui.themeSwitcher` | boolean | `true` | the theme switcher in the footer |
 | `ui.help` | boolean | `true` | the "?" shortcuts overlay |
 | `ui.keyboard` | boolean | `true` | keyboard shortcuts; off, keys do nothing in the viewer |
+| `ui.legend` | boolean | `true` | API 23. In each pane, what the [colours by data](#setappearance) in it stand for; never in a capture or a video |
 | `ui.paneLabels` | boolean | `true` | the number in each pane of a split view (API 3); where the `split` or `display` panel is offered, with a button that closes the pane (2.7) |
 | `ui.timeline` | boolean \| `"hidden"` | `true` | the bar at the bottom of the view that plays and scrubs the scene's [timeline](#the-scenes-timeline), while it has one, with a button on the rail that shows and hides it. With `interaction.edit` it unfolds into an editor, and the button is there without a timeline too, to begin one. `"hidden"`: until that button is pressed; `false`: neither bar nor button (API 12, experimental) |
 | `ui.simulation` | boolean \| `"hidden"` | `true` | the simulation's playback bar, in the same way, while an item is in the [physics](#physics) and `interaction.physics` is on (API 12) |
@@ -966,18 +967,27 @@ after the message that adds the item. `getState` gives the fields that apply in 
 | `trackLineWidth` | `0.5`–`20` | `3` | width of the tracks' lines, in screen pixels |
 | `trackSmoothing` | `0`–`50` | `0.5` | smoothing of the tracks along time, in steps; `0`: as they are in the file |
 | `colorBy` | see below, or `null` | `null` | API 23. What the item is coloured by, instead of its own colours |
-| `colorMap` | `"viridis"`, `"inferno"`, `"gray"`, `"diverging"` | `"viridis"` | API 23. Depth and height: in which colours, from the lowest value to the highest; `"diverging"` is blue, white, red |
-| `colorRange` | `[from, to]`, or `null` | `null` | API 23. Depth and height: the values, in scene units, of the first colour and the last; `null`: measured, without the strays at either end |
+| `colorMap` | `"viridis"`, `"inferno"`, `"gray"`, `"diverging"`, `"classes"` | `"viridis"` | API 23. All but `"normal"`: in which colours, from the lowest value to the highest; `"diverging"` is blue, white, red. `"classes"`: for whole numbers, a colour for each, the same in every file |
+| `colorRange` | `[from, to]`, `"shared"`, or `null` | `null` | API 23. The values of the first colour and the last (depth and height: in scene units); `null`: measured, without the strays at either end; `"shared"`: from the lowest to the highest measured of all items with the same `colorBy` and `"shared"`, hidden ones too |
 
 **Colours by data** (API 23): `colorBy` is one of
 - `"depth"`: how far in front of the camera it is, along the view. As measured, the range follows the camera: give a `colorRange` to compare views.
 - `"height"`: how high it is in the [scene's frame](#the-scenes-frame), whichever way up it is shown (minus its y).
 - `"normal"`: the way its surface faces, as red, green and blue for x, y and z in the scene's frame, `-1` to `1`. Of a splat, its
   thinnest axis, turned to the camera. Points and lines face no way and keep their own colours.
+- `{ "value": "<name>" }`: a number that its file has for each vertex, point, splat or voxel. Which ones: `items[].values` in the
+  [state](#state). An item without it keeps its own colours; where there is no number (NaN), it is grey.
+
+| File | Its values |
+|---|---|
+| PLY (mesh, points or splats) | every other property of a vertex that is one number, by its name: `confidence`, `label`… |
+| COLMAP | `error` (reprojection error, in pixels) and `track length` (in how many photos a point was seen) |
+| voxel grid | `label`, where it has classes |
+| glTF | attributes of one number whose name starts with `_`, without that: `_TEMPERATURE` is `temperature` |
 
 No light or shadow falls on what is coloured so; a [tone mapping](#configuration) other than `"none"` still changes its colours. Each
 splat gets one colour, that of its middle, and they blend: where a near one's edge is over a far one, the mix may be a colour that is
-not in the map. Strings of lights, frustums, texts and lights keep their colours. To compare items, give them the same `colorRange`.
+not in the map. Strings of lights, frustums, texts and lights keep their colours. To compare items, give them the same `colorRange`, or `"shared"`.
 
 #### `setHead`
 
@@ -1581,6 +1591,7 @@ The reply to `getState`.
 - `items[].matrix`: row-major, as `setTransform` takes it.
 - `items[].parent`: the item it is [attached](#attached-items-and-groups) to; absent: none. `items[].sceneMatrix`: then its place in the scene's frame (API 19).
 - `items[].appearance`: how the item is drawn, the [`setAppearance`](#setappearance) fields that apply to it (API 3).
+- `items[].values`: the values of its file that it can be coloured by, as `colorBy` of [`setAppearance`](#setappearance) names them; absent: none (API 23).
 - `items[].physics`: `null` for an item that cannot take part.
 - `lookingThrough`: the camera the view looks through, as [`lookThrough`](#lookthrough) names it; `null` also once a person has turned the view (API 17).
 - `camera`: in the [scene's frame](#the-scenes-frame), as `setView` takes it.

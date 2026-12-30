@@ -38,6 +38,8 @@ import {
 } from "./splats";
 import type { SplatCloud, SplatRenderMode } from "./splats";
 import { readNpy, readNpz } from "./npz";
+import { carry, takeValues } from "./carry";
+import { NO_VALUES, plyValues, valueOf, type Values } from "./values";
 import {
   decodeTracks,
   buildTrackLines,
@@ -108,6 +110,7 @@ export class AssetLayer implements FrameSource {
   private gnmFigure?: GnmFigure;
   /** A glTF's animations, and where its timeline is: frame `clipFrame` at `rate` frames a second. */
   private clips?: GltfClips;
+  private fileValues?: Values;
   /** A video (video.ts), on the same timeline. */
   private video?: Video;
   private isPicture = false;
@@ -462,9 +465,8 @@ export class AssetLayer implements FrameSource {
       return;
     }
     this.cloud = cloud;
-    if (!swapSplatCloud(this.current, cloud)) {
-      this.rebuild(this.buildFrameObject(cloud));
-    }
+    if (swapSplatCloud(this.current, cloud)) this.carryValue();
+    else this.rebuild(this.buildFrameObject(cloud));
   }
 
   /**
@@ -487,6 +489,23 @@ export class AssetLayer implements FrameSource {
       this.frameBuffer.fill(0, usedWords);
     }
     return new SplatObject(this.frameBuffer, count, cloud.encoding);
+  }
+
+  /** The values that it can be coloured by. */
+  get values(): Values {
+    return this.cloud?.values ?? this.fileValues ?? NO_VALUES;
+  }
+
+  /** One of them, in each of its frames. */
+  valuesOf(name: string): Float32Array[] {
+    return (this.clouds ?? [this]).flatMap(({ values }) => values?.get(name) ?? []);
+  }
+
+  /** Have what is drawn carry the value that it is coloured by. */
+  private carryValue(): void {
+    const values = this.values.get(valueOf(this.opts.colorBy) ?? "");
+    if (!values || !this.current) return;
+    if (carry(this.current, values)) for (const { lit, unlit } of this.shadingPairs) for (const m of [lit, unlit]) eachMaterial(m, (one) => (one.needsUpdate = true));
   }
 
   /** Time steps in this asset's point tracks, or 0 if it holds none. */
@@ -521,6 +540,7 @@ export class AssetLayer implements FrameSource {
     if (opts.pointSize !== previous.pointSize) {
       setPointsSize(this.current, opts.pointSize);
     }
+    if (valueOf(opts.colorBy) !== valueOf(previous.colorBy)) this.carryValue();
     setTrackTrail(this.current, opts.trackTrail);
     setTrackOpacity(this.current, opts.trackOpacity);
     setTrackLineWidth(this.current, opts.trackLineWidth);
@@ -542,7 +562,7 @@ export class AssetLayer implements FrameSource {
     onProgress?: Progress,
     signal?: AbortSignal
   ): Promise<void> {
-    const { object, bounds, cloud, tracks, isCloud, voxels, physics, figure, clips, video, isPicture } = await loadAsset(
+    const { object, bounds, cloud, tracks, isCloud, voxels, physics, figure, clips, video, isPicture, values } = await loadAsset(
       uri,
       name,
       opts,
@@ -553,6 +573,7 @@ export class AssetLayer implements FrameSource {
     this.cloud = cloud;
     this.tracks = tracks;
     this.isCloud = isCloud ?? false;
+    this.fileValues = values ?? (cloud || tracks || figure || physics ? undefined : takeValues(object));
     this.voxels = voxels;
     this.physicsRun = physics;
     this.gnmFigure = figure;
@@ -733,6 +754,7 @@ export class AssetLayer implements FrameSource {
       object.wrap = this._wrap;
       if (!object.lit) object.relight = this._relight;
     }
+    this.carryValue();
     setPointsSize(object, this.opts.pointSize);
     setTrackTrail(object, this.opts.trackTrail);
     setTrackOpacity(object, this.opts.trackOpacity);
@@ -819,6 +841,8 @@ interface LoadedAsset {
   isCloud?: boolean;
   /** Set only for a voxel grid (an .npz or .npy). */
   voxels?: VoxelGrid;
+  /** Of a mesh or a cloud: what else its file has of each vertex, by name (a splat's are its cloud's). */
+  values?: Values;
   /** Set only for a chunked object (an .npz from export_chunks.py): its physics. */
   physics?: PhysicsRun;
   /** Set only for a GNM Head or Body (an .npz of GNM's): the model behind its mesh. */
@@ -1002,7 +1026,10 @@ async function loadPly(
   // Faces or not is what tells a mesh from a cloud, and only here is it known.
   const faces = geometry.getIndex();
   const isCloud = faces == null || faces.count === 0;
-  return { ...finalize(plyToObject(geometry, isCloud, fallbackColor)), isCloud };
+  // Corners of their own (a texture per face) have three write the vertices anew, in another order.
+  const count = geometry.getAttribute("position").count;
+  const values = new Map([...plyValues(bytes)].filter(([, { length }]) => length === count));
+  return { ...finalize(plyToObject(geometry, isCloud, fallbackColor)), isCloud, values };
 }
 
 /** Load a Spark-supported splat file (.splat/.spz/.ksplat) as a 3DGS cloud. */
@@ -1067,7 +1094,7 @@ async function loadNumpy(
   if (isSmplModel(arrays)) throw new Error("SMPL-X is not supported yet");
   if (isVoxelGrid(arrays)) {
     const grid = decodeVoxels(arrays);
-    return { ...buildVoxels(grid, fallbackColor), voxels: { ...grid, colors: undefined } }; // the mesh has them
+    return { ...buildVoxels(grid, fallbackColor), voxels: { ...grid, colors: undefined, labels: undefined } }; // the mesh has them
   }
   const set = decodeTracks(arrays);
   return { object: buildTrackLines(set, trackDensity, trackSmoothing), bounds: set.bounds, tracks: set };

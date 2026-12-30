@@ -205,10 +205,10 @@ test("a material keeps roughness, metallic and the subsurface weight, per Gaussi
   const pbr = rows.map((_, i) => Splats.loadPbr(data.bundles.extSplats as ExtSplats, i, Splats.makePbr()));
   assert.deepEqual(pbr.map((p) => p.metallic), [1, 0, 0]);
   assert.deepEqual(pbr.map((p) => Math.round(p.roughness * 10) / 10), [0.2, 0.6, 1]);
-  assert.deepEqual([...data.bundles.subsurface.channels.weight.data.slice(0, 3)], [0, 102, 255]);
+  assert.deepEqual([...data.bundles.subsurface.channels.value.data.slice(0, 3)], [0, Math.fround(0.4), 1]);
   // Without the property every weight is 0, the bundle still there for the shader.
   const none = await readMaterial(ply(names.slice(0, -1), rows));
-  assert.deepEqual([...none.bundles.subsurface.channels.weight.data.slice(0, 3)], [0, 0, 0]);
+  assert.deepEqual([...none.bundles.subsurface.channels.value.data.slice(0, 3)], [0, 0, 0]);
 });
 
 test("a PLY carries a material when it declares roughness or metallic, not for its normals alone", () => {

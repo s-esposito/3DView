@@ -15,6 +15,7 @@
 //
 // Drawn as one mesh of the faces between an occupied cell and an empty one; so a solid grid costs its surface.
 import * as THREE from "three";
+import { classColor } from "./dataColors";
 import { MeshBasicNodeMaterial } from "three/webgpu";
 import { abs, materialColor, normalWorldGeometry, vec3 } from "three/tsl";
 import type { Bounds } from "../shared/messages";
@@ -28,6 +29,8 @@ export interface VoxelGrid {
   cells: Int32Array;
   /** sRGB, three bytes a voxel; undefined: it has none. */
   colors?: Uint8Array;
+  /** Each voxel's class; undefined: the file has none. */
+  labels?: Int32Array;
   size: V3;
   origin: V3;
 }
@@ -73,6 +76,7 @@ export function decodeVoxels(arrays: Map<string, NpyArray>): VoxelGrid {
   return {
     cells,
     colors: colorsOf(arrays.get("colors"), array, dense, rows) ?? labelColors(labels),
+    labels,
     size: (size.length === 3 ? size : [size[0], size[0], size[0]]) as V3,
     origin: origin as V3,
   };
@@ -157,19 +161,13 @@ function colorsOf(colors: NpyArray | undefined, array: NpyArray, dense: boolean,
 /** A colour per class, the same for a class in every file; none for a grid of one class: it is as good as without. */
 function labelColors(labels: Int32Array | undefined): Uint8Array | undefined {
   if (!labels || labels.every((l) => l === labels[0])) return undefined;
-  const colors = new Map<number, number>(), color = new THREE.Color();
+  const colors = new Map<number, number[]>();
   const out = new Uint8Array(3 * labels.length);
-  let label = NaN, hex: number | undefined;
+  let label = NaN, rgb: number[] | undefined;
   for (let k = 0; k < labels.length; k++) {
-    if (labels[k] !== label) hex = colors.get((label = labels[k])); // most have their neighbour's
-    if (hex === undefined) {
-      const turn = Math.abs(label); // the golden ratio: each class far from those before it
-      hex = color.setHSL((turn * 0.618034) % 1, 0.62, [0.55, 0.42, 0.68][turn % 3], THREE.SRGBColorSpace).getHex();
-      colors.set(label, hex);
-    }
-    out[3 * k] = hex >> 16;
-    out[3 * k + 1] = hex >> 8;
-    out[3 * k + 2] = hex;
+    if (labels[k] !== label) rgb = colors.get((label = labels[k])); // most have their neighbour's
+    if (!rgb) colors.set(label, (rgb = classColor(label).map((v) => Math.round(255 * v))));
+    out.set(rgb, 3 * k);
   }
   return out;
 }
@@ -214,7 +212,7 @@ const FACES: readonly { normal: V3; corners: readonly V3[] }[] = [
 ];
 
 /** The grid's outer faces as one geometry: four vertices a face, as each has its own normal and colour. */
-export function voxelGeometry({ cells, colors, size, origin }: VoxelGrid): THREE.BufferGeometry {
+export function voxelGeometry({ cells, colors, labels, size, origin }: VoxelGrid): THREE.BufferGeometry {
   const count = cells.length / 3;
   const box = boxOf(cells), taken = cellSet(box);
   for (let i = 0; i < count; i++) taken.add(keyOf(box, cells, i));
@@ -229,7 +227,7 @@ export function voxelGeometry({ cells, colors, size, origin }: VoxelGrid): THREE
   }
 
   const positions = new Float32Array(12 * faces), normals = new Float32Array(12 * faces);
-  const rgb = colors && new Uint8Array(12 * faces), index = new Uint32Array(6 * faces);
+  const rgb = colors && new Uint8Array(12 * faces), label = labels && new Float32Array(4 * faces), index = new Uint32Array(6 * faces);
   let v = 0, at = 0;
   for (let i = 0; i < count; i++) {
     const key = keyOf(box, cells, i);
@@ -243,6 +241,7 @@ export function voxelGeometry({ cells, colors, size, origin }: VoxelGrid): THREE
           normals[3 * v + a] = normal[a];
           if (rgb) rgb[3 * v + a] = colors[3 * i + a];
         }
+        if (label) label[v] = labels[i];
         v++;
       }
     }
@@ -251,6 +250,7 @@ export function voxelGeometry({ cells, colors, size, origin }: VoxelGrid): THREE
   geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
   geometry.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
   if (rgb) geometry.setAttribute("color", new THREE.BufferAttribute(srgbBytesToLinear(rgb), 3, true));
+  if (label) geometry.setAttribute("_label", new THREE.BufferAttribute(label, 1)); // as a glTF has a value of its own (carry.ts)
   geometry.setIndex(new THREE.BufferAttribute(index, 1));
   return geometry;
 }
