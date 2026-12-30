@@ -33,9 +33,9 @@ export const DEMO_EXAMPLES: readonly DemoExample[] = [
   {
     id: "street",
     title: "Voxel Street",
-    tag: "Film of 3 shots · Voxel grids · Colors | classes · Physics",
+    tag: "Film of 3 shots · Physics on the timeline · Voxel grids · Colors | classes",
     size: "1 MB",
-    manifest: `${BUCKET}/street/scene-film.json`,
+    manifest: `${BUCKET}/street/scene-crash.json`,
   },
   {
     id: "garden",

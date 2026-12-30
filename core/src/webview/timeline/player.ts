@@ -2,7 +2,7 @@
 // values over it and gives what takes them back: nothing else (undo, saving, getState, the gizmo) sees them.
 import * as THREE from "three";
 import {
-  TIMELINE_EASES, TIMELINE_PATTERNS, type SceneTimeline, type TimelineEase, type TimelinePattern, type TimelineProperty, type TimelineTrack,
+  TIMELINE_EASES, TIMELINE_PATTERNS, type PhysicsEvent, type SceneTimeline, type TimelineEase, type TimelinePattern, type TimelineProperty, type TimelineTrack,
 } from "../../shared/messages";
 import type { SceneLayer } from "../sceneLayer";
 import { entryOf, parseValue, PROPERTIES, PROPERTY_NAMES, type Stage, type Value, type ValueType } from "./properties";
@@ -22,6 +22,7 @@ export const DEFAULT_PATTERN = { period: 2, depth: 1, spread: 0, duty: 0.5 };
 
 function parseEase(ease: unknown, type: ValueType): TimelineEase {
   if (type === "camera" && ease !== "hold") throw new Error("the view cuts from camera to camera: ease can only be `hold`");
+  if (type === "event" && ease !== "hold") throw new Error("it happens at its time: ease can only be `hold`");
   if (ease === "through" && type !== "vector") throw new Error("only a place or a size, [x, y, z], can go `through` its keys");
   if (TIMELINE_EASES.includes(ease as "smooth")) return ease as TimelineEase;
   const curve = Array.isArray(ease) && ease.length === 4 && ease.every(Number.isFinite);
@@ -63,7 +64,7 @@ export function compileTrack(track: TimelineTrack, { duration, loop }: SceneTime
     const inKey = (what: string) => new Error(`key ${k + 1}${what}`);
     if (!Number.isFinite(key?.t)) throw inKey(" needs a time `t` in seconds");
     try {
-      return { t: key.t, value: parseValue(type, key.value), ease: parseEase(key.ease ?? (type === "camera" ? "hold" : "smooth"), type) };
+      return { t: key.t, value: parseValue(type, key.value), ease: parseEase(key.ease ?? (["camera", "event"].includes(type) ? "hold" : "smooth"), type) };
     } catch (err) {
       throw inKey(`: ${(err as Error).message}`);
     }
@@ -138,6 +139,27 @@ export class TimelinePlayer {
   places(id: string): boolean {
     return this.tracks.some((t) => t.items.includes(id) && isPlace(t.property));
   }
+
+  /** Whether it has the simulation: something happens in the physics at a time. */
+  get physics(): boolean {
+    return this.tracks.some((t) => t.property === "physics");
+  }
+
+  /** What happens to this item in it, and when. */
+  events(id: string): { t: number; what: PhysicsEvent }[] {
+    return this.tracks.filter((t) => t.property === "physics" && t.items.includes(id))
+      .flatMap((t) => t.keys.map((k) => ({ t: k.t, what: k.value as PhysicsEvent }))).sort((a, b) => a.t - b.t);
+  }
+
+  /** What of it the physics comes from. */
+  get physicsKey(): string {
+    if (this.keyOf?.spec !== this.spec) {
+      const { duration, loop, tracks } = this.spec ?? {};
+      this.keyOf = { spec: this.spec, key: JSON.stringify([duration, loop, tracks?.filter((t) => t.property === "physics" || isPlace(t.property))]) };
+    }
+    return this.keyOf!.key;
+  }
+  private keyOf?: { spec: SceneTimeline | null; key: string };
 
   private get loops(): boolean {
     return this.spec?.loop !== false;

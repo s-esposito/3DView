@@ -26,6 +26,9 @@ interface Box3dBody {
     restitution?: number; userData?: number; enableHitEvents?: boolean;
   }): unknown;
   setUserData(tag: number): void;
+  setType(type: "static" | "kinematic" | "dynamic"): void;
+  /** A kinematic body: the speeds that have it there `dt` seconds on. */
+  setTargetTransform(to: { position: Box3dVec3; rotation: Box3dQuat }, dt: number, wake: boolean): void;
   getPosition(): Box3dVec3;
   getRotation(): Box3dQuat;
   getLinearVelocity(): Box3dVec3;

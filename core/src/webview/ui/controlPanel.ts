@@ -58,7 +58,7 @@ import {
   type Showing,
 } from "./components";
 import { showShortcuts } from "./overlays";
-import { TimelineEditor } from "./timelineEditor";
+import { EVENTS, TimelineEditor } from "./timelineEditor";
 import { photoRows } from "./photoRows";
 import { dragRows } from "./rowDrag";
 import type { SceneMenu } from "./sceneMenu";
@@ -788,6 +788,21 @@ export class ControlPanel {
     bar.className = "viewer-transport";
     bar.setAttribute("role", "toolbar");
     bar.setAttribute("aria-label", "Simulation");
+    const status = document.createElement("span");
+    status.className = "viewer-transport-line";
+    status.textContent = p.status;
+    this.physicsLines.set("", (now) => {
+      status.textContent = now;
+    });
+    const hint = document.createElement("span"), lines = document.createElement("div");
+    hint.className = "viewer-transport-hint";
+    hint.textContent = p.timed ? "It plays with the timeline" : CLICK_MODES.find((m) => m.value === clickMode)!.hint;
+    lines.className = "viewer-transport-lines";
+    lines.append(status, hint);
+    if (p.timed) {
+      bar.append(lines);
+      return bar;
+    }
     const busy = p.objects.some((o) => o.busy);
     const play = document.createElement("button");
     play.className = "viewer-iconbtn";
@@ -800,18 +815,6 @@ export class ControlPanel {
     restore.title = "Restore all: every object back to rest, whole";
     restore.addEventListener("click", () => this.viewer.resetPhysics());
     play.disabled = restore.disabled = busy;
-    const line = document.createElement("span");
-    line.className = "viewer-transport-line";
-    line.textContent = p.status;
-    this.physicsLines.set("", (status) => {
-      line.textContent = status;
-    });
-    const hint = document.createElement("span");
-    hint.className = "viewer-transport-hint";
-    hint.textContent = CLICK_MODES.find((m) => m.value === clickMode)!.hint;
-    const lines = document.createElement("div");
-    lines.className = "viewer-transport-lines";
-    lines.append(line, hint);
     const speed = document.createElement("button");
     speed.className = "viewer-scale-btn viewer-transport-speed";
     speed.textContent = `${p.speed}×`;
@@ -912,10 +915,22 @@ export class ControlPanel {
     if (!item.dynamic) {
       return section("Physics", [modeRow, line, showShape]);
     }
+    const { timed } = this.viewer.getState().physics!, by = timed ? [] : [row, heightRow];
+    const events = this.viewer.sceneTimeline ? [this.eventsRow(item)] : [];
     if (!item.breakable) {
-      return section("Physics", [modeRow, line, row, heightRow, showShape]);
+      return section("Physics", [modeRow, line, ...by, ...events, showShape]);
     }
-    return section("Physics", [modeRow, line, row, heightRow, glue, shatter, presets, showShape]);
+    return section("Physics", [modeRow, line, ...by, glue, shatter, ...(timed ? [] : [presets]), ...events, showShape]);
+  }
+
+  /** What the timeline can have happen to an item in the physics: a key each, at the playhead. */
+  private eventsRow({ id, breakable }: PhysicsItem): HTMLElement {
+    const wrap = document.createElement("div"), row = document.createElement("div");
+    row.className = "viewer-scale-row";
+    row.append(...EVENTS.filter(({ value }) => breakable || value !== "crumble").map(({ value, label, title }) =>
+      button(label, `Add a key at the playhead: ${title[0].toLowerCase()}${title.slice(1)}. The simulation then plays with the timeline`, () => this.viewer.addPhysicsKey(id, value), true)));
+    wrap.append(hint("On the timeline, at the playhead:"), row);
+    return wrap;
   }
 
   /**

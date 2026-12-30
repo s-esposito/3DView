@@ -13,7 +13,9 @@ import * as THREE from "three";
 import { placeInScene, scaleInScene } from "../mount";
 import type { Bounds } from "../../shared/messages";
 import { loadBox3d } from "./box3d";
-import { DEFAULTS, EARTH_GRAVITY, Sim, World, type PhysicsScene, type V3 } from "./sim";
+import { DEFAULTS, EARTH_GRAVITY, Sim, World, type PhysicsScene, type Pose, type V3 } from "./sim";
+import type { Actor } from "./take";
+import { Takes, type Part, type Script } from "./takes";
 
 export type PhysicsPreset = "shatter" | "explode" | "volley" | "crumble";
 
@@ -77,7 +79,37 @@ export class PhysicsRuntime {
   asDrawn: <T>(read: () => T) => T = (read) => read();
   /** Whether some object is not in every pane's World as it is in the first's: the nodes then need
    *  placing for each pane. */
-  apart = false;
+  get apart(): boolean {
+    return this.timed ? this.takes.apart : this.differ;
+  }
+  private differ = false;
+
+  /** The timeline has the simulation (`follow`): the Worlds stand still, at rest, and what is shown is a take. */
+  readonly takes = new Takes(loadBox3d);
+  get timed(): boolean {
+    return this.takes.script !== null;
+  }
+  /** Have the timeline say what happens, or (null) the clock again; whether that is another take. */
+  follow(script: Script | null): boolean {
+    if (script && !this.timed) this.resetAll();
+    const other = this.takes.follow(script);
+    if (other && !script) this.place(0);
+    return other;
+  }
+
+  /** Have the take go to `time`, for some `ms` (its objects are calibrated first); whether it is there. */
+  runTo(time: number, ms: number): boolean {
+    const { script } = this.takes;
+    if (script && !script.parts.every(({ run }) => run.ready)) {
+      if (!this.calibration) {
+        const done = () => (this.calibration = undefined);
+        this.calibration = this.prepared().then(done, done);
+      }
+      return false;
+    }
+    return this.takes.runTo(time, ms);
+  }
+  private calibration?: Promise<void>;
 
   /** A World per pane, once anything was prepared. */
   private worlds: World[] = [];
@@ -152,10 +184,11 @@ export class PhysicsRuntime {
   }
 
   private compare(): void {
-    this.apart = this.worlds.length > 1 && this.runs.some((run) => run.apart());
+    this.differ = this.worlds.length > 1 && this.runs.some((run) => run.apart());
   }
 
   async play(): Promise<void> {
+    if (this.timed) return;
     const wish = ++this.wish;
     await this.prepared();
     if (wish === this.wish) this.start();
@@ -208,7 +241,7 @@ export class PhysicsRuntime {
 
   /** (Re)start the clock: after an action, so the creep check starts over. */
   start(): void {
-    this.setRunning(true);
+    if (!this.timed) this.setRunning(true);
   }
 
   /**
@@ -267,11 +300,13 @@ export class PhysicsRuntime {
   get status(): string {
     const n = this.runs.length;
     const objects = `${n} object${n === 1 ? "" : "s"}`;
+    if (this.timed) return `${objects}, on the timeline`;
     if (!this.running) return `${objects}, paused`;
     return `${objects}, ${this.awake ? "moving" : "at rest"}`;
   }
 
   dispose(): void {
+    this.takes.dispose();
     for (const run of this.runs) run.dispose();
     for (const world of this.worlds.splice(0)) world.dispose();
   }
@@ -288,6 +323,9 @@ export class PhysicsRuntime {
 /** One object's physics: its Sim in each of the runtime's Worlds, and its nodes (one per body) on
  *  screen. */
 export class PhysicsRun {
+  private static made = 0;
+  /** Another one for each: a new shape is a new run. */
+  readonly id = PhysicsRun.made++;
   /** Set by PhysicsRuntime.add. */
   runtime?: PhysicsRuntime;
   /** Calibrating (alone, before it joins the World). */
@@ -342,7 +380,11 @@ export class PhysicsRun {
     if (!this.runtime?.runs.includes(this)) return;
     const unit = worlds[0]?.unit;
     if (unit === undefined || this.sims.length >= worlds.length) return;
-    const base = this.sims[0]?.base ?? (this.breakable ? await this.calibrate(b3, unit) : null);
+    if (this.breakable && this.loads?.unit !== unit) {
+      const base = await this.calibrate(b3, unit);
+      this.loads = base ? { unit, base } : undefined;
+    }
+    const base = this.loads?.base;
     if (this.breakable && !base) return; // removed, or the Worlds built anew, meanwhile
     for (let pane = this.sims.length; pane < worlds.length; pane++) {
       const sim = new Sim(b3, this.scene, { body: this.body, shatterSpeed: this.shatterSpeed }, worlds[pane]);
@@ -361,6 +403,40 @@ export class PhysicsRun {
     this.read();
     this.place();
     this.changed();
+  }
+
+  /** Its welds' calibrated base loads, in this unit. */
+  private loads?: { unit: number; base: Float32Array };
+
+  /** Whether it is in the Worlds, calibrated. */
+  get ready(): boolean {
+    return this.sims.length > 0;
+  }
+
+  /** It in a take. */
+  actor({ place, moves, events }: Part): Actor {
+    return {
+      scene: this.scene, base: this.loads?.base ?? null, moves, events,
+      held: moves || events.some(({ what }) => what === "release"),
+      options: { body: this.body, shatterSpeed: this.shatterSpeed, strength: this.strength },
+      pose: (t) => this.poseOf(place(t)),
+    };
+  }
+
+  /** Its bodies where a take has them (Take.at), from where its item is drawn now; null: at rest there. */
+  show(transforms: Float32Array | null): void {
+    if (!this.group?.parent) return; // its item is gone
+    if (!transforms) {
+      this.at.set(0, 0, 0);
+      this.unturn.identity();
+      const turn = this.scene.rotation ?? [0, 0, 0, 1];
+      this.put(Float32Array.from(this.scene.chunks.flatMap(({ position }) => [...position, ...turn])));
+      return;
+    }
+    const { position, rotation } = this.poseOf(placeInScene(this.group.parent!));
+    this.at.fromArray(position);
+    this.unturn.fromArray(rotation).invert();
+    this.put(transforms);
   }
 
   /** The base loads of its welds, in a World of its own in the scene's ``unit``. */
@@ -539,6 +615,7 @@ export class PhysicsRun {
    *  still moves. */
   get status(): string {
     if (this.calibrating) return `calibrating ${Math.round(100 * this.progress)}%`;
+    if (this.runtime?.timed) return "on the timeline";
     if (this.sims.length === 0) return "whole, at rest";
     const shown = this.sims.flatMap((sim, pane) => (sim.enabled ? [{ pane, state: this.stateIn(sim) }] : []));
     if (shown.length === 0) return "in no pane";
@@ -596,16 +673,21 @@ export class PhysicsRun {
   /** Copy the bodies' transforms in a pane, as last read, onto the chunks, out of the World's frame
    *  into the group's; a chunk that fell off the ground is hidden. */
   place(pane = 0): void {
+    if (this.runtime?.timed) return; // `show` does
     const at = this.sims[pane] ? pane : 0; // a pane just added: as in the first until it is ready
     const sim = this.sims[at], x = this.xf[at];
-    if (!sim || !x) return;
+    if (sim && x) this.put(x, sim.lost);
+  }
+
+  private put(x: Float32Array, lost?: ReadonlySet<number>): void {
     const p = new THREE.Vector3(), q = new THREE.Quaternion();
     // The item's scale sits above the group: undo it on each node, so a body moves in metres
     // whatever the item's scale (exact per axis: the group's turn is diagonal, as a scale is).
     const unscale = this.unscale();
     this.nodes.forEach((node, i) => {
       const k = 7 * i;
-      node.visible = !sim.lost.has(i);
+      node.visible = !lost?.has(i) && !Number.isNaN(x[k]);
+      if (!node.visible) return;
       node.position.copy(p.set(x[k], x[k + 1], x[k + 2]).sub(this.at).applyQuaternion(this.unturn));
       node.quaternion.copy(this.unturn).multiply(q.set(x[k + 3], x[k + 4], x[k + 5], x[k + 6]));
       node.updateMatrix();
@@ -669,15 +751,22 @@ export class PhysicsRun {
     this.runtime?.onChange();
   }
 
-  /** Take the item's placement as the pose in the World: the group's turn T conjugating the
-   *  item's matrix M (T⁻¹ M T). Its scale is not simulated. */
+  /** Take the item's placement as the pose in the World. */
   private repose(): void {
-    const group = this.group, item = group.parent!;
-    group.updateMatrix();
-    const pose = group.matrix.clone().invert().multiply(placeInScene(item)).multiply(group.matrix);
-    pose.decompose(this.at, this.turn, new THREE.Vector3());
+    const pose = this.poseOf(placeInScene(this.group.parent!));
+    this.at.fromArray(pose.position);
+    this.turn.fromArray(pose.rotation);
     this.unturn.copy(this.turn).invert();
-    for (const sim of this.sims) sim.pose = { position: this.at.toArray(), rotation: [this.turn.x, this.turn.y, this.turn.z, this.turn.w] };
+    for (const sim of this.sims) sim.pose = pose;
+  }
+
+  /** The pose in the World of an item placed so in the scene: the group's turn T conjugating its matrix M
+   *  (T⁻¹ M T). Its scale is not simulated. */
+  private poseOf(place: THREE.Matrix4): Pose {
+    const { group } = this, at = new THREE.Vector3(), turn = new THREE.Quaternion();
+    group.updateMatrix();
+    group.matrix.clone().invert().multiply(place).multiply(group.matrix).decompose(at, turn, new THREE.Vector3());
+    return { position: at.toArray(), rotation: turn.toArray() };
   }
 
   /** The median chunk position, per axis, in the group's frame. */

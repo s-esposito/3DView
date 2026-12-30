@@ -290,14 +290,44 @@ export class Sim {
   /** Rebuild the object, whole, at its pose: lifted by ``lift`` metres, turned ``tilt`` rad about
    *  its own z axis through its footprint's centre (its rest frame's origin). */
   reset({ lift = 0, tilt = 0 } = {}): void {
+    this.held = false;
+    this.build(this.whole(lift, tilt));
+  }
+
+  /** Where each chunk is while it is whole, at its pose (lifted and turned as `reset` says). */
+  private whole(lift = 0, tilt = 0): (chunk: number) => { position: Box3dVec3; rotation: Box3dQuat } {
     const { scene } = this, [px, py, pz] = this.pose.position, [qx, qy, qz, qw] = this.pose.rotation;
     const turn = qmul({ x: qx, y: qy, z: qz, w: qw }, { x: 0, y: 0, z: Math.sin(tilt / 2), w: Math.cos(tilt / 2) });
-    const place = (p: V3): V3 => {
-      const [x, y, z] = rotate(turn, p);
-      return [x + px, y + py + lift / this.world.unit, z + pz];
+    const rotation = qmul(turn, this.restRotation);
+    return (i) => {
+      const [x, y, z] = rotate(turn, scene.chunks[i].position);
+      return { position: v3([x + px, y + py + lift / this.world.unit, z + pz]), rotation };
     };
-    const rot = qmul(turn, this.restRotation);
-    this.build((i) => ({ position: v3(place(scene.chunks[i].position)), rotation: rot }));
+  }
+
+  /** Held at its pose, whole: it pushes what it meets, and nothing moves it but `moveTo`, until `letGo`. */
+  held = false;
+
+  hold(): void {
+    this.held = true;
+    for (const body of this.bodies) body.setType("kinematic");
+  }
+
+  /** Held: at another pose after the next step. */
+  moveTo(pose: Pose): void {
+    this.pose = pose;
+    const at = this.whole();
+    this.bodies.forEach((body, i) => body.setTargetTransform(at(i), this.world.dt, true));
+  }
+
+  /** Free from here, at the speed that it was moved with. */
+  letGo(): void {
+    if (!this.held) return;
+    this.held = false;
+    for (const body of this.bodies) {
+      body.setType(this.o.body);
+      body.setAwake(true);
+    }
   }
 
   /** Go on from where ``other``, a Sim of the same scene in another World, is now: its pose, its
@@ -411,6 +441,7 @@ export class Sim {
   /** After a World step: break every weld whose load passes the glue; brittle, loosen the chunks
    *  hit too fast; put to sleep the chunks that fell off the ground. */
   afterStep(hits: ReturnType<Box3dWorld["getContactEvents"]>["hit"]): void {
+    if (this.held) return;
     this.welds.forEach((w, i) => {
       if (!w.alive) return;
       const load = Math.max(norm(w.joint.getConstraintForce()) / w.area,

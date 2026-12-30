@@ -12,7 +12,7 @@ import type {
   CameraView, Bounds, ModelData, AddKind, ViewerConfig, ViewerEvent, ItemType, PhysicsMode, ViewerSnapshot,
   PanelName, ShowName, SplitMode, AppearanceParams, LightParams, MaterialParams, ToneMappingMode, PlaybackMode, SavedLight,
   ColorBy, EnvironmentParams, AddEnvironmentMsg, ConfigureMsg, SetItemPanesMsg, PhysicsParams, SceneManifest, ColmapModelRef,
-  AddPrimitiveMsg, AddLightStringMsg, AddTextMsg, TextParams, LightStringParams, TimelineVideoOptions, PrimitiveShape, SceneTimeline, TimelineProperty, TimelineView,
+  AddPrimitiveMsg, AddLightStringMsg, AddTextMsg, TextParams, LightStringParams, TimelineVideoOptions, PhysicsEvent, PrimitiveShape, SceneTimeline, TimelineProperty, TimelineView,
   SetTransformMsg, SetItemVisibleMsg, BodyParams, AddCameraMsg, AddSectionMsg, SectionParams, SectionSettings, CameraParams, CameraRef, CaptureMsg, FrameItemsMsg, ItemReport, PhotoRef, HostToWebview, AddItem, AddReconstructionMsg,
 } from "../shared/messages";
 import { API_VERSION, PRIMITIVE_SHAPES, isEnvironmentPreset } from "../shared/messages";
@@ -94,6 +94,7 @@ import { SPLAT_RENDER_MODES, sameSplatLayout } from "./splats";
 import type { SplatCloud, SplatRenderMode } from "./splats";
 import { Bullets } from "./physics/bullets";
 import { PhysicsRun, PhysicsRuntime, type PhysicsPreset } from "./physics/run";
+import type { Script } from "./physics/takes";
 import { geometryShape, mountRigid, unmountRigid } from "./physics/rigidObject";
 import { ASSET_KIND_EXTS, FACINGS, extOf, type Facing } from "../shared/messages";
 import { CameraInteraction, type PanePoint } from "./cameraInteraction";
@@ -143,6 +144,8 @@ export interface ItemTransform {
 
 /** Points or vertices above which building a collision shape is announced (it takes a moment). */
 const BIG_GEOMETRY = 200_000;
+/** How long a frame works on the timeline's take of the simulation (ms); a step takes 1 to 9. */
+const TAKE_MS = 12;
 
 /** The gizmo's size, as a share of three's default: Blender's is about half of it on screen. */
 const GIZMO_SIZE = 0.5;
@@ -453,6 +456,8 @@ export interface ViewerState {
 export interface PhysicsView {
   /** Whether its clock runs. */
   running: boolean;
+  /** Whether the timeline has it instead. */
+  timed: boolean;
   /** Sim seconds per real second. */
   speed: number;
   /** m/s². */
@@ -1043,6 +1048,7 @@ export class Viewer {
         : null,
       physics: this.physics.runs.length === 0 ? null : {
         running: this.physics.running,
+        timed: this.physics.timed,
         speed: this.physics.speed,
         gravity: this.physics.gravity,
         floor: this.floorOn,
@@ -1745,6 +1751,7 @@ export class Viewer {
       this.roams = this.away = null;
       if (edit && own) this.stayFree(own);
     }
+    if (!this.timeline.physics) this.takeTo(0, 0); // the physics has its own clock again, for what is asked of it next
     if (this.turning) this.startTurn();
     this.requestRender();
     this.tellTimeline();
@@ -1815,6 +1822,13 @@ export class Viewer {
     const track = trackOf(timeline, property, id), key = track < 0 ? -1 : keyAt(timeline.tracks[track], t);
     if (key >= 0) this.editTimeline(deleteKey(timeline, { track, key }), "Delete a key");
     else this.editTimeline(animate(timeline, property, id, t, value).timeline, "Add a key");
+  }
+
+  /** Have something happen to an item in the physics at the playhead: the simulation is then the timeline's. */
+  addPhysicsKey(id: string, what: PhysicsEvent): void {
+    if (!this.timeline.timeline) return;
+    const t = this.pauseForKey();
+    this.editTimeline(setKey(sorted(this.timeline.timeline), "physics", id, t, what).timeline, "Add a key");
   }
 
   /** Stop the timeline for a key, at a time one can have: the time. */
@@ -2464,6 +2478,7 @@ export class Viewer {
 
   private goToTime(time: number): void {
     this.timeline.seek(time);
+    if (this.physics.timed) this.splats?.requestSort();
     this.requestRender();
     this.tellTimeline();
   }
@@ -2476,12 +2491,70 @@ export class Viewer {
     const lights = this.lightLayers().filter((l) => !l.home && this.parentOf(l.id) !== null);
     for (const l of lights) l.home = new THREE.Vector3().setFromMatrixPosition(this.ownPlace(l)).applyMatrix4(this.root.matrixWorld);
     const back = this.timeline.timeline ? this.timeline.show((id) => this.byId.get(id), this.stage(camera), itsCamera) : () => {};
+    const stages = this.physics.timed && !this.staged && !this.held;
+    if (stages) {
+      this.staged = true;
+      this.placePhysics(this.stagedPane);
+    }
     const turnBack = aimed ? this.aimShots() : [];
     return () => {
       for (const turn of turnBack) turn();
+      if (stages) {
+        this.physics.takes.show(null, 0);
+        this.boxPhysics();
+        this.staged = false;
+      }
       back();
       for (const l of lights) l.home = undefined;
     };
+  }
+
+  /** Whether the bodies are where the timeline's take has them (showTimeline), and in which pane. */
+  private staged = false;
+  private stagedPane = 0;
+
+  /** What the timeline has the simulation do; null: it goes by its own clock. */
+  private physicsScript(): Script | null {
+    if (!this.timeline.physics || this.physics.runs.length === 0) return null;
+    const { gravity, unit, floor } = this.physics, layers = this.layers.filter((l) => this.runOf(l));
+    const parts = layers.map((layer) => {
+      const run = this.runOf(layer)!, way = this.wayOf(layer.id), place = placeInScene(layer.object);
+      const moves = way.some((id) => this.timeline.places(id));
+      return {
+        run, moves, events: run.dynamic ? this.timeline.events(layer.id) : [],
+        place: (t: number) => (moves ? this.timeline.trace(way, [t], (id) => this.byId.get(id), this.stage(this.activeCamera), () => placeInScene(layer.object))[0] : place),
+      };
+    });
+    const panes = Array.from({ length: this.split }, (_, pane) => layers.flatMap((l, i) => (this.shown(l, pane) ? [i] : [])));
+    const middle = this.sceneSphere().center; // an orbit's
+    return {
+      key: JSON.stringify([this.timeline.physicsKey, gravity, unit, floor, panes, middle, parts.map(({ run }, i) =>
+        [run.id, run.strength, String(run.shatterSpeed), this.wayOf(layers[i].id).map((id) => this.byId.get(id)!.object).map(({ position, quaternion, scale }) => [position, quaternion.toArray(), scale])])]),
+      parts, panes, world: { gravity, unit, floor },
+    };
+  }
+
+  /** Have the timeline's take of the simulation as the scene is now, up to `time`, working on it for some `ms`; whether it is there. */
+  private takeTo(time: number, ms: number): boolean {
+    if (this.held) return true; // at rest while something is moved by hand
+    if (this.physics.follow(this.physicsScript())) {
+      if (this.physics.timed && this.clickMode !== "select") this.setClickMode("select"); // a shot has no place in a take
+      this.physicsChanged();
+    }
+    const there = this.physics.runTo(time, ms), { takes } = this.physics;
+    if (there !== this.takeThere) {
+      this.takeThere = there;
+      if (there) this.onProgress?.("take", "Simulating", null);
+      this.requestRender();
+    }
+    if (!there && time - takes.end > 0.5) this.onProgress?.("take", "Simulating", { phase: `${takes.end.toFixed(1)} of ${time.toFixed(1)} s`, fraction: takes.end / time });
+    return there;
+  }
+  private takeThere = true;
+
+  /** `takeTo`, waited for. */
+  private async simulated(time: number): Promise<void> {
+    while (!this.takeTo(time, 8 * TAKE_MS)) await new Promise((resolve) => setTimeout(resolve, 0));
   }
 
   /** Turn the cameras that look at something to where it is now; what takes that back. */
@@ -2526,6 +2599,7 @@ export class Viewer {
         lighting.setAmbient(value);
         scene.environmentIntensity = lighting.ambient;
       },
+      falls: (l) => this.runOf(l)?.dynamic ?? false,
       frames: (l) => {
         const own = timelineOf(l);
         return own && { count: own.frameCount, at: own.frame };
@@ -2783,7 +2857,7 @@ export class Viewer {
   /** Drive an object's physics (its Inspector). ``height``: a drop's, in metres. */
   runPhysics(id: string, action: PhysicsAction, height = 3): void {
     const run = this.physicsOf(id);
-    if (!run) {
+    if (!run || this.physics.timed) {
       return;
     }
     this.followRun = run;
@@ -2859,7 +2933,7 @@ export class Viewer {
       return;
     }
     this.pendingClickMode = undefined;
-    this.clickMode = this.physics.runs.length > 0 && this.allowed.physics ? mode : "select";
+    this.clickMode = this.physics.runs.length > 0 && !this.physics.timed && this.allowed.physics ? mode : "select";
     this.showCursor();
     this.onChange?.();
   }
@@ -2901,7 +2975,7 @@ export class Viewer {
 
   /** The point (in the world) of what a pane shows that `ray` meets first (pick.ts). */
   private surfaceAt(ray: THREE.Ray, pane: number): THREE.Vector3 | null {
-    if (this.physics.apart) this.physics.place(pane);
+    if (this.physics.apart) this.placePhysics(pane);
     const camera = this.activeCamera, height = this.viewRects()[pane].height;
     const across = camera instanceof THREE.OrthographicCamera ? () => (camera.top - camera.bottom) / camera.zoom
       : (t: number) => 2 * t * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
@@ -3059,7 +3133,7 @@ export class Viewer {
    *  middle, 10 cm apart across the view. */
   physicsPreset(id: string, name: PhysicsPreset): void {
     const run = this.physicsOf(id);
-    if (!run) {
+    if (!run || this.physics.timed) {
       return;
     }
     this.followRun = run;
@@ -3276,7 +3350,7 @@ export class Viewer {
         this.selectItem(id, at);
       } else if (id !== null) this.toggleItem(id, at);
     };
-    if (this.physics.apart) this.physics.place(pane);
+    if (this.physics.apart) this.placePhysics(pane);
     if (this.clickMode === "select" && this.allowed.select) {
       const point = this.onScreen(ray.at(this.controls.getDistance(), new THREE.Vector3()), pane), hit = this.textAt(point.x, point.y, pane);
       if (hit) {
@@ -3361,7 +3435,7 @@ export class Viewer {
       if (run) this.onPhysics?.(layer.id, run.status);
     }
     this.onPhysics?.(null, this.physics.status);
-    const shown = `${this.physics.running} ${this.physics.runs.map((r) => r.calibrating).join()}`;
+    const shown = `${this.physics.running} ${this.physics.timed} ${this.physics.runs.map((r) => r.calibrating).join()}`;
     if (shown !== this.physicsShown) {
       this.physicsShown = shown;
       this.onChange?.();
@@ -3371,7 +3445,11 @@ export class Viewer {
 
   /** Put every physics object where it is in a pane. */
   private placePhysics(pane: number): void {
-    this.physics.place(pane);
+    if (this.physics.timed) {
+      this.stagedPane = pane;
+      if (!this.staged) return;
+      this.physics.takes.show(this.timeline.time, pane);
+    } else this.physics.place(pane);
     this.boxPhysics();
   }
 
@@ -6455,6 +6533,7 @@ export class Viewer {
     const now = performance.now();
     let points: ReturnType<Viewer["adaptPoints"]> | undefined;
     try {
+      await this.simulated(timeline.duration);
       const frames = Math.max(1, Math.round(timeline.duration * fps));
       return await this.film({ ...size, fps, frames, camera, onFrame, samples, timed: !shot, ownPixels: !!shot }, (i) => {
         points ??= this.readyPoints(camera, size, !!shot);
@@ -6624,9 +6703,10 @@ export class Viewer {
   /** Resolves once every video item shows its frame for now, where the timeline has it: a decoder gives it later. What
    *  plays stands still meanwhile, or that frame would be another one by then. */
   async framesReady(camera: THREE.Camera = this.activeCamera): Promise<void> {
-    this.showTimeline(camera)(); // asks for them; where an item is in its animation is not taken back
     this.awaited++;
     try {
+      await this.simulated(this.timeline.time);
+      this.showTimeline(camera)(); // asks for them; where an item is in its animation is not taken back
       await Promise.all(this.layers.map((l) => (l instanceof AssetLayer ? l.ready() : undefined)));
     } finally {
       this.awaited--;
@@ -7220,8 +7300,12 @@ export class Viewer {
     const plays = !this.pictures; // all of them are of one moment
     if (plays && this.awaited === 0) this.advancePlayback();
     if (plays) this.advancePhysics();
-    if (plays && this.awaited === 0 && this.timeline.tick(dtSec)) {
+    const { timeline: { timeline, time, playing } } = this;
+    // It does not run ahead of its simulation.
+    const taken = !plays || this.takeTo(Math.min(time + (playing ? dtSec : 0), timeline?.duration ?? 0), TAKE_MS);
+    if (plays && taken && this.awaited === 0 && this.timeline.tick(dtSec)) {
       this.needsRender = true;
+      if (this.physics.timed) this.splats?.requestSort();
       this.tellTimeline(); // its end too, without the panel being built anew: something may be typed or dragged there
     }
     if (this.needsRender) this.followShot();

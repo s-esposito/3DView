@@ -501,7 +501,7 @@ export interface ItemReport {
 
 /** The embedding API's version, in `ready`: raised whenever a message, event or field is added
  *  (additions only; an embedder feature-detects with it). */
-export const API_VERSION = 23;
+export const API_VERSION = 24;
 
 /** Remove an item from the scene, or one still loading (it never appears); answered by `removed`. What is attached
  *  to it stays where it is (its texts go), or goes too: `withChildren` (API 19). */
@@ -1108,7 +1108,7 @@ export interface TimelineVideoOptions {
 
 /** Render the scene's timeline as a video, once from start to end (API 12, experimental): it loops without a stop.
  *  It is the current view, as tall in the frame as in the window, under the timeline's camera if it has one.
- *  Answered as `renderVideo` is. The physics stands still in it. */
+ *  Answered as `renderVideo` is. The physics stands still in it, unless the timeline has it (a `physics` track, API 24). */
 export type RenderTimelineMsg = { type: "renderTimeline"; requestId?: string | number } & TimelineVideoOptions;
 
 /** Stop the video being rendered: its `videoRendered` then carries an `error`. */
@@ -1140,11 +1140,17 @@ export interface OpenSceneMsg {
 /** What a timeline can animate. Of its `items`: `visible`, `position`, `rotation` (degrees), `scale`, `orbit`
  *  (degrees about the vertical axis through the track's `center`), a light's or a string of lights' `intensity`
  *  and `color`, a string's `reveal` and `shift`, and the `progress` of a sequence, an animated figure or glTF:
- *  0 its first frame, 1 its last. Of the scene: `ambient`, `camera` (the camera item that the view goes with: a cut
+ *  0 its first frame, 1 its last; and of an item in the physics what happens to it, `physics` (API 24: PHYSICS_EVENTS).
+ *  With one of these the simulation follows the timeline. Of the scene: `ambient`, `camera` (the camera item that the view goes with: a cut
  *  at each key), `cameraPosition`, `cameraTarget`, and `cameraOrbit` (degrees around what it looks at). */
 export type TimelineProperty =
-  | "visible" | "position" | "rotation" | "scale" | "orbit" | "intensity" | "color" | "reveal" | "shift" | "progress"
+  | "visible" | "position" | "rotation" | "scale" | "orbit" | "intensity" | "color" | "reveal" | "shift" | "progress" | "physics"
   | "lookAt" | "focus" | "fov" | "blur" | "ambient" | "camera" | "cameraPosition" | "cameraTarget" | "cameraOrbit";
+
+/** What a `physics` key does: "release" lets an item go that is held in its place until then, or moved by its keys, at the
+ *  speed it has; "explode" is a blast in its middle, and with "crumble" the glue of a breakable one is gone: both let it go too. */
+export const PHYSICS_EVENTS = ["release", "explode", "crumble"] as const;
+export type PhysicsEvent = (typeof PHYSICS_EVENTS)[number];
 
 export const TIMELINE_EASES = ["linear", "smooth", "in", "out", "hold", "through"] as const;
 
@@ -1157,7 +1163,7 @@ export interface TimelineKey {
   /** Seconds from the start. The value stands from this very time on; of two keys at one time, the later one. */
   t: number;
   /** A number, true / false (which always holds), [x, y, z], a CSS colour, or for `camera` the id of a camera item (which
-   *  always holds too: a cut), as the property has it. */
+   *  always holds too: a cut), for `physics` what happens then, as the property has it. */
   value: number | boolean | string | [number, number, number];
   /** Default "smooth". */
   ease?: TimelineEase;

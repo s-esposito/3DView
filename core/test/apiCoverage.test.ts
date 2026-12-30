@@ -137,6 +137,7 @@ const API: Record<string, string> = {
   editTimeline: "setTimeline",
   writeKeys: "setTimeline",
   toggleKey: "setTimeline",
+  addPhysicsKey: "setTimeline",
   keyView: "setTimeline",
   cutToCamera: "setTimeline",
   itemCamera: "setTimeline",

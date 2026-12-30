@@ -486,6 +486,12 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                            Scene Inspector's Physics section (buildPhysicsSection); Follow
                            is in Display's View and follows the selected object; lines
                            updated in place via Viewer.onPhysics
+      take.ts · takes.ts   the simulation while the timeline has it (a `physics` track: release / explode / crumble). A Take is one new World run once
+                           from 0, every step kept, so any time of it can be shown again (only a NEW World repeats itself). What keys move, or waits for its
+                           release, is held: a kinematic body that `moveTo` takes along. Takes: one per set of items that panes show, dropped when `Script.key` changes
+                           (`Viewer.physicsScript`: ALL that a take depends on goes into it). The live Worlds stand still at rest meanwhile (`PhysicsRuntime.timed`).
+                           Bodies are laid over the scene by `showTimeline` and taken back (`run.show(null)`), so bounds and saving see things at rest. The timeline does
+                           not run ahead of its take (`takeTo`); what needs a picture of a time waits for it (`framesReady`, `simulated`)
     timeline/            the scene's timeline (`setTimeline` / `timeline` messages; experimental in 2.15), each file
                          knowing only the one before it:
       sources.ts           what gives a value at a time: keys (eases, `hold`, two keys at one time = a jump) and
@@ -612,7 +618,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          split.test.ts, naming.test.ts, uriList.test.ts, temporal.test.ts,
                          cameraPath.test.ts, sideFiles.test.ts, shadows.test.ts, primitives.test.ts, surface.test.ts, text.test.ts, shot.test.ts, lens.test.ts, pick.test.ts, contents.test.ts, framing.test.ts, aim.test.ts, zip.test.ts, sceneFiles.test.ts (a scene packed and opened again), picture.test.ts (pictures and the video reader), values.test.ts, voxels.test.ts (fixtures/voxels: as NumPy saves them), config.test.ts, embed.test.ts,
                          embeddingDocs.test.ts, apiCoverage.test.ts (everything the panel and the keys
-                         call on the Viewer has an API counterpart, or a reason), physics.test.ts, voxelize.test.ts,
+                         call on the Viewer has an API counterpart, or a reason), physics.test.ts, take.test.ts, voxelize.test.ts,
                          rigid.test.ts, chunkedObject.test.ts, tree.test.ts (attached items), gnm.test.ts (GNM Head and its decoder vs
                          GNM's NumPy outputs, fixtures/gnm: pruned models, make_fixture.py and make_body_fixture.py write them; SMPL-X's equations)
   scripts/check-boundaries.mjs   boundary guard (run by core's build)
