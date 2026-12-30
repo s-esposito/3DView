@@ -280,6 +280,9 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          and the same 16 taps per Gaussian in SplatReceiver. A point or spot light's
                          margin is a share of the distance (`nearer`), never three's fixed `bias`: map
                          depth goes as 1 / z, and with near at 1 cm that bias hid shadows for half a meter
+                         What a splat's shader does many times is a TSL `Loop`, and `SplatReceiver.visibility` a function that it calls (`setLayout`), made
+                         once per program (three would keep the first one's text, uniform names and all, for every program): written out, one
+                         program took 7 s to build. Closures over uniforms in a function with a layout always need this
                          LightShadows (created with the first casting light) redraws the maps only
                          when `note` finds a light, mesh or splat object changed, with a "primer"
                          render before Radix shades, fitted to splatExtent (the bulk of a capture,

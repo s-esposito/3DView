@@ -102,7 +102,11 @@ class LightUniforms {
   /** Point light's squared distance to the scene's centre: intensity is what falls there. */
   readonly reach = uniform(1);
   /** Its shadow, where it casts one. */
-  readonly shadow = new SplatReceiver();
+  readonly shadow: SplatReceiver;
+
+  constructor(slot: number) {
+    this.shadow = new SplatReceiver(slot);
+  }
 }
 
 /** A Gaussian's extent (σ) along the world direction `N`, in world units. */
@@ -127,7 +131,7 @@ export class SceneLighting {
   readonly hemisphere: THREE.HemisphereLight;
   readonly key: THREE.DirectionalLight;
 
-  readonly lights = Array.from({ length: MAX_LIGHTS }, () => new LightUniforms());
+  readonly lights = Array.from({ length: MAX_LIGHTS }, (_, slot) => new LightUniforms(slot));
   readonly studioOn = uniform(0);
   readonly shadedOn = uniform(0);
   /** Scene-wide ambient strength (mirrors scene.environmentIntensity for meshes). */
