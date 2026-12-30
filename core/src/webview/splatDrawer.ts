@@ -146,7 +146,7 @@ export class SplatDrawer {
    * rather than the new splats drawn in the old order (a flicker on every frame).
    * An object that drops out (hidden, removed, an undrawn frame) is forgotten here;
    * Radix releases it — and its GPU arrays with it — once no pending sort needs it.
-   * `worked`: whether plain splats have more to them than their baked colours: shadows, or a section that cuts. `apart`: the
+   * `worked`: whether plain splats have more to them than their baked colours: shadows, a section that cuts, or data. `apart`: the
    * panes have objects in different places (physics), so none can draw in another's order. Nor in that of one with other `cuts`
    * (`Sections.keyOf`): what a section hides is not in the order at all, so another cut is a new sort.
    */

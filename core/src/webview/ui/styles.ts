@@ -59,6 +59,7 @@ body[data-viewer-theme="dim"]{--vscode-editor-background:#152433;--vscode-editor
 .viewer-iconbtn svg{display:block}
 .viewer-text,.viewer-select{box-sizing:border-box;width:100%;min-width:0;font:inherit;color:var(--vscode-input-foreground,inherit);background:var(--vscode-input-background,rgba(255,255,255,0.08));border:1px solid color-mix(in srgb,var(--vscode-widget-border,#fff) 35%,transparent);border-radius:6px;padding:5px 7px}
 .viewer-text{display:block;resize:vertical}
+.viewer-colormap{height:10px;border-radius:5px}
 .viewer-select option{color:var(--vscode-dropdown-foreground,#ddd);background:var(--vscode-dropdown-background,#1e1e1e)}
 :is(.viewer-text,.viewer-select):focus-visible{outline:none;border-color:var(--vscode-focusBorder,#0e639c)}
 .viewer-rename{flex:1;min-width:0;font:inherit;color:var(--vscode-input-foreground,inherit);background:var(--vscode-input-background,rgba(255,255,255,0.08));border:1px solid var(--vscode-focusBorder,#0e639c);border-radius:5px;padding:2px 5px}

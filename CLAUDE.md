@@ -344,6 +344,12 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          generator multiplies in `keeps`. Without a section no material has the mask and plain splats keep their own generator
     sectionLayer.ts      SectionLayer (kind and type "section"): a box or a plane as an item. In code a "cut" is also a change of camera on the
                          timeline: do not call a section that
+    dataColors.ts        DataColors: an item's `colorBy` (depth, height, normal). As sections, one function of a point in the world over uniforms per
+                         object: `outputNode` of every material (after the light, so none falls on it), the colour of a splat in all three
+                         generators (`painted`). `Viewer.paint` sets it for each draw; the measured range is of a thousand points of the item
+                         (`colorRange`). A splat is coloured, then blended: blending the value was measured no better. No Apache-2.0 map (turbo) without its licence
+                         A material's `outputNode` is its (`bind`), but of `userData.overlay` (a box, a collision shape: about the item, not of it).
+                         A see-through fat line has what is behind it in its colour already: it writes `solid`, or the page shines through
     lens.ts              a camera's blur as many views: where on its lens each drawing is from (`lensPoint`, the first in its middle),
                          `toLensPoint` (moves a camera there; what is at `focus` stays where it is in the picture), `samplesOf`. Pure
     averager.ts          Averager: the mean of many drawings, in linear light, before tone mapping (blur and smooth edges).
@@ -1288,7 +1294,7 @@ Step-by-step playbook for cutting a release `vX.Y.Z` from `dev` to `main`.
 1. **Pre-flight on `dev`** — ensure working tree is clean and all checks pass:
    ```bash
    npm run lint && npm run check && npm run build && npm test && npm run test:render
-   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,spot-shadows,room-shadows,light-string,texts,voxels,sections,see-through,pictures,environment,environment-hdr,split,primitives,shadow-catcher,materials,splat-materials,gnm-head,gnm-head-textured,gnm-body,gltf-anim --max-diff 1
+   node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,spot-shadows,room-shadows,light-string,texts,voxels,sections,data,see-through,pictures,environment,environment-hdr,split,primitives,shadow-catcher,materials,splat-materials,gnm-head,gnm-head-textured,gnm-body,gltf-anim --max-diff 1
    node scripts/capture-diff.mjs verify-embed
    node scripts/capture-diff.mjs verify-photography        # and with --gpu webgpu; GNM_HEAD and GNM_BODY as below
    ```

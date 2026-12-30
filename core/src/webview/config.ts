@@ -2,7 +2,7 @@
 // of it — the chrome (UiConfig) and what a person may do (InteractionConfig). The look (theme,
 // background, helpers, upright, splat mode) goes straight to the Viewer's own setters.
 import * as THREE from "three";
-import { MAX_PANES, type AppearanceParams, type BarState, type PanelName, type ViewerConfig } from "../shared/messages";
+import { COLOR_BY, COLOR_MAPS, MAX_PANES, type AppearanceParams, type BarState, type PanelName, type ViewerConfig } from "../shared/messages";
 import type { Appearance } from "./sceneLayer";
 
 /** Every panel, in the rail's order. */
@@ -102,6 +102,11 @@ export function readAppearance(params: AppearanceParams): Partial<Appearance> {
   if (params.trackTrail === null) out.trackTrail = Number.POSITIVE_INFINITY;
   else whenNumber("trackTrail", params.trackTrail, (v) => (out.trackTrail = v));
   if (typeof params.frustumColor === "string") out.frustumColor = new THREE.Color(params.frustumColor).getHex();
+  const { colorBy, colorMap, colorRange } = params;
+  if (colorBy === null || COLOR_BY.includes(colorBy!)) out.colorBy = colorBy;
+  if (COLOR_MAPS.includes(colorMap!)) out.colorMap = colorMap;
+  if (colorRange === null) out.colorRange = null;
+  else if (Array.isArray(colorRange) && colorRange.length === 2 && colorRange.every(Number.isFinite) && colorRange[0] !== colorRange[1]) out.colorRange = [...colorRange];
   return out;
 }
 

@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
+import { DataColors } from "../src/webview/dataColors";
 import { Sections } from "../src/webview/sections";
 
 import { replayLightMessages } from "../src/shared/messages";
@@ -61,7 +62,7 @@ test("PointLight intensity gives the splat shader's irradiance at the scene cent
 });
 
 test("SceneLighting toggles Studio and Shaded, and syncs PointLights + uniforms up to MAX_LIGHTS", () => {
-  const lighting = new SceneLighting(new Sections());
+  const lighting = new SceneLighting(new Sections(), new DataColors());
   // Every lighting switch is off until asked for.
   assert.equal(lighting.studio, false);
   assert.equal(lighting.hemisphere.visible, false);
@@ -145,7 +146,7 @@ test("SceneLighting toggles Studio and Shaded, and syncs PointLights + uniforms 
 });
 
 test("SceneLighting syncs directional (Sun) lights and matches Three.js DirectionalLight irradiance", () => {
-  const lighting = new SceneLighting(new Sections());
+  const lighting = new SceneLighting(new Sections(), new DataColors());
   const root = new THREE.Group();
   const sun = new LightLayer("sun", "Sun 1", { ...DEFAULT_LIGHT, kind: "directional", color: 0xffe0b2, intensity: 2.5 }, 0.2);
   root.add(sun.object);
@@ -186,7 +187,7 @@ test("a spot's cone and a light's shadow softness are held to their ranges, and 
 });
 
 test("SceneLighting syncs a spot light: three's SpotLight, aimed along its local +Z, and the shader's cone", () => {
-  const lighting = new SceneLighting(new Sections());
+  const lighting = new SceneLighting(new Sections(), new DataColors());
   const root = new THREE.Group();
   const spot = new LightLayer("spot", "Spot 1", mergeLight(DEFAULT_LIGHT, { kind: "spot", angle: 40, penumbra: 0.5 }), 0.2);
   spot.object.position.set(0, 0, -2);

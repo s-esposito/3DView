@@ -4,7 +4,7 @@
 // and treats every layer uniformly for
 // visibility, bounds, and disposal.
 import * as THREE from "three";
-import type { ModelData, CameraView, Bounds, ItemReport } from "../shared/messages";
+import type { ModelData, CameraView, Bounds, ColorBy, ColorMap, ItemReport } from "../shared/messages";
 import { countBroken, problemsOf, type Facts } from "./contents";
 import { CameraLayer } from "./cameraLayer";
 import { bulkOf } from "./framing";
@@ -43,6 +43,10 @@ export interface Appearance {
   trackLineWidth: number;
   /** Gaussian smoothing of each trajectory along time, in steps; 0 = raw. */
   trackSmoothing: number;
+  /** What it is coloured by, in which colours, and the values these are for (dataColors.ts); null: nothing, and as measured. */
+  colorBy: ColorBy | null;
+  colorMap: ColorMap;
+  colorRange: [number, number] | null;
 }
 
 /** Tracks start whole, opaque and undecimated, thick enough to read, and lightly smoothed along time. */
@@ -56,6 +60,9 @@ export const DEFAULT_APPEARANCE: Appearance = {
   trackDensity: 1,
   trackLineWidth: DEFAULT_TRACK_LINE_WIDTH,
   trackSmoothing: DEFAULT_TRACK_SMOOTHING,
+  colorBy: null,
+  colorMap: "viridis",
+  colorRange: null,
 };
 
 /** What an asset draws: its appearance, and the scene-wide 3DGS render mode. */

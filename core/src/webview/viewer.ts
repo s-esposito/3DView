@@ -66,6 +66,7 @@ import { Averager } from "./averager";
 import { surfaceAt } from "./pick";
 import { DEFAULT_SECTION, SectionLayer, mergeSection } from "./sectionLayer";
 import { MAX_SECTIONS, Sections } from "./sections";
+import { DataColors, rangeOf, type Paint } from "./dataColors";
 import { farOff, type Facts } from "./contents";
 import { frame } from "./framing";
 import { blurs, lensOf, lensPoint, SAMPLES, samplesOf, toLensPoint } from "./lens";
@@ -196,11 +197,21 @@ const middleOfBox = ({ min, max }: Bounds) => new THREE.Vector3(...min).add(new 
 const sizeOfBox = (box: Bounds, share = 1) =>
   new THREE.Vector3().fromArray(box.min.map((from, i) => Math.max(share * (box.max[i] - from), 1e-3 * diagonalOf(box))));
 
+/** The points of what is in an item, in its frame; null where it has none that stay in place. */
+const ownPointsOf = (l: SceneLayer) => (l instanceof AssetLayer || l instanceof ReconstructionLayer ? l.outline : null);
+
+const cornersOf = (box: Bounds | null | undefined) =>
+  Float32Array.from(box ? [0, 1, 2, 3, 4, 5, 6, 7].flatMap((i) => [0, 1, 2].map((k) => ((i >> k) & 1 ? box.max : box.min)[k])) : []);
+
+/** A thousand or so of these points, spread over them. */
+function sampleOf(points: Float32Array): THREE.Vector3[] {
+  const count = points.length / 3, step = Math.max(1, Math.floor(count / 1000));
+  return Array.from({ length: Math.ceil(count / step) }, (_, i) => new THREE.Vector3().fromArray(points, 3 * step * i));
+}
+
 /** The points that an item fills the view with, in the scene's frame: its own, or its box's corners. */
 function outlineOf(l: SceneLayer): Float32Array {
-  const own = l instanceof AssetLayer || l instanceof ReconstructionLayer ? l.outline : null, box = l.bounds();
-  const points = own ?? Float32Array.from(box ? [0, 1, 2, 3, 4, 5, 6, 7].flatMap((i) => [0, 1, 2].map((k) => ((i >> k) & 1 ? box.max : box.min)[k])) : []);
-  const place = placeInScene(l.object), p = new THREE.Vector3(), out = new Float32Array(points.length);
+  const points = ownPointsOf(l) ?? cornersOf(l.bounds()), place = placeInScene(l.object), p = new THREE.Vector3(), out = new Float32Array(points.length);
   for (let i = 0; i < points.length; i += 3) out.set(p.fromArray(points, i).applyMatrix4(place).toArray(), i);
   return out;
 }
@@ -284,6 +295,7 @@ export interface ShownAppearance extends Partial<Appearance> {
 /** The longest frustum the panel offers, as a share of the item's extent. */
 const FRUSTUM_REACH = 0.16;
 
+const DATA_FIELDS = ["colorBy", "colorMap", "colorRange"] as const;
 const FRUSTUM_FIELDS = ["frustumScale", "frustumLineWidth", "frustumColor"] as const;
 const TRACK_FIELDS = ["trackTrail", "trackOpacity", "trackDensity", "trackLineWidth", "trackSmoothing"] as const;
 
@@ -517,8 +529,10 @@ export class Viewer {
   private splats?: SplatDrawer;
   /** What the scene's sections hide. */
   private readonly sections = new Sections();
+  /** The items' colours by data. */
+  private readonly data = new DataColors();
   /** Unified scene lighting: built-in Studio rig + point light items for meshes and material splats. */
-  private readonly lighting = new SceneLighting(this.sections);
+  private readonly lighting = new SceneLighting(this.sections, this.data);
   /** Created with the first light that casts shadows. */
   private shadows?: LightShadows;
   /** Bounded undo/redo stack for reversible scene edits (transforms, lights, materials, visibility, rename). */
@@ -4374,7 +4388,7 @@ export class Viewer {
     if (!layer) return;
     const before = this.lookOf(id);
     const given = readAppearance(params);
-    const fields = (Object.keys(given) as (keyof Appearance)[]).filter((k) => given[k] !== before[k]);
+    const fields = (Object.keys(given) as (keyof Appearance)[]).filter((k) => JSON.stringify(given[k]) !== JSON.stringify(before[k]));
     if (fields.length === 0) return;
     const after = { ...before, ...given };
     this.looks.set(id, after);
@@ -4428,20 +4442,20 @@ export class Viewer {
   private appearanceFields(item: SceneLayer): (keyof Appearance)[] {
     const layer = drawnOf(item);
     if (layer instanceof ReconstructionLayer) {
-      return [...(layer.pointCount > 0 ? ["pointSize" as const] : []), ...(layer.cameraCount > 0 ? FRUSTUM_FIELDS : [])];
+      return [...(layer.pointCount > 0 ? ["pointSize" as const, ...DATA_FIELDS] : []), ...(layer.cameraCount > 0 ? FRUSTUM_FIELDS : [])];
     }
-    if (!(layer instanceof AssetLayer)) return [];
-    if (layer.trackSteps > 1) return [...TRACK_FIELDS];
-    return layer.isPointCloud || layer.isSplat ? ["pointSize"] : [];
+    if (!(layer instanceof AssetLayer) || layer.lightString) return [];
+    if (layer.trackSteps > 1) return [...TRACK_FIELDS, ...DATA_FIELDS];
+    return layer.isPointCloud || layer.isSplat ? ["pointSize", ...DATA_FIELDS] : [...DATA_FIELDS];
   }
 
   /** The Inspector's Appearance section: as `appearanceFields`, but splats have points to size only
    *  while they are drawn as points. */
   private shownAppearance(item: SceneLayer): ShownAppearance | undefined {
-    const fields = this.appearanceFields(item);
     const layer = drawnOf(item);
     const asset = layer instanceof AssetLayer ? layer : undefined;
-    if (fields.length === 0 || (asset?.isSplat && this.splatMode !== "points")) return undefined;
+    const fields = this.appearanceFields(item).filter((k) => k !== "pointSize" || !asset?.isSplat || this.splatMode === "points");
+    if (fields.length === 0) return undefined;
     const trackSteps = asset?.trackSteps ?? 0;
     const drawn = { ...this.displayOptions(item.id), trackTrail: Math.min(this.lookOf(item.id).trackTrail, trackSteps) };
     const bounds = item.bounds();
@@ -6647,6 +6661,55 @@ export class Viewer {
     if (this.sectioned) for (const { id, object } of this.cuttable()) this.sections.bind(object, used.some((s) => this.cuts(s, id)));
   }
 
+  /** Have the items in the colours of their data, as `camera` sees them. */
+  private paint(camera: THREE.Camera): void {
+    const paints = new Map<THREE.Object3D, Paint>();
+    for (const { id, object } of this.cuttable()) {
+      const { colorBy: by, colorMap: map } = this.lookOf(id);
+      if (!by) continue;
+      this.data.bind(object);
+      paints.set(object, { by, map, range: this.colorRange(id, camera) });
+    }
+    this.data.show(paints, this.root, camera);
+  }
+
+  /** Points of what items hold, in the frame of what it moves with. */
+  private readonly samples = new WeakMap<SceneLayer, THREE.Vector3[]>();
+
+  /** Points of what is in an item, in the frame of its `carrier`: of all it has, once, or, where that changes shape, the
+   *  corners of its box as it is now. */
+  private samplesOf(layer: SceneLayer, drawn: SceneLayer, carrier: THREE.Object3D): THREE.Vector3[] {
+    const kept = this.samples.get(layer);
+    if (kept) return kept;
+    const asset = drawn instanceof AssetLayer ? drawn : undefined;
+    const own = asset?.figure || asset?.physics ? null : ownPointsOf(drawn);
+    if (!own?.length) return sampleOf(cornersOf(asset?.physics?.extent() ?? drawn.bounds()));
+    const toCarrier = carrier.matrixWorld.clone().invert().multiply(drawn.object.matrixWorld); // a body may have moved already
+    const points = sampleOf(own).map((p) => p.applyMatrix4(toCarrier));
+    this.samples.set(layer, points);
+    return points;
+  }
+
+  /** The values that the ends of an item's colours stand for now. */
+  rangeShown(id: string): [number, number] {
+    return this.asDrawn(() => this.colorRange(id, this.activeCamera));
+  }
+
+  /** The values that the ends of an item's colours stand for: as set, or those of what is in it, without its strays; one
+   *  for all the frames of a sequence. */
+  private colorRange(id: string, camera: THREE.Camera): [number, number] {
+    const { colorBy, colorRange } = this.lookOf(id), layer = this.byId.get(id)!, drawn = drawnOf(layer);
+    if (colorRange || !drawn || colorBy === "normal") return colorRange ?? [0, 1];
+    const carrier = drawn === layer ? this.carrierOf(layer) : drawn.object;
+    for (const o of [drawn.object, carrier]) o.updateWorldMatrix(true, false);
+    const points = this.samplesOf(layer, drawn, carrier);
+    const seen = this.root.matrixWorld.clone().invert(); // the scene's height, or the depth in the camera's view
+    if (colorBy === "depth") seen.copy(camera.matrixWorldInverse);
+    seen.multiply(carrier.matrixWorld);
+    const values = points.map((p) => p.clone().applyMatrix4(seen)).map(({ y, z }) => (colorBy === "depth" ? -z : -y));
+    return rangeOf(colorBy === "depth" ? values.filter((v) => v > 0) : values, 1e-4 * this.sceneSphere().radius) ?? [0, 1];
+  }
+
   /** Have the sections of a pane cut what is drawn next, or asked for, as they are now. */
   private cutPane(pane: number): void {
     const used = this.sectionsUsed();
@@ -6703,7 +6766,7 @@ export class Viewer {
       return { objects, cuts: this.sections.keyOf(objects) };
     });
     // A hidden section counts: the timeline may show and hide it, which is not to sort the splats anew.
-    this.splats?.gather(panes, this.sectionLayers().length > 0 || this.lightLayers().some((l) => this.casts(l)), this.physics.apart);
+    this.splats?.gather(panes, this.sectionLayers().length > 0 || [...this.looks.values()].some((l) => l.colorBy) || this.lightLayers().some((l) => this.casts(l)), this.physics.apart);
   }
 
   private drawPanes(camera: THREE.Camera, live: boolean, eye: THREE.Vector3): void {
@@ -6724,6 +6787,7 @@ export class Viewer {
     const splats = this.splats;
     this.gatherSplats();
     this.bindSections();
+    this.paint(camera);
     if (lights.some((l) => this.casts(l))) this.shadows ??= new LightShadows(this.scene, this.sections);
     const { center } = this.sceneSphere();
     const { x: width, y: height } = renderer.getSize(new THREE.Vector2());

@@ -19,7 +19,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
 import { HARDWARE_WEBGPU, SOFTWARE_GL, launchChrome } from "./chrome.mjs";
-import { photographyFixtures } from "./photography-fixtures.mjs";
+import { npy, photographyFixtures } from "./photography-fixtures.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const VIEWPORT = { width: 512, height: 512 };
@@ -318,6 +318,8 @@ function buildFixtures() {
     ["/fixtures/cutout.gltf", { body: makeTexturedGltf(true), type: "model/gltf+json" }],
     ["/fixtures/animated.gltf", { body: makeAnimatedGltf(), type: "model/gltf+json" }],
     ["/fixtures/metal-sphere.gltf", { body: makeSphereGltf({ color: [0.9, 0.9, 0.9, 1], metallic: 1, roughness: 0.1 }), type: "model/gltf+json" }],
+    // Two tracks, one wave over the other.
+    ["/fixtures/waves.npy", { body: npy("<f4", [24, 2, 3], new Float32Array(Array.from({ length: 48 }, (_, i) => [(i >> 1) / 4 - 3, Math.sin((i >> 1) / 3) / 2 + (i & 1) / 3, 0]).flat())), type: "application/octet-stream" }],
     ["/fixtures/env.hdr", { body: environmentHdr(), type: "application/octet-stream" }],
     ["/fixtures/plain.ply", { body: makeSplatPly({ material: false }), type: "application/octet-stream" }],
     // A few faces of GNM's head model (core/test/fixtures/gnm): enough to load one, too small to look at.
@@ -546,6 +548,32 @@ function buildScenes(baseUrl) {
         { type: "setTransform", id: "front", matrix: [1,0,0,0, 0,0,-1,0, 0,1,0,0, 0,0,0,1] },
         { type: "addSection", id: "hole", hide: "inside", items: ["solid"], panes: [1] },
         { type: "setTransform", id: "hole", matrix: [0.4,0,0,-0.9, 0,2,0,0.3, 0,0,0.4,0.25, 0,0,0,1] },
+      ],
+    },
+    // Items coloured by data: depth, height and the way they face, on every kind, under lights that are not to matter.
+    data: {
+      waitIds: ["file", "solid", "grid", "plain", "native", "scan", "ball", "lines", "own"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG },
+        { type: "setView", position: [1, -2.4, -7], target: [0, 0, 0] },
+        ...[["file", "sphere.gltf"], ["plain", "plain.ply"], ["native", "material.ply"], ["grid", "labelled.npy"], ["lines", "waves.npy"], ["own", "waves.npy"]].map(([id, name]) => (
+          { type: "addAsset", id, label: id, asset: { uri: `${baseUrl}/fixtures/${name}`, name } })),
+        { type: "addPrimitive", id: "solid", shape: "box" },
+        { type: "addPrimitive", id: "ball", shape: "sphere" },
+        { type: "loadColmap", id: "scan", label: "scan", format: "txt", urls: Object.fromEntries(
+          [["cameras", "cameras"], ["images", "images"], ["points3d", "points3D"]].map(([key, name]) => [key, `${baseUrl}/fixtures/colmap/${name}.txt`])) },
+        ...[["file", 0.6, -2.2, 0.8], ["solid", 1, -0.8, 0.8], ["plain", 0.6, 0.6, 0.8], ["native", 0.6, 2, 0.8], ["scan", 0.5, -1, -0.8], ["grid", 0.25, 0.3, -1], ["ball", 1, 2, -0.7], ["lines", 1, 0, 0.6, -1], ["own", 1, 0, -0.8, -1]].map(([id, k, x, y, z = 0]) => (
+          { type: "setTransform", id, matrix: [k,0,0,x, 0,k,0,y, 0,0,k,z, 0,0,0,1] })),
+        { type: "setAppearance", id: "file", colorBy: "height" },
+        // Faded: what is behind shows through, the page does not.
+        { type: "setAppearance", id: "lines", colorBy: "height", trackOpacity: 0.4, trackLineWidth: 8 },
+        { type: "setAppearance", id: "own", trackOpacity: 0.4, trackLineWidth: 8 },
+        { type: "setAppearance", id: "solid", colorBy: "depth", colorMap: "inferno", colorRange: [6, 8.5] },
+        { type: "setAppearance", id: "plain", colorBy: "height", colorMap: "diverging" },
+        { type: "setAppearance", id: "native", colorBy: "normal" },
+        { type: "setAppearance", id: "scan", colorBy: "depth" },
+        { type: "setAppearance", id: "grid", colorBy: "height", colorMap: "gray" },
+        { type: "setAppearance", id: "ball", colorBy: "normal" },
       ],
     },
     // Texts: on an item (which is turned), in the scene, behind something, and one per pane.
@@ -1186,8 +1214,10 @@ const api3 = async (base, gpu, part, at) => {
     cameras: base + "/fixtures/colmap/cameras.txt", images: base + "/fixtures/colmap/images.txt", points3d: base + "/fixtures/colmap/points3D.txt" } });
   viewer.setTransform("model", moved);
   viewer.setItemLabel("model", "Moved");
-  viewer.setAppearance("model", { pointSize: 4, frustumScale: 0.3, frustumLineWidth: 99, frustumColor: "red", trackTrail: 5 });
+  const data = { colorBy: "height", colorMap: "inferno", colorRange: [-1, 2] };
+  viewer.setAppearance("model", { pointSize: 4, ...data, frustumScale: 0.3, frustumLineWidth: 99, frustumColor: "red", trackTrail: 5 });
   viewer.send({ type: "addAsset", id: "ball", label: "ball", asset: { uri: base + "/fixtures/sphere.gltf", name: "sphere.gltf" } });
+  viewer.setAppearance("ball", data);
   viewer.setPhysicsMode("ball", "dynamic");
   viewer.setPhysics("ball", { shape: true });
   await there;
@@ -1195,8 +1225,8 @@ const api3 = async (base, gpu, part, at) => {
     expect(what + " config", lookOf(state), want);
     expect(what + " transform", item(state, "model").matrix, moved);
     expect(what + " label", item(state, "model").label, "Moved");
-    expect(what + " appearance", item(state, "model").appearance, { pointSize: 4, frustumScale: 0.3, frustumLineWidth: 20, frustumColor: "#ff0000" });
-    expect(what + " appearance of a mesh", item(state, "ball").appearance, undefined);
+    expect(what + " appearance", item(state, "model").appearance, { pointSize: 4, ...data, frustumScale: 0.3, frustumLineWidth: 20, frustumColor: "#ff0000" });
+    expect(what + " appearance of a mesh", item(state, "ball").appearance, data);
     expect(what + " physics", [item(state, "ball").physics.mode, item(state, "ball").physics.shape], ["dynamic", true]);
   };
   const first = await viewer.getState();

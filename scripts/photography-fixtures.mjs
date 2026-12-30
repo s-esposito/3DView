@@ -13,7 +13,7 @@ const ball = (count) => Array.from({ length: count }, (_, i) => {
 });
 const colorAt = (p) => p.map((v) => Math.round(127 + 100 * v));
 
-function npy(dtype, shape, data) {
+export function npy(dtype, shape, data) {
   const head = `{'descr': '${dtype}', 'fortran_order': False, 'shape': (${shape.join(", ")},), }`;
   const text = head.padEnd(Math.ceil((head.length + 11) / 64) * 64 - 11) + "\n";
   const size = Buffer.alloc(2);

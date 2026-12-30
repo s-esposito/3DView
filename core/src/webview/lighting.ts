@@ -16,6 +16,7 @@ import type { SplatGenerator, SplatGeneratorContext, SplatNode, StoredSplats, Ts
 import type { ToneMappingMode } from "../shared/messages";
 import type { LightLayer } from "./lightLayer";
 import { SUBSURFACE, type SplatObject } from "./splats";
+import type { DataColors } from "./dataColors";
 import type { Sections } from "./sections";
 import { SplatReceiver, glowLength } from "./shadows";
 
@@ -138,6 +139,8 @@ export class SceneLighting {
   /** Its roughness and metalness (SplatObject): factors on a material PLY's own, else the values. */
   readonly objectRoughness = uniform(1);
   readonly objectMetalness = uniform(0);
+  /** What it is coloured by (DataColors.settingOf). */
+  readonly objectPaint = uniform(new THREE.Vector4());
   /** The sections that cut it (sections.ts), as bits. */
   private readonly objectCuts = uniform(0, "int");
   /** PMREM environment map shared with meshes (set once Viewer.initRenderer builds it). */
@@ -167,7 +170,7 @@ export class SceneLighting {
   private readonly tmpPos = new THREE.Vector3();
   private readonly tmpColor = new THREE.Color();
 
-  constructor(private readonly sections: Sections) {
+  constructor(private readonly sections: Sections, private readonly data: DataColors) {
     this.hemisphere = new THREE.HemisphereLight(STUDIO_HEMI_SKY, STUDIO_HEMI_GROUND, STUDIO_HEMI_INTENSITY);
     this.key = new THREE.DirectionalLight(STUDIO_KEY_COLOR, STUDIO_KEY_INTENSITY);
     this.key.position.set(...STUDIO_KEY_POSITION);
@@ -197,7 +200,7 @@ export class SceneLighting {
           splat.get("center"),
           splat.get("scales"),
           splat.get("quaternion"),
-          rgb,
+          this.painted(rgb, splat, () => reader.loadPbr(index).get("normal"), context!),
           this.shownOf(splat, context!),
           splat.get("index")
         );
@@ -228,7 +231,7 @@ export class SceneLighting {
           splat.get("center"),
           splat.get("scales"),
           splat.get("quaternion"),
-          rgb,
+          this.painted(rgb, splat, () => GpuSplats.normalOf(splat), context!),
           this.shownOf(splat, context!),
           splat.get("index")
         );
@@ -247,21 +250,27 @@ export class SceneLighting {
           splat.get("center"),
           splat.get("scales"),
           splat.get("quaternion"),
-          this.shadowed(splat, context!),
+          this.painted(this.shadowed(splat, context!), splat, () => GpuSplats.normalOf(splat), context!),
           this.shownOf(splat, context!),
           splat.get("index")
         );
       },
       bind: ({ splats, object }) => {
         bakedReader.bind(splats, "splats");
-        this.objectCuts.value = this.sections.bitsOf(object);
+        this.bindShown(object);
       },
     };
   }
 
+  /** What of an object is drawn, and in which colours. */
+  private bindShown(object: SplatObject): void {
+    this.objectCuts.value = this.sections.bitsOf(object);
+    this.objectPaint.value.copy(this.data.settingOf(object));
+  }
+
   /** What a lit or relit object is shaded with, before its projection. */
   private bindObject(object: SplatObject, metalness: number): void {
-    this.objectCuts.value = this.sections.bitsOf(object);
+    this.bindShown(object);
     this.objectWrap.value = object.wrap;
     this.objectGlow.value = glowLength(object);
     this.objectRoughness.value = object.roughness ?? 1;
@@ -407,6 +416,21 @@ export class SceneLighting {
   private shownOf(splat: SplatNode, context: SplatGeneratorContext): TslNode {
     const at = context.objectToWorld.mul(vec4(splat.get("center"), 1)).xyz;
     return float(splat.get("opacity")).mul(this.sections.keeps(at, this.objectCuts));
+  }
+
+  /** `rgb`, or the colour of the data that the object is coloured by. The thinnest axis has no sign: it is turned to the viewer. */
+  private painted(rgb: TslNode, splat: SplatNode, normalOf: () => TslNode, context: SplatGeneratorContext): TslNode {
+    return Fn(() => {
+      const out = vec3(rgb).toVar();
+      If(this.objectPaint.x.greaterThan(0.5), () => {
+        const toWorld = context.objectToWorld, center = splat.get("center");
+        const own = vec3(normalOf()).toVar(); // a file may leave them at zero
+        const n = normalize(vec3(toWorld.mul(vec4(select(dot(own, own).lessThan(1e-12), GpuSplats.normalOf(splat), own), 0)).xyz)).toVar();
+        const toEye = toWorld.mul(vec4(vec3(context.viewOrigin).sub(center), 0)).xyz;
+        out.assign(this.data.color(toWorld.mul(vec4(center, 1)).xyz, select(dot(n, toEye).lessThan(0), n.negate(), n), this.objectPaint));
+      });
+      return out;
+    })();
   }
 
   /** A baked colour under the lights' shadows: dimmed, in linear light, by the share each one blocks. */

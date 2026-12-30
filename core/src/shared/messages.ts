@@ -673,6 +673,13 @@ export type AddPrimitiveMsg = {
   shape: PrimitiveShape;
 } & Omit<MaterialParams, "wrap" | "relight" | "textures"> & AddOptions;
 
+/** What an item can be coloured by (API 23): how far it is from the camera, how high in the scene, or which way it faces. */
+export const COLOR_BY = ["depth", "height", "normal"] as const;
+export type ColorBy = (typeof COLOR_BY)[number];
+/** The colours that values are shown in (API 23): "diverging" is for what is on both sides of a middle. */
+export const COLOR_MAPS = ["viridis", "inferno", "gray", "diverging"] as const;
+export type ColorMap = (typeof COLOR_MAPS)[number];
+
 /** How one item is drawn. Each field applies to the items that have such content, and is ignored
  *  on the others. */
 export interface AppearanceParams {
@@ -694,6 +701,12 @@ export interface AppearanceParams {
   trackLineWidth?: number;
   /** Smoothing of the tracks along time, in steps; 0 = raw. */
   trackSmoothing?: number;
+  /** What it is coloured by, instead of its own colours and the light on them (API 23); null, the default: nothing. */
+  colorBy?: ColorBy | null;
+  /** Depth and height: in which colours. */
+  colorMap?: ColorMap;
+  /** Depth and height: the values, in scene units, that the first colour and the last stand for; null (the default) measures them. */
+  colorRange?: [number, number] | null;
 }
 
 /** Add a scene light (point or directional sun): a scene item (placed by `setTransform`, hidden,

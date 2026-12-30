@@ -7,8 +7,9 @@
 // Viewer owns all state.
 import { above, asTree, topmost, type ParentOf } from "../../shared/sceneTree";
 import type { Viewer, ViewerState, SceneItem, ShownAppearance, ItemType, ThemeName, PhysicsItem, PhysicsAction, PhysicsView, ClickMode, PhysicsMode, GizmoMode } from "../viewer";
-import type { AppearanceParams, CameraParams, CameraRef, Facing, ItemContents, EnvironmentParams, EnvironmentPreset, BodyParams, LightKind, LightParams, LightStringParams, MaterialParams, TextParams, PanelName, PlaybackMode, SectionHide, SectionParams, SectionSettings, SectionShape, SplitMode, TimelineProperty, ToneMappingMode } from "../../shared/messages";
-import { ENVIRONMENT_PRESETS, HEAD_EXPRESSIONS, isEnvironmentPreset, MAX_PANES, PRIMITIVE_SHAPES } from "../../shared/messages";
+import type { AppearanceParams, CameraParams, CameraRef, Facing, ItemContents, EnvironmentParams, EnvironmentPreset, BodyParams, ColorBy, ColorMap, LightKind, LightParams, LightStringParams, MaterialParams, TextParams, PanelName, PlaybackMode, SectionHide, SectionParams, SectionSettings, SectionShape, SplitMode, TimelineProperty, ToneMappingMode } from "../../shared/messages";
+import { COLOR_BY, COLOR_MAPS, ENVIRONMENT_PRESETS, HEAD_EXPRESSIONS, isEnvironmentPreset, MAX_PANES, PRIMITIVE_SHAPES } from "../../shared/messages";
+import { mapColor } from "../dataColors";
 import { NEUTRAL, fullFigure, type FigureState } from "../gnm/params";
 import { BODY_POSES, TORSO_CONTROLS, controlValue, limbControls, withControl, type PoseControl } from "../gnm/pose";
 import { tileOf } from "../gnm/udim";
@@ -1670,6 +1671,35 @@ export class ControlPanel {
           { info: "Gaussian temporal filter over visible samples to reduce tracker jitter without bridging occlusions." })
       );
     }
+    if (look.colorBy !== undefined) {
+      const pick = (params: AppearanceParams) => {
+        set(params);
+        this.render();
+      };
+      const by = selectBox("Color by", ["Own colors", ...COLOR_BY.map((b) => DATA_NAMES[b])], look.colorBy ? COLOR_BY.indexOf(look.colorBy) + 1 : 0, (i) => pick({ colorBy: COLOR_BY[i - 1] ?? null, colorRange: null })); // a range is of one kind of value
+      rows.push(actionRow("Color by", by, "Shows what it is instead of how it looks: its distance from the camera, its height in the scene, or the way its surface faces. No light falls on it then."));
+      if (look.colorBy && look.colorBy !== "normal") {
+        const { colorMap = "viridis", colorRange } = look;
+        const map = selectBox("Colors", COLOR_MAPS.map((m) => MAP_NAMES[m]), COLOR_MAPS.indexOf(colorMap), (i) => pick({ colorMap: COLOR_MAPS[i] }));
+        const bar = document.createElement("div");
+        bar.className = "viewer-colormap";
+        bar.style.background = `linear-gradient(to right, ${Array.from({ length: 17 }, (_, i) => `rgb(${mapColor(colorMap, i / 16).map((v) => Math.round(255 * v)).join()})`).join()})`;
+        const range = choiceRow([
+          { value: "measured", label: "Measured", title: look.colorBy === "depth" ? "From the nearest of it to the farthest, as the view is" : "From the lowest of it to the highest" },
+          { value: "fixed", label: "Fixed", title: "From and to values of your own: to compare items, or views" },
+        ], colorRange ? "fixed" : "measured", (to) => pick({ colorRange: to === "fixed" ? this.viewer.rangeShown(id) : null }));
+        rows.push(actionRow("Colors", map), bar, actionRow("Range", range));
+        if (colorRange) {
+          let ends = colorRange;
+          const end = (label: string, i: 0 | 1) => numberRow(label, ends[i], (v) => {
+            ends = i ? [ends[0], v] : [v, ends[1]];
+            set({ colorRange: ends });
+            return v;
+          }, { step: Math.abs(ends[1] - ends[0]) / 50 });
+          rows.push(end("From", 0), end("To", 1));
+        }
+      }
+    }
     return section("Appearance", rows);
   }
 
@@ -2306,6 +2336,9 @@ const ITEM_TYPE_LABELS: Record<ItemType, string> = {
 
 /** The deepest that a row of the Scene list is moved in. */
 const MAX_INDENT = 6;
+
+const DATA_NAMES: Record<ColorBy, string> = { depth: "Depth", height: "Height", normal: "Surface direction" };
+const MAP_NAMES: Record<ColorMap, string> = { viridis: "Viridis", inferno: "Inferno", gray: "Gray", diverging: "Blue to red" };
 
 /** Whether a new text goes on an item: on what has a place of its own. */
 const canHaveText = (item: SceneItem) => !["text", "environment", "camera", "section"].includes(item.kind);
