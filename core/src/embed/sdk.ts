@@ -344,11 +344,18 @@ export class EmbeddedViewer {
    *  scene). `add`: add its items instead. Settles once they are on their way in; `missing`: the files that it lacks. */
   openScene(scene: string | URL | SceneManifest, options: { name?: string; add?: boolean } = {}): Promise<{ missing: string[] }> {
     const from = typeof scene === "string" || scene instanceof URL ? { url: new URL(scene, this.base).href } : { manifest: scene, url: this.base };
-    return this.request({ type: "openScene", ...from, ...options }).then((r) => {
-      const { missing, error } = r as EventOf<"sceneOpened">;
-      if (error !== undefined) throw new Error(error);
-      return { missing };
-    });
+    return this.opened({ type: "openScene", ...from, ...options });
+  }
+  /** Open files that the page has (a file input's, say) as if a person had dropped them on the viewer. `add`: a scene among them
+   *  joins the one there (true) or takes its place (false); not given, the person is asked. Settles as `openScene` does. */
+  openFiles(files: Iterable<File>, options: { add?: boolean } = {}): Promise<{ missing: string[] }> {
+    return this.opened({ type: "openFiles", files: Array.from(files, (file) => ({ path: file.webkitRelativePath || file.name, file })), ...options });
+  }
+
+  private async opened(msg: HostToWebview & { requestId?: string | number }): Promise<{ missing: string[] }> {
+    const { missing, error } = (await this.request(msg)) as EventOf<"sceneOpened">;
+    if (error !== undefined) throw new Error(error);
+    return { missing };
   }
 
   /** Take the viewer off the page; whatever is still waiting rejects, and so does anything asked

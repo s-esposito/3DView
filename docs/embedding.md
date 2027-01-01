@@ -279,6 +279,7 @@ holds messages until then for you.
 | 22 | 2.25 | [`getReport`](#getreport): what is in the items, and what is wrong with them; [`frameItems`](#frameitems): a camera, or the view, so that items just fill its picture; [`removeItem`](#removeitem): `replaced`; [`step`](#step): your changes as one step that a person can undo |
 | 23 | 2.26 | cuts: the [timeline](#settimeline)'s `camera` property, which camera the view goes with from when on; [`renderTimeline`](#rendertimeline) films them; sections: item type `"section"`, [`addSection`](#addsection), [`setSection`](#setsection), `items[].section`; colours by data: [`setAppearance`](#setappearance)'s `colorBy`, `colorMap`, `colorRange`, `items[].values`, `ui.legend`; [`setValues`](#setvalues): values from a file beside an item's own; `mark` on [`askScene` and `syncScene`](#ide-host-messages) |
 | 24 | 2.27 | events in the physics: the [timeline](#settimeline)'s `physics` property (`release`, `explode`, `crumble`), with which the simulation follows the timeline, and is in its video |
+| 25 | 2.29 | [`openFiles`](#openfiles): files that the page has, opened as if dropped on the viewer |
 
 Until 2.5 the number rose only with 2.1; from 2.6 on, it rises with every release that adds something.
 To tell 2.2 to 2.5 apart, read `version`.
@@ -405,6 +406,7 @@ Each method sends the [message](#messages) of the same name; `add` sends `addAss
 | `exportManifest() → Promise<manifest>` | the scene as a manifest, ready to save as JSON (API 3) |
 | `exportScene() → Promise<{ archive, missing }>` | the scene with a copy of its files: `archive`, a `.zip` as a `Blob` ([`exportManifest`](#exportmanifest) with `files`, API 20) |
 | `openScene(scene, options?) → Promise<{ missing }>` | opens a scene in place of the one there: the URL of a `scene.json` or a `.zip`, or a manifest; `{ name?, add? }` ([`openScene`](#openscene), API 20) |
+| `openFiles(files, options?) → Promise<{ missing }>` | opens files the page has, such as a file input's, as if dropped on the viewer; `{ add? }` ([`openFiles`](#openfiles), API 25) |
 | `on(type, listener) → unsubscribe` | listens for an [event](#events-and-replies) |
 | `send(message)` | sends any message as it is |
 | `ready() → Promise<this>` | resolves once the viewer is ready (`mount` already waits for it) |
@@ -1531,6 +1533,26 @@ API 20. Opens a scene in place of the one there; answered by [`sceneOpened`](#sc
 The scene starts from the default settings, then has those of the manifest, so nothing of the scene before it stays; what
 belongs to the page (`ui`, `interaction`) does. Messages sent after it wait until it is read.
 
+#### `openFiles`
+
+```js
+input.onchange = () => viewer.openFiles(input.files); // the SDK
+frame.contentWindow.postMessage({ type: "openFiles", requestId: 4, files: [{ path: "chair.obj", file }, { path: "chair.mtl", file: other }] }, "*");
+```
+
+API 25. Opens files that your page has, as if a person had dropped them on the viewer: for an upload button of your own.
+Nothing is uploaded, and no URL is needed. Answered by [`sceneOpened`](#sceneopened).
+
+| Field | Default | |
+|-------|---------|-|
+| `files` | | a list of `{ path, file }`: `file` is a `File` or `Blob`; `path` its name, with its folders if it has any (`webkitRelativePath`). Send what belongs together at once: an `.obj` with its `.mtl` and textures, a COLMAP model with its photos |
+| `requestId` | | comes back in the answer |
+| `add` | asks the person | for a scene (a `scene.json` or a `.zip`): `true` adds its items to the scene there, `false` replaces it. Anything else always joins what is there |
+| `handle` | | the `FileSystemFileHandle` of the one file, so that **Save** writes a scene over it: only from a page of the viewer's own origin |
+
+The items get ids of their own: read them from [`itemAdded`](#item-life-cycle). Several files that can be the frames of one
+sequence ask the person which they are, as a drop does.
+
 ## Events and replies
 
 Viewer → page: posted to `window.parent` by embed.html, delivered to `__viewerHost.postMessage` in
@@ -1708,7 +1730,7 @@ read for it; or `error` when there is no archive.
 { "type": "sceneOpened", "requestId": 3, "missing": [], "error": "404" }
 ```
 
-API 20. The reply to [`openScene`](#openscene), once the scene's items are on their way in; each of them has its own
+API 20. The reply to [`openScene`](#openscene) and [`openFiles`](#openfiles), once the scene's items are on their way in; each of them has its own
 [`itemLoaded`](#item-life-cycle). `missing`: the files that it names but did not come with, whose items it is without. With `error`
 it could not be read, and the scene there stays as it was.
 

@@ -8,7 +8,7 @@
 // Usage:
 //   node scripts/capture-diff.mjs record [--out scripts/baseline] [--dist demo] [--only a,b] [--gpu webgpu-gl]
 //   node scripts/capture-diff.mjs diff   [--ref scripts/baseline] [--dist demo] [--only a,b] [--max-diff 0] [--out /tmp/actual]
-//   node scripts/capture-diff.mjs verify-embed          the embedding API, in the browser [--only basics|items|editing|timeline|panel]
+//   node scripts/capture-diff.mjs verify-embed          the embedding API, in the browser [--only basics|items|editing|timeline|panel|website]
 //   node scripts/capture-diff.mjs verify-material       its last part alone, the Material section
 //   node scripts/capture-diff.mjs verify-photography    what a camera does to a picture (blur, focus, smooth edges,
 //                                                        exposure, tone mappings), for each kind of asset [--only a,b]
@@ -1188,6 +1188,62 @@ window.runMaterialPanel = async (base, gpu) => {
   return { cut, later };
 };
 // The API 3 additions through the SDK (dist/embed.js), then the same scene again from its manifest.
+window.runWebsite = async (base, gpu) => {
+  const frame = document.body.appendChild(document.createElement("iframe"));
+  frame.style.cssText = "width:1000px;height:700px";
+  const page = () => frame.contentWindow, all = (selector) => [...page().document.querySelectorAll(selector)];
+  const names = () => all(".viewer-scene-item .label").map((e) => e.textContent);
+  const title = () => all('[data-panel="scene"] .viewer-title')[0].textContent; // with a dot while it is not saved
+  const until = async (what, test) => {
+    for (let i = 0; i < 150; i++, await new Promise((r) => setTimeout(r, 100))) if (test()) return;
+    throw new Error(what + ": " + JSON.stringify([page().location.href, names(), title(), page().document.body.innerText.slice(0, 300)]));
+  };
+  const open = (url) => new Promise((resolve) => { frame.onload = resolve; frame.src = url; });
+  const file = async (name) => new File([await (await fetch(base + "/fixtures/" + name)).blob()], name.split("/").pop());
+  const menu = () => page().document.querySelector("#demo-examples").classList.contains("open");
+
+  // Started with a scene: it is open, in its file, and no example is offered over it.
+  await open(base + "/index.html?gpu=" + gpu);
+  const disk = await navigator.storage.getDirectory();
+  const handle = await disk.getFileHandle("desk.json", { create: true }), out = await handle.createWritable();
+  await out.write(JSON.stringify({ version: 2, sources: [{ type: "addPrimitive", id: "box", label: "Desk", shape: "box" }] }));
+  await out.close();
+  page().launch({ files: [] });
+  page().launch({ files: [handle] });
+  await until("opened with the app", () => names().join() === "Desk" && title() === "desk");
+  if (menu()) throw new Error("the examples are offered over the scene");
+  // Another file later joins it.
+  const ball = await disk.getFileHandle("ball.gltf", { create: true }), into = await ball.createWritable();
+  await into.write(await file("sphere.gltf"));
+  await into.close();
+  page().launch({ files: [ball] });
+  await until("another one joins it", () => names().join() === "Desk,ball.gltf");
+
+  // Picked with "+": a model's files, as a phone gives them, without folders.
+  page().HTMLInputElement.prototype.click = async function () {
+    const given = new DataTransfer();
+    for (const name of ["cameras", "images", "points3D"]) given.items.add(await file("colmap/" + name + ".txt"));
+    this.files = given.files;
+    this.dispatchEvent(new Event("change"));
+  };
+  all('[title="Add to scene"]')[0].click();
+  all(".viewer-menu-item").find((e) => e.textContent === "COLMAP").click();
+  await until("picked", () => names().length === 3);
+
+  // Shared on a phone: a form that the service worker takes.
+  await page().navigator.serviceWorker.ready;
+  const form = page().document.createElement("form"), input = page().document.createElement("input"), given = new DataTransfer();
+  given.items.add(new File([await file("sphere.gltf")], "a ball, 50%.gltf"));
+  Object.assign(form, { method: "post", enctype: "multipart/form-data", action: "share" });
+  Object.assign(input, { type: "file", name: "files", files: given.files });
+  form.append(input);
+  page().document.body.append(form);
+  const shown = new Promise((resolve) => (frame.onload = resolve));
+  form.submit();
+  await shown;
+  await until("shared", () => names().join() === "a ball, 50%.gltf");
+  if (page().location.search || (await caches.has("3dview-shared")) || menu()) throw new Error("what was shared is still there, or the examples are open");
+};
 window.runApi3 = (base, gpu, part) => {
   let step = "start";
   return Promise.race([
@@ -1226,7 +1282,7 @@ const api3 = async (base, gpu, part, at) => {
   };
   const lookOf = (state) => Object.fromEntries(Object.keys(want).map((k) => [k, state.config[k]]));
   const viewer = await ThreeDView.mount(box, { src, config: look });
-  expect("apiVersion", viewer.apiVersion, 24);
+  expect("apiVersion", viewer.apiVersion, 25);
   expect("config at startup", lookOf(await viewer.getState()), want);
 
   at("load");
@@ -1570,7 +1626,8 @@ const api3 = async (base, gpu, part, at) => {
   await copy.openScene(manifest);
   await count(all.length);
   await removeAndUndo({ copy, frame: again.querySelector("iframe"), expect, at });
-  await copy.openScene(manifest);
+  // As a file that the page has (API 25).
+  expect("opened from a file", await copy.openFiles([new File([JSON.stringify(manifest)], "desk.json")], { add: false }), { missing: [] });
   await count(all.length);
   // Closed, the first pane leaves the second, and what only that one showed (API 4).
   copy.closePane(1);
@@ -2531,7 +2588,7 @@ async function startServer(distDir) {
       return;
     }
     const safePath = path.normalize(urlPath).replace(/^(\.\.(\/|\\|$))+/, "");
-    const filePath = path.join(distDir, safePath === "/" ? "embed.html" : safePath);
+    const filePath = path.join(distDir, safePath === "/" ? "index.html" : safePath);
     if (!filePath.startsWith(distDir) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
       if (urlPath !== "/favicon.ico") console.error(`[server 404] ${urlPath}`);
       res.writeHead(404);
@@ -2677,7 +2734,7 @@ function parseArgs(argv) {
 
 /** The parts of verify-embed, at once, each in a browser of its own. */
 async function allParts() {
-  const codes = await Promise.all(["basics", "items", "editing", "timeline", "panel"].map((part) => new Promise((resolve) => {
+  const codes = await Promise.all(["basics", "items", "editing", "timeline", "panel", "website"].map((part) => new Promise((resolve) => {
     spawn(process.execPath, [...process.argv.slice(1), "--only", part], { stdio: "inherit" }).on("exit", (code) => resolve(code ?? 1));
   })));
   process.exitCode = Math.max(...codes);
@@ -2763,6 +2820,18 @@ async function main() {
       const api = apiRes.result.value;
       console.log(part === "editing" ? "PASS several items selected, moved and removed; a dropped file undone"
         : part === "timeline" ? "PASS timeline, texts, attached items and cameras through the SDK" : `PASS API 3 through the SDK, environments (${api.sources} manifest messages reopened, ${api.frames}-frame ${api.extension})`);
+      return;
+    }
+    if (part === "website") {
+      // The website (index.html): files opened with the installed app, shared to it, and picked with "+".
+      // The system hands files over by `launchQueue`, which a test cannot fill: the page is given one.
+      await chrome.send("Page.enable");
+      await chrome.send("Page.addScriptToEvaluateOnNewDocument", { source: `if (top !== window) Object.defineProperty(window, "launchQueue", { value: { setConsumer: (c) => (window.launch = c) } })` });
+      const { exceptionDetails } = await chrome.send("Runtime.evaluate", {
+        expression: `window.runWebsite(${JSON.stringify(baseUrl)}, ${JSON.stringify(opts.gpu)})`, awaitPromise: true, returnByValue: true,
+      });
+      if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || "website test failed");
+      console.log("PASS the website: files opened with it, shared to it and picked");
       return;
     }
     if (part === "panel" || opts.mode === "verify-material") {

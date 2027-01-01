@@ -967,15 +967,18 @@ function act(msg: HostToWebview) {
       break;
     }
     case "openScene":
+    case "openFiles": {
       loading.done("host");
       waiting = [];
-      scene.open(msg, byPerson).then(
+      const files = msg.type === "openFiles";
+      const opening = files ? scene.take(new Map(msg.files.map(({ path, file }) => [path, async () => file])), msg.add, msg.handle, byPerson) : scene.open(msg, byPerson);
+      opening.then(
         (missing) => {
           if (missing.length > 0) showError(lacks(missing));
           host.postMessage({ type: "sceneOpened", requestId: msg.requestId, missing });
         },
         (err: Error) => {
-          showError(`the scene could not be opened: ${err.message}`);
+          showError(files ? err.message : `the scene could not be opened: ${err.message}`);
           host.postMessage({ type: "sceneOpened", requestId: msg.requestId, missing: [], error: err.message });
         }
       ).finally(() => {
@@ -984,6 +987,7 @@ function act(msg: HostToWebview) {
         held.forEach(receive);
       });
       break;
+    }
     case "setStandardView":
       viewer.setStandardView(msg.view, false);
       break;
@@ -1192,7 +1196,8 @@ const ASKS = /^(get|ask|read|export|capture|render|cancel|loading|error|sceneFil
 
 function receive(msg: HostToWebview): void {
   if (waiting) return void waiting.push(msg);
-  const person = asked && (/^(add|load|choose)/.test(msg.type) ? msg.type !== "loading" : msg.type === "openScene" && !!msg.add);
+  const person = msg.type === "openFiles" ? asked || msg.add === undefined
+    : asked && (/^(add|load|choose)/.test(msg.type) ? msg.type !== "loading" : msg.type === "openScene" && !!msg.add);
   if (person) asked = false;
   else if ((!asked || scene.empty) && !ASKS.test(msg.type)) scene.notMine();
   asPerson(() => handleHostMessage(msg), person);

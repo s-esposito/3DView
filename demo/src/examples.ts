@@ -124,6 +124,8 @@ export interface ExamplesController {
   showLast(): void;
   /** Collapse the menu when the user opens a local file via `+` or drag-and-drop. */
   collapse(): void;
+  /** Files were handed to the page: it starts with those, not with an example or the menu. */
+  leave(): void;
 }
 
 export function createExamplesController(
@@ -137,6 +139,7 @@ export function createExamplesController(
   let current = false;
   let activeExample: DemoExample | null = null;
   let loadSeq = 0;
+  let handed = false;
 
   // Inject styles once.
   if (!document.getElementById("demo-examples-style")) {
@@ -369,7 +372,8 @@ export function createExamplesController(
       if (activeExample && opened && name !== activeExample.title) leaveExample();
     },
     onReady() {
-      void last.find().then(() => last.about && !activeExample && !loadSeq && setOpen(true));
+      void last.find().then(() => last.about && !activeExample && !loadSeq && !handed && setOpen(true));
+      if (handed) return;
       const params = new URLSearchParams(location.search);
       const exId = params.get("example");
       const manifestParam = params.get("manifest");
@@ -397,6 +401,10 @@ export function createExamplesController(
       }
     },
     collapse() {
+      setOpen(false);
+    },
+    leave() {
+      handed = true;
       setOpen(false);
     },
   };

@@ -501,7 +501,7 @@ export interface ItemReport {
 
 /** The embedding API's version, in `ready`: raised whenever a message, event or field is added
  *  (additions only; an embedder feature-detects with it). */
-export const API_VERSION = 24;
+export const API_VERSION = 25;
 
 /** Remove an item from the scene, or one still loading (it never appears); answered by `removed`. What is attached
  *  to it stays where it is (its texts go), or goes too: `withChildren` (API 19). */
@@ -1137,6 +1137,20 @@ export interface OpenSceneMsg {
   add?: boolean;
 }
 
+/** Files that the page has itself, such as those a person picked there: opened as if dropped on the viewer. A scene, by itself or in
+ *  a .zip, is opened, or added where there is one already (the person is asked); anything else joins what is there. Answered by
+ *  `sceneOpened` (API 25). */
+export interface OpenFilesMsg {
+  type: "openFiles";
+  requestId?: string | number;
+  /** `path`: its name, with the folders it is in among these files, by which an .obj finds its textures and a model its photos. */
+  files: { path: string; file: Blob }[];
+  /** A scene among them joins the one there (true) or takes its place (false), without asking. */
+  add?: boolean;
+  /** Where the one file is, to save a scene over it: only from a page of the viewer's own origin. */
+  handle?: FileSystemFileHandle;
+}
+
 /** What a timeline can animate. Of its `items`: `visible`, `position`, `rotation` (degrees), `scale`, `orbit`
  *  (degrees about the vertical axis through the track's `center`), a light's or a string of lights' `intensity`
  *  and `color`, a string's `reveal` and `shift`, and the `progress` of a sequence, an animated figure or glTF:
@@ -1323,6 +1337,7 @@ export type HostToWebview =
   | CancelVideoMsg
   | ExportManifestMsg
   | OpenSceneMsg
+  | OpenFilesMsg
   | { type: "error"; message: string };
 
 /**
@@ -1344,7 +1359,7 @@ export type ViewerEvent =
    *  selected, `id` last. */
   | { type: "selected"; id: string | null; ids: string[]; pane?: number };
 
-/** The answers to `getState`, `getReport`, `capture`, `renderVideo`, `exportManifest` and `openScene`, carrying the request's `requestId`. */
+/** The answers to `getState`, `getReport`, `capture`, `renderVideo`, `exportManifest`, `openScene` and `openFiles`, carrying the request's `requestId`. */
 export type ViewerReply =
   | { type: "state"; requestId?: string | number; state: ViewerSnapshot }
   | { type: "report"; requestId?: string | number; items: ItemReport[] }
@@ -1355,7 +1370,7 @@ export type ViewerReply =
   | { type: "videoRendered"; requestId?: string | number; data?: string; extension?: string; error?: string }
   // `archive`, asked for with `files` (API 20): the .zip, `missing` what could not be read for it; `error` instead when there is none.
   | { type: "manifest"; requestId?: string | number; manifest: SceneManifest; archive?: Blob; missing?: string[]; error?: string }
-  // To `openScene` (API 20), once its items are on their way in (each has its events): `missing`, the files it names that did
+  // To `openScene` (API 20) and `openFiles` (API 25), once its items are on their way in (each has its events): `missing`, the files it names that did
   // not come with it; `error` when it could not be read, and the scene stays as it was.
   | { type: "sceneOpened"; requestId?: string | number; missing: string[]; error?: string };
 
