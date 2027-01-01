@@ -103,6 +103,9 @@ at a time, so for a project whose images sit in another folder use **COLMAP (zip
 (Android) tap **⋮ → Add to Home screen / Install app**. The installed app runs full
 screen and, once opened, works offline. Your files still never leave the device.
 
+**Open files with the installed app:** on a computer, **Open with → 3DView** on a file (Chrome and Edge); on Android,
+**Share → 3DView** from another app. Android has no type for some files, such as `.ply`, and may not offer 3DView for them.
+
 ## Build & run locally
 
 From the repo root (npm workspaces link the packages):

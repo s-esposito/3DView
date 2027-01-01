@@ -4,6 +4,8 @@
 // the copy saved the last time it was fetched. The files a user opens never pass
 // through here — the host hands the viewer blob: URLs, which service workers don't see.
 const CACHE = "3dview-v1";
+// What was shared to the installed app, till the page has taken it (src/handed.ts).
+const SHARED = "3dview-shared";
 const SHELL = [
   "./",
   "index.html",
@@ -29,13 +31,26 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== SHARED).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
 
+/** Files shared to the app ("share_target" in the web manifest): a POST that no server ever sees. Kept for the page it opens. */
+async function keepShared(request) {
+  const files = (await request.formData()).getAll("files").filter((f) => f instanceof File);
+  await caches.delete(SHARED); // one that no page took
+  const cache = await caches.open(SHARED);
+  await Promise.all(files.map((file, i) => cache.put(new URL(`shared/${i}/${encodeURIComponent(file.name)}`, self.registration.scope), new Response(file))));
+  return Response.redirect(new URL("./?shared", self.registration.scope), 303);
+}
+
 self.addEventListener("fetch", (event) => {
   const request = event.request;
+  if (request.method === "POST" && new URL(request.url).href === new URL("share", self.registration.scope).href) {
+    event.respondWith(keepShared(request));
+    return;
+  }
   if (request.method !== "GET" || new URL(request.url).origin !== self.location.origin) {
     return;
   }

@@ -149,13 +149,14 @@ export class SceneDocument {
 
   /** Files a person gives: a scene, by itself or in a .zip, or anything else there is to add. `file`: where it can be saved again. */
   async take(files: Files, add?: boolean, file: FileSystemFileHandle | null = null, person = add === undefined): Promise<string[]> {
+    if (files.size === 0) throw new Error("There is no file here that 3DView can open.");
     const [first] = files.keys();
     files = await unpacked(files);
     const path = sceneIn(files);
     if (path === undefined) {
       // One number for each point of what is selected: its values, not an item of their own.
       const { selected } = this.viewer.getState();
-      if (selected && files.size === 1 && /\.np[yz]$/i.test(first)) {
+      if (add === undefined && selected && files.size === 1 && /\.np[yz]$/i.test(first)) {
         const file = await files.get(first)!();
         if (await this.viewer.fitsValues(selected, first, file)) {
           await this.viewer.setValues(selected, URL.createObjectURL(file), first.split("/").pop());
@@ -211,6 +212,7 @@ export class SceneDocument {
       this.opened++;
       this.viewer.clear();
       this.viewer.configure(SCENE_DEFAULTS);
+      this.configured(); // it may have no settings of its own
       this.name = name;
       this.file = null;
       this.inFile = false;

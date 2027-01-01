@@ -135,7 +135,7 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
     sideFiles.ts         the files that came with an .obj or a .gltf, by path or name: a
                          blob: URL has no folder for the loader to look in
     dropZone.ts          drag-and-drop (all hosts): dropped files/folders, by path, to
-                         SceneDocument.take; a drop carrying only URIs (a drag out
+                         SceneDocument.take, as an `openFiles` message's; a drop carrying only URIs (a drag out
                          of the editor's file explorer) goes back to the host as openUris
     intake.ts            files (dropped, or in a .zip) that are no scene → blob: URLs → host-shaped
                          loadColmap / addAsset / addGroup messages
@@ -681,6 +681,9 @@ demo/                  3dview-demo — GitHub Pages web host → dist/
                          in VS Code, PyCharm, or embed.html); auto-opens on desktop (>= 640px)
                          when landing empty; loads curated scenes from GCS with `?example=<id>`
   src/main.ts            entry: install the bridge before the bundle loads; registers sw.js
+  src/handed.ts          files that the system hands to the installed web app: opened with it (`file_handlers` + launchQueue) or
+                         shared to it (`share_target`: a POST that sw.js takes and keeps for the page). They, and what "+"
+                         picks, go to the viewer as `openFiles`, which does with them what a drop does: no sorting of files in a host
   src/lastScene.ts       LastScene: the last scene the visitor changed (`syncScene`'s `unsaved`), in IndexedDB with its dropped files
                          (packScene; written again only when they change, or another tab wrote its own), offered at the top of the Examples menu
   esbuild.js (demo.js + copies core's webview.js, embed.js, embed-frame.js) · index.html ·
@@ -1190,7 +1193,7 @@ routinely carries `dense/fused.ply` and friends.
 
 Fast, complete, not redundant; their number does not grow without control. Before a new test, extend or replace the one that covers the
 area. One test per behaviour, at the cheapest level that catches it: unit, else a case in `capture-diff.mjs` or `verify-embed` (its parts
-run at once, `--only basics|items|editing|timeline|panel`), never both. No more than two of the browser suites at a time: overloaded, they time out. Small inputs: a test over half a second needs a reason. At each release, time the suites and merge what overlaps.
+run at once, `--only basics|items|editing|timeline|panel|website`; the last is index.html itself), never both. No more than two of the browser suites at a time: overloaded, they time out. Small inputs: a test over half a second needs a reason. At each release, time the suites and merge what overlaps.
 
 ## Embedding API rules
 
