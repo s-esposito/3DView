@@ -16,9 +16,11 @@ import {
 
 export class GnmFigure {
   readonly mesh: THREE.Mesh;
-  /** The mesh over the model's own vertices, for its normals; drawn itself when the model has no
-   *  texture coordinates, else copied out to a vertex per triangle corner (they have their own UVs). */
-  private readonly shape: THREE.BufferGeometry;
+  /** The model's vertices as drawn (x y z each), and the normal at each. */
+  readonly vertices: Float32Array;
+  private readonly normals: Float32Array;
+  /** Which of them each vertex of the mesh is: one on a seam of the texture is there once per side. */
+  private readonly drawn: Uint32Array;
   private current: FigureState = NEUTRAL;
   /** The expression coefficients of `current`'s named expressions (decoded once per change). */
   private face: ArrayLike<number> = [];
@@ -31,20 +33,18 @@ export class GnmFigure {
 
   constructor(readonly kind: "head" | "body", readonly model: ParametricModel, private readonly decoder: GnmDecoder) {
     this.posable = new Set(model.jointNames.filter((n) => !HEAD_JOINTS.includes(n)));
-    const dynamic = (count: number) => new THREE.BufferAttribute(new Float32Array(3 * count), 3).setUsage(THREE.DynamicDrawUsage);
-    this.shape = new THREE.BufferGeometry();
-    // Both rewritten as the head changes (computeVertexNormals reuses the normals it finds).
-    this.shape.setAttribute("position", dynamic(model.vertexCount));
-    this.shape.setAttribute("normal", dynamic(model.vertexCount));
-    this.shape.setIndex(new THREE.BufferAttribute(model.triangles, 1));
-    let geometry = this.shape;
-    const uvs = textureCoordinates(model);
-    if (uvs) {
-      geometry = new THREE.BufferGeometry();
-      geometry.setAttribute("position", dynamic(model.triangles.length));
-      geometry.setAttribute("normal", dynamic(model.triangles.length));
-      geometry.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+    this.vertices = new Float32Array(3 * model.vertexCount);
+    this.normals = new Float32Array(3 * model.vertexCount);
+    const { index, drawn, uvs } = splitSeams(model.triangles, textureCoordinates(model), model.vertexCount);
+    this.drawn = drawn;
+    const geometry = new THREE.BufferGeometry();
+    for (const name of ["position", "normal"]) {
+      geometry.setAttribute(name, new THREE.BufferAttribute(new Float32Array(3 * drawn.length), 3).setUsage(THREE.DynamicDrawUsage));
     }
+    if (uvs) geometry.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+    geometry.setIndex(new THREE.BufferAttribute(index, 1));
+    geometry.boundingBox = new THREE.Box3();
+    geometry.boundingSphere = new THREE.Sphere();
     this.mesh = new THREE.Mesh(
       geometry,
       new THREE.MeshStandardMaterial({ color: 0xcccccc, metalness: 0, roughness: 1 })
@@ -60,11 +60,6 @@ export class GnmFigure {
   /** Its parameters not at their default (ItemState.head / .body, the manifest). */
   get fields(): BodyParams {
     return figureFields(this.current);
-  }
-
-  /** The model's vertices as drawn (x y z each); the mesh may hold them once per triangle corner. */
-  get vertices(): Float32Array {
-    return this.shape.getAttribute("position").array as Float32Array;
   }
 
   /** The animation playing, if any. */
@@ -141,34 +136,90 @@ export class GnmFigure {
     this.update();
   }
 
-  /** Rewrite the mesh from the model's current identity, expression and pose. */
+  /** Rewrite the mesh from the model's current identity, expression and pose. Plain loops: it is done for each
+   *  frame of an animation, and three's own ways to normals and bounds take several times as long. */
   update(): void {
-    const { shape } = this;
-    const position = shape.getAttribute("position") as THREE.BufferAttribute;
-    this.model.vertices(position.array as Float32Array);
-    shape.computeVertexNormals();
+    const { vertices, normals, drawn } = this;
     const { geometry } = this.mesh;
-    if (geometry !== shape) {
-      // Corner c of the triangles is vertex triangles[c].
-      const corners = this.model.triangles;
-      for (const name of ["position", "normal"]) {
-        const from = shape.getAttribute(name).array as Float32Array;
-        const to = geometry.getAttribute(name).array as Float32Array;
-        for (let c = 0; c < corners.length; c++) {
-          const v = 3 * corners[c];
-          to[3 * c] = from[v];
-          to[3 * c + 1] = from[v + 1];
-          to[3 * c + 2] = from[v + 2];
-        }
+    this.model.vertices(vertices);
+    vertexNormals(vertices, this.model.triangles, normals);
+    const position = geometry.getAttribute("position"), normal = geometry.getAttribute("normal");
+    const p = position.array, n = normal.array;
+    for (let i = 0, k = 0; i < drawn.length; i++) {
+      const v = 3 * drawn[i];
+      for (let c = 0; c < 3; c++, k++) {
+        p[k] = vertices[v + c];
+        n[k] = normals[v + c];
       }
     }
-    (geometry.getAttribute("position") as THREE.BufferAttribute).needsUpdate = true; // bumps its version: shadows.ts redraws the maps
-    geometry.getAttribute("normal").needsUpdate = true;
-    shape.computeBoundingBox(); // over the vertices, not their copies per corner
-    shape.computeBoundingSphere();
-    geometry.boundingBox = shape.boundingBox;
-    geometry.boundingSphere = shape.boundingSphere;
+    position.needsUpdate = true; // bumps its version: shadows.ts redraws the maps
+    normal.needsUpdate = true;
+    setBounds(vertices, geometry.boundingBox!, geometry.boundingSphere!);
   }
+}
+
+/** The normal at each vertex: the mean of its triangles', by their area. */
+function vertexNormals(at: Float32Array, triangles: ArrayLike<number>, out: Float32Array): void {
+  out.fill(0);
+  for (let t = 0; t < triangles.length; t += 3) {
+    const a = 3 * triangles[t], b = 3 * triangles[t + 1], c = 3 * triangles[t + 2];
+    const bx = at[b], by = at[b + 1], bz = at[b + 2];
+    const ux = at[c] - bx, uy = at[c + 1] - by, uz = at[c + 2] - bz;
+    const vx = at[a] - bx, vy = at[a + 1] - by, vz = at[a + 2] - bz;
+    const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
+    out[a] += x; out[a + 1] += y; out[a + 2] += z;
+    out[b] += x; out[b + 1] += y; out[b + 2] += z;
+    out[c] += x; out[c + 1] += y; out[c + 2] += z;
+  }
+  for (let i = 0; i < out.length; i += 3) {
+    const x = out[i], y = out[i + 1], z = out[i + 2];
+    const scale = 1 / (Math.sqrt(x * x + y * y + z * z) || 1);
+    out[i] = x * scale; out[i + 1] = y * scale; out[i + 2] = z * scale;
+  }
+}
+
+function setBounds(at: Float32Array, box: THREE.Box3, sphere: THREE.Sphere): void {
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+  for (let i = 0; i < at.length; i += 3) {
+    const x = at[i], y = at[i + 1], z = at[i + 2];
+    if (x < x0) x0 = x;
+    if (x > x1) x1 = x;
+    if (y < y0) y0 = y;
+    if (y > y1) y1 = y;
+    if (z < z0) z0 = z;
+    if (z > z1) z1 = z;
+  }
+  box.min.set(x0, y0, z0);
+  box.max.set(x1, y1, z1);
+  const { x, y, z } = box.getCenter(sphere.center);
+  let furthest = 0;
+  for (let i = 0; i < at.length; i += 3) {
+    const dx = at[i] - x, dy = at[i + 1] - y, dz = at[i + 2] - z;
+    furthest = Math.max(furthest, dx * dx + dy * dy + dz * dz);
+  }
+  sphere.radius = Math.sqrt(furthest);
+}
+
+/** The model's triangles with their corners' `uvs`: a vertex is there once for each place that it has in the
+ *  texture. `drawn`: which of the model's each one is. */
+function splitSeams(triangles: Uint32Array, uvs: Float32Array | undefined, count: number): { index: Uint32Array; drawn: Uint32Array; uvs?: Float32Array } {
+  if (!uvs) return { index: triangles, drawn: Uint32Array.from({ length: count }, (_, i) => i) };
+  const index = new Uint32Array(triangles.length), drawn: number[] = [], places: number[] = [];
+  const latest = new Int32Array(count).fill(-1), before: number[] = []; // a vertex's copies so far, each leading to the one before
+  for (let c = 0; c < triangles.length; c++) {
+    const from = triangles[c], u = uvs[2 * c], v = uvs[2 * c + 1];
+    let i = latest[from];
+    while (i >= 0 && (places[2 * i] !== u || places[2 * i + 1] !== v)) i = before[i];
+    if (i < 0) {
+      i = drawn.length;
+      before.push(latest[from]);
+      latest[from] = i;
+      drawn.push(from);
+      places.push(u, v);
+    }
+    index[c] = i;
+  }
+  return { index, drawn: Uint32Array.from(drawn), uvs: Float32Array.from(places) };
 }
 
 /** Each triangle corner's coordinates in the texture atlas; none when the model does not say where its

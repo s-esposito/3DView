@@ -2,8 +2,8 @@
 // `__APP_VERSION__` is the package version, shown in the viewer UI.
 declare const __APP_VERSION__: string;
 
-// Inlined browser IIFE string for the off-main-thread material PLY worker (core/esbuild.js).
-declare module "material-worker-source" {
+// The code of src/webview/<name>Worker.ts as a string, for a `blob:` Worker (core/esbuild.js).
+declare module "*-worker-source" {
   const source: string;
   export default source;
 }

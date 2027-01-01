@@ -2,6 +2,7 @@
 // (cut down by GNM's prune_vertices) and its outputs; make_fixture.py there writes both.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import * as THREE from "three";
 import { readFileSync } from "node:fs";
 import { readNpz, type NpyArray } from "../src/webview/npz";
 import { isGnmBody, isGnmModel, readGnmModel } from "../src/webview/gnm/model";
@@ -126,12 +127,24 @@ test("a GNM Head's mesh is the model's vertices, and follows it", async () => {
   const geometry = head.mesh.geometry;
   const positions = () => head.vertices;
   assert.ok(maxError(positions(), model.vertices()) === 0);
-  // A vertex per triangle corner (each has its own texture coordinates), with its normal.
-  const corners = geometry.getAttribute("position").array as Float32Array;
-  assert.equal(geometry.getAttribute("position").count, model.triangles.length);
-  assert.equal(geometry.getAttribute("normal").count, model.triangles.length);
-  assert.equal(geometry.getAttribute("uv").count, model.triangles.length);
-  model.triangles.forEach((v, c) => assert.deepEqual(Array.from(corners.subarray(3 * c, 3 * c + 3)), Array.from(positions().subarray(3 * v, 3 * v + 3))));
+  // Its triangles are the model's, a vertex on a seam of the texture being there more than once.
+  const drawn = geometry.getAttribute("position").array as Float32Array, index = geometry.index!;
+  assert.equal(index.count, model.triangles.length);
+  assert.ok(geometry.getAttribute("position").count < model.triangles.length);
+  assert.equal(geometry.getAttribute("uv").count, geometry.getAttribute("position").count);
+  model.triangles.forEach((v, c) => {
+    const i = index.getX(c);
+    assert.deepEqual(drawn.slice(3 * i, 3 * i + 3), positions().slice(3 * v, 3 * v + 3));
+  });
+  // Normals and bounds are what three would give.
+  const plain = new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(positions(), 3)).setIndex(Array.from(model.triangles));
+  plain.computeVertexNormals();
+  plain.computeBoundingBox();
+  plain.computeBoundingSphere();
+  const normals = geometry.getAttribute("normal");
+  model.triangles.forEach((v, c) => assert.ok(Math.abs(normals.getY(index.getX(c)) - plain.getAttribute("normal").getY(v)) < 1e-6));
+  assert.deepEqual(geometry.boundingBox, plain.boundingBox);
+  assert.ok(Math.abs(geometry.boundingSphere!.radius - plain.boundingSphere!.radius) < 1e-9);
   const before = geometry.boundingBox!.clone();
   model.setPose([0, 0, 0, 0.5, 0, 0], [0, 0.1, 0]); // nod the head, lift it all 10 cm
   head.update();

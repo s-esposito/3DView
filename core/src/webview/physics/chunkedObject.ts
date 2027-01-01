@@ -4,14 +4,15 @@
 // frame, scales (3), rotation (4, x y z w), opacity (1), colour (3, 0..1)). Those two keys tell
 // it apart from point tracks, as a .ply's header tells a splat cloud from a mesh.
 //
-// At rest it is one SplatObject per chunk, placed where its body starts, so the physics (P3)
-// only has to move them.
+// It is one SplatObject whose parts are the chunks, each placed by a node where its body starts, so the
+// physics only has to move those.
 import * as THREE from "three";
 import { PackedSplats } from "@sparkjsdev/spark";
 import type { Bounds } from "../../shared/messages";
 import { computeBounds } from "../../colmap/bounds";
 import type { NpyArray } from "../npz";
 import { SplatObject } from "../splats";
+import { SplatParts } from "../splatParts";
 import type { PhysicsScene } from "./sim";
 
 /** Floats per splat row in `physics_splats`. */
@@ -51,24 +52,25 @@ export function decodeChunkedObject(arrays: Map<string, NpyArray>): ChunkedObjec
 }
 
 /**
- * The object at rest: one SplatObject per chunk at its rest position and the scene's rotation,
- * under a group turned 180° about x. The physics runs y-up (gravity -y); the viewer's data frame
- * is COLMAP's (y down), which its root's Upright flip turns back, so the group's turn makes the
+ * The object at rest: one SplatObject in parts (splatParts.ts), a node per chunk at its rest position and the scene's rotation,
+ * turned 180° about x. The physics runs y-up (gravity -y); the viewer's data frame
+ * is COLMAP's (y down), which its root's Upright flip turns back, so the turn makes the
  * object stand upright like everything else in the scene. Bounds are in that data frame.
  */
 export function buildChunkedObject({ scene, ranges, splats }: ChunkedObject):
-  { object: THREE.Group; chunks: SplatObject[]; bounds: Bounds } {
-  const group = new THREE.Group();
-  group.rotation.x = Math.PI;
+  { object: SplatObject; chunks: THREE.Object3D[]; bounds: Bounds } {
   const r = scene.rotation ?? [0, 0, 0, 1];
   const rest = new THREE.Quaternion(r[0], r[1], r[2], r[3]);
   const center = new THREE.Vector3(), scales = new THREE.Vector3(), quat = new THREE.Quaternion();
   const color = new THREE.Color();
-  const centers = new Float32Array(3 * splats.length / SPLAT_FLOATS);
+  const centers: number[] = [], starts: number[] = [];
+  const packed = new PackedSplats();
   const chunks = scene.chunks.map((chunk, i) => {
     const [start, count] = ranges[i];
-    const position = new THREE.Vector3(...chunk.position);
-    const packed = new PackedSplats();
+    const node = new THREE.Group();
+    node.position.set(...chunk.position);
+    node.quaternion.copy(rest);
+    starts.push(packed.numSplats);
     for (let j = start; j < start + count; j++) {
       const f = SPLAT_FLOATS * j;
       center.set(splats[f], splats[f + 1], splats[f + 2]);
@@ -76,15 +78,15 @@ export function buildChunkedObject({ scene, ranges, splats }: ChunkedObject):
       quat.set(splats[f + 6], splats[f + 7], splats[f + 8], splats[f + 9]);
       color.r = splats[f + 11]; color.g = splats[f + 12]; color.b = splats[f + 13]; // as stored
       packed.pushSplat(center, scales, quat, splats[f + 10], color);
-      // Its world centre, in the data frame (the group's turn: y and z negated), for the bounds.
-      center.applyQuaternion(rest).add(position);
-      centers.set([center.x, -center.y, -center.z], 3 * j);
+      // Its world centre, in the data frame (the turn: y and z negated), for the bounds.
+      center.applyQuaternion(rest).add(node.position);
+      centers.push(center.x, -center.y, -center.z);
     }
-    const object = new SplatObject(packed.packedArray ?? new Uint32Array(0), packed.numSplats, packed.splatEncoding);
-    object.position.copy(position);
-    object.quaternion.copy(rest);
-    group.add(object);
-    return object;
+    return node;
   });
-  return { object: group, chunks, bounds: computeBounds(centers) };
+  const object = new SplatObject(packed.packedArray ?? new Uint32Array(0), packed.numSplats, packed.splatEncoding);
+  object.rotation.x = Math.PI;
+  object.parts = new SplatParts(chunks, [...starts, packed.numSplats]);
+  object.add(...chunks);
+  return { object, chunks, bounds: computeBounds(Float32Array.from(centers)) };
 }

@@ -21,6 +21,7 @@ import type { ExtSplats } from "@sparkjsdev/radix/core";
 import type { Bounds } from "../shared/messages";
 import { buildColoredPoints, DEFAULT_POINT_SIZE, PointCloud, sphereFromBounds } from "./builders";
 import { decodeMaterialSync, hasMaterial, readMaterial, PER_SPLAT } from "./materialDecode";
+import type { SplatParts } from "./splatParts";
 import { plyValues, type Values } from "./values";
 import materialWorkerCode from "material-worker-source";
 
@@ -255,19 +256,18 @@ function finishBounds(
     : { min: [-1, -1, -1], max: [1, 1, 1] };
 }
 
+/** The bounds of the finite centers, compared as the half floats they are: only the six found are decoded. */
 function scanPackedBounds(packed: Uint32Array, numSplats: number): { count: number; bounds: Bounds } {
-  let minX = Infinity, minY = Infinity, minZ = Infinity;
-  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  // A half's bits in the order of its values: those of a negative one count down.
+  const inOrder = (half: number) => (half & 0x8000 ? -(half & 0x7fff) : half);
+  const infinite = 0x7c00; // and NaN
+  let minX = infinite, minY = infinite, minZ = infinite;
+  let maxX = -infinite, maxY = -infinite, maxZ = -infinite;
   let count = 0;
   for (let i = 0; i < numSplats; i++) {
-    const w1 = packed[i * 4 + 1];
-    const w2 = packed[i * 4 + 2];
-    const x = Encoding.decodeHalf(w1 & 0xffff);
-    const y = Encoding.decodeHalf(w1 >>> 16);
-    const z = Encoding.decodeHalf(w2 & 0xffff);
-    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
-      continue;
-    }
+    const xy = packed[i * 4 + 1];
+    const x = inOrder(xy & 0xffff), y = inOrder(xy >>> 16), z = inOrder(packed[i * 4 + 2] & 0xffff);
+    if (Math.abs(x) >= infinite || Math.abs(y) >= infinite || Math.abs(z) >= infinite) continue;
     if (x < minX) minX = x;
     if (x > maxX) maxX = x;
     if (y < minY) minY = y;
@@ -276,7 +276,8 @@ function scanPackedBounds(packed: Uint32Array, numSplats: number): { count: numb
     if (z > maxZ) maxZ = z;
     count++;
   }
-  return { count, bounds: finishBounds(minX, minY, minZ, maxX, maxY, maxZ) };
+  const decode = (order: number) => Encoding.decodeHalf(order < 0 ? -order | 0x8000 : order);
+  return { count, bounds: finishBounds(decode(minX), decode(minY), decode(minZ), decode(maxX), decode(maxY), decode(maxZ)) };
 }
 
 function unpackPackedSplats(
@@ -413,13 +414,13 @@ export function bulkBox(axes: number[][]): THREE.Box3 {
   return box;
 }
 
-/** bulkBox of a splat object's visible splats, in its own frame, measured on a sample. */
-export function splatExtent(data: ArrayData): THREE.Box3 {
+/** bulkBox of a splat object's visible splats (of those from `start` on, before `end`), in its own frame, measured on a sample. */
+export function splatExtent(data: ArrayData, start = 0, end = data.count): THREE.Box3 {
   const { bundle } = Splats.get(data);
   const splat = Splats.makeSplat();
   const axes: number[][] = [[], [], []];
-  const stride = Math.max(1, Math.floor(data.count / EXTENT_SAMPLES));
-  for (let i = 0; i < data.count; i += stride) {
+  const stride = Math.max(1, Math.floor((end - start) / EXTENT_SAMPLES));
+  for (let i = start; i < end; i += stride) {
     const { center: c, opacity } = Splats.load(bundle, i, splat);
     if (opacity > 0 && Number.isFinite(c.x + c.y + c.z)) {
       [c.x, c.y, c.z].forEach((v, axis) => axes[axis].push(v));
@@ -459,6 +460,9 @@ export class SplatObject extends THREE.Object3D {
   roughness: number | null = null;
   metalness: number | null = null;
 
+  /** The parts that it moves in, each of whose splats are in that part's frame; none: they are all in its own. */
+  parts?: SplatParts;
+
   constructor(packed: Uint32Array, count: number, encoding: SplatEncoding);
   constructor(material: ArrayData);
   constructor(source: Uint32Array | ArrayData, count = 0, encoding?: SplatEncoding) {
@@ -476,14 +480,17 @@ export class SplatObject extends THREE.Object3D {
     });
   }
 
-  private measured?: { box: THREE.Box3; version: number };
+  private measured?: { boxes: THREE.Box3[]; version: number };
 
-  /** Where the bulk of its splats is, of the frame it holds now. */
-  get extent(): THREE.Box3 {
+  /** Where the bulk of its splats is, of the frame it holds now: a box for all of them, or for each part that shows, and what
+   *  places that. */
+  get extents(): { box: THREE.Box3; of: THREE.Object3D }[] {
+    const { data, parts } = this;
     if (this.measured?.version !== this.version) {
-      this.measured = { box: splatExtent(this.data), version: this.version };
+      const boxes = parts ? parts.nodes.map((_, i) => splatExtent(data, parts.starts[i], parts.starts[i + 1])) : [splatExtent(data)];
+      this.measured = { boxes, version: this.version };
     }
-    return this.measured!.box;
+    return this.measured!.boxes.map((box, i) => ({ box, of: parts?.nodes[i] ?? this })).filter(({ of }) => of === this || of.visible);
   }
 
   /** The packed buffer the drawer uploads. */

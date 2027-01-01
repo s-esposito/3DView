@@ -15,6 +15,7 @@ import { GpuArrayReader, GpuSplatReader, GpuSplats } from "@sparkjsdev/radix";
 import type { GpuArrays, SplatGenerator, SplatGeneratorContext, SplatNode, StoredSplats, TslNode } from "@sparkjsdev/radix";
 import type { ToneMappingMode } from "../shared/messages";
 import type { LightLayer } from "./lightLayer";
+import { PlacedParts } from "./splatParts";
 import { PER_SPLAT, type SplatObject } from "./splats";
 import { BY_VALUE, type DataColors } from "./dataColors";
 import type { Sections } from "./sections";
@@ -102,7 +103,11 @@ class LightUniforms {
   /** Point light's squared distance to the scene's centre: intensity is what falls there. */
   readonly reach = uniform(1);
   /** Its shadow, where it casts one. */
-  readonly shadow = new SplatReceiver();
+  readonly shadow: SplatReceiver;
+
+  constructor(slot: number) {
+    this.shadow = new SplatReceiver(slot);
+  }
 }
 
 /** A Gaussian's extent (σ) along the world direction `N`, in world units. */
@@ -127,7 +132,7 @@ export class SceneLighting {
   readonly hemisphere: THREE.HemisphereLight;
   readonly key: THREE.DirectionalLight;
 
-  readonly lights = Array.from({ length: MAX_LIGHTS }, () => new LightUniforms());
+  readonly lights = Array.from({ length: MAX_LIGHTS }, (_, slot) => new LightUniforms(slot));
   readonly studioOn = uniform(0);
   readonly shadedOn = uniform(0);
   /** Scene-wide ambient strength (mirrors scene.environmentIntensity for meshes). */
@@ -143,6 +148,8 @@ export class SceneLighting {
   readonly objectPaint = uniform(new THREE.Vector4());
   /** Each splat's value (carry.ts); a material's subsurface weight while it is not coloured by one. */
   private readonly numbers = new GpuArrayReader(PER_SPLAT);
+  /** What of it moves on its own. */
+  private readonly parts = new PlacedParts();
   /** The sections that cut it (sections.ts), as bits. */
   private readonly objectCuts = uniform(0, "int");
   /** PMREM environment map shared with meshes (set once Viewer.initRenderer builds it). */
@@ -160,7 +167,7 @@ export class SceneLighting {
   readonly generator: SplatGenerator<LitSplatData>;
   /** Opt-in relit source for plain packed 3DGS: derives normal from each Gaussian's thinnest axis. */
   readonly packedGenerator: SplatGenerator<LitSplatData>;
-  /** Plain 3DGS while a light casts shadows, or a section cuts: its baked colours dimmed where a light is blocked. */
+  /** Plain 3DGS while a light casts shadows, or a section cuts, and of what moves in parts: its baked colours dimmed where a light is blocked. */
   readonly bakedGenerator: SplatGenerator<LitSplatData>;
 
   /** The renderer's backend, set before any splat is shaded. */
@@ -215,7 +222,7 @@ export class SceneLighting {
     const packedReader = GpuSplatReader.for("packedSplats");
     this.packedGenerator = {
       generateSplat: (index, context) => {
-        const splat = packedReader.loadSplat(index);
+        const splat = this.parts.place(packedReader.loadSplat(index), index);
         const rgb = this.shade(
           splat,
           () => ({
@@ -245,7 +252,7 @@ export class SceneLighting {
     const bakedReader = GpuSplatReader.for("packedSplats");
     this.bakedGenerator = {
       generateSplat: (index, context) => {
-        const splat = bakedReader.loadSplat(index);
+        const splat = this.parts.place(bakedReader.loadSplat(index), index);
         return GpuSplats.Splat(
           splat.get("center"),
           splat.get("scales"),
@@ -264,6 +271,7 @@ export class SceneLighting {
 
   /** What of an object is drawn, and in which colours. */
   private bindShown(object: SplatObject, splats: GpuArrays): void {
+    this.parts.bind(object.parts);
     this.objectCuts.value = this.sections.bitsOf(object);
     this.objectPaint.value.copy(this.data.settingOf(object));
     const numbers = this.objectPaint.value.x === BY_VALUE ? "values" : "subsurface";

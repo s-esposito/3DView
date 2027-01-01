@@ -1,5 +1,5 @@
 // Physics P2-P4b: a chunked object (export_chunks.py's .npz) decoded and built at rest — one
-// SplatObject per chunk where its body starts — and its physics run moving those chunks, alone or
+// SplatObject, a part of it per chunk where its body starts — and its physics run moving those chunks, alone or
 // with another object in one World (PhysicsRuntime).
 // The archive is made in memory from the synthetic blob, with SPV splats per voxel at its centre.
 import { test } from "node:test";
@@ -58,19 +58,31 @@ test("a splat range outside the rows is refused", () => {
   assert.throws(() => decodeChunkedObject(arrays), /outside/);
 });
 
-test("at rest: one SplatObject per chunk, at its body's rest pose, under the y-up -> data-frame turn", () => {
+test("at rest: one SplatObject, a part per chunk at its body's rest pose, under the y-up -> data-frame turn", () => {
   const rotation: [number, number, number, number] = [0, Math.sin(0.3), 0, Math.cos(0.3)];
   const decoded = decodeChunkedObject(archive(rotation));
   const { object, chunks, bounds } = buildChunkedObject(decoded);
   assert.equal(object.rotation.x, Math.PI);
   assert.equal(chunks.length, decoded.scene.chunks.length);
+  assert.ok(object instanceof SplatObject);
+  const { nodes, starts, numbers } = object.parts!;
+  assert.deepEqual([nodes, starts.at(-1)], [chunks, object.data.count]);
   chunks.forEach((chunk, i) => {
-    assert.ok(chunk instanceof SplatObject);
     assert.equal(chunk.parent, object);
-    assert.equal(chunk.data.count, decoded.ranges[i][1]);
+    assert.equal(starts[i + 1] - starts[i], decoded.ranges[i][1]);
     assert.deepEqual(chunk.position.toArray(), decoded.scene.chunks[i].position);
     assert.ok(chunk.quaternion.equals(new THREE.Quaternion(...rotation)));
   });
+  // What the shaders place a part by: its matrix, and its even scale (0 where an item's own is uneven), whether it shows, its start.
+  chunks[1].visible = false;
+  chunks[2].scale.set(1, 2, 1);
+  object.updateMatrixWorld();
+  const placed = object.parts!.placement().elements as ArrayLike<number>;
+  const row = (i: number) => Array.from(numbers.subarray(20 * i, 20 * i + 20));
+  assert.deepEqual([0, 1, 2].map((i) => row(i).slice(16, 19).map((v) => Math.round(v * 1e4) / 1e4)), [[1, 1, 0], [1, 0, starts[1]], [0, 1, starts[2]]]);
+  const [x, y, z] = decoded.scene.chunks[3].position; // in the world, of which the turn is a part
+  [x, -y, -z].forEach((v, k) => assert.ok(Math.abs(row(3)[4 * k + 3] - v) < 1e-6));
+  assert.equal(placed.length, 16 + numbers.length); // Radix sorts again when any of them changes
   // The splats sit at the voxel centres, so the bounds are the voxels' centres in the data frame:
   // the blob stands on y = 0 and is 1 m tall, so after the turn y runs from about -1 to 0.
   assert.ok(bounds.max[1] <= 0 && bounds.min[1] > -1.01, JSON.stringify(bounds));
@@ -78,7 +90,7 @@ test("at rest: one SplatObject per chunk, at its body's rest pose, under the y-u
 
 /** A chunked blob built in its item group (as AssetLayer holds it), placed at ``x`` metres along
  *  the data frame's x, with its run added to ``runtime``. */
-function blobAt(runtime: PhysicsRuntime, x = 0): { run: PhysicsRun; chunks: SplatObject[] } {
+function blobAt(runtime: PhysicsRuntime, x = 0): { run: PhysicsRun; chunks: THREE.Object3D[] } {
   const decoded = decodeChunkedObject(archive());
   const { object, chunks } = buildChunkedObject(decoded);
   const item = new THREE.Group();
@@ -94,7 +106,7 @@ function settle(runtime: PhysicsRuntime, seconds = 30): boolean {
   for (let frame = 0; frame < 60 * seconds; frame++) if (!runtime.tick((now += 1000 / 60))) return true;
   return false;
 }
-const meanY = (chunks: SplatObject[]): number => chunks.reduce((s, c) => s + c.position.y, 0) / chunks.length;
+const meanY = (chunks: THREE.Object3D[]): number => chunks.reduce((s, c) => s + c.position.y, 0) / chunks.length;
 
 test("its physics: a drop calibrates first, then the chunks fall and the run says when it rests", async (t) => {
   const runtime = new PhysicsRuntime();

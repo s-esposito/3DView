@@ -6,7 +6,7 @@
 import * as THREE from "three";
 import { CubeRenderTarget, MeshBasicNodeMaterial, MeshLambertNodeMaterial, type WebGPURenderer } from "three/webgpu";
 import {
-  Fn, If, abs, clamp, cross, dot, exp, float, floor, fract, instanceIndex, int, ivec2, log, max, mix, normalize, select,
+  Fn, If, Loop, abs, clamp, cross, dot, exp, float, floor, fract, instanceIndex, int, ivec2, log, max, mix, normalize, select,
   sin, sqrt, step, texture as sampleTexture, cubeTexture, uint, uniform, varyingProperty, vec2, vec3, vec4, vertexIndex,
   viewZToPerspectiveDepth, vogelDiskSample, PCFShadowFilter, PointShadowFilter, interleavedGradientNoise, reference,
   modelWorldMatrix, renderGroup, screenCoordinate, normalWorldGeometry, positionWorld,
@@ -15,6 +15,7 @@ import { GpuSplatReader } from "@sparkjsdev/radix";
 import type { AnyGpuSplatReader, GpuArrays, TslNode } from "@sparkjsdev/radix";
 import type { LightLayer } from "./lightLayer";
 import type { Sections } from "./sections";
+import { PlacedParts } from "./splatParts";
 import type { SplatObject } from "./splats";
 
 /** The layer splat casters are on: only a light's shadow camera sees it. */
@@ -50,6 +51,8 @@ const SOFT_SHARE = 1 / 32;
 /** Lookups of a soft shadow, on a Vogel disc turned per pixel (a mesh's) or per Gaussian: three's
  *  PCF takes 5, too few for a wide blur. */
 const SOFT_TAPS = 16;
+/** Steps to find how thick what is in the way is, from twice the depth that light fades over down to an eighth. */
+const BISECTIONS = 5;
 
 /** The width of a light's map (of each face, a point light's). */
 const sizeOf = (three: THREE.Light) => (three instanceof THREE.PointLight ? CUBE_SIZE : MAP_SIZE);
@@ -180,31 +183,33 @@ export class LightShadows {
    * Before each render: bring the maps of the `casting` ones of `lights` up to date with what
    * `root` shows, splats included. They are redrawn only when that, or a casting light, changed; between
    * panes that show different items, so every time. `held`: whether another pane draws a splat
-   * object, whose caster is then only hidden.
+   * object, whose caster is then only hidden. `ever`: the lights that cast in some pane, `casting` in this one.
    */
   update(
-    renderer: WebGPURenderer, root: THREE.Object3D, lights: readonly LightLayer[], casting: readonly LightLayer[],
+    renderer: WebGPURenderer, root: THREE.Object3D, lights: readonly LightLayer[], ever: readonly LightLayer[], casting: readonly LightLayer[],
     splats: ReadonlyMap<SplatObject, GpuArrays>, held: (object: SplatObject) => boolean
   ): void {
     for (const light of lights) {
       for (const three of light.threeLights) {
-        const on = casting.includes(light) && three === light.shining;
+        const casts = ever.includes(light) && three === light.shining, on = casts && casting.includes(light);
         // One way. Turned off again, three disposes the light's shadow node, and a mesh not drawn
         // meanwhile (a hidden item, the primer) keeps a shader compiled around it, which throws
         // when next drawn. So off is an intensity of 0.
+        // Another light that casts is another shader for all that is lit: in every pane at once, not one more in each.
         // The filter is part of the shader three builds when the light first casts: set before.
-        if (on) (three.shadow as THREE.LightShadow & { filterNode?: unknown }).filterNode ??=
+        if (casts) (three.shadow as THREE.LightShadow & { filterNode?: unknown }).filterNode ??=
           three instanceof THREE.PointLight ? softCubeFilter : three instanceof THREE.SpotLight ? softSpotFilter : softFilter;
-        three.castShadow ||= on;
+        three.castShadow ||= casts;
+        three.shadow.mapSize.setScalar(sizeOf(three));
         three.shadow.intensity = on ? 1 : 0;
         three.shadow.autoUpdate = false;
       }
     }
+    if (ever.length > 0) renderer.shadowMap.enabled = true;
     this.dropCasters(held);
     if (casting.length === 0) {
       return;
     }
-    renderer.shadowMap.enabled = true;
     root.updateMatrixWorld();
     this.noted = 0;
     this.changed = casting.some((l) => !l.shining.shadow.map);
@@ -264,7 +269,7 @@ export class LightShadows {
       }
       const cuts = this.sections.bitsOf(object);
       caster.sync(object, arrays, cuts);
-      this.note(object.id, cuts, object.version, ...object.matrixWorld.elements);
+      this.note(object.id, cuts, object.version, ...object.matrixWorld.elements, ...(object.parts?.numbers ?? []));
     }
   }
 
@@ -309,7 +314,7 @@ export class LightShadows {
       (mesh.castShadow ? this.box : this.reach).union(this.part.copy(box).applyMatrix4(mesh.matrixWorld));
     });
     for (const [object, caster] of this.casters) {
-      if (caster.mesh.visible) this.box.union(this.part.copy(object.extent).applyMatrix4(object.matrixWorld));
+      if (caster.mesh.visible) for (const { box, of } of object.extents) this.box.union(this.part.copy(box).applyMatrix4(of.matrixWorld));
     }
     this.box.getBoundingSphere(this.sphere);
     this.sphere.radius = Math.max(this.sphere.radius, 1e-6) * 1.01;
@@ -321,7 +326,6 @@ export class LightShadows {
     const { shadow } = sun;
     const { camera } = shadow;
     sun.layers.enable(PRIMER_LAYER);
-    shadow.mapSize.set(MAP_SIZE, MAP_SIZE);
     shadow.needsUpdate = true;
     camera.coordinateSystem = renderer.coordinateSystem; // else only known after its first render
     shadow.updateMatrices(sun); // places the camera
@@ -347,7 +351,6 @@ export class LightShadows {
     const { camera } = shadow;
     const size = sizeOf(light);
     light.layers.enable(PRIMER_LAYER);
-    shadow.mapSize.set(size, size);
     shadow.needsUpdate = true;
     const r = this.sphere.radius;
     const d = this.center.setFromMatrixPosition(light.matrixWorld).distanceTo(this.sphere.center);
@@ -386,8 +389,8 @@ export class LightShadows {
 
 /** The world length over which light through `object` fades (SplatReceiver.visibility). */
 export function glowLength(object: SplatObject): number {
-  const { min, max } = object.extent;
-  return (GLOW_DEPTH * min.distanceTo(max) * object.matrixWorld.getMaxScaleOnAxis()) / 2;
+  const size = Math.max(0, ...object.extents.map(({ box, of }) => box.min.distanceTo(box.max) * of.matrixWorld.getMaxScaleOnAxis()));
+  return (GLOW_DEPTH * size) / 2;
 }
 
 /** A map texel's width, in world units. */
@@ -426,6 +429,7 @@ class SplatCaster {
   private readonly reader: AnyGpuSplatReader;
   /** The sections that cut it, as bits. */
   private readonly cuts = uniform(0, "int");
+  private readonly parts = new PlacedParts();
   private arrays?: GpuArrays;
   private version = -1;
 
@@ -451,7 +455,7 @@ class SplatCaster {
     material.positionNode = Fn(() => {
       const index = uint(instanceIndex).mul(BATCH).add(uint(vertexIndex).shiftRight(uint(2))).toVar();
       const v = uint(vertexIndex).bitAnd(uint(3));
-      const splat = reader.loadSplat(index).toVar();
+      const splat = this.parts.place(reader.loadSplat(index), index).toVar();
       const center = vec3(splat.get("center")).toVar();
       const away = center.sub(eye).toVar();
       const isPoint = perspective.greaterThan(0.5);
@@ -493,13 +497,16 @@ class SplatCaster {
   /** Follow `source`: its placement (its matrixWorld up to date) and its data. */
   sync(source: SplatObject, arrays: GpuArrays, cuts: number): void {
     this.cuts.value = cuts;
+    source.parts?.update();
+    this.parts.bind(source.parts);
     if (this.arrays !== arrays || this.version !== source.version) {
       this.arrays = arrays;
       this.version = source.version;
       this.reader.bind(arrays);
       this.mesh.geometry.instanceCount = Math.ceil(arrays.count / BATCH);
     }
-    this.mesh.matrix.copy(source.matrixWorld);
+    if (source.parts) this.mesh.matrix.identity(); // they are placed in the world
+    else this.mesh.matrix.copy(source.matrixWorld);
     this.mesh.matrixWorldNeedsUpdate = true;
   }
 
@@ -539,7 +546,8 @@ export class SplatReceiver {
   private readonly spotMap;
   private readonly cube;
 
-  constructor() {
+  /** `slot`: which of the lights it is, of which there is one each. */
+  constructor(private readonly slot: number) {
     for (const depth of [this.none, this.noSpot, this.noCube]) depth.compareFunction = THREE.LessEqualCompare;
     // In a target of its own: three takes a loose depth texture for a multisampled one.
     new THREE.RenderTarget(1, 1, { depthTexture: this.none });
@@ -582,16 +590,29 @@ export class SplatReceiver {
    * in the way over the world length `glow` (0: opaque, `y` is `x`).
    */
   visibility(P: TslNode, N: TslNode, lift: TslNode, glow: TslNode, webgpu: boolean): TslNode {
-    return Fn(() => {
+    // One in each program: three would keep a function's text for all of them, and it has the names that the first
+    // program gave this light's uniforms and maps.
+    return Fn((builder: any) => {
+      const made = builder.getDataFromNode(this.map, builder.shaderStage, builder.globalCache);
+      made.splatShadow ??= this.lookup(webgpu);
+      return made.splatShadow(P, N, lift, glow);
+    })();
+  }
+
+  /** As a function that the shader calls: written out where it is used, inside all that the light shades, three took seconds to build it. */
+  private lookup(webgpu: boolean): (...at: TslNode[]) => TslNode {
+    const lookup = Fn(([P, N, lift, glow]: any) => {
       const lit = vec2(1).toVar();
       // Where only pass / fail is known, bisect the thickness of what is in the way, over `fade`;
       // then what comes through it.
       const bisect = (passes: (depth: TslNode) => TslNode, ref: TslNode, fade: TslNode, thickness: TslNode) =>
         If(fade.greaterThan(0).and(lit.x.lessThan(1)), () => {
-          for (let part = 2; part > 0.1; part /= 2) {
-            const deeper = thickness.add(fade.mul(part)).toVar();
+          const part = fade.mul(2).toVar();
+          Loop(BISECTIONS, () => {
+            const deeper = thickness.add(part).toVar();
             thickness.assign(select(passes(ref.sub(deeper)).lessThan(0.5), deeper, thickness));
-          }
+            part.mulAssign(0.5);
+          });
         });
       const through = (fade: TslNode, thickness: TslNode) =>
         lit.y.assign(select(fade.greaterThan(0), exp(thickness.div(max(fade, float(1e-9))).negate()), lit.x));
@@ -600,8 +621,10 @@ export class SplatReceiver {
       const soften = (at: (texels: TslNode) => TslNode) =>
         If(this.soft.greaterThan(0), () => {
           const spin = fract(sin(dot(vec3(P), vec3(12.9898, 78.233, 37.719))).mul(43758.5453)).mul(2 * Math.PI).toVar();
-          let sum: TslNode = float(0);
-          for (let i = 0; i < SOFT_TAPS; i++) sum = sum.add(at(vogelDiskSample(int(i), int(SOFT_TAPS), spin).mul(this.soft)));
+          const sum = float(0).toVar();
+          Loop(SOFT_TAPS, ({ i }) => {
+            sum.addAssign(at(vogelDiskSample(int(i), int(SOFT_TAPS), spin).mul(this.soft).toVar()));
+          });
           lit.x.assign(sum.div(SOFT_TAPS));
         });
 
@@ -688,6 +711,10 @@ export class SplatReceiver {
         });
       });
       return lit;
-    })();
+    });
+    const input = (name: string, type: string) => ({ name, type });
+    return (lookup as any).setLayout({
+      name: `splatShadow${this.slot}`, type: "vec2", inputs: [input("P", "vec3"), input("N", "vec3"), input("lift", "float"), input("glow", "float")],
+    });
   }
 }

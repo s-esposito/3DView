@@ -41,8 +41,12 @@ export function surfaceAt(roots: THREE.Object3D[], ray: THREE.Ray, pixel: (t: nu
       if (bulbs) hits.push(...pointHit(bulbs.centers, inFrame(ray, o), (t) => Math.max((bulbs.size / 2) * o.matrixWorld.getMaxScaleOnAxis(), LEAST_REACH * pixel(t))));
       if (o.userData.overlay) return;
       const stays = sections?.test(o);
-      if (o instanceof SplatObject) for (const hit of splatHits(o.data, inFrame(ray, o), stays)) hits.push(hit);
-      else if (o instanceof PointCloud) {
+      if (o instanceof SplatObject) {
+        const { nodes, starts } = o.parts ?? { nodes: [o], starts: [0, o.data.count] };
+        nodes.forEach((node, i) => {
+          if (node.visible) for (const hit of splatHits(o.data, inFrame(ray, node), sections?.test(node), starts[i], starts[i + 1])) hits.push(hit);
+        });
+      } else if (o instanceof PointCloud) {
         const reach = Math.max(o.pointSize * Math.SQRT1_2, LEAST_REACH); // it is drawn as a square
         hits.push(...pointHit(o.points.getAttribute("position"), inFrame(ray, o), (t) => reach * pixel(t), stays));
       } else if ("isLineSegments2" in o) hits.push(...lineHit(o as LineSegments2, inFrame(ray, o), pixel, stays));
@@ -104,11 +108,11 @@ function lineHit({ geometry, material }: LineSegments2, { origin: o, direction: 
   return nearest < Infinity ? [{ t: nearest, alpha: material.opacity }] : [];
 }
 
-/** What `ray`, in the frame of the splats, takes from each Gaussian. */
-export function splatHits(data: ArrayData, { origin: o, direction: d }: THREE.Ray, stays?: Stays): Hit[] {
+/** What `ray`, in the frame of the splats, takes from each Gaussian, from `start` on and before `end`. */
+export function splatHits(data: ArrayData, { origin: o, direction: d }: THREE.Ray, stays?: Stays, start = 0, end = data.count): Hit[] {
   const { bundle } = Splats.get(data), splat = Splats.makeSplat(), hits: Hit[] = [];
   const near = nearRay(data, o, d), v = new THREE.Vector3(), along = new THREE.Vector3(), turn = new THREE.Quaternion();
-  for (let i = 0; i < data.count; i++) {
+  for (let i = start; i < end; i++) {
     if (!near(i)) continue;
     const { center, scales, quaternion, opacity } = Splats.load(bundle, i, splat);
     if (stays && !stays(v.copy(center as THREE.Vector3))) continue; // whole, as it is drawn

@@ -69,22 +69,22 @@ const gnmExpressionDecoder = {
   },
 };
 
-// Off-main-thread material PLY decoder worker, compiled into a self-contained IIFE string
-// and imported as "material-worker-source" (launched via a `blob:` Worker URL so VS Code
-// CSP `worker-src blob:` allows it and the single-file bundle stays host-agnostic).
-const materialWorkerSource = {
-  name: "material-worker-source",
+// A worker's code as a string: "<name>-worker-source" is src/webview/<name>Worker.ts, compiled into a self-contained
+// IIFE. Launched via a `blob:` Worker URL, so VS Code's CSP `worker-src blob:` allows it and the single-file bundle stays
+// host-agnostic.
+const workerSource = {
+  name: "worker-source",
   setup(build) {
-    const entry = path.join(__dirname, "src/webview/materialWorker.ts");
-    build.onResolve({ filter: /^material-worker-source$/ }, () => ({
-      path: entry,
-      namespace: "material-worker-source",
+    build.onResolve({ filter: /^\w+-worker-source$/ }, ({ path: name }) => ({
+      path: path.join(__dirname, `src/webview/${name.split("-")[0]}Worker.ts`),
+      namespace: "worker-source",
     }));
-    build.onLoad({ filter: /.*/, namespace: "material-worker-source" }, async () => {
+    build.onLoad({ filter: /.*/, namespace: "worker-source" }, async ({ path: entry }) => {
       const result = await esbuild.build({
         entryPoints: [entry],
         bundle: true,
         write: false,
+        metafile: true,
         platform: "browser",
         format: "iife",
         target: "es2020",
@@ -93,7 +93,7 @@ const materialWorkerSource = {
       return {
         contents: result.outputFiles[0].text,
         loader: "text",
-        watchFiles: [entry, path.join(__dirname, "src/webview/materialDecode.ts")],
+        watchFiles: Object.keys(result.metafile.inputs).map((file) => path.resolve(file)),
       };
     });
   },
@@ -112,7 +112,7 @@ const webviewConfig = {
   metafile: true,
   banner,
   define,
-  plugins: [box3dWasm, gnmExpressionDecoder, materialWorkerSource],
+  plugins: [box3dWasm, gnmExpressionDecoder, workerSource],
   // box3d's loader imports node's "module" only when it runs under Node, never here.
   external: ["node:module"],
 };
@@ -152,7 +152,7 @@ function testConfig() {
     // box3d's loader, which a CJS bundle does not have, from the banner below.
     define: { ...define, "import.meta.url": "__importMetaUrl" },
     banner: { js: 'const __importMetaUrl = require("url").pathToFileURL(__filename).href;' },
-    plugins: [box3dWasm, gnmExpressionDecoder, materialWorkerSource],
+    plugins: [box3dWasm, gnmExpressionDecoder, workerSource],
   };
 }
 

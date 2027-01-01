@@ -551,6 +551,25 @@ function buildScenes(baseUrl) {
         { type: "setTransform", id: "hole", matrix: [0.4,0,0,-0.9, 0,2,0,0.3, 0,0,0.4,0.25, 0,0,0,1] },
       ],
     },
+    // Breakable objects, whose chunks are drawn as one: whole and lit; in pieces, one under a scale that is not even; cut, in shadows.
+    breakable: {
+      waitIds: ["whole", "burst", "stretched", "floor", "cut", "sun"],
+      messages: [
+        { type: "configure", ...BASE_CONFIG, ambient: 0.5 },
+        { type: "setView", position: [1, -4, -9], target: [0, -0.8, 0] },
+        { type: "addLight", id: "sun", label: "Sun", kind: "directional", position: [0, 0, 0], rotation: [-35, 40, 0], color: "#ffffff", intensity: 1, castShadow: true },
+        { type: "addPrimitive", id: "floor", shape: "plane", color: "#9aa0a6" },
+        { type: "setTransform", id: "floor", matrix: [9,0,0,0, 0,1,0,0, 0,0,9,0, 0,0,0,1] },
+        ...[["whole", -2.6, 1], ["burst", 0, 1], ["stretched", 2.6, 1.4]].flatMap(([id, x, tall]) => [
+          { type: "addAsset", id, label: id, asset: { uri: `${baseUrl}/fixtures/chunked.npz`, name: "chunked.npz" } },
+          { type: "setTransform", id, matrix: [0.8,0,0.6,x, 0,tall,0,0, -0.6,0,0.8,0, 0,0,0,1] }]),
+        { type: "setMaterial", id: "whole", relight: true },
+        { type: "addSection", id: "cut", shape: "plane", items: ["burst"] },
+        { type: "setTransform", id: "cut", matrix: [1,0,0,0, 0,0,-1,0, 0,1,0,-0.3, 0,0,0,1] },
+        { type: "setTimeline", timeline: { duration: 2, tracks: [{ property: "physics", items: ["burst", "stretched"], keys: [{ t: 0.1, value: "crumble", ease: "hold" }, { t: 0.2, value: "explode", ease: "hold" }] }] } },
+        { type: "timeline", action: "pause", time: 0.5 },
+      ],
+    },
     // Items coloured by data: depth, height, the way they face and values of their files, on every kind, under lights that are not to matter.
     data: {
       waitIds: ["file", "solid", "grid", "plain", "native", "scan", "ball", "lines", "own"],
@@ -1288,6 +1307,19 @@ const api3 = async (base, gpu, part, at) => {
   const bottom = Math.max(...["model", "ball"].map((id) => item(first, id).bounds.max[1]));
   expect("the floor at the bottom", Math.abs(prims[0].matrix[7] - bottom) < 1e-6, true);
   expect("the cone on it", prims[1].matrix[7] < bottom, true);
+  // Another environment is in the reflections of what did not move, too.
+  viewer.configure({ show: { shaded: true } });
+  viewer.addPrimitive("chrome", "sphere", { color: "white", metalness: 1, roughness: 0.2 });
+  viewer.setTransform("chrome", [1,0,0,20, 0,1,0,0, 0,0,1,0, 0,0,0,1]); // clear of the rest
+  viewer.addCamera("mirror", { position: [20, -1, -3], size: [64, 64], lookAt: { item: "chrome" } });
+  viewer.setEnvironment("sky", { rotation: 0 }); // as the other
+  const under = async (sky) => { viewer.setItemVisible(sky, true); return viewer.capture({ camera: "mirror" }); };
+  const [bySky, byDay, backToSky] = [await under("sky"), await under("day"), await under("sky")];
+  expect("reflected", [bySky === byDay, bySky === backToSky], [false, true]);
+  viewer.setEnvironment("sky", { rotation: 90 });
+  viewer.removeItem("mirror");
+  viewer.removeItem("chrome");
+  viewer.configure({ show: { shaded: false } });
   const saved = (await viewer.exportManifest()).sources.filter((m) => m.type === "addPrimitive").map((m) => m.id);
   expect("saved", saved, ["floor", "cone"]);
   viewer.removeItem("floor");
@@ -2452,8 +2484,9 @@ const timelinePart = async ({ base, src, expect, fails, loaded, item, at }) => {
 </body>
 </html>`;
 
-function startServer(distDir) {
+async function startServer(distDir) {
   const fixtures = buildFixtures();
+  for (const [name, body] of Object.entries(await photographyFixtures())) fixtures.set(`/fixtures/${name}`, { body, type: "application/octet-stream" });
   const server = http.createServer((req, res) => {
     const urlPath = new URL(req.url, "http://127.0.0.1").pathname;
     res.setHeader("Access-Control-Allow-Origin", "*");
@@ -2748,7 +2781,6 @@ async function main() {
         if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text);
         return result.value;
       };
-      for (const [name, body] of Object.entries(await photographyFixtures())) fixtures.set(`/fixtures/${name}`, { body, type: "application/octet-stream" });
       const kinds = await run(`import("/photography.js").then((m) => (window.photography = m).start(${JSON.stringify(baseUrl)}, ${JSON.stringify(opts.gpu)}))`);
       let failures = 0;
       for (const { name: kind, needs } of kinds.filter(({ name }) => !opts.only || opts.only.includes(name))) {
