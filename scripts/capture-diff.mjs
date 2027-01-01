@@ -775,12 +775,15 @@ function buildScenes(baseUrl) {
     environment: environmentScene("sunset"),
     "environment-hdr": environmentScene(`${baseUrl}/fixtures/env.hdr`),
     // Four panes: a mesh and splats in some of them, a light and an environment in one each.
+    // The key light casts shadows in its pane alone, also on the floor, which every pane draws.
     split: {
-      waitIds: ["mesh-1", "mat-1", "splat-1", "key-1", "dusk-1"],
+      waitIds: ["mesh-1", "mat-1", "splat-1", "key-1", "dusk-1", "floor-1"],
       messages: [
         { type: "configure", ...BASE_CONFIG, split: 4 },
         { type: "setView", position: [0, -0.4, -3.4], target: [0, 0, 0] },
-        { type: "addLight", id: "key-1", label: "Key", position: [-1.8, -1.4, -2.2], color: "#ffffff", intensity: 2.2, panes: [2] },
+        { type: "addLight", id: "key-1", label: "Key", position: [-1.8, -1.4, -2.2], color: "#ffffff", intensity: 2.2, castShadow: true, panes: [2] },
+        { type: "addPrimitive", id: "floor-1", label: "Floor", shape: "plane", shadowOnly: true },
+        { type: "setTransform", id: "floor-1", matrix: [4,0,0,0, 0,1,0,1.1, 0,0,4,0, 0,0,0,1] },
         { type: "addEnvironment", id: "dusk-1", label: "Dusk", source: "sunset", panes: [4] },
         { type: "addAsset", id: "mesh-1", label: "metal", asset: { uri: `${baseUrl}/fixtures/metal-sphere.gltf`, name: "metal-sphere.gltf" }, panes: [1, 4] },
         { type: "addAsset", id: "mat-1", label: "material.ply", asset: { uri: `${baseUrl}/fixtures/material.ply`, name: "material.ply" }, panes: [2] },

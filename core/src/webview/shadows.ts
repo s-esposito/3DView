@@ -207,13 +207,17 @@ export class LightShadows {
     }
     if (ever.length > 0) renderer.shadowMap.enabled = true;
     this.dropCasters(held);
-    if (casting.length === 0) {
+    // A map is drawn before anything reads it, also in a pane where its light is off: three makes its texture anew when it
+    // is first drawn into, and what did not move since would still read the one before.
+    const first = ever.filter((l) => !l.shining.shadow.map);
+    const drawn = [...casting, ...first.filter((l) => !casting.includes(l))];
+    if (drawn.length === 0) {
       return;
     }
     root.updateMatrixWorld();
     this.noted = 0;
-    this.changed = casting.some((l) => !l.shining.shadow.map);
-    for (const light of casting) {
+    this.changed = first.length > 0;
+    for (const light of drawn) {
       // Softness changes no map, only how it is read: three's `radius`, and SplatReceiver.bind.
       light.shining.shadow.radius = 1 + softTexels(light, sizeOf(light.shining));
       this.note(light.shining.id, light.settings.angle, ...light.object.matrixWorld.elements);
@@ -223,7 +227,7 @@ export class LightShadows {
     this.measure(root);
     if (this.changed || this.noted !== this.drawn.length) {
       this.drawn.length = this.noted;
-      for (const { shining: three } of casting) {
+      for (const { shining: three } of drawn) {
         if (three instanceof THREE.DirectionalLight) this.fit(renderer, three);
         else this.fitFrom(three);
       }

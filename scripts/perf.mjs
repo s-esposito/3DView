@@ -111,6 +111,8 @@ async function measure(id) {
       }
       await mouse("mouseReleased", 950, 0);
     });
+    // What the GPU refuses is only told of: a part of the picture is then missing.
+    if (chrome.consoleErrors.length > 0) throw new Error(`${id}: ${chrome.consoleErrors[0]}`);
     return {
       opens: Math.max(...loaded().map(([, at]) => at)), longest: await run("Math.max(longest, frames[0].longest)"),
       playing: playing.ms, turning: turning.ms, still: still.ms, fps: [playing.fps, turning.fps],

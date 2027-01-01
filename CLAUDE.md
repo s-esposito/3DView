@@ -293,7 +293,8 @@ core/                  @3dview/core — host-agnostic; builds out/webview.js. No
                          not its far strays: a sun's box, a point or spot light's near and far). Anything new that changes a silhouette without changing a
                          matrix, geometry, position attribute's version, material's version or SplatObject.version must be `note`d there. Never
                          set light.castShadow back to false: off is shadow.intensity 0. A light that casts in any pane has it set
-                         in all (`ever`), or each pane's light would have every lit shader built again
+                         in all (`ever`), or each pane's light would have every lit shader built again. A map is drawn before any pane reads it (`first`): three makes its
+                         texture anew at its first drawing, and on WebGPU what did not move keeps the destroyed one (2.28.0: an empty pane)
     split.ts             the split view's pure part: pane sets (bits; numbers 1-4 in the API),
                          layout() (pane rectangles), slices() + splitLines() (the slice mode's) and paneAt()
     paneEnvironments.ts  panes under different environments: one shared PMREM node on every lit
@@ -1328,7 +1329,8 @@ Step-by-step playbook for cutting a release `vX.Y.Z` from `dev` to `main`.
    node scripts/capture-diff.mjs diff --only mesh,splats,colmap,material-splat,shadows,point-shadows,spot-shadows,room-shadows,light-string,texts,voxels,sections,data,breakable,see-through,pictures,environment,environment-hdr,split,primitives,shadow-catcher,materials,splat-materials,gnm-head,gnm-head-textured,gnm-body,gltf-anim --max-diff 1
    node scripts/capture-diff.mjs verify-embed
    node scripts/capture-diff.mjs verify-photography        # and with --gpu webgpu; GNM_HEAD and GNM_BODY as below
-   node scripts/perf.mjs         # after the suites, alone: nothing worse than the last release, on a machine doing nothing else; then --record
+   node scripts/perf.mjs         # after the suites, alone: nothing worse than the last release, on a machine doing nothing else; then --record.
+                                 # Fails where the GPU refuses anything in a gallery scene: run it before the merge, as the suites draw on WebGL2
    ```
    (`gnm-head` and `gnm-head-textured` need `GNM_HEAD=<path to GNM's gnm_head.npz>`, 53 MB, from huggingface.co/google/gnm-v3
    `v3_0/`; without it the scene says SKIP. `gnm-body` likewise needs `GNM_BODY`, gnm-v4's `v4_0/gnm_body.npz`, 79 MB.)
